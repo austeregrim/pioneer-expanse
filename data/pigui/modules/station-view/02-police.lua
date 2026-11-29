@@ -16,6 +16,7 @@ local Format = require "Format"
 local Character = require "Character"
 local Commodities = require 'Commodities'
 local PlayerState = require 'PlayerState'
+local SystemPath = require 'SystemPath'
 local EncryptedText = require 'pigui.libs.encrypted-text'
 local l = Lang.GetResource("ui-core")
 
@@ -44,6 +45,148 @@ end
 
 local militaryStatusBanner = nil
 local militaryBannerColor = Color(100, 225, 165, 255)
+local deputyStatusBanner = nil
+local deputyBannerColor = Color(100, 225, 165, 255)
+local cachedFrontlines = nil
+local resolvedPathCache = {}
+local coreBubbleIndexed = false
+
+local CRISIS_TYPE_LABELS = {
+	BLOCKADE = "Blockade",
+	INSURGENCY = "Insurgency",
+	INDUSTRIAL_DISASTER = "Industrial Disaster",
+}
+
+local function formatCrisisTypeLabel(crisisType)
+	if not crisisType or crisisType == "" then
+		return "Frontline"
+	end
+	if CRISIS_TYPE_LABELS[crisisType] then
+		return CRISIS_TYPE_LABELS[crisisType]
+	end
+	local lower = string.lower(string.gsub(crisisType, "_", " "))
+	return (string.gsub(lower, "(%a)([%w']*)", function(a, b)
+		return string.upper(a) .. b
+	end))
+end
+
+local function indexNearbySystems(originSys)
+	if not originSys then return end
+	if originSys.name and originSys.path then
+		resolvedPathCache[string.lower(originSys.name)] = originSys.path:SystemOnly()
+	end
+	local ok, nearby = pcall(function() return originSys:GetNearbySystems(35) end)
+	if ok and nearby then
+		for _, s in ipairs(nearby) do
+			if s.name and s.path then
+				resolvedPathCache[string.lower(s.name)] = s.path:SystemOnly()
+			end
+		end
+	end
+end
+
+local function refreshActiveFrontlines()
+	cachedFrontlines = {}
+	local okFC, FrontlineCommon = pcall(require, 'modules.FrontlineSupport.FrontlineCommon')
+	local okMG, MacroGalaxyEngine = pcall(require, 'modules.MacroGalaxy.MacroGalaxyEngine')
+	if not (okFC and FrontlineCommon and okMG and MacroGalaxyEngine and MacroGalaxyEngine.GetActiveCrises) then
+		return
+	end
+
+	local frontlineCrises = {}
+	local missingAny = false
+	for _, c in ipairs(MacroGalaxyEngine.GetActiveCrises() or {}) do
+		if FrontlineCommon.IsFrontlineCrisis(c) and c.system and c.system ~= "" then
+			table.insert(frontlineCrises, c)
+			if not resolvedPathCache[string.lower(c.system)] then
+				missingAny = true
+			end
+		end
+	end
+	if #frontlineCrises == 0 then
+		return
+	end
+
+	local curSys = Game.system
+	local curSysPath = curSys and curSys.path and curSys.path:SystemOnly() or nil
+	if missingAny and curSys then
+		indexNearbySystems(curSys)
+		missingAny = false
+		for _, c in ipairs(frontlineCrises) do
+			if not resolvedPathCache[string.lower(c.system)] then
+				missingAny = true
+				break
+			end
+		end
+	end
+
+	if missingAny and not coreBubbleIndexed then
+		coreBubbleIndexed = true
+		local okSol, solSys = pcall(function() return SystemPath.New(0, 0, 0, 0):GetStarSystem() end)
+		if okSol and solSys then
+			indexNearbySystems(solSys)
+		end
+	end
+
+	local localFactionName = (curSys and curSys.faction and curSys.faction.name) or nil
+	local enlistedFaction = FactionRoles.GetActiveEnlistment()
+
+	for _, c in ipairs(frontlineCrises) do
+		local systemPath = resolvedPathCache[string.lower(c.system)]
+		local starSystem = nil
+		if systemPath then
+			local okSys, ss = pcall(function() return systemPath:GetStarSystem() end)
+			if okSys and ss then
+				starSystem = ss
+			else
+				resolvedPathCache[string.lower(c.system)] = nil
+				systemPath = nil
+			end
+		end
+
+		local factionName = (starSystem and starSystem.faction and starSystem.faction.name) or "Unknown"
+		local isHere = false
+		local distanceLy = nil
+		if systemPath and curSysPath then
+			if systemPath:IsSameSystem(curSysPath) then
+				isHere = true
+				distanceLy = 0.0
+			else
+				local okDist, dist = pcall(function() return curSysPath:DistanceTo(systemPath) end)
+				if okDist and dist then
+					distanceLy = dist
+				end
+			end
+		end
+
+		table.insert(cachedFrontlines, {
+			systemName = c.system,
+			systemPath = systemPath,
+			factionName = factionName,
+			activityLabel = formatCrisisTypeLabel(c.type),
+			severity = c.severity or 1,
+			distanceLy = distanceLy,
+			isHere = isHere,
+			isEnlistedFaction = (enlistedFaction ~= nil and factionName == enlistedFaction),
+			isLocalFaction = (localFactionName ~= nil and factionName == localFactionName),
+		})
+	end
+
+	table.sort(cachedFrontlines, function(a, b)
+		if a.isEnlistedFaction ~= b.isEnlistedFaction then
+			return a.isEnlistedFaction
+		end
+		if a.isLocalFaction ~= b.isLocalFaction then
+			return a.isLocalFaction
+		end
+		local da = a.distanceLy or math.huge
+		local db = b.distanceLy or math.huge
+		if math.abs(da - db) > 0.001 then
+			return da < db
+		end
+		return a.systemName < b.systemName
+	end)
+end
 
 local popup = ModalWindow.New('policePopup', function(self)
 	ui.text(l.YOU_NOT_ENOUGH_MONEY .. ".")
@@ -280,18 +423,21 @@ local policeTabs = {
 		end
 	},
 	{
-		name = l.LEGAL_RULES_AND_REGULATIONS,
-		draw = drawRulesAndRegulations
-	},
-	{
-		name = l.ILLEGAL_COMMODITIES,
+		name = "Laws & Contraband",
 		draw = function()
-			ui.textWrapped(l.POSESSION_OF_COMMODITIES_ILLEGAL)
+			drawRulesAndRegulations()
+
 			ui.spacing()
 			ui.separator()
 			ui.spacing()
-			ui.textWrapped(l.THESE_ITEMS_ARE_PUNISHABLE_BY_FINE .. ":")
 
+			ui.withFont(orbiteer.heading, function()
+				ui.text(l.ILLEGAL_COMMODITIES)
+			end)
+			ui.spacing()
+			ui.textWrapped(l.POSESSION_OF_COMMODITIES_ILLEGAL)
+			ui.spacing()
+			ui.textWrapped(l.THESE_ITEMS_ARE_PUNISHABLE_BY_FINE .. ":")
 			ui.spacing()
 
 			-- Build a list of illegal goods in this system
@@ -308,11 +454,19 @@ local policeTabs = {
 		end
 	},
 	{
-		name = "Bounty Licences",
+		name = "Deputy & Licences",
 		draw = function()
 			local sys = Game.system
 			local faction = sys and sys.faction
 			local factionName = (faction and faction.name) or "Local Authority"
+			local station = Game.player and Game.player:GetDockedWith()
+			local okPenal, PenalSystem = pcall(require, 'modules.Penal.PenalSystem')
+			local isPrison = station and okPenal and PenalSystem and PenalSystem.IsPrisonStation(station)
+			local isStateless = FactionRoles.IsStatelessFaction(factionName)
+			local green = Color(100, 225, 165, 255)
+			local amber = Color(255, 185, 55, 255)
+
+			-- Section 1: Faction Bounty Hunter Licence
 			local info = FactionRoles.GetBountyLicenceInfo(factionName)
 			local terms = FactionRoles.GetBountyLicenceTerms(factionName, sys)
 
@@ -327,7 +481,7 @@ local policeTabs = {
 				local statusStr = info.deputy and "DEPUTIZED (PERPETUAL)"
 					or (info.perpetual and "ACTIVE (PERPETUAL)"
 					or string.format("ACTIVE (%.0f days remaining)", info.remainingDays or 0))
-				ui.withStyleColors({ Text = Color(100, 225, 165, 255) }, function()
+				ui.withStyleColors({ Text = green }, function()
 					ui.text("Status: " .. statusStr)
 				end)
 				if not info.perpetual then
@@ -344,7 +498,7 @@ local policeTabs = {
 				end
 			else
 				local statusStr = (info and info.expired) and "EXPIRED" or "NOT HELD"
-				ui.withStyleColors({ Text = Color(255, 185, 55, 255) }, function()
+				ui.withStyleColors({ Text = amber }, function()
 					ui.text("Status: " .. statusStr)
 				end)
 				ui.spacing()
@@ -364,8 +518,6 @@ local policeTabs = {
 
 			local allLicences = FactionRoles.GetAllLicences()
 			if #allLicences > 0 then
-				ui.spacing()
-				ui.separator()
 				ui.spacing()
 				ui.withFont(orbiteer.heading, function()
 					ui.text("Held & Past Licences:")
@@ -389,10 +541,74 @@ local policeTabs = {
 					end
 				end)
 			end
+
+			ui.spacing()
+			ui.separator()
+			ui.spacing()
+
+			-- Section 2: Faction Deputy Charter
+			ui.withFont(orbiteer.heading, function()
+				ui.text("Faction Deputy Charter — " .. factionName)
+			end)
+			ui.spacing()
+
+			if isPrison or isStateless then
+				ui.withStyleColors({ Text = colors.fontDim }, function()
+					ui.textWrapped(isPrison
+						and "Deputy charters are unavailable at penal facilities."
+						or "Independent and uncontrolled systems do not issue a faction Deputy charter.")
+				end)
+			else
+				ui.textWrapped("Deputized pilots receive perpetual waiver of faction bounty licence fees, faction-wide warrant access, and legal authority to interdict and engage faction-wanted targets within " .. factionName .. " jurisdiction.")
+				ui.spacing()
+
+				local elig = FactionRoles.GetDeputyEligibility(factionName)
+				local function drawCheckRow(ok, label)
+					ui.withStyleColors({ Text = ok and green or colors.alertRed }, function()
+						ui.text((ok and "[PASS] " or "[FAIL] ") .. label)
+					end)
+				end
+
+				drawCheckRow(elig.citizenshipOk, string.format("Citizenship in %s", factionName))
+				drawCheckRow(elig.standingOk, string.format("Allied Standing >= 75 (Current: %d)", elig.standing or 0))
+				drawCheckRow(elig.cleanRecordOk, string.format("Clean Criminal Record (Fine: %s)", Format.Money(elig.fine or 0)))
+				drawCheckRow(elig.credentialOk, string.format("Bounty Licence, Active Military, or 3+ Commendations (Current: %d)", elig.commendations or 0))
+				if not elig.cooldownOk then
+					drawCheckRow(false, string.format("Revocation Cooldown Expired (%d days remaining)", elig.cooldownRemDays or 0))
+				end
+
+				ui.spacing()
+				if elig.isDeputy then
+					ui.withStyleColors({ Text = green }, function()
+						ui.text("Status: ACTIVE — DEPUTIZED (PERPETUAL)")
+					end)
+				elseif elig.eligible then
+					if ui.button("Claim Deputy Charter##polDeputy", nil) then
+						local ok, msg = FactionRoles.ClaimDeputyCharter(factionName)
+						deputyStatusBanner = msg
+						deputyBannerColor = ok and green or colors.alertRed
+						if ok then ui.playSfx("OK") end
+					end
+				else
+					ui.withStyleColors({ Button = ui.theme.buttonColors.disabled.normal, Text = colors.fontDim }, function()
+						ui.button("Claim Deputy Charter (Requirements Unmet)##polDeputyDis", nil)
+					end)
+					if ui.isItemHovered() and #elig.reasons > 0 then
+						ui.setTooltip(table.concat(elig.reasons, "\n"))
+					end
+				end
+			end
+
+			if deputyStatusBanner then
+				ui.spacing()
+				ui.withStyleColors({ Text = deputyBannerColor }, function()
+					ui.textWrapped(deputyStatusBanner)
+				end)
+			end
 		end
 	},
 	{
-		name = "Military & Deputy",
+		name = "Military",
 		draw = function()
 			local sys = Game.system
 			local faction = sys and sys.faction
@@ -410,6 +626,7 @@ local policeTabs = {
 			local canEnlist, enlistReason = FactionRoles.CanEnlist(factionName)
 			local green = Color(100, 225, 165, 255)
 			local amber = Color(255, 185, 55, 255)
+			local gold = Color(255, 215, 95, 255)
 
 			-- Section 1: Military Enlistment
 			ui.withFont(orbiteer.heading, function()
@@ -420,8 +637,8 @@ local policeTabs = {
 			if isPrison or isStateless then
 				ui.withStyleColors({ Text = colors.fontDim }, function()
 					ui.textWrapped(isPrison
-						and "Military enlistment and Deputy charters are unavailable at penal facilities."
-						or "Independent and uncontrolled systems do not maintain a regular faction military or Deputy charter.")
+						and "Military enlistment is unavailable at penal facilities."
+						or "Independent and uncontrolled systems do not maintain a regular faction military.")
 				end)
 			else
 				local citStatusText = hasCitizenship
@@ -492,7 +709,10 @@ local policeTabs = {
 						local ok, msg = FactionRoles.Enlist(factionName)
 						militaryStatusBanner = msg
 						militaryBannerColor = ok and green or colors.alertRed
-						if ok then ui.playSfx("OK") end
+						if ok then
+							ui.playSfx("OK")
+							cachedFrontlines = nil
+						end
 					end
 				else
 					ui.withStyleColors({ Button = ui.theme.buttonColors.disabled.normal, Text = colors.fontDim }, function()
@@ -505,53 +725,106 @@ local policeTabs = {
 						end)
 					end
 				end
+			end
 
+			-- Section 2: Active Military Frontlines (only visible while enlisted)
+			if FactionRoles.GetActiveEnlistment() ~= nil then
 				ui.spacing()
 				ui.separator()
 				ui.spacing()
 
-				-- Section 2: Faction Deputy Charter
 				ui.withFont(orbiteer.heading, function()
-					ui.text("Faction Deputy Charter — " .. factionName)
+					ui.text("Active Military Frontlines")
 				end)
 				ui.spacing()
-				ui.textWrapped("Deputized pilots receive perpetual waiver of faction bounty licence fees, faction-wide warrant access, and legal authority to interdict and engage faction-wanted targets within " .. factionName .. " jurisdiction.")
-				ui.spacing()
 
-				local elig = FactionRoles.GetDeputyEligibility(factionName)
-				local function drawCheckRow(ok, label)
-					ui.withStyleColors({ Text = ok and green or colors.alertRed }, function()
-						ui.text((ok and "[PASS] " or "[FAIL] ") .. label)
-					end)
+				if cachedFrontlines == nil then
+					refreshActiveFrontlines()
 				end
 
-				drawCheckRow(elig.citizenshipOk, string.format("Citizenship in %s", factionName))
-				drawCheckRow(elig.standingOk, string.format("Allied Standing >= 75 (Current: %d)", elig.standing or 0))
-				drawCheckRow(elig.cleanRecordOk, string.format("Clean Criminal Record (Fine: %s)", Format.Money(elig.fine or 0)))
-				drawCheckRow(elig.credentialOk, string.format("Bounty Licence, Active Military, or 3+ Commendations (Current: %d)", elig.commendations or 0))
-				if not elig.cooldownOk then
-					drawCheckRow(false, string.format("Revocation Cooldown Expired (%d days remaining)", elig.cooldownRemDays or 0))
-				end
-
-				ui.spacing()
-				if elig.isDeputy then
-					ui.withStyleColors({ Text = green }, function()
-						ui.text("Status: ACTIVE — DEPUTIZED (PERPETUAL)")
+				if #cachedFrontlines == 0 then
+					ui.withStyleColors({ Text = colors.fontDim }, function()
+						ui.textWrapped("No active military frontlines or warzone deployments are currently reported across regional space.")
 					end)
-				elseif elig.eligible then
-					if ui.button("Claim Deputy Charter##polDeputy", nil) then
-						local ok, msg = FactionRoles.ClaimDeputyCharter(factionName)
-						militaryStatusBanner = msg
-						militaryBannerColor = ok and green or colors.alertRed
-						if ok then ui.playSfx("OK") end
-					end
 				else
-					ui.withStyleColors({ Button = ui.theme.buttonColors.disabled.normal, Text = colors.fontDim }, function()
-						ui.button("Claim Deputy Charter (Requirements Unmet)##polDeputyDis", nil)
+					ui.withStyleVars({ CellPadding = widgetSizes.tablePadding }, function()
+						if ui.beginTable("##FrontlinesTable", 6, { "BordersInnerH" }) then
+							ui.tableSetupColumn("System", "WidthStretch")
+							ui.tableSetupColumn("Faction", "WidthStretch")
+							ui.tableSetupColumn("Activity", "WidthFixed")
+							ui.tableSetupColumn("Stage", "WidthFixed")
+							ui.tableSetupColumn("Distance", "WidthFixed")
+							ui.tableSetupColumn("Nav", "WidthFixed")
+							ui.withFont(pionillium.heading, function()
+								ui.tableHeadersRow()
+							end)
+							for idx, entry in ipairs(cachedFrontlines) do
+								ui.tableNextRow()
+								local rowColor = entry.isEnlistedFaction and gold or (entry.isHere and green or nil)
+
+								ui.tableNextColumn()
+								if rowColor then
+									ui.withStyleColors({ Text = rowColor }, function()
+										ui.text(entry.systemName)
+									end)
+								else
+									ui.text(entry.systemName)
+								end
+
+								ui.tableNextColumn()
+								local facText = entry.isEnlistedFaction and (entry.factionName .. " (Enlisted)") or entry.factionName
+								if rowColor then
+									ui.withStyleColors({ Text = rowColor }, function()
+										ui.text(facText)
+									end)
+								else
+									ui.text(facText)
+								end
+
+								ui.tableNextColumn()
+								ui.text(entry.activityLabel)
+
+								ui.tableNextColumn()
+								ui.text(string.format("Stage %d", entry.severity))
+
+								ui.tableNextColumn()
+								if entry.isHere then
+									ui.withStyleColors({ Text = green }, function()
+										ui.text("Here")
+									end)
+								elseif entry.distanceLy then
+									ui.text(string.format("%.1f ly", entry.distanceLy))
+								else
+									ui.withStyleColors({ Text = colors.fontDim }, function()
+										ui.text("Unknown")
+									end)
+								end
+
+								ui.tableNextColumn()
+								if entry.isHere then
+									ui.withStyleColors({ Text = green }, function()
+										ui.text("In System")
+									end)
+								elseif entry.systemPath then
+									if ui.button("Plot##flPlot_" .. tostring(idx), nil) then
+										if Game.sectorView and Game.sectorView.SetHyperspaceTarget then
+											Game.sectorView:SetHyperspaceTarget(entry.systemPath)
+										elseif Game.player and Game.player.SetHyperspaceTarget then
+											Game.player:SetHyperspaceTarget(entry.systemPath)
+										end
+										militaryStatusBanner = string.format("Hyperspace destination plotted: %s.", entry.systemName)
+										militaryBannerColor = green
+										ui.playSfx("OK")
+									end
+								else
+									ui.withStyleColors({ Text = colors.fontDim }, function()
+										ui.text("-")
+									end)
+								end
+							end
+							ui.endTable()
+						end
 					end)
-					if ui.isItemHovered() and #elig.reasons > 0 then
-						ui.setTooltip(table.concat(elig.reasons, "\n"))
-					end
 				end
 			end
 
@@ -647,13 +920,15 @@ end
 
 view = StationView:registerView({
 	id = "police",
-	name = l.POLICE,
+	name = l.LAW_ENFORCEMENT,
 	icon = ui.theme.icons.police_tab_normal,
 	securityMode = "encryption",
 	showView = true,
 	draw = drawPolice,
 	refresh = function(self)
 		militaryStatusBanner = nil
+		deputyStatusBanner = nil
+		cachedFrontlines = nil
 		local station = Game.player:GetDockedWith()
 		if (station) then
 			if (stationSeed ~= station.seed) then
@@ -673,6 +948,18 @@ view = StationView:registerView({
 		package.reimport()
 	end
 })
+
+Event.Register("onGameStart", function()
+	cachedFrontlines = nil
+	resolvedPathCache = {}
+	coreBubbleIndexed = false
+end)
+
+Event.Register("onGameEnd", function()
+	cachedFrontlines = nil
+	resolvedPathCache = {}
+	coreBubbleIndexed = false
+end)
 
 Event.Register("onShipDocked", function(player, station)
 	if player:IsPlayer() then
