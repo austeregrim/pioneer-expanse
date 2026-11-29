@@ -39,6 +39,7 @@ protected:
 	std::unique_ptr<Graphics::MeshObject> m_coronaMesh;
 	std::unique_ptr<Graphics::Material> m_cmeMat;
 	std::unique_ptr<Graphics::MeshObject> m_cmeMesh;
+	std::unique_ptr<Graphics::Material> m_blackHoleMat;
 };
 
 #endif /* _STAR_H */

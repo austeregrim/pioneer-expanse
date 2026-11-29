@@ -844,7 +844,8 @@ void ObjectViewerView::Update()
 			viewingDist *= (wheel > 0) ? (1.0f / step) : step;
 		}
 		const float minDist = float(std::max(10.0, m_targetBody->GetClipRadius() * 1.0005));
-		viewingDist = Clamp(viewingDist, minDist, 1e12f);
+		const float maxDist = float(std::max(1e12, m_targetBody->GetClipRadius() * 60.0));
+		viewingDist = Clamp(viewingDist, minDist, maxDist);
 	}
 
 	// Keyboard flight/camera controls: WASD horizontal, Q/E Roll, R/F Pitch (Tilt)

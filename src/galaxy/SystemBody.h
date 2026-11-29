@@ -93,6 +93,7 @@ public:
 	void SaveToJson(Json &out);
 	void LoadFromJson(const Json &obj);
 	void GenerateStarColor();
+	bool IsBlackHole() const { return m_type >= SystemBodyType::TYPE_STAR_S_BH && m_type <= SystemBodyType::TYPE_STAR_SM_BH; }
 
 	std::string m_name;
 	SystemBodyType::BodyType m_type = SystemBodyType::TYPE_GRAVPOINT;
@@ -159,6 +160,7 @@ public:
 	bool IsMoon() const { return GetSuperType() == SUPERTYPE_ROCKY_PLANET && !IsPlanet(); }
 	// We allow hyperjump to any star of the system
 	bool IsJumpable() const { return GetSuperType() == SUPERTYPE_STAR; }
+	bool IsBlackHole() const { return SystemBodyData::IsBlackHole(); }
 	SystemBody *GetNearestJumpable(double atTime);
 
 	bool HasChildren() const { return !m_children.empty(); }

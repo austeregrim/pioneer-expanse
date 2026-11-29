@@ -1,0 +1,20 @@
+## Copyright © 2008-2026 Pioneer Developers. See AUTHORS.txt for details
+## Licensed under the terms of the GPL v3. See licenses/GPL-3.txt
+
+# Relativistic black hole geodesic raymarcher with Doppler-beamed accretion disk
+
+Shader black_hole
+
+Texture samplerCube texture0
+
+PushConstant vec4 bhColor
+PushConstant vec4 bhBasisX
+PushConstant vec4 bhBasisY
+PushConstant vec4 bhSkyX
+PushConstant vec4 bhSkyY
+PushConstant float uTime
+
+Buffer DrawData binding=1
+
+Vertex "black_hole.vert"
+Fragment "black_hole.frag"

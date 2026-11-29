@@ -62,6 +62,10 @@ float fbm3D(vec3 p)
 void main(void)
 {
 	vec4 baseCol = material.emission + vertexColor;
+	if (max(max(baseCol.r, baseCol.g), baseCol.b) < 0.01) {
+		frag_color = vec4(0.0, 0.0, 0.0, 1.0);
+		return;
+	}
 	if (enhancedGraphics < 0.5) {
 		// Classic Pioneer fallback
 		frag_color = baseCol;

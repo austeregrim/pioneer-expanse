@@ -135,6 +135,10 @@
     "description": "",
     "message": "Do I need any special equipment?"
   },
+  "EXPIRED": {
+    "description": "Displayed when a bulletin board mission posting has expired",
+    "message": "This posting has expired."
+  },
   "FAILUREMSG_1": {
     "description": "",
     "message": "Shame on you. Get out of my sight."

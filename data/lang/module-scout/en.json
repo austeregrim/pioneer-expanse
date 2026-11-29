@@ -291,6 +291,10 @@
     "description": "",
     "message": "Excellent. I will await your report."
   },
+  "EXPIRED": {
+    "description": "Displayed when a bulletin board mission posting has expired",
+    "message": "This posting has expired."
+  },
   "HOW_DOES_IT_WORK": {
     "description": "",
     "message": "How does it work?"

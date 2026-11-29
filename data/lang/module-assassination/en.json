@@ -47,6 +47,10 @@
     "description": "",
     "message": "Excellent."
   },
+  "EXPIRED": {
+    "description": "Displayed when a bulletin board mission posting has expired",
+    "message": "This posting has expired."
+  },
   "FLAVOUR_0_ADTEXT": {
     "description": "",
     "message": "Wanted: Removal of {target} from the {system} system."

@@ -18,7 +18,8 @@ TerrainColorFractal<TerrainColorVolcanic>::TerrainColorFractal(const SystemBody 
 		m_surfaceEffects |= Terrain::EFFECT_LAVA;
 	}
 
-	SetFracDef(0, m_maxHeightInMeters, m_rand.Double(1e6, 1e7));
+	SetFracDef(0, m_maxHeightInMeters, m_planetRadius * m_rand.Double(0.30, 0.55));
+	SetFracDef(1, m_maxHeightInMeters, m_planetRadius * m_rand.Double(0.12, 0.24));
 }
 
 template <>
@@ -27,22 +28,30 @@ vector3d TerrainColorFractal<TerrainColorVolcanic>::GetColor(const vector3d &p, 
 	const double n = Clamp(m_invMaxHeight * height, 0.0, 1.0);
 	const double flatness = pow(Clamp(p.Dot(norm), 0.0, 1.0), 6.0);
 	const double equator = Clamp(1.0 - p.y * p.y, 0.0, 1.0);
-	const double detail = octavenoise(m_fracdef[0], 0.5, (0.35 + n * 1.8) * p);
+	const double detail = octavenoise(m_fracdef[0], 0.5, (0.45 + n * 1.4) * p);
 
-	// Smooth continuous volcanic strata from dark basalt lowlands to warm ash/ochre highlands
-	vector3d colBasalt = interpolate_color(detail, m_darkrockColor[0], m_rockColor[0]);
-	vector3d colPlains = interpolate_color(detail, m_rockColor[1], vector3d(0.42, 0.26, 0.14));
-	vector3d colHigh = interpolate_color(detail, m_rockColor[2], vector3d(0.50, 0.32, 0.20));
+	// Realistic volcanic geology: dark cooled basalt/obsidian lowlands -> weathered ash/tuff -> pale highland ridges
+	const vector3d basaltLow = interpolate_color(0.55, m_darkrockColor[0], vector3d(0.09, 0.085, 0.095));
+	const vector3d basaltMid = interpolate_color(0.45, m_rockColor[0], vector3d(0.17, 0.15, 0.145));
+	const vector3d ashPlains = interpolate_color(0.45, m_rockColor[1], vector3d(0.28, 0.21, 0.17));
+	const vector3d peakStone = interpolate_color(0.50, m_rockColor[2], vector3d(0.42, 0.34, 0.28));
 
-	vector3d col = interpolate_color(Clamp(n * 3.0, 0.0, 1.0), colBasalt, colPlains);
-	col = interpolate_color(Clamp((n - 0.30) * 1.8, 0.0, 1.0), col, colHigh);
-	col = interpolate_color(equator * 0.28, col, vector3d(0.48, 0.28, 0.14));
-	col = interpolate_color(flatness, m_rockColor[2], col);
+	vector3d colBasalt = interpolate_color(detail, basaltLow, basaltMid);
+	vector3d colPlains = interpolate_color(detail, basaltMid, ashPlains);
+	vector3d colHigh = interpolate_color(detail, ashPlains, peakStone);
+
+	vector3d col = interpolate_color(Clamp(n * 2.8, 0.0, 1.0), colBasalt, colPlains);
+	col = interpolate_color(Clamp((n - 0.35) * 1.65, 0.0, 1.0), col, colHigh);
+	col = interpolate_color(equator * 0.20, col, ashPlains * 1.12);
+	col = interpolate_color(flatness, col, colBasalt * 0.92 + ashPlains * 0.08);
 
 	if (m_surfaceEffects & Terrain::EFFECT_LAVA) {
-		const double lavaNoise = octavenoise(m_fracdef[0], 0.55, p * 2.4);
-		const double elevFactor = Clamp((0.28 - n) / 0.18, 0.0, 1.0);
-		const double basinFactor = Clamp((lavaNoise - 0.42) / 0.22, 0.0, 1.0);
+		const double lavaNoise = octavenoise(m_fracdef[0], 0.55, p * 1.8);
+		const double riftRidge = 1.0 - std::abs(octavenoise(m_fracdef[1], 0.52, p * 2.2) * 2.0 - 1.0);
+		const double elevFactor = Clamp((0.12 - n) / 0.10, 0.0, 1.0);
+		const double riftBand = Clamp((riftRidge - 0.58) / 0.30, 0.0, 1.0);
+		const double lavaPool = Clamp((lavaNoise - 0.52) / 0.24, 0.0, 1.0);
+		const double basinFactor = Clamp(lavaPool * 0.65 + riftBand * 0.85, 0.0, 1.0);
 		const double lavaAmount = Clamp(elevFactor * basinFactor * (0.65 + 0.55 * m_volcanic), 0.0, 1.0);
 		col = interpolate_color(lavaAmount, col, vector3d(0.98, 0.03, 0.0));
 	}

@@ -231,6 +231,10 @@
     "description": "",
     "message": "Tally ho. This will be my first catch today."
   },
+  "EXPIRED": {
+    "description": "Displayed when a bulletin board mission posting has expired",
+    "message": "This posting has expired."
+  },
   "EXPLOSIVES": {
     "description": "custom cargo",
     "message": "explosives"

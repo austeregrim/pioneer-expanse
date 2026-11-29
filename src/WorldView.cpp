@@ -885,7 +885,7 @@ void WorldView::DrawStarLensFlare()
 		if (!sb)
 			continue;
 		// Skip black holes (non-luminous gravitational singularities)
-		if (sb->GetType() >= SystemBody::TYPE_STAR_S_BH && sb->GetType() <= SystemBody::TYPE_STAR_IM_BH)
+		if (sb->IsBlackHole())
 			continue;
 
 		const vector3d starCamPos = b->GetInterpPositionRelTo(camFrameId);

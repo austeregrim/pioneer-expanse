@@ -55,6 +55,14 @@
     "description": "Time of arrival, used in flight log",
     "message": "Arrival date"
   },
+  "ATMOSPHERE_QUALITY": {
+    "description": "",
+    "message": "Atmosphere & Cloud Quality"
+  },
+  "ATMOSPHERE_QUALITY_DESC": {
+    "description": "",
+    "message": "Controls planetary cloud deck octaves, domain warping, and dual altitude layers (Low/Medium use a single deck; High/Extreme render both cumulus and high cirrus layers)."
+  },
   "ATMOSPHERIC_SHIELDING": {
     "description": "Used in ShipInfo view, followed by a yes/no depending on if the ship can carry atmospheric shields",
     "message": "Atmospheric shielding"
@@ -215,14 +223,6 @@
     "description": "",
     "message": "Case-sensitive"
   },
-  "CATEGORY_SERVICES": {
-    "description": "Bulletin board category filter for services and local notices",
-    "message": "Services"
-  },
-  "CATEGORY_TRADE": {
-    "description": "Bulletin board category filter for trade and equipment offers",
-    "message": "Trade"
-  },
   "CASH": {
     "description": "",
     "message": "Cash"
@@ -230,6 +230,14 @@
   "CASH_N": {
     "description": "",
     "message": "Cash: {money}"
+  },
+  "CATEGORY_SERVICES": {
+    "description": "Bulletin board category filter for services and local notices",
+    "message": "Services"
+  },
+  "CATEGORY_TRADE": {
+    "description": "Bulletin board category filter for trade and equipment offers",
+    "message": "Trade"
   },
   "CENTER_ON_CURRENT_SYSTEM": {
     "description": "Center on current star system",
@@ -295,6 +303,30 @@
     "description": "",
     "message": "Close"
   },
+  "COCKPIT_VOICE_ENABLED": {
+    "description": "",
+    "message": "Cockpit AI Voice Advisories"
+  },
+  "COCKPIT_VOICE_ENABLED_DESC": {
+    "description": "",
+    "message": "Enables non-overlapping, priority-queued spoken cockpit advisories and critical warnings."
+  },
+  "COCKPIT_VOICE_PACK": {
+    "description": "",
+    "message": "Cockpit Voice Pack"
+  },
+  "COCKPIT_VOICE_PACK_DESC": {
+    "description": "",
+    "message": "Selects the Cockpit AI voice personality."
+  },
+  "COCKPIT_VOICE_VOLUME": {
+    "description": "",
+    "message": "Cockpit Voice Volume"
+  },
+  "COCKPIT_VOICE_VOLUME_DESC": {
+    "description": "",
+    "message": "Volume of spoken Cockpit AI advisories."
+  },
   "COLLAPSE": {
     "description": "Close / collapse an open folder or group",
     "message": "Collapse"
@@ -310,26 +342,6 @@
   "COMMANDER": {
     "description": "",
     "message": "Commander"
-  },
-  "COMMS_CHANNEL_OPEN": {
-    "description": "Status indicator when an encrypted bulletin board comms link is open",
-    "message": "CHANNEL OPEN"
-  },
-  "COMMS_DECRYPTING": {
-    "description": "Status indicator while incoming comms payload is decrypting with private key",
-    "message": "DECRYPTING [PRIVKEY]"
-  },
-  "COMMS_HANDSHAKE": {
-    "description": "Status indicator during brief encrypted comms handshake",
-    "message": "HANDSHAKE"
-  },
-  "COMMS_PROTOCOL": {
-    "description": "Fictional post-quantum encryption protocol label for private comms",
-    "message": "QKD-KEM-4096 // PRIVKEY"
-  },
-  "COMMS_STANDBY": {
-    "description": "Header shown in bulletin board comms panel when idle",
-    "message": "COMMS // STANDBY"
   },
   "COMMODITY": {
     "description": "Title for commodity name column in commodity market",
@@ -354,6 +366,34 @@
   "COMMODITY_TRADE_ANALYSIS_TOOLTIP_2": {
     "description": "",
     "message": "Data may not reflect individual market prices."
+  },
+  "COMMS_CHANNEL_OPEN": {
+    "description": "Status indicator when an encrypted bulletin board comms link is open",
+    "message": "CHANNEL OPEN"
+  },
+  "COMMS_DECRYPTING": {
+    "description": "Status indicator while incoming comms payload is decrypting with private key",
+    "message": "DECRYPTING [PRIVKEY]"
+  },
+  "COMMS_HANDSHAKE": {
+    "description": "Status indicator during brief encrypted comms handshake",
+    "message": "HANDSHAKE"
+  },
+  "COMMS_PROTOCOL": {
+    "description": "Fictional post-quantum encryption protocol label for private comms",
+    "message": "QKD-KEM-4096 // PRIVKEY"
+  },
+  "COMMS_STANDBY": {
+    "description": "Header shown in bulletin board comms panel when idle",
+    "message": "COMMS // STANDBY"
+  },
+  "COMM_ENCRYPTED_SECURE": {
+    "description": "Status indicator when secure encrypted communications channel is established",
+    "message": "SECURE ENCRYPTED CHANNEL ESTABLISHED"
+  },
+  "COMM_ENCRYPTING": {
+    "description": "Status indicator while establishing secure quantum-encrypted link",
+    "message": "ESTABLISHING QUANTUM-ENCRYPTED LINK..."
   },
   "COMPETENT": {
     "description": "Combat rating",
@@ -470,6 +510,10 @@
   "CURRENT_SYSTEM": {
     "description": "Label indicating the system the player currently occupies",
     "message": "Current System"
+  },
+  "CUSTOM": {
+    "description": "",
+    "message": "Custom"
   },
   "CUT": {
     "description": "As for clipboard",
@@ -667,6 +711,10 @@
     "description": "Tooltip for the Main Menu button in the pause menu",
     "message": "End the current game and return to the main menu. Any unsaved progress will be lost."
   },
+  "ENGINEERING": {
+    "description": "Engineering skills of crew",
+    "message": "Engineering"
+  },
   "ENHANCED_GRAPHICS": {
     "description": "Label of the enhanced graphics checkbox in the video settings menu",
     "message": "Enhanced Graphics (PBR, Glare & Lens Flare)"
@@ -674,10 +722,6 @@
   "ENHANCED_GRAPHICS_DESC": {
     "description": "Tooltip of the enhanced graphics checkbox in the video settings menu",
     "message": "Enables enhanced PBR ship/station materials, star glare, and optical lens flare. Disable to restore Classic Pioneer graphics immediately."
-  },
-  "ENGINEERING": {
-    "description": "Engineering skills of crew",
-    "message": "Engineering"
   },
   "ENTER_CUSTOM_NOTE": {
     "description": "Label indicating a note should be entered here",
@@ -747,6 +791,10 @@
     "description": "For player reputation",
     "message": "Expert"
   },
+  "EXTREME": {
+    "description": "",
+    "message": "Extreme"
+  },
   "FACTION": {
     "description": "Label indicating the factional allegiance of an object",
     "message": "Faction"
@@ -810,6 +858,14 @@
   "FEMALE": {
     "description": "",
     "message": "Female"
+  },
+  "FIELD_OF_VIEW": {
+    "description": "",
+    "message": "Field of View (Vertical)"
+  },
+  "FIELD_OF_VIEW_DESC": {
+    "description": "",
+    "message": "Vertical camera field of view in degrees. Higher values provide wider peripheral awareness; lower values zoom in and reduce rendering load."
   },
   "FILE_SAVEGAME_VERSION": {
     "description": "Message when restoring savegame",
@@ -883,6 +939,14 @@
     "description": "",
     "message": "Forward accel (full)"
   },
+  "FRAME_RATE_LIMIT": {
+    "description": "",
+    "message": "Frame Rate Limit"
+  },
+  "FRAME_RATE_LIMIT_DESC": {
+    "description": "",
+    "message": "Limits maximum frames per second to reduce GPU load, heat, fan noise, and power consumption."
+  },
   "FREE": {
     "description": "Used in Ship Information view as in Capacity: 10t (5t free)",
     "message": "free"
@@ -906,22 +970,6 @@
   "FUGITIVE": {
     "description": "Legal status of player",
     "message": "Fugitive"
-  },
-  "FIELD_OF_VIEW": {
-    "description": "",
-    "message": "Field of View (Vertical)"
-  },
-  "FIELD_OF_VIEW_DESC": {
-    "description": "",
-    "message": "Vertical camera field of view in degrees. Higher values provide wider peripheral awareness; lower values zoom in and reduce rendering load."
-  },
-  "FRAME_RATE_LIMIT": {
-    "description": "",
-    "message": "Frame Rate Limit"
-  },
-  "FRAME_RATE_LIMIT_DESC": {
-    "description": "",
-    "message": "Limits maximum frames per second to reduce GPU load, heat, fan noise, and power consumption."
   },
   "FULL_SCREEN": {
     "description": "",
@@ -958,6 +1006,14 @@
   "GPU_JOBS_DESC": {
     "description": "",
     "message": "Utilize GPU for certain actions, possibly improving performance."
+  },
+  "GRAPHICS_PRESET": {
+    "description": "",
+    "message": "Graphics Quality Preset"
+  },
+  "GRAPHICS_PRESET_DESC": {
+    "description": "",
+    "message": "Applies a cohesive preset from Low to Extreme across atmosphere clouds, water, planetary rings, surface scatter, weather effects, and terrain detail."
   },
   "HANG_UP": {
     "description": "Button to end an active comms channel",
@@ -1623,13 +1679,13 @@
     "description": "",
     "message": "Permission granted. Watch for traffic on your departure."
   },
-  "LAW_ENFORCEMENT": {
-    "description": "Station view tab title for law enforcement, regulations, licences, and military",
-    "message": "Law Enforcement"
-  },
   "LAWFULNESS": {
     "description": "Character parameter",
     "message": "Lawfulness"
+  },
+  "LAW_ENFORCEMENT": {
+    "description": "Station view tab title for law enforcement, regulations, licences, and military",
+    "message": "Law Enforcement"
   },
   "LEGAL_RULES": {
     "description": "Refers to laws, rules and regulations",
@@ -2559,14 +2615,6 @@
     "description": "Button tooltip indicating whether to show autosave files",
     "message": "Show Autosaves"
   },
-  "COMM_ENCRYPTED_SECURE": {
-    "description": "Status indicator when secure encrypted communications channel is established",
-    "message": "SECURE ENCRYPTED CHANNEL ESTABLISHED"
-  },
-  "COMM_ENCRYPTING": {
-    "description": "Status indicator while establishing secure quantum-encrypted link",
-    "message": "ESTABLISHING QUANTUM-ENCRYPTED LINK..."
-  },
   "SIG_PROTOCOL": {
     "description": "Post-quantum digital signature protocol badge for station public market feeds",
     "message": "ML-DSA-87 // PUBKEY"
@@ -2711,6 +2759,22 @@
     "description": "Tab item in the start game menu",
     "message": "Summary"
   },
+  "SURFACE_SCATTER_AMOUNT": {
+    "description": "",
+    "message": "Surface Scatter Amount"
+  },
+  "SURFACE_SCATTER_AMOUNT_DESC": {
+    "description": "",
+    "message": "Controls the density and visible count of 3D boulders, outcrops, and cobbles on rocky worlds (applies immediately)."
+  },
+  "SURFACE_SCATTER_QUALITY": {
+    "description": "",
+    "message": "Surface Scatter Quality"
+  },
+  "SURFACE_SCATTER_QUALITY_DESC": {
+    "description": "",
+    "message": "Controls 3D surface boulder mesh detail, rock bump mapping, and draw distance (applies immediately)."
+  },
   "SYSTEM_BODY_INDEX_IS_OUT_OF_RANGE": {
     "description": "Message when restoring savegame",
     "message": "System body index is out of range"
@@ -2762,6 +2826,14 @@
   "TECH_LEVEL": {
     "description": "System view label for technology level",
     "message": "Tech Level"
+  },
+  "TEST_VOICE": {
+    "description": "",
+    "message": "Test Voice"
+  },
+  "TEST_VOICE_DESC": {
+    "description": "",
+    "message": "Plays a sample Cockpit AI voice advisory."
   },
   "TEXTURE_COMPRESSION": {
     "description": "",
@@ -2863,10 +2935,6 @@
     "description": "",
     "message": "Trading illegal goods"
   },
-  "TRANSPONDER_OFF": {
-    "description": "",
-    "message": "Transponder Offline"
-  },
   "TRADING_TO": {
     "description": "Indicates the destination system of a commodity trade.",
     "message": "To {system}:"
@@ -2878,6 +2946,10 @@
   "TRANSLATE_VIEW": {
     "description": "Indicates that the button must be kept pressed down, to translate the camera view with mouse",
     "message": "Hold down to Translate view"
+  },
+  "TRANSPONDER_OFF": {
+    "description": "",
+    "message": "Transponder Offline"
   },
   "TRUSTWORTHY": {
     "description": "For player reputation",
@@ -2914,6 +2986,10 @@
   "TYPE": {
     "description": "",
     "message": "Type"
+  },
+  "UNEXPLORED_SYSTEM": {
+    "description": "",
+    "message": "UNEXPLORED SYSTEM"
   },
   "UNKNOWN_CUSTOM_LOG_ENTRY_FORMAT": {
     "description": "Message when restoring savegame",
@@ -2970,6 +3046,14 @@
   "USED": {
     "description": "Usually shown with FREE as a pair, e.g. 4t used / 7t free",
     "message": "used"
+  },
+  "VACUUM_ACOUSTICS": {
+    "description": "",
+    "message": "Vacuum Acoustics (OpenAL Low-Pass)"
+  },
+  "VACUUM_ACOUSTICS_DESC": {
+    "description": "",
+    "message": "Muffles exterior space sounds with an OpenAL low-pass filter based on atmospheric density while keeping cockpit alerts crisp."
   },
   "VERY_HIGH": {
     "description": "Game settings option: graphic resolution",
@@ -3042,6 +3126,14 @@
   "WATER_QUALITY_DESC": {
     "description": "Tooltip of the water surface quality dropdown in the video settings menu",
     "message": "Controls ocean wave layers, whitecap foam, and close-up ripple detail. Lower values significantly improve planetary surface FPS (applies immediately)."
+  },
+  "WEATHER_EFFECTS_QUALITY": {
+    "description": "",
+    "message": "Weather Effects Quality"
+  },
+  "WEATHER_EFFECTS_QUALITY_DESC": {
+    "description": "",
+    "message": "Controls 3D precipitation, volcanic plumes, and storm lightning particle density (applies immediately)."
   },
   "WEIGHT_EMPTY": {
     "description": "",

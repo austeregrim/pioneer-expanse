@@ -8,6 +8,8 @@
 #include "GasGiant.h"
 #include "GeoSphere.h"
 #include "Json.h"
+#include "Pi.h"
+#include "Player.h"
 #include "Space.h"
 #include "galaxy/SystemBody.h"
 #include "graphics/Renderer.h"
@@ -77,11 +79,13 @@ void TerrainBody::Render(Graphics::Renderer *renderer, const Camera *camera, con
 	float znear, zfar;
 	renderer->GetNearFarRange(znear, zfar);
 
-	//stars very far away are downscaled, because they cannot be
-	//accurately drawn using actual distances
+	// Bodies (stars, gas giants, ringed planets, and zoomed-out worlds) exceeding
+	// the far clipping plane are proportionally downscaled while preserving
+	// view-space angular size and relative camera position.
 	int shrink = 0;
+	double len = fpos.Length();
+	double clipRad = std::max(rad, GetClipRadius());
 	if (m_sbody->GetSuperType() == SystemBody::SUPERTYPE_STAR) {
-		double len = fpos.Length();
 		double dist_to_horizon;
 		for (;;) {
 			if (len < rad) // player inside radius case
@@ -93,9 +97,21 @@ void TerrainBody::Render(Graphics::Renderer *renderer, const Camera *camera, con
 				break;
 
 			rad *= 0.25;
+			clipRad *= 0.25;
 			fpos = 0.25 * fpos;
 			len *= 0.25;
 			++shrink;
+		}
+	} else {
+		const bool inOwnRingField = (camera != nullptr && m_sbody->HasRings() && len <= clipRad * 1.02 && Pi::player && Pi::player->GetFrame() == GetFrame());
+		if (!inOwnRingField) {
+			while (len > rad * 1.08 && (len + clipRad) > double(zfar) * 0.45) {
+				rad *= 0.25;
+				clipRad *= 0.25;
+				fpos = 0.25 * fpos;
+				len *= 0.25;
+				++shrink;
+			}
 		}
 	}
 

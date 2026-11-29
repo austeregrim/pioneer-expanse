@@ -529,16 +529,23 @@ end
 function ui.aboutWindow:open()
 	ModalWindow.open(self)
 	if Game.player then
+		if ui.pauseMenuSavedTimeAccel == nil then
+			local cur = Game.GetTimeAcceleration()
+			local req = Game.GetRequestedTimeAcceleration()
+			ui.pauseMenuSavedTimeAccel = (cur ~= req) and req or cur
+		end
 		Input.EnableBindings(false)
-		Event.Queue("onPauseMenuOpen")
+		Game.SetTimeAcceleration("paused")
 	end
 end
 
 function ui.aboutWindow:close()
 	ModalWindow.close(self)
 	if Game.player then
-		Game.SetTimeAcceleration("1x")
-		Event.Queue("onPauseMenuClosed")
+		local targetAccel = ui.pauseMenuSavedTimeAccel or "1x"
+		ui.pauseMenuSavedTimeAccel = nil
+		Game.SetTimeAcceleration(targetAccel)
+		Input.EnableBindings(true)
 	else
 		Input.EnableBindings(true)
 	end

@@ -1255,6 +1255,10 @@
     "description": "",
     "message": "P: %pressure{f.2} atm"
   },
+  "PRICE": {
+    "description": "",
+    "message": "Price"
+  },
   "QUADRUPLE_SYSTEM": {
     "description": "",
     "message": "Quadruple system"

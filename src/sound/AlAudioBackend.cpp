@@ -457,13 +457,16 @@ bool Sound::AlAudioBackend::SoundEvent::IsDone() const
 {
 	ALint state;
 	CHECK_OPENAL_ERROR(alGetSourcei, source, AL_SOURCE_STATE, &state);
+	if (oggv) {
+		return state == AL_STOPPED && streaming_finished;
+	}
 	return state == AL_STOPPED;
 }
 
 void Sound::AlAudioBackend::SoundEvent::FillBuffer(int idx)
 {
-	constexpr int buffer_bytes = 44100 * 2;
-	char data[buffer_bytes] {};
+	constexpr int buffer_bytes = 44100 * 4 * 2;
+	std::vector<char> data(buffer_bytes, 0);
 	int bitstream {};
 	int remaining_bytes = buffer_bytes;
 	while (remaining_bytes > 0) {
@@ -485,7 +488,7 @@ void Sound::AlAudioBackend::SoundEvent::FillBuffer(int idx)
 	CHECK_OPENAL_ERROR(alBufferData,
 		buffers[idx],
 		channels == 1 ? AL_FORMAT_MONO16 : AL_FORMAT_STEREO16,
-		data,
+		data.data(),
 		buffer_bytes - remaining_bytes,
 		samplerate);
 }
@@ -494,13 +497,21 @@ void Sound::AlAudioBackend::SoundEvent::Update(float delta_t)
 {
 	if (!streaming_finished && oggv) // streaming
 	{
-		ALint num_processed_buffers;
+		ALint num_processed_buffers = 0;
 		CHECK_OPENAL_ERROR(alGetSourcei, source, AL_BUFFERS_PROCESSED, &num_processed_buffers);
-		if (num_processed_buffers > 0) {
+		while (num_processed_buffers-- > 0 && !streaming_finished) {
 			CHECK_OPENAL_ERROR(alSourceUnqueueBuffers, source, 1, &buffers[playing_buffer_idx]);
 			FillBuffer(playing_buffer_idx);
 			CHECK_OPENAL_ERROR(alSourceQueueBuffers, source, 1, &buffers[playing_buffer_idx]);
 			playing_buffer_idx = 1 - playing_buffer_idx;
+		}
+		// Resume cleanly if a graphics/shader reload stall drained both buffers before Update ran
+		if (!streaming_finished) {
+			ALint state = AL_PLAYING;
+			CHECK_OPENAL_ERROR(alGetSourcei, source, AL_SOURCE_STATE, &state);
+			if (state == AL_STOPPED) {
+				CHECK_OPENAL_ERROR(alSourcePlay, source);
+			}
 		}
 	}
 	if (fade_rate != 0.f) {
@@ -508,6 +519,7 @@ void Sound::AlAudioBackend::SoundEvent::Update(float delta_t)
 		current_pan = current_pan + pan_rate * delta_t;
 		if ((fade_rate > 0.F && current_gain >= target_gain) || (fade_rate < 0.F && current_gain < target_gain)) {
 			if (op & OP_STOP_AT_TARGET_VOLUME) {
+				streaming_finished = true;
 				CHECK_OPENAL_ERROR(alSourceStop, source);
 				return;
 			}
