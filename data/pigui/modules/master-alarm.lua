@@ -93,17 +93,15 @@ local function alarm ()
 		alreadyAlertedTemp = false;
 	end
 
-	--check fuel level
-	local remainingFuel = Game.player:GetRemainingDeltaV()
-	local currentSpeed = Game.player:GetCurrentDeltaV()
-	local maxDv = Game.player:GetMaxDeltaV()
-	local warningRatio = remainingFuel - currentSpeed
-	if warningRatio < (maxDv / 10) and not alreadyAlertedFuel then
-		ui.playSfx("fuel_low", 1.0, 1.0)
-		Engine.PlayCockpitVoice("fuel_low", 2, 20.0)
-		alreadyAlertedFuel = true
-	end
-	if warningRatio > (maxDv / 10) and alreadyAlertedFuel then
+	--check fuel level (warn at <= 15% thruster fuel remaining, reset above 18% to avoid hysteresis flicker)
+	local fuelPct = Game.player.fuel
+	if Game.player.flightState ~= "DOCKED" and fuelPct ~= nil and fuelPct <= 15.0 then
+		if not alreadyAlertedFuel then
+			ui.playSfx("fuel_low", 1.0, 1.0)
+			Engine.PlayCockpitVoice("fuel_low", 2, 20.0)
+			alreadyAlertedFuel = true
+		end
+	elseif (fuelPct == nil or fuelPct > 18.0) and alreadyAlertedFuel then
 		alreadyAlertedFuel = false
 	end
 

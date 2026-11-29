@@ -32,6 +32,9 @@ public:
 	static constexpr float EMERGENCY_COOLDOWN = 25.0f;        // 25s emergency FSD cooldown
 	static constexpr double STATION_MASS_LOCK_DIST = 5000.0;  // 5 km station mass lock
 	static constexpr double PLANET_MASS_LOCK_ALT = 5000.0;    // 5 km surface mass lock
+	static constexpr double DROP_EXIT_FORWARD_SPEED = 380.0;  // m/s forward exit momentum on normal/safe drop
+	static constexpr double EMERGENCY_DROP_FORWARD_SPEED = 520.0; // m/s forward exit momentum on emergency drop
+	static constexpr float DROP_DECEL_DURATION = 2.4f;        // seconds of rapid post-exit deceleration
 
 	enum Status {
 		SC_READY,
@@ -470,6 +473,7 @@ private:
 	static void DropPairFromInterdiction(Ship *attacker, Ship *target, bool submitted);
 	void ClearStaleSupercruiseTarget();
 	void EnsureShipAboveTerrainAndSyncFrame();
+	void ApplyExitForwardMomentum(const vector3d &baseRefVel, double forwardSpeed, bool preserveOrbitalVelocity = false, bool autoDocking = false);
 	void DropIntoRing(Planet *planet, const std::string &reason);
 	Body *GetActiveTarget() const;
 	bool GetActiveTargetPosRelToShip(vector3d &outPosRelToShip) const;
@@ -541,5 +545,7 @@ private:
 	float m_fuelScoopDispatchTimer = 0.0f;
 	static bool s_debugShowAllShips;
 	float m_idleAITimer = 0.0f;
+	float m_dropDecelTimer = 0.0f;
+	vector3d m_dropDecelRefVel = vector3d(0.0);
 };
 

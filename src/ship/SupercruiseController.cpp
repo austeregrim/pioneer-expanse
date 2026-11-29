@@ -115,6 +115,8 @@ void SupercruiseController::LoadFromJson(const Json &jsonObj)
 	m_submitting = scObj.value("submitting", false);
 	m_escapeBaseDir = scObj.count("escape_base_dir") ? scObj["escape_base_dir"].get<vector3d>() : vector3d(0.0, 0.0, -1.0);
 	m_escapeDirWorld = scObj.count("escape_dir_world") ? scObj["escape_dir_world"].get<vector3d>() : vector3d(0.0, 0.0, -1.0);
+	m_dropDecelTimer = 0.0f;
+	m_dropDecelRefVel = vector3d(0.0);
 }
 
 void SupercruiseController::PostLoadFixup(Space *space)
@@ -712,6 +714,8 @@ void SupercruiseController::EnterSupercruise()
 	m_charging = false;
 	m_chargeCountdown = 0.0f;
 	m_idleAITimer = 0.0f;
+	m_dropDecelTimer = 0.0f;
+	m_dropDecelRefVel = vector3d(0.0);
 	if (m_ship)
 		m_ship->ResetLaunchLockTimeout();
 
@@ -760,6 +764,8 @@ void SupercruiseController::EnterSupercruiseImmediate(double initialSpeed)
 	m_cooldown = 0.0f;
 	m_entryFlashTimer = 0.0f;
 	m_idleAITimer = 0.0f;
+	m_dropDecelTimer = 0.0f;
+	m_dropDecelRefVel = vector3d(0.0);
 	m_ship->ResetLaunchLockTimeout();
 
 	while (Frame *f = Frame::GetFrame(m_ship->GetFrame())) {
@@ -813,6 +819,8 @@ void SupercruiseController::EnterSupercruiseOnHyperspaceExit()
 	m_cooldown = HYPERJUMP_COOLDOWN;
 	m_entryFlashTimer = 0.0f;
 	m_idleAITimer = 0.0f;
+	m_dropDecelTimer = 0.0f;
+	m_dropDecelRefVel = vector3d(0.0);
 
 	m_ship->SetFlightState(Ship::SUPERCRUISE);
 	ClearSupercruiseLock();
@@ -922,7 +930,7 @@ void SupercruiseController::DropIntoRing(Planet *planet, const std::string &reas
 
 	m_ship->SetFlightState(Ship::FLYING);
 	EnsureShipAboveTerrainAndSyncFrame();
-	m_ship->SetVelocity(vector3d(0.0));
+	ApplyExitForwardMomentum(vector3d(0.0), DROP_EXIT_FORWARD_SPEED, false, false);
 	m_ship->SetAngVelocity(vector3d(0.0));
 	m_ship->ClearThrusterState();
 	m_ship->CalcExternalForce();
@@ -935,6 +943,35 @@ void SupercruiseController::DropIntoRing(Planet *planet, const std::string &reas
 	ShowStatusMessage(reason.empty() ? "DROPPED INTO PLANETARY RING" : reason, 5.0f);
 	if (m_ship && m_ship->IsType(ObjectType::PLAYER))
 		Sound::CockpitVoice::Enqueue("fsd_disengaged", Sound::CockpitVoice::Priority::ADVISORY, 4.0f);
+}
+
+void SupercruiseController::ApplyExitForwardMomentum(const vector3d &baseRefVel, double forwardSpeed, bool preserveOrbitalVelocity, bool autoDocking)
+{
+	if (!m_ship)
+		return;
+
+	if (!preserveOrbitalVelocity) {
+		const vector3d fwd = (-m_ship->GetOrient().VectorZ()).NormalizedSafe();
+		m_ship->SetVelocity(baseRefVel + fwd * forwardSpeed);
+		if (m_ship->IsType(ObjectType::PLAYER) && !autoDocking) {
+			m_dropDecelTimer = DROP_DECEL_DURATION;
+			m_dropDecelRefVel = baseRefVel;
+			if (PlayerShipController *psc = static_cast<Player *>(m_ship)->GetPlayerController()) {
+				psc->OnSupercruiseExit(false);
+			}
+		} else {
+			m_dropDecelTimer = 0.0f;
+			m_dropDecelRefVel = vector3d(0.0);
+		}
+	} else {
+		m_dropDecelTimer = 0.0f;
+		m_dropDecelRefVel = vector3d(0.0);
+		if (m_ship->IsType(ObjectType::PLAYER) && !autoDocking) {
+			if (PlayerShipController *psc = static_cast<Player *>(m_ship)->GetPlayerController()) {
+				psc->OnSupercruiseExit(true);
+			}
+		}
+	}
 }
 
 void SupercruiseController::EnsureShipAboveTerrainAndSyncFrame()
@@ -996,7 +1033,8 @@ void SupercruiseController::SafeDisengage()
 	m_ringImmersionPlanet = nullptr;
 	m_idleAITimer = 0.0f;
 
-	bool exitAtCurrentPosition = false;
+	bool orbitalInsertion = false;
+	Body *velRefTarget = nullptr;
 	bool targetInSafeRange = false;
 	if (target) {
 		vector3d relToTarget;
@@ -1011,7 +1049,10 @@ void SupercruiseController::SafeDisengage()
 			}
 			const double effectiveDist = std::max(0.0, dist - targetExclR);
 			const bool isOccluded = (GetTargetObscuredBy(relToTarget, target) != nullptr);
-			targetInSafeRange = !isOccluded && (effectiveDist <= SAFE_DISENGAGE_DIST);
+			const double npcHighAccelMargin = (!m_ship->IsType(ObjectType::PLAYER) && Pi::game && Pi::game->GetTimeStep() > 0.25f)
+				? std::max(SAFE_DISENGAGE_DIST, m_speed * double(Pi::game->GetTimeStep()) * 1.15)
+				: SAFE_DISENGAGE_DIST;
+			targetInSafeRange = !isOccluded && (effectiveDist <= npcHighAccelMargin);
 		}
 	}
 
@@ -1028,8 +1069,7 @@ void SupercruiseController::SafeDisengage()
 
 			m_ship->SetPosition(drop.position);
 			m_ship->SetOrient(drop.orient);
-			m_ship->SetVelocity(station->GetVelocity());
-			m_ship->SetAngVelocity(vector3d(0.0));
+			velRefTarget = station;
 		} else {
 			// Surface Starport Glide Drop-In: switch to planet rotating frame, ~12.8 km out
 			// preserving the ship's Supercruise approach glide angle & roll (lifted above terrain horizon only if needed)
@@ -1061,9 +1101,7 @@ void SupercruiseController::SafeDisengage()
 			} else {
 				m_ship->SetOrient(drop.orient);
 			}
-
-			m_ship->SetVelocity(vector3d(0.0));
-			m_ship->SetAngVelocity(vector3d(0.0));
+			velRefTarget = station;
 		}
 	} else if (targetInSafeRange && target && (target->IsType(ObjectType::SHIP) || target->IsType(ObjectType::HYPERSPACECLOUD))) {
 		m_ship->SwitchToFrame(target->GetFrame());
@@ -1080,8 +1118,7 @@ void SupercruiseController::SafeDisengage()
 			if (currentDist < minClearDist)
 				m_ship->SetPosition(target->GetPosition() + fromTarget * minClearDist);
 		}
-		m_ship->SetVelocity(target->GetVelocity());
-		m_ship->SetAngVelocity(vector3d(0.0));
+		velRefTarget = target;
 	} else if (targetInSafeRange && target && target->IsType(ObjectType::TERRAINBODY)) {
 		// Planetary Orbital Drop-In: if farther than the safe orbital insertion altitude (250 km above local exclusion zone),
 		// drop into stable orbit at 250 km above exclusion zone; if already closer, exit at current position.
@@ -1115,9 +1152,7 @@ void SupercruiseController::SafeDisengage()
 				m_ship->SetOrient(matrix3x3d::FromVectors(right, up, -tangent));
 
 				m_ship->SetVelocity(target->GetVelocityRelTo(orbFrameId) + tangent * orbSpeed);
-				m_ship->SetAngVelocity(vector3d(0.0));
-			} else {
-				exitAtCurrentPosition = true;
+				orbitalInsertion = true;
 			}
 		}
 	} else if (ringPlanet) {
@@ -1125,17 +1160,16 @@ void SupercruiseController::SafeDisengage()
 		return;
 	} else if (!target && m_targetFrame.valid() && Frame::GetFrame(m_targetFrame)) {
 		m_ship->SwitchToFrame(m_targetFrame);
-		exitAtCurrentPosition = true;
-	} else {
-		exitAtCurrentPosition = true;
 	}
 
 	m_ship->SetFlightState(Ship::FLYING);
 	EnsureShipAboveTerrainAndSyncFrame();
-	if (exitAtCurrentPosition) {
-		m_ship->SetVelocity(vector3d(0.0));
-		m_ship->SetAngVelocity(vector3d(0.0));
+	vector3d baseRefVel(0.0);
+	if (!orbitalInsertion && velRefTarget) {
+		baseRefVel = velRefTarget->GetVelocityRelTo(m_ship->GetFrame());
 	}
+	ApplyExitForwardMomentum(baseRefVel, DROP_EXIT_FORWARD_SPEED, orbitalInsertion, dockAfterDrop);
+	m_ship->SetAngVelocity(vector3d(0.0));
 	m_ship->SnapInterpTransform();
 	m_ship->ClearThrusterState();
 	m_ship->CalcExternalForce();
@@ -1201,7 +1235,7 @@ void SupercruiseController::NormalDrop(const std::string &reason)
 
 	m_ship->SetFlightState(Ship::FLYING);
 	EnsureShipAboveTerrainAndSyncFrame();
-	m_ship->SetVelocity(vector3d(0.0));
+	ApplyExitForwardMomentum(vector3d(0.0), DROP_EXIT_FORWARD_SPEED, false, false);
 	m_ship->SetAngVelocity(vector3d(0.0));
 	m_ship->ClearThrusterState();
 	m_ship->CalcExternalForce();
@@ -1238,7 +1272,7 @@ void SupercruiseController::EmergencyDrop(const std::string &reason)
 
 	m_ship->SetFlightState(Ship::FLYING);
 	EnsureShipAboveTerrainAndSyncFrame();
-	m_ship->SetVelocity(vector3d(0.0));
+	ApplyExitForwardMomentum(vector3d(0.0), EMERGENCY_DROP_FORWARD_SPEED, false, false);
 	const bool suppressHighAccelTumble = !m_ship->IsType(ObjectType::PLAYER) && Pi::game && Pi::game->GetTimeStep() > 0.05f;
 	m_ship->SetAngVelocity(suppressHighAccelTumble ? vector3d(0.0) : vector3d(0.18, -0.09, 0.14));
 	m_ship->ClearThrusterState();
@@ -1296,6 +1330,8 @@ void SupercruiseController::Reset()
 	m_statusMessage.clear();
 	m_statusMessageTimer = 0.0f;
 	m_idleAITimer = 0.0f;
+	m_dropDecelTimer = 0.0f;
+	m_dropDecelRefVel = vector3d(0.0);
 }
 
 void SupercruiseController::OnEnterHyperspace()
@@ -1322,6 +1358,8 @@ void SupercruiseController::OnEnterHyperspace()
 	m_ringDropPlanet = nullptr;
 	m_ringImmersionPlanet = nullptr;
 	m_idleAITimer = 0.0f;
+	m_dropDecelTimer = 0.0f;
+	m_dropDecelRefVel = vector3d(0.0);
 }
 
 void SupercruiseController::ResetFuelScoopState()
@@ -2093,6 +2131,32 @@ void SupercruiseController::StaticUpdate(float timeStep)
 	if (!IsActive()) {
 		if (m_fuelScoopActive || m_fuelScoopUnscoopable)
 			ResetFuelScoopState();
+
+		if (m_dropDecelTimer > 0.0f && m_ship) {
+			bool cancelDecel = (m_ship->GetFlightState() != Ship::FLYING) || m_ship->AIIsActive();
+			if (!cancelDecel && m_ship->IsType(ObjectType::PLAYER)) {
+				if (PlayerShipController *psc = static_cast<Player *>(m_ship)->GetPlayerController()) {
+					if (psc->GetFlightControlState() != CONTROL_FIXSPEED ||
+						std::fabs(psc->GetCruiseSpeed()) > 1.0 ||
+						psc->HasManualLinearInput()) {
+						cancelDecel = true;
+					}
+				}
+			}
+			if (cancelDecel) {
+				m_dropDecelTimer = 0.0f;
+				m_dropDecelRefVel = vector3d(0.0);
+			} else {
+				const double decay = std::exp(-2.6 * double(timeStep));
+				const vector3d relVel = m_ship->GetVelocity() - m_dropDecelRefVel;
+				const vector3d dampedRel = relVel * decay;
+				m_ship->SetVelocity(m_dropDecelRefVel + dampedRel);
+				m_dropDecelTimer = std::max(0.0f, m_dropDecelTimer - timeStep);
+				if (dampedRel.LengthSqr() < 4.0) {
+					m_dropDecelTimer = 0.0f;
+				}
+			}
+		}
 		return;
 	}
 
@@ -2100,8 +2164,28 @@ void SupercruiseController::StaticUpdate(float timeStep)
 	UpdateEnvironmentAndTarget(timeStep, &hitExclBody);
 
 	if (hitExclBody) {
-		EmergencyDrop("EMERGENCY DROP — TOO CLOSE TO " + hitExclBody->GetLabel());
-		return;
+		if (!m_ship->IsType(ObjectType::PLAYER) && timeStep > 0.25f) {
+			Body *activeTarget = GetActiveTarget();
+			bool isTargetOrHost = (activeTarget == hitExclBody);
+			if (!isTargetOrHost && activeTarget && activeTarget->IsType(ObjectType::SPACESTATION)) {
+				if (Frame *tf = Frame::GetFrame(activeTarget->GetFrame())) {
+					isTargetOrHost = (tf->GetBody() == hitExclBody);
+				}
+			}
+			if (isTargetOrHost) {
+				SafeDisengage();
+				return;
+			}
+			const double safeR = std::max(GetExclusionZoneRadius(hitExclBody) * 1.12, hitExclBody->GetPhysRadius() * 1.15);
+			const vector3d bodyPos = hitExclBody->GetPositionRelTo(m_ship->GetFrame());
+			const vector3d away = (m_ship->GetPosition() - bodyPos).NormalizedSafe();
+			const vector3d safeDir = (away.LengthSqr() > 0.25) ? away : MathUtil::OrthogonalDirection(-m_ship->GetOrient().VectorZ()).NormalizedSafe();
+			m_ship->SetPosition(bodyPos + safeDir * safeR);
+			m_ship->SnapInterpTransform();
+		} else {
+			EmergencyDrop("EMERGENCY DROP — TOO CLOSE TO " + hitExclBody->GetLabel());
+			return;
+		}
 	}
 
 	if (m_ringImmersionPlanet) {
@@ -2504,9 +2588,22 @@ void SupercruiseController::TimeStepUpdate(float timeStep, const vector3d &desir
 		if (hitBody) {
 			const SystemBody *hitSB = hitBody->GetSystemBody();
 			const bool hitIsRocky = hitSB && (hitSB->GetSuperType() == SystemBody::SUPERTYPE_ROCKY_PLANET);
-			if (!m_ship->IsType(ObjectType::PLAYER) && !hitIsRocky) {
-				// Deflect NPCs tangentially around stars and gas giants so high-time-accel Supercruise
-				// never drops them stationary into a lethal stellar gravity well.
+			if (!m_ship->IsType(ObjectType::PLAYER) && timeStep > 0.25f && hitIsRocky) {
+				Body *activeTarget = GetActiveTarget();
+				bool isTargetOrHost = (activeTarget == hitBody);
+				if (!isTargetOrHost && activeTarget && activeTarget->IsType(ObjectType::SPACESTATION)) {
+					if (Frame *tf = Frame::GetFrame(activeTarget->GetFrame())) {
+						isTargetOrHost = (tf->GetBody() == hitBody);
+					}
+				}
+				if (isTargetOrHost) {
+					SafeDisengage();
+					return;
+				}
+			}
+			if (!m_ship->IsType(ObjectType::PLAYER) && (!hitIsRocky || timeStep > 0.25f)) {
+				// Deflect NPCs tangentially around stars, gas giants, and high-time-accel rocky bodies
+				// so Supercruise never drops them stationary into a gravity well or thrashes frames.
 				const double safeR = std::max(GetExclusionZoneRadius(hitBody) * 1.12, hitBody->GetPhysRadius() * 1.15);
 				const vector3d bodyPosInShipFrame = hitBody->GetPositionRelTo(m_ship->GetFrame());
 				const vector3d startRelBody = startPos - bodyPosInShipFrame;

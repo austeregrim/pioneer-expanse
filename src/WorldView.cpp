@@ -1099,12 +1099,15 @@ void WorldView::DrawSupercruiseShips()
 		if (!b->IsType(ObjectType::SHIP))
 			continue;
 		const Ship *ship = static_cast<const Ship *>(b);
-		if (ship->IsDead() || ship == Pi::player)
+		if (ship->IsDead())
+			continue;
+		const bool isPlayer = (ship == Pi::player);
+		if (isPlayer && !(shipView && shipView->IsExteriorView() && ship->GetFlightState() == Ship::SUPERCRUISE))
 			continue;
 
 		const SupercruiseController *sc = ship->GetSupercruise();
 		// Brief FSD Supercruise entry optical flash (only when visible to player sensors)
-		if (sc && rootFrame && sc->GetEntryFlashTimer() > 0.0f &&
+		if (!isPlayer && sc && rootFrame && sc->GetEntryFlashTimer() > 0.0f &&
 			SupercruiseController::IsShipVisibleToPlayer(Pi::player, ship)) {
 			const vector3d flashCamPos = rootCamPos + rootCamOrient * sc->GetEntryFlashRootPos();
 			if (flashCamPos.z <= zClip) {
@@ -1139,7 +1142,7 @@ void WorldView::DrawSupercruiseShips()
 			}
 		}
 
-		if (!SupercruiseController::IsShipFTL(ship))
+		if (!isPlayer && !SupercruiseController::IsShipFTL(ship))
 			continue;
 
 		const vector3d shipCamPos = ship->GetInterpPositionRelTo(camFrameId);
@@ -1149,6 +1152,18 @@ void WorldView::DrawSupercruiseShips()
 		const double dist = shipCamPos.Length();
 		if (dist < 10.0 || isOccluded(shipCamPos, dist))
 			continue;
+
+		float playerFade = 1.0f;
+		if (isPlayer) {
+			const double shipRadius = std::max(1.0, double(ship->GetClipRadius()));
+			const float fovRad = DEG2RAD(m_cameraContext->GetFovAng());
+			const float focalPix = (winH * 0.5f) / std::max(0.01f, std::tan(fovRad * 0.5f));
+			const float apparentDiameterPx = float((2.0 * shipRadius / std::max(1.0, dist)) * double(focalPix));
+			const float t = Clamp((12.0f - apparentDiameterPx) / 9.0f, 0.0f, 1.0f);
+			playerFade = t * t * (3.0f - 2.0f * t);
+			if (playerFade <= 0.005f)
+				continue;
+		}
 
 		const vector3d screenHead = projectToScreenSpace(shipCamPos, m_cameraContext, false);
 		if (screenHead.x < -80.0 || screenHead.x > winW + 80.0 ||
@@ -1162,14 +1177,14 @@ void WorldView::DrawSupercruiseShips()
 			0.0, 1.0);
 
 		const double distLs = dist / SupercruiseController::LIGHT_SPEED;
-		const bool isPlayerTarget = (ship == Pi::player->GetCombatTarget() || ship == Pi::player->GetNavTarget());
+		const bool isPlayerTarget = !isPlayer && (ship == Pi::player->GetCombatTarget() || ship == Pi::player->GetNavTarget());
 		float proxScale = float(Clamp(1.30 - 0.38 * std::log10(1.0 + distLs * 0.25), 0.28, 1.30));
 		float distAlpha = (distLs <= 600.0) ? 1.0f : float(Clamp(1.0 / (1.0 + std::pow((distLs - 600.0) / 2200.0, 1.35)), 0.14, 1.0));
 		if (isPlayerTarget) {
 			proxScale = std::max(proxScale, 0.55f);
 			distAlpha = std::max(distAlpha, 0.55f);
 		}
-		const float visAlpha = (inAtmosphere ? (bgVis * 0.85f) : Clamp(0.45f + 0.55f * bgVis, 0.45f, 1.0f)) * distAlpha;
+		const float visAlpha = (inAtmosphere ? (bgVis * 0.85f) : Clamp(0.45f + 0.55f * bgVis, 0.45f, 1.0f)) * distAlpha * playerFade;
 		const float glareScale = (inAtmosphere ? 0.65f : 1.0f) * proxScale;
 
 		const float outerHaloHalf = (9.5f + 6.5f * float(speedLog)) * glareScale;

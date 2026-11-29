@@ -1623,6 +1623,10 @@
     "description": "",
     "message": "Permission granted. Watch for traffic on your departure."
   },
+  "LAW_ENFORCEMENT": {
+    "description": "Station view tab title for law enforcement, regulations, licences, and military",
+    "message": "Law Enforcement"
+  },
   "LAWFULNESS": {
     "description": "Character parameter",
     "message": "Lawfulness"

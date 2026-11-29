@@ -1205,9 +1205,21 @@ bool AICmdFlyTo::TimeStepUpdate()
 					static_cast<const Ship *>(m_target)->GetFlightState() == Ship::SUPERCRUISE;
 
 				if (!targetIsSupercruisingShip && !sc->IsBeingInterdicted() && !sc->IsInterdicting()) {
+					const double targetExclR = (m_target && m_target->IsType(ObjectType::TERRAINBODY))
+						? SupercruiseController::GetExclusionZoneRadius(m_target)
+						: 0.0;
+					const double effectiveDist = std::max(0.0, rawDist - targetExclR);
+					const double stepDist = sc->GetSpeed() * timestep;
+					if (timestep > 0.25 && m_target &&
+						(m_target->IsType(ObjectType::TERRAINBODY) || m_target->IsType(ObjectType::SPACESTATION)) &&
+						effectiveDist <= std::max(SupercruiseController::SAFE_DISENGAGE_DIST, stepDist * 1.15) &&
+						!sc->GetTargetObscuredBy(rawRel, m_target)) {
+						sc->SafeDisengage();
+						return true;
+					}
 					if (m_target && m_target->IsType(ObjectType::TERRAINBODY)) {
 						const double safeDist = std::max(SupercruiseController::SAFE_DISENGAGE_DIST,
-							SupercruiseController::GetExclusionZoneRadius(m_target) + SupercruiseController::SAFE_DISENGAGE_DIST);
+							targetExclR + SupercruiseController::SAFE_DISENGAGE_DIST);
 						if ((rawDist <= safeDist && sc->GetSpeed() <= SupercruiseController::SAFE_DISENGAGE_SPEED) || sc->IsSafeDisengageReady()) {
 							if (!sc->GetTargetObscuredBy(rawRel, m_target)) {
 								sc->SafeDisengage();
@@ -1290,13 +1302,13 @@ bool AICmdFlyTo::TimeStepUpdate()
 					if (frameBody && frameBody->IsType(ObjectType::SPACESTATION)) {
 						nearStation = static_cast<const SpaceStation *>(frameBody);
 					} else if (Pi::game && Pi::game->GetSpace()) {
-						for (Body *b : Pi::game->GetSpace()->GetBodies()) {
-							if (b->IsType(ObjectType::SPACESTATION)) {
-								const double d = (ship->GetPosition() - b->GetPositionRelTo(ship->GetFrame())).Length();
-								if (d < b->GetClipRadius() * 1.5 + 800.0) {
-									nearStation = static_cast<const SpaceStation *>(b);
-									break;
-								}
+						for (Body *b : Pi::game->GetSpace()->GetStations()) {
+							if (!b)
+								continue;
+							const double d = (ship->GetPosition() - b->GetPositionRelTo(ship->GetFrame())).Length();
+							if (d < b->GetClipRadius() * 1.5 + 800.0) {
+								nearStation = static_cast<const SpaceStation *>(b);
+								break;
 							}
 						}
 					}

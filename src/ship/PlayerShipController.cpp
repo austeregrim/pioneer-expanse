@@ -977,6 +977,26 @@ bool PlayerShipController::IsAnyLinearThrusterKeyDown()
 	return InputBindings.thrustForward->IsActive() || InputBindings.thrustLeft->IsActive() || InputBindings.thrustUp->IsActive();
 }
 
+bool PlayerShipController::HasManualLinearInput()
+{
+	return IsAnyLinearThrusterKeyDown() || InputBindings.speedControl->IsActive();
+}
+
+void PlayerShipController::OnSupercruiseExit(bool preserveActualSpeed)
+{
+	m_cruiseDirection = CRUISE_FWD;
+	const bool changed = (m_flightControlState != CONTROL_FIXSPEED);
+	m_flightControlState = CONTROL_FIXSPEED;
+	if (preserveActualSpeed) {
+		Util::SetCruiseSpeedFromActualVelocity(*this);
+	} else {
+		m_cruiseSpeed = 0.0;
+	}
+	if (changed) {
+		onChangeFlightControlState.emit();
+	}
+}
+
 void PlayerShipController::SetFlightControlState(FlightControlState s)
 {
 	if (m_ship && m_ship->IsType(ObjectType::PLAYER)) {

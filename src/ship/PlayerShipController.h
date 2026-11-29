@@ -41,6 +41,8 @@ public:
 	void FireMissile();
 	void ToggleCruise();
 	void ToggleSupercruise();
+	void OnSupercruiseExit(bool preserveActualSpeed);
+	bool HasManualLinearInput();
 	void ToggleTransponder();
 	void SelectTarget();
 	void ClearNavTarget();
