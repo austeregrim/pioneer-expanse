@@ -25,16 +25,20 @@ public:
 	virtual ~Star();
 
 	void Render(Graphics::Renderer *r, const Camera *camera, const vector3d &viewCoords, const matrix4x4d &viewTransform) override;
+	void SubRender(Graphics::Renderer *r, const matrix4x4d &modelView, const vector3d &camPos) override;
 
 protected:
 	void InitStar();
 	void BuildHaloBuffer(Graphics::Renderer *renderer, double rad);
 	void BuildCoronaBuffer(Graphics::Renderer *renderer);
+	void BuildCmeBuffer(Graphics::Renderer *renderer);
 
 	std::unique_ptr<Graphics::Material> m_haloMat;
 	std::unique_ptr<Graphics::MeshObject> m_haloMesh;
 	std::unique_ptr<Graphics::Material> m_coronaMat;
 	std::unique_ptr<Graphics::MeshObject> m_coronaMesh;
+	std::unique_ptr<Graphics::Material> m_cmeMat;
+	std::unique_ptr<Graphics::MeshObject> m_cmeMesh;
 };
 
 #endif /* _STAR_H */

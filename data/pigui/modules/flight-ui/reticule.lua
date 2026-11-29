@@ -536,6 +536,7 @@ local aicommand_info = {
 	CMD_FLYTO = { icon = icons.autopilot_fly_to, tooltip = lui.HUD_BUTTON_AUTOPILOT_FLYING_TO_TARGET },
 	CMD_FORMATION = { icon = icons.autopilot_fly_to, tooltip = lui.HUD_BUTTON_AUTOPILOT_FLYING_TO_TARGET },
 	CMD_FLYAROUND = { icon = icons.autopilot_medium_orbit, tooltip = lui.HUD_BUTTON_AUTOPILOT_ENTERING_ORBIT },
+	CMD_LAND = { icon = icons.landing_gear_down, tooltip = "Autopilot: Landing on Surface" },
 }
 
 local flightstate_info = {

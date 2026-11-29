@@ -256,6 +256,7 @@ public:
 	void AIDepart(SpaceStation *target);	// Note: defined in Ship-AI.cpp
 	void AIFlyTo(Body *target);				// Note: defined in Ship-AI.cpp
 	void AIOrbit(Body *target, double alt); // Note: defined in Ship-AI.cpp
+	void AILand(Planet *target);			// Note: defined in Ship-AI.cpp
 	void AIHoldPosition();					// Note: defined in Ship-AI.cpp
 
 	void AIBodyDeleted(const Body *const body){}; // Note: defined in Ship-AI.cpp // todo: signals

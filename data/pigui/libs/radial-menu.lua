@@ -269,6 +269,16 @@ local radial_menu_actions_systembody = {
 	},
 }
 
+local radial_menu_action_land = {
+	icon = ui.theme.icons.landing_gear_down,
+	tooltip = "Autopilot: Land on Surface (Nearest) of {target}",
+	action = function(target)
+		engageAutopilotTo(target, "orbit", function(p, t)
+			p:AILand(t)
+		end)
+	end
+}
+
 function ui.openDefaultRadialMenu(id, body, pos, action_binding)
 	if body then
 		local actions = {}
@@ -287,6 +297,9 @@ function ui.openDefaultRadialMenu(id, body, pos, action_binding)
 				table.append(actions, radial_menu_actions_hyperspace_cloud)
 			elseif body:GetSystemBody() then
 				table.append(actions, radial_menu_actions_systembody)
+				if body:isa("Planet") and body:GetSystemBody().superType == "ROCKY_PLANET" then
+					table.insert(actions, radial_menu_action_land)
+				end
 			end
 		end
 		ui.openRadialMenu(id, body, 1, defaultRadialMenuIconSize, actions, defaultRadialMenuPadding, pos, action_binding)

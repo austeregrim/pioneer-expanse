@@ -58,6 +58,101 @@ void Star::InitStar()
 	coronaRsd.cullMode = Graphics::CULL_NONE;
 	auto coronaVfmt = Graphics::VertexFormatDesc::FromAttribSet(Graphics::ATTRIB_POSITION | Graphics::ATTRIB_UV0);
 	m_coronaMat.reset(Pi::renderer->CreateMaterial("star_corona", coronaDesc, coronaRsd, coronaVfmt));
+
+	Graphics::MaterialDescriptor cmeDesc;
+	Graphics::RenderStateDesc cmeRsd;
+	cmeRsd.blendMode = Graphics::BLEND_ALPHA_ONE;
+	cmeRsd.depthWrite = false;
+	cmeRsd.depthTest = true;
+	cmeRsd.cullMode = Graphics::CULL_NONE;
+	cmeRsd.primitiveType = Graphics::TRIANGLES;
+	auto cmeVfmt = Graphics::VertexFormatDesc::FromAttribSet(Graphics::ATTRIB_POSITION | Graphics::ATTRIB_NORMAL | Graphics::ATTRIB_UV0);
+	m_cmeMat.reset(Pi::renderer->CreateMaterial("star_cme", cmeDesc, cmeRsd, cmeVfmt));
+}
+
+void Star::BuildCmeBuffer(Graphics::Renderer *renderer)
+{
+	const SystemBody *sbody = GetSystemBody();
+	Random rng(sbody ? sbody->GetSeed() : 1337u);
+
+	Graphics::VertexArray va(Graphics::ATTRIB_POSITION | Graphics::ATTRIB_NORMAL | Graphics::ATTRIB_UV0);
+	constexpr int kNumCmes = 8;
+	constexpr int kSegs = 24;
+
+	auto addRibbon = [&](const std::vector<vector3f> &centers, const std::vector<vector3f> &offsets, float phase, float speed) {
+		for (int s = 0; s < kSegs; ++s) {
+			const float u0 = float(s) / float(kSegs);
+			const float u1 = float(s + 1) / float(kSegs);
+
+			const vector3f p00 = centers[s] - offsets[s];
+			const vector3f p01 = centers[s] + offsets[s];
+			const vector3f p10 = centers[s + 1] - offsets[s + 1];
+			const vector3f p11 = centers[s + 1] + offsets[s + 1];
+
+			const vector3f m00(phase, speed, std::max(0.0f, p00.Length() - 1.0f));
+			const vector3f m01(phase, speed, std::max(0.0f, p01.Length() - 1.0f));
+			const vector3f m10(phase, speed, std::max(0.0f, p10.Length() - 1.0f));
+			const vector3f m11(phase, speed, std::max(0.0f, p11.Length() - 1.0f));
+
+			va.Add(p00, m00, vector2f(u0, 0.0f));
+			va.Add(p10, m10, vector2f(u1, 0.0f));
+			va.Add(p11, m11, vector2f(u1, 1.0f));
+
+			va.Add(p00, m00, vector2f(u0, 0.0f));
+			va.Add(p11, m11, vector2f(u1, 1.0f));
+			va.Add(p01, m01, vector2f(u0, 1.0f));
+		}
+	};
+
+	std::vector<vector3f> centers(kSegs + 1);
+	std::vector<vector3f> offsets1(kSegs + 1);
+	std::vector<vector3f> offsets2(kSegs + 1);
+
+	for (int i = 0; i < kNumCmes; ++i) {
+		const double lon = (2.0 * M_PI * (double(i) + rng.Double(0.15, 0.85))) / double(kNumCmes);
+		const double signLat = (i % 2 == 0) ? 1.0 : -1.0;
+		const double lat = DEG2RAD(rng.Double(10.0, 52.0) * signLat);
+
+		const vector3d N(std::cos(lat) * std::cos(lon), std::sin(lat), std::cos(lat) * std::sin(lon));
+		const vector3d ref = (std::abs(N.y) < 0.9) ? vector3d(0.0, 1.0, 0.0) : vector3d(1.0, 0.0, 0.0);
+		const vector3d eEast = ref.Cross(N).NormalizedSafe();
+		const vector3d eNorth = N.Cross(eEast).NormalizedSafe();
+
+		const double azim = rng.Double(0.0, 2.0 * M_PI);
+		const vector3d T = (eEast * std::cos(azim) + eNorth * std::sin(azim)).NormalizedSafe();
+		const vector3d B = N.Cross(T).NormalizedSafe();
+
+		const double halfSpan = rng.Double(0.14, 0.23);
+		const double peakHeight = rng.Double(0.14, 0.28);
+		const float ribbonHalfWidth = float(rng.Double(0.025, 0.042));
+		const float phase = float(rng.Double(0.0, 1.0));
+		const float speed = float(rng.Double(0.55, 1.25));
+
+		for (int s = 0; s <= kSegs; ++s) {
+			const double frac = double(s) / double(kSegs);
+			const double u = 2.0 * frac - 1.0;
+			const double theta = u * halfSpan;
+			const vector3d dir = (N * std::cos(theta) + T * std::sin(theta)).Normalized();
+			const double archShape = std::pow(std::max(0.0, 1.0 - u * u), 0.85);
+			const double r = 0.985 + peakHeight * archShape;
+			centers[s] = vector3f(dir * r);
+		}
+
+		const vector3f bVec(B);
+		for (int s = 0; s <= kSegs; ++s) {
+			const int prevIdx = std::max(0, s - 1);
+			const int nextIdx = std::min(kSegs, s + 1);
+			const vector3f tang = (centers[nextIdx] - centers[prevIdx]).NormalizedSafe();
+			const vector3f e1 = bVec.Cross(tang).NormalizedSafe();
+			offsets1[s] = e1 * ribbonHalfWidth;
+			offsets2[s] = bVec * (0.85f * ribbonHalfWidth);
+		}
+
+		addRibbon(centers, offsets1, phase, speed);
+		addRibbon(centers, offsets2, phase, speed);
+	}
+
+	m_cmeMesh.reset(renderer->CreateMeshObjectFromArray(&va));
 }
 
 void Star::BuildCoronaBuffer(Graphics::Renderer *renderer)
@@ -88,6 +183,28 @@ void Star::BuildHaloBuffer(Graphics::Renderer *renderer, double rad)
 
 	//create buffer and upload data
 	m_haloMesh.reset(renderer->CreateMeshObjectFromArray(&va));
+}
+
+void Star::SubRender(Graphics::Renderer *r, const matrix4x4d &modelView, const vector3d &camPos)
+{
+	if (!r->IsEnhancedGraphicsEnabled() || !m_cmeMat)
+		return;
+
+	const SystemBody *sbody = GetSystemBody();
+	const bool isBlackHole = sbody && (sbody->GetType() >= SystemBody::TYPE_STAR_S_BH && sbody->GetType() <= SystemBody::TYPE_STAR_IM_BH);
+	if (isBlackHole)
+		return;
+
+	if (!m_cmeMesh) {
+		BuildCmeBuffer(r);
+	}
+
+	const Color4f col = sbody ? sbody->GetStarColor().ToColor4f() : Color4f(1.0f, 0.85f, 0.65f, 1.0f);
+	static const size_t s_starColorName = "starColor"_hash;
+	m_cmeMat->SetPushConstant(s_starColorName, vector3f(col.r, col.g, col.b), 0.95f);
+
+	r->SetTransform(matrix4x4f(modelView));
+	r->DrawMesh(m_cmeMesh.get(), m_cmeMat.get());
 }
 
 void Star::Render(Graphics::Renderer *renderer, const Camera *camera, const vector3d &viewCoords, const matrix4x4d &viewTransform)
@@ -140,12 +257,10 @@ void Star::Render(Graphics::Renderer *renderer, const Camera *camera, const vect
 
 		const Color4f col = sbody ? sbody->GetStarColor().ToColor4f() : Color4f(1.0f, 0.85f, 0.65f, 1.0f);
 		static const size_t s_starColorName = "starColor"_hash;
-		static const size_t s_starAxisXName = "starAxisX"_hash;
-		static const size_t s_starAxisYName = "starAxisY"_hash;
 		m_coronaMat->SetPushConstant(s_starColorName, vector3f(col.r, col.g, col.b), kCoronaExtentRadii);
 
 		// Anchor the corona billboard's up-axis to the star's own 3D rotational pole in camera space
-		// so coronal plumes and solar prominence flares stay locked to the star instead of rolling with the ship
+		// so coronal plumes stay locked to the star instead of rolling with the ship
 		vector3d starUp = viewTransform.ApplyRotationOnly(vector3d(0.0, 1.0, 0.0)).NormalizedSafe();
 		if (std::abs(starUp.Dot(zaxis)) > 0.995) {
 			starUp = viewTransform.ApplyRotationOnly(vector3d(1.0, 0.0, 0.0)).NormalizedSafe();
@@ -153,13 +268,6 @@ void Star::Render(Graphics::Renderer *renderer, const Camera *camera, const vect
 		vector3d cxaxis = starUp.Cross(zaxis).NormalizedSafe();
 		vector3d cyaxis = zaxis.Cross(cxaxis).NormalizedSafe();
 		matrix4x4d coronaRot = matrix4x4d::MakeRotMatrix(cxaxis, cyaxis, zaxis).Inverse();
-
-		// Project billboard basis vectors back into the star's 3D rotating frame so shaders evaluate flares on the 3D star surface
-		const matrix3x3d camToStar = viewTransform.GetOrient().Transpose();
-		const vector3d starAxisX = (camToStar * cxaxis).NormalizedSafe();
-		const vector3d starAxisY = (camToStar * cyaxis).NormalizedSafe();
-		m_coronaMat->SetPushConstant(s_starAxisXName, vector3f(starAxisX));
-		m_coronaMat->SetPushConstant(s_starAxisYName, vector3f(starAxisY));
 
 		renderer->SetTransform(matrix4x4f(ctrans * matrix4x4d::ScaleMatrix(coronaRad) * coronaRot));
 		renderer->DrawMesh(m_coronaMesh.get(), m_coronaMat.get());

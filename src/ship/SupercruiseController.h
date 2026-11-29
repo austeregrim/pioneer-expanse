@@ -180,7 +180,7 @@ public:
 	double GetInterdictionEscapeProgress() const { return m_escapeProgress; }
 	const vector3d &GetEscapeVectorWorld() const { return m_escapeDirWorld; }
 	bool IsSubmittingToInterdiction() const { return m_submitting || (IsBeingInterdicted() && m_throttle <= 0.02); }
-	void ClearInterdiction();
+	void ClearInterdiction(bool emitEndedEvent = true);
 
 	// Status message for HUD
 	const std::string &GetStatusMessage() const { return m_statusMessage; }

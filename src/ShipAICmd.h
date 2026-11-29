@@ -12,6 +12,7 @@
 #include "ship/Propulsion.h"
 
 class GunManager;
+class Planet;
 class Ship;
 class Space;
 class SpaceStation;
@@ -28,7 +29,8 @@ public:
 		CMD_KAMIKAZE,
 		CMD_HOLDPOSITION,
 		CMD_FORMATION,
-		CMD_DEPART
+		CMD_DEPART,
+		CMD_LAND
 	};
 
 	AICommand(DynamicBody *dBody, CmdName name) :
@@ -284,6 +286,32 @@ private:
 	vector3d m_posoff;	   // offset in target frame
 
 	int m_targetIndex; // used during deserialisation
+};
+
+class AICmdLand : public AICommand {
+public:
+	virtual bool TimeStepUpdate();
+	AICmdLand(DynamicBody *dBody, Planet *target);
+
+	virtual void GetStatusText(char *str);
+	virtual void SaveToJson(Json &jsonObj);
+	AICmdLand(const Json &jsonObj);
+	virtual void PostLoadFixup(Space *space);
+
+	virtual void OnDeleted(const Body *body);
+	Planet *GetTarget() const { return m_target; }
+
+private:
+	enum ELandingStates {
+		eLandComputeSite = 0,
+		eLandFlyToApproach = 1,
+		eLandDescend = 2
+	};
+
+	Planet *m_target;
+	int m_targetIndex;
+	vector3d m_landDir;
+	ELandingStates m_state;
 };
 
 #endif /* _SHIPAICMD_H */

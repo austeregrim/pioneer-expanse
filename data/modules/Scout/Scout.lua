@@ -659,9 +659,7 @@ local onScanRangeEnter = function(player, scanId)
 	end
 
 	Comms.ImportantMessage(mission.orbital and l.DISTANCE_REACHED_ORBITAL or l.DISTANCE_REACHED_SURFACE, l.COMPUTER)
-	-- TODO: this will be muted if the player has music muted - needs a dedicated SFX channel
-	-- FIXME: the MusicPlayer immediately overrides this track
-	-- Music.FadeIn("music/core/radar-mapping/scanner-in-operation", 0.6, true)
+	-- Mapping loop music is managed by MusicPlayer.lua via onScanRangeEnter
 end
 
 local onScanRangeExit = function(player, scanId)
@@ -672,8 +670,6 @@ local onScanRangeExit = function(player, scanId)
 	end
 
 	Comms.ImportantMessage(mission.orbital and l.MAPPING_INTERRUPTED_ORBITAL or l.MAPPING_INTERRUPTED_SURFACE, l.COMPUTER)
-	-- Music.FadeOut(0.8)
-	-- TODO: should play a short notification sound here
 end
 
 local onScanPaused = function(player, scanId)
@@ -684,8 +680,6 @@ local onScanPaused = function(player, scanId)
 	end
 
 	Comms.ImportantMessage(l.MAPPING_PAUSED, l.COMPUTER)
-	-- Music.FadeOut(0.8)
-	-- TODO: should play a short notification sound here
 end
 
 local onScanComplete = function (player, scanId)
@@ -696,8 +690,6 @@ local onScanComplete = function (player, scanId)
 	end
 
 	Comms.ImportantMessage(l.MAPPING_COMPLETED, l.COMPUTER)
-	-- Music.FadeOut(0.8)
-	-- TODO: should play a short notification sound here
 
 	mission.status = "COMPLETED"
 

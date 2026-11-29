@@ -40,6 +40,7 @@ AICommand *AICommand::LoadFromJson(const Json &jsonObj)
 		case CMD_HOLDPOSITION: return new AICmdHoldPosition(aiCommandObj);
 		case CMD_FORMATION: return new AICmdFormation(aiCommandObj);
 		case CMD_DEPART: return new AICmdDepart(aiCommandObj);
+		case CMD_LAND: return new AICmdLand(aiCommandObj);
 		}
 	} catch (Json::type_error &) {
 		throw SavedGameCorruptException();
@@ -3014,4 +3015,212 @@ bool AICmdFormation::TimeStepUpdate()
 
 	m_prop->AIFaceDirection(isDetouring ? reldir : -torient.VectorZ());
 	return false; // never self-terminates
+}
+
+AICmdLand::AICmdLand(DynamicBody *dBody, Planet *target) :
+	AICommand(dBody, CMD_LAND),
+	m_target(target),
+	m_targetIndex(0),
+	m_landDir(0.0, 1.0, 0.0),
+	m_state(eLandComputeSite)
+{
+	m_prop = m_dBody ? m_dBody->GetComponent<Propulsion>() : nullptr;
+	assert(m_prop != nullptr);
+	if (!m_target || !m_dBody || !m_dBody->IsType(ObjectType::SHIP)) {
+		m_target = nullptr;
+		return;
+	}
+
+	Ship *ship = static_cast<Ship *>(m_dBody);
+	Frame *planetFrame = Frame::GetFrame(m_target->GetFrame());
+	FrameId rotFrameId = planetFrame ? planetFrame->GetRotFrame() : m_target->GetFrame();
+	vector3d relPos = m_dBody->GetPositionRelTo(rotFrameId);
+	if (relPos.LengthSqr() > 1.0)
+		m_landDir = relPos.NormalizedSafe();
+
+	const double surfRad = std::max(m_target->GetPhysRadius(), m_target->GetTerrainHeight(m_landDir));
+	const double grav = G * m_target->GetMass() / std::max(1.0, surfRad * surfRad);
+	if (m_prop->GetAccelUp() < grav) {
+		m_dBody->AIMessage(Ship::AIERROR_GRAV_TOO_HIGH);
+		m_target = nullptr;
+		return;
+	}
+
+	double pressure = 0.0, density = 0.0;
+	m_target->GetAtmosphericState(surfRad, &pressure, &density);
+	if (pressure > ship->GetAtmosphericPressureLimit()) {
+		m_dBody->AIMessage(Ship::AIERROR_PRESS_TOO_HIGH);
+		m_target = nullptr;
+		return;
+	}
+}
+
+AICmdLand::AICmdLand(const Json &jsonObj) :
+	AICommand(jsonObj, CMD_LAND),
+	m_target(nullptr),
+	m_targetIndex(0),
+	m_landDir(0.0, 1.0, 0.0),
+	m_state(eLandComputeSite)
+{
+	try {
+		m_targetIndex = jsonObj["index_for_target"];
+		m_landDir = jsonObj["land_dir"];
+		m_state = ELandingStates(jsonObj["state"]);
+	} catch (Json::type_error &) {
+		throw SavedGameCorruptException();
+	}
+}
+
+void AICmdLand::SaveToJson(Json &jsonObj)
+{
+	Space *space = Pi::game->GetSpace();
+	Json aiCommandObj({});
+	AICommand::SaveToJson(aiCommandObj);
+	aiCommandObj["index_for_target"] = space->GetIndexForBody(m_target);
+	aiCommandObj["land_dir"] = m_landDir;
+	aiCommandObj["state"] = m_state;
+	jsonObj["ai_command"] = aiCommandObj;
+}
+
+void AICmdLand::PostLoadFixup(Space *space)
+{
+	AICommand::PostLoadFixup(space);
+	Body *b = space->GetBodyByIndex(m_targetIndex);
+	m_target = (b && b->IsType(ObjectType::PLANET)) ? static_cast<Planet *>(b) : nullptr;
+	m_prop = m_dBody ? m_dBody->GetComponent<Propulsion>() : nullptr;
+	assert(m_prop != nullptr);
+}
+
+void AICmdLand::OnDeleted(const Body *body)
+{
+	AICommand::OnDeleted(body);
+	if (static_cast<const Body *>(m_target) == body)
+		m_target = nullptr;
+}
+
+void AICmdLand::GetStatusText(char *str)
+{
+	if (m_child) {
+		m_child->GetStatusText(str);
+	} else if (m_target) {
+		switch (m_state) {
+		case eLandComputeSite:
+			snprintf(str, 255, "Landing on %s: Computing site", m_target->GetLabel().c_str());
+			break;
+		case eLandFlyToApproach:
+			snprintf(str, 255, "Landing on %s: Approach descent", m_target->GetLabel().c_str());
+			break;
+		case eLandDescend:
+			snprintf(str, 255, "Landing on %s: Final touchdown", m_target->GetLabel().c_str());
+			break;
+		}
+	} else {
+		snprintf(str, 255, "Landing: Aborted");
+	}
+}
+
+bool AICmdLand::TimeStepUpdate()
+{
+	if (!m_target || !m_dBody || !m_dBody->IsType(ObjectType::SHIP)) {
+		m_child.reset();
+		return true;
+	}
+
+	Ship *ship = static_cast<Ship *>(m_dBody);
+	if (ship->GetFlightState() == Ship::LANDED || ship->GetFlightState() == Ship::DOCKED) {
+		m_child.reset();
+		return true;
+	}
+
+	if (!ProcessChild())
+		return false;
+
+	Frame *planetFrame = Frame::GetFrame(m_target->GetFrame());
+	FrameId rotFrameId = planetFrame ? planetFrame->GetRotFrame() : m_target->GetFrame();
+	if (!rotFrameId.valid() || !Frame::GetFrame(rotFrameId)) {
+		m_target = nullptr;
+		return true;
+	}
+
+	if (m_state == eLandComputeSite) {
+		const vector3d relPos = m_dBody->GetPositionRelTo(rotFrameId);
+		if (relPos.LengthSqr() > 1.0)
+			m_landDir = relPos.NormalizedSafe();
+
+		const double surfRad = m_target->GetTerrainHeight(m_landDir);
+		const double approachAlt = std::max(400.0, m_dBody->GetPhysRadius() * 6.0);
+		const double curAlt = relPos.Length() - surfRad;
+
+		m_prop->SetFuelReserve(0.0);
+		if (curAlt > approachAlt + 150.0) {
+			m_child.reset(new AICmdFlyTo(m_dBody, rotFrameId, m_landDir * (surfRad + approachAlt), 0.0, false));
+			m_state = eLandFlyToApproach;
+			ProcessChild();
+			return false;
+		}
+		m_state = eLandDescend;
+	}
+
+	if (m_state == eLandFlyToApproach) {
+		const vector3d relPos = m_dBody->GetPositionRelTo(rotFrameId);
+		if (relPos.LengthSqr() > 1.0)
+			m_landDir = relPos.NormalizedSafe();
+		m_state = eLandDescend;
+	}
+
+	// eLandDescend
+	m_prop->SuspendAISequentialThrusters();
+	ship->SetWheelState(true);
+	m_prop->SetFuelReserve(0.0);
+
+	if (m_dBody->GetFrame() != rotFrameId) {
+		const double surfRad = m_target->GetTerrainHeight(m_landDir);
+		const double entryAlt = std::max(300.0, m_dBody->GetPhysRadius() * 5.0);
+		m_child.reset(new AICmdFlyTo(m_dBody, rotFrameId, m_landDir * (surfRad + entryAlt), 0.0, false));
+		ProcessChild();
+		return false;
+	}
+
+	const vector3d up = m_dBody->GetPosition().NormalizedSafe();
+	const double groundRad = m_target->GetTerrainHeight(up);
+	const double gearOffset = -ship->GetAabb().min.y;
+	const double alt = m_dBody->GetPosition().Length() - (groundRad + gearOffset);
+
+	const vector3d curFwd = -m_dBody->GetOrient().VectorZ();
+	vector3d horizFwd = (curFwd - up * curFwd.Dot(up)).NormalizedSafe();
+	if (horizFwd.LengthSqr() < 0.01) {
+		const vector3d refAxis = (std::fabs(up.y) < 0.9) ? vector3d(0.0, 1.0, 0.0) : vector3d(1.0, 0.0, 0.0);
+		horizFwd = up.Cross(refAxis).NormalizedSafe();
+	}
+
+	const double noseErr = m_prop->AIFaceDirection(horizFwd);
+	const double rollErr = m_prop->AIFaceUpdir(up);
+	const double alignErr = std::max(noseErr, rollErr);
+
+	const double localGrav = G * m_target->GetMass() / std::max(1.0, m_dBody->GetPosition().LengthSqr());
+	const double netUpAccel = std::max(0.5, m_prop->GetAccelUp() - localGrav);
+
+	if (alignErr > DEG2RAD(5.0) || ship->GetWheelState() < 1.0f) {
+		const double targetVert = (alt < 40.0) ? 2.0 : 0.0;
+		m_prop->AIMatchVel(up * targetVert);
+	} else {
+		double descentSpeed = std::sqrt(2.0 * netUpAccel * 0.35 * std::max(0.0, alt));
+		if (alt > 100.0)
+			descentSpeed = std::min(descentSpeed, 45.0);
+		else if (alt > 20.0)
+			descentSpeed = std::min(descentSpeed, 15.0);
+		else
+			descentSpeed = std::min(descentSpeed, 2.5);
+
+		if (alt < 10.0)
+			descentSpeed = std::max(descentSpeed, 1.8);
+
+		const double dt = Pi::game ? double(Pi::game->GetTimeStep()) : 0.0;
+		if (dt > 0.05 && alt > 4.0)
+			descentSpeed = std::min(descentSpeed, std::max(1.8, (alt * 0.40) / dt));
+
+		m_prop->AIMatchVel(-up * descentSpeed);
+	}
+
+	return false;
 }

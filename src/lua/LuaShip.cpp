@@ -13,6 +13,7 @@
 #include "LuaVector.h"
 #include "Missile.h"
 #include "Pi.h"
+#include "Planet.h"
 #include "Player.h"
 #include "SectorView.h"
 #include "Ship.h"
@@ -20,6 +21,8 @@
 #include "ShipType.h"
 #include "Space.h"
 #include "SpaceStation.h"
+#include "galaxy/RingStyle.h"
+#include "galaxy/SystemBody.h"
 #include "ship/GunManager.h"
 #include "ship/PlayerShipController.h"
 #include "ship/PrecalcPath.h"
@@ -1547,6 +1550,27 @@ static int l_ship_ai_enter_high_orbit(lua_State *l)
 	return 0;
 }
 
+/*
+ * Method: AILand
+ *
+ * Fly to and land on the nearest surface point of a given rocky planet
+ *
+ * > ship:AILand(target)
+ *
+ * Parameters:
+ *
+ *   target - the <Planet> to land on
+ */
+static int l_ship_ai_land(lua_State *l)
+{
+	Ship *s = LuaObject<Ship>::CheckFromLua(1);
+	if (s->GetFlightState() == Ship::HYPERSPACE)
+		return luaL_error(l, "Ship:AILand() cannot be called on a ship in hyperspace");
+	Planet *target = LuaObject<Planet>::CheckFromLua(2);
+	s->AILand(target);
+	return 0;
+}
+
 static int l_ship_get_current_ai_command(lua_State *l)
 {
 	Ship *s = LuaObject<Ship>::CheckFromLua(1);
@@ -1941,6 +1965,37 @@ static int l_ship_get_interdiction_escape_progress(lua_State *l)
 {
 	Ship *s = LuaObject<Ship>::CheckFromLua(1);
 	lua_pushnumber(l, s->GetSupercruise() ? s->GetSupercruise()->GetInterdictionEscapeProgress() : 0.0);
+	return 1;
+}
+
+static int l_ship_is_in_planetary_ring(lua_State *l)
+{
+	Ship *s = LuaObject<Ship>::CheckFromLua(1);
+	bool inRingPlane = false;
+	if (s->GetFlightState() == Ship::FLYING) {
+		if (Frame *pf = Frame::GetFrame(s->GetFrame())) {
+			Frame *orbFrame = Frame::GetFrame(pf->GetNonRotFrame());
+			const Body *astro = orbFrame ? orbFrame->GetBody() : pf->GetBody();
+			if (astro && astro->IsType(ObjectType::PLANET)) {
+				const SystemBody *sb = astro->GetSystemBody();
+				if (sb && sb->HasRings()) {
+					const RingStyle &rings = sb->GetRings();
+					const double planetRad = std::max(1.0, sb->GetRadius());
+					const matrix3x3d axialInv = matrix3x3d::RotateX(sb->GetAxialTilt()).Transpose();
+					const vector3d relOrb = s->GetPositionRelTo(astro);
+					const vector3d inRing = axialInv * relOrb;
+					const double r = std::hypot(inRing.x, inRing.z);
+					const double minR = rings.minRadius.ToDouble() * planetRad;
+					const double maxR = rings.maxRadius.ToDouble() * planetRad;
+					const double halfThick = std::max(900.0, rings.thickness.ToDouble() * 1.5);
+					if (r >= minR && r <= maxR && std::abs(inRing.y) <= halfThick) {
+						inRingPlane = true;
+					}
+				}
+			}
+		}
+	}
+	lua_pushboolean(l, inRingPlane);
 	return 1;
 }
 
@@ -2355,6 +2410,7 @@ void LuaObject<Ship>::RegisterClass()
 		{ "AIEnterLowOrbit", l_ship_ai_enter_low_orbit },
 		{ "AIEnterMediumOrbit", l_ship_ai_enter_medium_orbit },
 		{ "AIEnterHighOrbit", l_ship_ai_enter_high_orbit },
+		{ "AILand", l_ship_ai_land },
 		{ "CancelAI", l_ship_cancel_ai },
 
 		{ "InitiateHyperjumpTo", l_ship_initiate_hyperjump_to },
@@ -2455,6 +2511,7 @@ void LuaObject<Ship>::RegisterClass()
 		{ "IsBeingInterdicted", l_ship_is_being_interdicted },
 		{ "GetInterdictionCaptureProgress", l_ship_get_interdiction_capture_progress },
 		{ "GetInterdictionEscapeProgress", l_ship_get_interdiction_escape_progress },
+		{ "IsInPlanetaryRing", l_ship_is_in_planetary_ring },
 		{ "GetInterdictionEscapeVector", l_ship_get_interdiction_escape_vector },
 		{ "IsSubmittingToInterdiction", l_ship_is_submitting_to_interdiction },
 		{ "GetInterdictionPeer", l_ship_get_interdiction_peer },
