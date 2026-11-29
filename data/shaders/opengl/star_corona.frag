@@ -6,8 +6,12 @@
 
 in vec2 coronaUV;
 
-// starColor: rgb = spectral star color, a = quad half-extent in stellar radii (e.g. 2.6)
+// starColor:  rgb = spectral star color, a = quad half-extent in stellar radii (e.g. 2.6)
+// starBasisX: xyz = billboard +X axis in star-local 3D coordinates
+// starBasisY: xyz = billboard +Y axis in star-local 3D coordinates
 uniform vec4 starColor;
+uniform vec4 starBasisX;
+uniform vec4 starBasisY;
 uniform float uTime;
 
 out vec4 frag_color;
@@ -68,9 +72,12 @@ void main(void)
 	if (edgeMask <= 0.001)
 		discard;
 
-	// Use periodic direction vector on a fixed-radius cylinder in 3D noise space:
-	// never scale dir by time or radial height, so angular plume frequency stays strictly constant
+	// Map 2D billboard radial direction into 3D star-local space so flares and streamers
+	// stay locked to the rotating star surface and orbit naturally in 3D
 	vec2 dir = p / max(r, 0.0001);
+	vec3 bX = normalize(starBasisX.xyz);
+	vec3 bY = normalize(starBasisY.xyz);
+	vec3 limbDir = normalize(dir.x * bX + dir.y * bY);
 	float t = mod(uTime * 0.14, 512.0);
 
 	vec3 baseCol = clamp(starColor.rgb, vec3(0.12), vec3(1.0));
@@ -80,12 +87,12 @@ void main(void)
 	float h = max(0.0, r - 0.97);
 
 	// 1. Tight boiling chromosphere atmosphere hugging the star's limb
-	float chromoNoise = fbm3D(vec3(dir * 5.2, t * 0.55));
+	float chromoNoise = fbm3D(limbDir * 5.2 + vec3(0.0, t * 0.28, 0.0));
 	float chromosphere = exp(-h * (13.5 - 3.5 * chromoNoise)) * smoothstep(0.88, 1.0, r);
 
-	// 2. Animated radial coronal streamers / plasma plumes (outward advection along orthogonal Z axis)
-	float streamerNoise = fbm3D(vec3(dir * 2.3, h * 1.25 - t * 0.38));
-	float finePlumes = fbm3D(vec3(dir * 4.6 + vec2(3.1, -1.7), h * 2.10 - t * 0.65));
+	// 2. Animated radial coronal streamers / plasma plumes advecting outward along limbDir
+	float streamerNoise = fbm3D(limbDir * (2.6 + h * 1.25) - limbDir * (t * 0.34));
+	float finePlumes = fbm3D(limbDir * (5.0 + h * 2.05) + vec3(3.1, -1.7, 2.3) - limbDir * (t * 0.56));
 	float plumeMask = smoothstep(0.34, 0.78, streamerNoise * 0.72 + finePlumes * 0.28);
 	float streamers = exp(-h * 3.1) * plumeMask * smoothstep(0.92, 1.03, r);
 

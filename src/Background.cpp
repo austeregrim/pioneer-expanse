@@ -816,6 +816,7 @@ namespace Background {
 	void Container::Draw(const matrix4x4d &transform)
 	{
 		PROFILE_SCOPED()
+		m_lastTransform = transform;
 		if (m_intensity <= 0.005f)
 			return;
 		m_renderer->SetTransform(matrix4x4f(transform));

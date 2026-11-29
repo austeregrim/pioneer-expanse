@@ -237,6 +237,25 @@ const vector3d nm_to_rgb[48] = {
 
 void SystemBodyData::GenerateStarColor()
 {
+	if (IsBlackHole()) {
+		switch (m_type) {
+		case SystemBodyType::TYPE_STAR_SM_BH:
+			// Warm golden-amber supermassive accretion disk light
+			m_starColor = Color(255, 196, 132, 255);
+			break;
+		case SystemBodyType::TYPE_STAR_IM_BH:
+			// Warm white-amber intermediate-mass accretion disk light
+			m_starColor = Color(255, 214, 168, 255);
+			break;
+		case SystemBodyType::TYPE_STAR_S_BH:
+		default:
+			// Hot blue-white stellar-mass accretion disk light
+			m_starColor = Color(210, 224, 255, 255);
+			break;
+		}
+		return;
+	}
+
 	// https://www.shadertoy.com/view/NlGXzz
 
 	// [360-830 nm]

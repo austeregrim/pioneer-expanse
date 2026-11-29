@@ -3,7 +3,10 @@
 
 #include "Star.h"
 
+#include "Background.h"
+#include "Game.h"
 #include "Pi.h"
+#include "Space.h"
 #include "galaxy/StarSystem.h"
 #include "galaxy/SystemBody.h"
 #include "graphics/Material.h"
@@ -68,6 +71,14 @@ void Star::InitStar()
 	cmeRsd.primitiveType = Graphics::TRIANGLES;
 	auto cmeVfmt = Graphics::VertexFormatDesc::FromAttribSet(Graphics::ATTRIB_POSITION | Graphics::ATTRIB_NORMAL | Graphics::ATTRIB_UV0);
 	m_cmeMat.reset(Pi::renderer->CreateMaterial("star_cme", cmeDesc, cmeRsd, cmeVfmt));
+
+	Graphics::MaterialDescriptor bhDesc;
+	Graphics::RenderStateDesc bhRsd;
+	bhRsd.blendMode = Graphics::BLEND_ALPHA_PREMULT;
+	bhRsd.depthWrite = false;
+	bhRsd.depthTest = true;
+	bhRsd.cullMode = Graphics::CULL_NONE;
+	m_blackHoleMat.reset(Pi::renderer->CreateMaterial("black_hole", bhDesc, bhRsd, coronaVfmt));
 }
 
 void Star::BuildCmeBuffer(Graphics::Renderer *renderer)
@@ -122,9 +133,9 @@ void Star::BuildCmeBuffer(Graphics::Renderer *renderer)
 		const vector3d T = (eEast * std::cos(azim) + eNorth * std::sin(azim)).NormalizedSafe();
 		const vector3d B = N.Cross(T).NormalizedSafe();
 
-		const double halfSpan = rng.Double(0.14, 0.23);
-		const double peakHeight = rng.Double(0.14, 0.28);
-		const float ribbonHalfWidth = float(rng.Double(0.025, 0.042));
+		const double halfSpan = rng.Double(0.11, 0.19);
+		const double peakHeight = rng.Double(0.055, 0.125);
+		const float ribbonHalfWidth = float(rng.Double(0.028, 0.048));
 		const float phase = float(rng.Double(0.0, 1.0));
 		const float speed = float(rng.Double(0.55, 1.25));
 
@@ -191,8 +202,7 @@ void Star::SubRender(Graphics::Renderer *r, const matrix4x4d &modelView, const v
 		return;
 
 	const SystemBody *sbody = GetSystemBody();
-	const bool isBlackHole = sbody && (sbody->GetType() >= SystemBody::TYPE_STAR_S_BH && sbody->GetType() <= SystemBody::TYPE_STAR_IM_BH);
-	if (isBlackHole)
+	if (sbody && sbody->IsBlackHole())
 		return;
 
 	if (!m_cmeMesh) {
@@ -201,7 +211,7 @@ void Star::SubRender(Graphics::Renderer *r, const matrix4x4d &modelView, const v
 
 	const Color4f col = sbody ? sbody->GetStarColor().ToColor4f() : Color4f(1.0f, 0.85f, 0.65f, 1.0f);
 	static const size_t s_starColorName = "starColor"_hash;
-	m_cmeMat->SetPushConstant(s_starColorName, vector3f(col.r, col.g, col.b), 0.95f);
+	m_cmeMat->SetPushConstant(s_starColorName, vector3f(col.r, col.g, col.b), 0.62f);
 
 	r->SetTransform(matrix4x4f(modelView));
 	r->DrawMesh(m_cmeMesh.get(), m_cmeMat.get());
@@ -234,9 +244,76 @@ void Star::Render(Graphics::Renderer *renderer, const Camera *camera, const vect
 	}
 
 	const SystemBody *sbody = GetSystemBody();
-	const bool isBlackHole = sbody && (sbody->GetType() >= SystemBody::TYPE_STAR_S_BH && sbody->GetType() <= SystemBody::TYPE_STAR_IM_BH);
+	const bool isBlackHole = sbody && sbody->IsBlackHole();
 
-	if (renderer->IsEnhancedGraphicsEnabled() && m_coronaMat && !isBlackHole) {
+	auto makeStarBillboardBasis = [&](const vector3d &forward) {
+		vector3d starUp = viewTransform.ApplyRotationOnly(vector3d(0.0, 1.0, 0.0)).NormalizedSafe();
+		if (std::abs(starUp.Dot(forward)) > 0.995) {
+			starUp = viewTransform.ApplyRotationOnly(vector3d(1.0, 0.0, 0.0)).NormalizedSafe();
+		}
+		vector3d cx = starUp.Cross(forward).NormalizedSafe();
+		vector3d cy = forward.Cross(cx).NormalizedSafe();
+		return std::make_pair(cx, cy);
+	};
+
+	if (isBlackHole) {
+		if (renderer->IsEnhancedGraphicsEnabled() && m_blackHoleMat) {
+			if (!m_coronaMesh) {
+				BuildCoronaBuffer(renderer);
+			}
+
+			constexpr float kBhExtentRadii = 6.5f;
+			const double baseRad = std::max(GetPhysRadius(), sbody ? sbody->GetRadius() : GetPhysRadius());
+			double bhRad = baseRad * kBhExtentRadii;
+			vector3d cfpos = viewCoords;
+			double clen = cfpos.Length();
+			const double camDistRadii = Clamp(clen / std::max(baseRad, 1.0), 1.35, 400.0);
+			while (clen > 1000.0) {
+				bhRad *= 0.25;
+				cfpos = 0.25 * cfpos;
+				clen *= 0.25;
+			}
+			matrix4x4d ctrans = matrix4x4d::Identity;
+			ctrans.Translate(float(cfpos.x), float(cfpos.y), float(cfpos.z));
+
+			const auto [cxaxis, cyaxis] = makeStarBillboardBasis(zaxis);
+			matrix4x4d bhRot = matrix4x4d::MakeRotMatrix(cxaxis, cyaxis, zaxis).Inverse();
+
+			const vector3d localX = viewTransform.ApplyRotationOnly(vector3d(1.0, 0.0, 0.0)).NormalizedSafe();
+			const vector3d localY = viewTransform.ApplyRotationOnly(vector3d(0.0, 1.0, 0.0)).NormalizedSafe();
+			const vector3f bhX(float(localX.Dot(cxaxis)), float(localX.Dot(cyaxis)), float(localX.Dot(zaxis)));
+			const vector3f bhY(float(localY.Dot(cxaxis)), float(localY.Dot(cyaxis)), float(localY.Dot(zaxis)));
+			const float seedPhase = float((sbody ? sbody->GetSeed() : 1u) & 0xFFFFu) / 65536.0f;
+
+			const Color4f col = sbody ? sbody->GetStarColor().ToColor4f() : Color4f(1.0f, 0.77f, 0.52f, 1.0f);
+			static const size_t s_bhColorName = "bhColor"_hash;
+			static const size_t s_bhBasisXName = "bhBasisX"_hash;
+			static const size_t s_bhBasisYName = "bhBasisY"_hash;
+			static const size_t s_bhSkyXName = "bhSkyX"_hash;
+			static const size_t s_bhSkyYName = "bhSkyY"_hash;
+			static const size_t s_texture0Name = "texture0"_hash;
+			m_blackHoleMat->SetPushConstant(s_bhColorName, vector3f(col.r, col.g, col.b), kBhExtentRadii);
+			m_blackHoleMat->SetPushConstant(s_bhBasisXName, bhX, float(camDistRadii));
+			m_blackHoleMat->SetPushConstant(s_bhBasisYName, bhY, seedPhase);
+
+			Background::Container *bg = (Pi::game && Pi::game->GetSpace()) ? Pi::game->GetSpace()->GetBackground() : nullptr;
+			Graphics::Texture *skyCube = bg ? bg->GetSkyboxCubemap() : nullptr;
+			if (skyCube) {
+				m_blackHoleMat->SetTexture(s_texture0Name, skyCube);
+			}
+			const matrix3x3d skyInv = bg ? bg->GetLastTransform().GetOrient().Transpose() : matrix3x3d::Identity;
+			const vector3f skyX(skyInv * localX);
+			const vector3f skyY(skyInv * localY);
+			const float bgIntensity = bg ? bg->GetIntensity() : 1.0f;
+			m_blackHoleMat->SetPushConstant(s_bhSkyXName, skyX, bgIntensity);
+			m_blackHoleMat->SetPushConstant(s_bhSkyYName, skyY, skyCube ? 1.0f : 0.0f);
+
+			renderer->SetTransform(matrix4x4f(ctrans * matrix4x4d::ScaleMatrix(bhRad) * bhRot));
+			renderer->DrawMesh(m_coronaMesh.get(), m_blackHoleMat.get());
+		} else {
+			TerrainBody::Render(renderer, camera, viewCoords, viewTransform);
+		}
+	} else if (renderer->IsEnhancedGraphicsEnabled() && m_coronaMat) {
 		if (!m_coronaMesh) {
 			BuildCoronaBuffer(renderer);
 		}
@@ -257,17 +334,22 @@ void Star::Render(Graphics::Renderer *renderer, const Camera *camera, const vect
 
 		const Color4f col = sbody ? sbody->GetStarColor().ToColor4f() : Color4f(1.0f, 0.85f, 0.65f, 1.0f);
 		static const size_t s_starColorName = "starColor"_hash;
+		static const size_t s_starBasisXName = "starBasisX"_hash;
+		static const size_t s_starBasisYName = "starBasisY"_hash;
 		m_coronaMat->SetPushConstant(s_starColorName, vector3f(col.r, col.g, col.b), kCoronaExtentRadii);
 
 		// Anchor the corona billboard's up-axis to the star's own 3D rotational pole in camera space
-		// so coronal plumes stay locked to the star instead of rolling with the ship
-		vector3d starUp = viewTransform.ApplyRotationOnly(vector3d(0.0, 1.0, 0.0)).NormalizedSafe();
-		if (std::abs(starUp.Dot(zaxis)) > 0.995) {
-			starUp = viewTransform.ApplyRotationOnly(vector3d(1.0, 0.0, 0.0)).NormalizedSafe();
-		}
-		vector3d cxaxis = starUp.Cross(zaxis).NormalizedSafe();
-		vector3d cyaxis = zaxis.Cross(cxaxis).NormalizedSafe();
+		// and map the billboard axes into star-local 3D space so flares rotate with the star
+		const auto [cxaxis, cyaxis] = makeStarBillboardBasis(zaxis);
 		matrix4x4d coronaRot = matrix4x4d::MakeRotMatrix(cxaxis, cyaxis, zaxis).Inverse();
+
+		const vector3d localX = viewTransform.ApplyRotationOnly(vector3d(1.0, 0.0, 0.0)).NormalizedSafe();
+		const vector3d localY = viewTransform.ApplyRotationOnly(vector3d(0.0, 1.0, 0.0)).NormalizedSafe();
+		const vector3d localZ = localX.Cross(localY).NormalizedSafe();
+		const vector3f cxLocal(float(cxaxis.Dot(localX)), float(cxaxis.Dot(localY)), float(cxaxis.Dot(localZ)));
+		const vector3f cyLocal(float(cyaxis.Dot(localX)), float(cyaxis.Dot(localY)), float(cyaxis.Dot(localZ)));
+		m_coronaMat->SetPushConstant(s_starBasisXName, cxLocal, 0.0f);
+		m_coronaMat->SetPushConstant(s_starBasisYName, cyLocal, 0.0f);
 
 		renderer->SetTransform(matrix4x4f(ctrans * matrix4x4d::ScaleMatrix(coronaRad) * coronaRot));
 		renderer->DrawMesh(m_coronaMesh.get(), m_coronaMat.get());

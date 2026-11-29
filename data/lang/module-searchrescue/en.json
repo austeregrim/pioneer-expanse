@@ -163,6 +163,10 @@
     "description": "",
     "message": "You are not equipped to handle this mission. {unit} {equipment} required."
   },
+  "EXPIRED": {
+    "description": "Displayed when a bulletin board mission posting has expired",
+    "message": "This posting has expired."
+  },
   "FLAVOUR_1_ADTEXT": {
     "description": "",
     "message": "Local STC reports ship crash landed on {planet}. Assistance required."

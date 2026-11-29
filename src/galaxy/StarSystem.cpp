@@ -112,9 +112,9 @@ const Color StarSystem::starRealColors[] = {
 	{ 255, 153, 153 }, // M WF
 	{ 204, 204, 255 }, // B WF
 	{ 255, 204, 255 }, // O WF
-	{ 22, 0, 24 },	   // small Black hole
-	{ 16, 0, 20 },	   // med BH
-	{ 10, 0, 16 }	   // massive BH
+	{ 160, 185, 255 },  // small Black hole
+	{ 255, 205, 145 },  // med BH
+	{ 255, 185, 115 }   // massive BH
 };
 
 const double StarSystem::starLuminosities[] = {

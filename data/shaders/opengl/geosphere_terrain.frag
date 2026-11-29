@@ -106,6 +106,50 @@ vec4 sampleTriPlanar(sampler2D tex, vec3 wPos, vec3 dWdx, vec3 dWdy, vec3 tw, fl
 	return (wSum > 0.0) ? (acc / wSum) : vec4(0.5, 0.5, 0.5, 0.65);
 }
 
+#ifdef TERRAIN_WITH_WATER
+void sampleOceanPlane(vec2 uv, vec2 duvdx, vec2 duvdy, float wt, float nearBlend, int waterQual, out vec2 nXY, out float texH, out float foamField)
+{
+	nXY = vec2(0.0);
+	texH = 0.5;
+	foamField = 0.0;
+
+	if (waterQual == 1) {
+		float s2 = 16.0 / 256.0;
+		vec4 c2 = textureGrad(oceanTexB, uv * s2 + vec2(-wt * 0.048, wt * 0.034), duvdx * s2, duvdy * s2);
+		nXY = (c2.rg * 2.0 - 1.0) * 0.58;
+		texH = c2.b;
+		foamField = c2.a * 0.65;
+	} else if (waterQual == 2) {
+		float s1 = 4.0 / 256.0;
+		float s2 = 16.0 / 256.0;
+		vec4 c1 = textureGrad(oceanTexA, uv * s1 + vec2(wt * 0.022, wt * 0.013), duvdx * s1, duvdy * s1);
+		vec4 c2 = textureGrad(oceanTexB, uv * s2 + vec2(-wt * 0.048, wt * 0.034), duvdx * s2, duvdy * s2);
+		vec2 n1 = c1.rg * 2.0 - 1.0;
+		vec2 n2 = c2.rg * 2.0 - 1.0;
+		nXY = n1 * 0.50 + n2 * 0.42;
+		texH = c1.b * 0.55 + c2.b * 0.45;
+		foamField = (max(c1.a * 0.85, c2.a * 0.95) * 0.72 + c2.a * 0.45) * (0.55 + 0.70 * c1.b);
+	} else {
+		float s0 = 1.0 / 256.0;
+		float s1 = 4.0 / 256.0;
+		float s2 = 16.0 / 256.0;
+		float s3 = 64.0 / 256.0;
+		vec4 c0 = textureGrad(oceanTexA, uv.yx * s0 + vec2(wt * 0.008, -wt * 0.006), duvdx.yx * s0, duvdy.yx * s0);
+		vec4 c1 = textureGrad(oceanTexA, uv * s1 + vec2(wt * 0.022, wt * 0.013), duvdx * s1, duvdy * s1);
+		vec4 c2 = textureGrad(oceanTexB, uv * s2 + vec2(-wt * 0.048, wt * 0.034), duvdx * s2, duvdy * s2);
+		vec4 c3 = textureGrad(oceanTexB, uv.yx * s3 + vec2(wt * 0.095, -wt * 0.072), duvdx.yx * s3, duvdy.yx * s3);
+		vec2 n0 = c0.gr * 2.0 - 1.0;
+		vec2 n1 = c1.rg * 2.0 - 1.0;
+		vec2 n2 = c2.rg * 2.0 - 1.0;
+		vec2 n3 = c3.gr * 2.0 - 1.0;
+		nXY = n0 * 0.16 + n1 * 0.38 + n2 * 0.32 + n3 * (0.24 * nearBlend);
+		texH = c0.b * 0.18 + c1.b * 0.42 + c2.b * 0.28 + mix(c2.b, c3.b, nearBlend) * 0.12;
+		float texFoam = max(c1.a * 0.85, c2.a * 0.95) * 0.70 + (c2.a * 0.55 + c3.a * 0.45 * nearBlend) * 0.55;
+		foamField = texFoam * (0.45 + 0.85 * c0.b);
+	}
+}
+#endif
+
 void main(void)
 {
 	bool enhanced = (enhancedGraphics >= 0.5);
@@ -291,8 +335,15 @@ void main(void)
 
 					if (lavaMask > 0.002 || charredRim > 0.002) {
 						float interior = smoothstep(0.34, 0.78, lavaField);
-						float baseTemp = 0.42 + 0.45 * interior;
-						float detailedTemp = baseTemp;
+						float orbBaseTemp = 0.25 + 0.30 * interior;
+						if (lavaDetailFade < 0.98) {
+							float orbPlates = geoFbm3D(sDir * 24.0 + vec3(macroGrad * 1.2));
+							float orbRifts = geoFbm3D(sDir * 58.0 + vec3(orbPlates * 1.4));
+							float orbFissures = pow(1.0 - abs(orbRifts * 2.0 - 1.0), 2.8) * 0.85
+								+ pow(1.0 - abs(orbPlates * 2.0 - 1.0), 2.4) * 0.35;
+							orbBaseTemp = clamp(orbFissures * (0.55 + 0.45 * interior) + interior * 0.28 - smoothstep(0.50, 0.82, orbPlates) * 0.38, 0.0, 0.95);
+						}
+						float detailedTemp = orbBaseTemp;
 						float lavaFine = 0.5;
 						if (lavaDetailFade > 0.02) {
 							vec3 flowP = worldM * 0.016 + vec3(uTime * 0.020, 0.0, -uTime * 0.014);
@@ -306,7 +357,7 @@ void main(void)
 							float plateBump = (smoothstep(0.35, 0.72, lavaCrust) * 1.4 - cracks * 0.8) * closeFade;
 							bumpMeters = mix(bumpMeters, plateBump, lavaMask * 0.85 * lavaDetailFade);
 						}
-						float lavaTemp = mix(baseTemp, detailedTemp, lavaDetailFade);
+						float lavaTemp = mix(orbBaseTemp, detailedTemp, lavaDetailFade);
 
 						vec3 fissureCol = mix(
 							vec3(0.04, 0.03, 0.03),
@@ -339,8 +390,7 @@ void main(void)
 		if (waterMask > 0.01) {
 			int waterQual = int(WaterParams.w + 0.5);
 			if (waterQual > 0) {
-				// Quality-tiered world-locked FFT ocean waves (1=Medium 1-layer, 2=High 2-layer, 3=Very High 4-cascade)
-				vec2 wPos = worldM.xz * triW.y + worldM.xy * triW.z + worldM.yz * triW.x;
+				// Quality-tiered world-locked tri-planar FFT ocean waves (1=Medium 1-layer, 2=High 2-layer, 3=Very High 4-cascade)
 				float wTurb = clamp(WaterParams.x, 0.30, 2.20);
 				float wSpeed = clamp(WaterParams.y, 0.45, 2.20);
 				float wCapScale = max(WaterParams.z, 0.0);
@@ -349,48 +399,51 @@ void main(void)
 				float waveBlend = exp(-0.000035 * distMeters);
 				float nearBlend = exp(-0.003 * distMeters);
 
-				vec2 nXY = vec2(0.0);
-				float texH = 0.5;
+				vec3 wavePerturb = vec3(0.0);
+				float texH = 0.0;
 				float foamField = 0.0;
+				float wSum = 0.0;
 
-				if (waterQual == 1) {
-					vec4 c2 = texture(oceanTexB, wPos * (16.0 / 256.0) + vec2(-wt * 0.048, wt * 0.034));
-					nXY = (c2.rg * 2.0 - 1.0) * 0.58;
-					texH = c2.b;
-					foamField = c2.a * 0.65;
-				} else if (waterQual == 2) {
-					vec4 c1 = texture(oceanTexA, wPos * (4.0 / 256.0) + vec2(wt * 0.022, wt * 0.013));
-					vec4 c2 = texture(oceanTexB, wPos * (16.0 / 256.0) + vec2(-wt * 0.048, wt * 0.034));
-					vec2 n1 = c1.rg * 2.0 - 1.0;
-					vec2 n2 = c2.rg * 2.0 - 1.0;
-					nXY = n1 * 0.50 + n2 * 0.42;
-					texH = c1.b * 0.55 + c2.b * 0.45;
-					foamField = (max(c1.a * 0.85, c2.a * 0.95) * 0.72 + c2.a * 0.45) * (0.55 + 0.70 * c1.b);
-				} else {
-					vec4 c0 = texture(oceanTexA, wPos.yx * (1.0 / 256.0) + vec2(wt * 0.008, -wt * 0.006));
-					vec4 c1 = texture(oceanTexA, wPos * (4.0 / 256.0) + vec2(wt * 0.022, wt * 0.013));
-					vec4 c2 = texture(oceanTexB, wPos * (16.0 / 256.0) + vec2(-wt * 0.048, wt * 0.034));
-					vec4 c3 = texture(oceanTexB, wPos.yx * (64.0 / 256.0) + vec2(wt * 0.095, -wt * 0.072));
-					vec2 n0 = c0.gr * 2.0 - 1.0;
-					vec2 n1 = c1.rg * 2.0 - 1.0;
-					vec2 n2 = c2.rg * 2.0 - 1.0;
-					vec2 n3 = c3.gr * 2.0 - 1.0;
-					nXY = n0 * 0.16 + n1 * 0.38 + n2 * 0.32 + n3 * (0.24 * nearBlend);
-					texH = c0.b * 0.18 + c1.b * 0.42 + c2.b * 0.28 + mix(c2.b, c3.b, nearBlend) * 0.12;
-					float texFoam = max(c1.a * 0.85, c2.a * 0.95) * 0.70 + (c2.a * 0.55 + c3.a * 0.45 * nearBlend) * 0.55;
-					foamField = texFoam * (0.45 + 0.85 * c0.b);
+				if (triW.x > 0.02) {
+					vec2 pN;
+					float pH, pFoam;
+					sampleOceanPlane(worldM.yz, dWdx.yz, dWdy.yz, wt, nearBlend, waterQual, pN, pH, pFoam);
+					wavePerturb += (varyingObjY * pN.x + varyingObjZ * pN.y) * triW.x;
+					texH += pH * triW.x;
+					foamField += pFoam * triW.x;
+					wSum += triW.x;
+				}
+				if (triW.y > 0.02) {
+					vec2 pN;
+					float pH, pFoam;
+					sampleOceanPlane(worldM.xz, dWdx.xz, dWdy.xz, wt, nearBlend, waterQual, pN, pH, pFoam);
+					wavePerturb += (varyingObjX * pN.x + varyingObjZ * pN.y) * triW.y;
+					texH += pH * triW.y;
+					foamField += pFoam * triW.y;
+					wSum += triW.y;
+				}
+				if (triW.z > 0.02) {
+					vec2 pN;
+					float pH, pFoam;
+					sampleOceanPlane(worldM.xy, dWdx.xy, dWdy.xy, wt, nearBlend, waterQual, pN, pH, pFoam);
+					wavePerturb += (varyingObjX * pN.x + varyingObjY * pN.y) * triW.z;
+					texH += pH * triW.z;
+					foamField += pFoam * triW.z;
+					wSum += triW.z;
 				}
 
-				// World-locked tangent basis aligned with wPos (stays locked to planet surface when banking/pitching)
-				vec3 wTanRaw = varyingObjY * triW.x + varyingObjX * triW.y + varyingObjX * triW.z;
-				vec3 wTanOrtho = wTanRaw - tnorm * dot(wTanRaw, tnorm);
-				vec3 wTan = (dot(wTanOrtho, wTanOrtho) > 1e-4) ? normalize(wTanOrtho) : normalize(cross(vec3(0.0, 1.0, 0.0), tnorm + vec3(0.0, 0.0, 1e-4)));
-				vec3 wBitanRaw = varyingObjZ * (triW.x + triW.y) + varyingObjY * triW.z;
-				vec3 wBitanOrtho = wBitanRaw - tnorm * dot(wBitanRaw, tnorm) - wTan * dot(wBitanRaw, wTan);
-				vec3 wBitan = (dot(wBitanOrtho, wBitanOrtho) > 1e-4) ? normalize(wBitanOrtho) : normalize(cross(tnorm, wTan));
+				if (wSum > 0.0) {
+					float invSum = 1.0 / wSum;
+					wavePerturb *= invSum;
+					texH *= invSum;
+					foamField *= invSum;
+				} else {
+					texH = 0.5;
+				}
 
+				wavePerturb -= tnorm * dot(wavePerturb, tnorm);
 				float normalStrength = (0.78 + 0.32 * nearBlend) * clamp(0.55 + 0.55 * wTurb, 0.35, 1.85) * waveBlend;
-				waterSurfNorm = normalize(tnorm + (wTan * nXY.x + wBitan * nXY.y) * normalStrength);
+				waterSurfNorm = normalize(tnorm + wavePerturb * normalStrength);
 
 				float wOrbital = (waterQual >= 2 && waveBlend < 0.92)
 					? geoNoise3D(sDir * 160.0 + vec3(uTime * 0.07, -uTime * 0.05, uTime * 0.04))

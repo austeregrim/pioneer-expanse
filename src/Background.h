@@ -48,6 +48,7 @@ namespace Background {
 
 		void Draw();
 		void LoadCubeMap(Random &rand);
+		Graphics::Texture *GetCubemap() const { return m_cubemap.Get(); }
 
 	private:
 		void Init();
@@ -103,12 +104,16 @@ namespace Background {
 		Uint32 GetDrawFlags() const { return m_drawFlags; }
 
 		Starfield *GetStarfield() { return &m_starField; }
+		Graphics::Texture *GetSkyboxCubemap() const { return m_universeBox.GetCubemap(); }
+		const matrix4x4d &GetLastTransform() const { return m_lastTransform; }
+		float GetIntensity() const { return m_intensity; }
 
 	private:
 		Graphics::Renderer *m_renderer;
 		MilkyWay m_milkyWay;
 		Starfield m_starField;
 		UniverseBox m_universeBox;
+		matrix4x4d m_lastTransform = matrix4x4d::Identity;
 		Uint32 m_drawFlags;
 		float m_intensity = 1.0f;
 	};

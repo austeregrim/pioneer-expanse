@@ -25,8 +25,6 @@ local colors = ui.theme.colors
 local reticuleCircleRadius = math.min(ui.screenWidth, ui.screenHeight) / 8
 local reticuleCircleThickness = 2.0
 
-local lastTimeAcceleration
-
 -- for modules
 ui.reticuleCircleRadius = reticuleCircleRadius
 ui.reticuleCircleThickness = reticuleCircleThickness
@@ -280,18 +278,8 @@ Event.Register("onGameStart", function()
 	-- Game view will be refreshed on first appearing
 	gameView.leftSidebar:Reset()
 	gameView.rightSidebar:Reset()
-	lastTimeAcceleration = "1x"
+	ui.pauseMenuSavedTimeAccel = nil
 	Input.EnableBindings(true)
-end)
-
-Event.Register("onPauseMenuOpen", function()
-	lastTimeAcceleration = Game.GetTimeAcceleration() ~= Game.GetRequestedTimeAcceleration() and Game.GetRequestedTimeAcceleration() or Game.GetTimeAcceleration()
-	Game.SetTimeAcceleration("paused")
-end)
-
-Event.Register("onPauseMenuClosed", function()
-	Game.SetTimeAcceleration((lastTimeAcceleration == "paused") and "1x" or lastTimeAcceleration)
-	Input.EnableBindings()
 end)
 
 ui.registerHandler('WorldView', function(delta_t, refresh)

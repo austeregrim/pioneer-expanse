@@ -120,3 +120,11 @@ Short One-Shot Audio Cues (Section 3)
 - military-promotion (Military Enlistment / Rank Promotion — ~5–8s fanfare)
         Goal: Formal, disciplined ceremonial salute when earning an enlistment commission or rank promotion.
         AI Prompt: Short 6-second hard sci-fi military fanfare, crisp snare roll into bold triumphant brass fifths and clean futuristic synth shimmer, disciplined naval ceremony, resolute finish, instrumental, no loop
+
+Where to Generate the Short One-Shot Cues (5–10s)
+AI Music / Audio-Stinger Tools:
+ElevenLabs Sound Effects / Music (elevenlabs.io) — very strong at exact-duration (5–10s) cinematic stings, orchestral hits, and synth power-down sweeps via text prompts.
+Stable Audio (stableaudio.com) — lets you specify exact clip length (e.g. 8s) so stingers end cleanly instead of generating a 2–3 minute song.
+Udio / Suno — if using a full-song generator, generate with "short intro sting, 8 seconds, clean ending" and trim/fade the best 6–10 second phrase in Audacity before exporting to .ogg.
+Local Procedural / Repo-Style Approach:
+If you want crisp synth/chime cues like system-discovered or out-of-fuel without external services, we can also extend a Python generator script (similar to scripts/generate_cockpit_chimes.py) to synthesize and export .ogg stingers directly.

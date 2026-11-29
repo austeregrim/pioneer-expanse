@@ -75,6 +75,10 @@
     "description": "",
     "message": "Nice to meet you. Please approach to within 100 m to complete the cargo transfer!"
   },
+  "EXPIRED": {
+    "description": "Displayed when a bulletin board mission posting has expired",
+    "message": "This posting has expired."
+  },
   "FAILURE_MSG_ARMS_DEALER": {
     "description": "",
     "message": "You fool. The client's not gonna like this!"

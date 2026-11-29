@@ -61,7 +61,7 @@ float fbm3D(vec3 p)
 void main(void)
 {
 	float crossDist = abs(vUV.y * 2.0 - 1.0);
-	float edgeFade = smoothstep(1.0, 0.70, crossDist);
+	float edgeFade = smoothstep(1.0, 0.15, crossDist);
 	if (edgeFade <= 0.001)
 		discard;
 
@@ -70,8 +70,8 @@ void main(void)
 	float speed = vMeta.y;
 	float height = vMeta.z;
 
-	float core = exp(-crossDist * crossDist * 9.5);
-	float sheath = exp(-crossDist * crossDist * 2.6) * 0.45;
+	float core = exp(-crossDist * crossDist * 3.8) * 0.62;
+	float sheath = exp(-crossDist * crossDist * 1.4) * 0.42;
 	float ribbon = (core + sheath) * edgeFade;
 
 	// Animated plasma striations streaming along the arch and subtle cross-filament breakup
@@ -80,7 +80,7 @@ void main(void)
 	float plasma = smoothstep(0.22, 0.82, streamNoise * 0.65 + fineFilament * 0.35);
 
 	// Smooth footpoint fade and slow per-arch eruptive modulation
-	float footFade = smoothstep(0.0, 0.09, vUV.x) * smoothstep(1.0, 0.91, vUV.x);
+	float footFade = smoothstep(0.0, 0.14, vUV.x) * smoothstep(1.0, 0.86, vUV.x);
 	float pulse = 0.42 + 0.58 * (0.5 + 0.5 * sin(t * speed + phase * 6.2831853));
 
 	vec3 baseCol = clamp(starColor.rgb, vec3(0.12), vec3(1.0));

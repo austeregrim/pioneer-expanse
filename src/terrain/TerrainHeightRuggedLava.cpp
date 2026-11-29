@@ -15,24 +15,24 @@ template <>
 TerrainHeightFractal<TerrainHeightRuggedLava>::TerrainHeightFractal(const SystemBody *body) :
 	Terrain(body)
 {
-	SetFracDef(0, m_maxHeightInMeters, m_rand.Double(1e6, 1e7));
+	SetFracDef(0, m_maxHeightInMeters, m_planetRadius * m_rand.Double(0.32, 0.58));
 	double height = m_maxHeightInMeters * 1.0;
-	SetFracDef(1, m_maxHeightInMeters, m_rand.Double(50.0, 100.0) * m_maxHeightInMeters);
-	SetFracDef(2, height, m_rand.Double(4.0, 20.0) * height);
-	SetFracDef(3, height, m_rand.Double(12.0, 200.0) * height);
+	SetFracDef(1, m_maxHeightInMeters, m_planetRadius * m_rand.Double(0.18, 0.34));
+	SetFracDef(2, height, m_planetRadius * m_rand.Double(0.08, 0.16));
+	SetFracDef(3, height, m_planetRadius * m_rand.Double(0.14, 0.28));
 
 	height = m_maxHeightInMeters * 0.3;
-	SetFracDef(4, m_maxHeightInMeters, m_rand.Double(100.0, 200.0) * m_maxHeightInMeters);
-	SetFracDef(5, height, m_rand.Double(2.5, 3.5) * height);
+	SetFracDef(4, m_maxHeightInMeters, m_planetRadius * m_rand.Double(0.10, 0.20));
+	SetFracDef(5, height, m_planetRadius * m_rand.Double(0.03, 0.06));
 
-	// volcanoes
-	SetFracDef(6, height, 6e6, 100000.0);
-	SetFracDef(7, height, 3e6, 1000.0);
+	// broad shield volcanoes & secondary calderas scaled to planet radius
+	SetFracDef(6, height, m_planetRadius * 0.42, std::max(1000.0, m_planetRadius * 0.012));
+	SetFracDef(7, height, m_planetRadius * 0.22, std::max(500.0, m_planetRadius * 0.002));
 
-	// canyon
-	SetFracDef(8, m_maxHeightInMeters * 0.4, 4e6, 100.0);
-	// bumps/rocks
-	SetFracDef(9, height * 0.001, m_rand.Double(10, 100), 2.0);
+	// tectonic rifts & canyons
+	SetFracDef(8, m_maxHeightInMeters * 0.4, m_planetRadius * 0.35, std::max(100.0, m_planetRadius * 0.0005));
+	// fine surface rocks
+	SetFracDef(9, height * 0.002, m_rand.Double(80.0, 220.0), 4.0);
 }
 
 template <>
@@ -40,67 +40,44 @@ void TerrainHeightFractal<TerrainHeightRuggedLava>::GetHeights(const vector3d *v
 {
 	for (size_t i = 0; i < count; i++) {
 		const vector3d &p = vP[i];
-		double continents = octavenoise(m_fracdef[0], Clamp(0.725 - (m_sealevel / 2), 0.1, 0.725), p) - m_sealevel;
-		if (continents < 0.0) {
-			heightsOut[i] = 0.0;
+		double continents = octavenoise(m_fracdef[0], Clamp(0.68 - (m_sealevel * 0.45), 0.15, 0.68), p) - m_sealevel;
+		double basinMask = Clamp(continents * 2.4, 0.0, 1.0);
+		if (continents <= 0.0) {
+			// Smooth low-lying basaltic lava plains rather than an abrupt flat clip
+			double plain = octavenoise(m_fracdef[5], 0.5, p) * 0.04;
+			heightsOut[i] = std::max(0.0, m_maxHeight * plain * Clamp(1.0 + continents * 2.0, 0.0, 1.0));
 			continue;
 		}
 
-		double mountain_distrib = octavenoise(m_fracdef[1], 0.55, p);
-		double mountains = octavenoise(m_fracdef[2], 0.5, p) * ridged_octavenoise(m_fracdef[2], 0.575, p);
+		double mountain_distrib = octavenoise(m_fracdef[1], 0.52, p);
+		double ridge = ridged_octavenoise(m_fracdef[2], 0.55, p);
+		double mountains = octavenoise(m_fracdef[2], 0.5, p) * ridge * ridge;
 		double mountains2 = octavenoise(m_fracdef[3], 0.5, p);
 		double hill_distrib = octavenoise(m_fracdef[4], 0.5, p);
 		double hills = hill_distrib * m_fracdef[5].amplitude * octavenoise(m_fracdef[5], 0.5, p);
 		double rocks = octavenoise(m_fracdef[9], 0.5, p);
 
-		double n = continents - (m_fracdef[0].amplitude * m_sealevel);
-		//double n = (megavolcano_function(p) + volcano_function(p) + smlvolcano_function(p));
-		n += mountains * mountains2 * 5.0 * megavolcano_function(m_fracdef[6], p);
-		n += 2.5 * megavolcano_function(m_fracdef[6], p);
-		n += mountains * mountains2 * 5.0 * volcano_function(m_fracdef[6], p) * volcano_function(m_fracdef[6], p);
-		n += 2.5 * volcano_function(m_fracdef[6], p);
+		double n = continents * 0.38;
 
-		n += mountains * mountains2 * 7.5 * megavolcano_function(m_fracdef[7], p);
-		n += 2.5 * megavolcano_function(m_fracdef[7], p);
-		n += mountains * mountains2 * 7.5 * volcano_function(m_fracdef[7], p) * volcano_function(m_fracdef[7], p);
-		n += 2.5 * volcano_function(m_fracdef[7], p);
+		// Broad shield volcanoes and volcanic calderas
+		double megaV = megavolcano_function(m_fracdef[6], p);
+		double secV = volcano_function(m_fracdef[7], p);
+		n += megaV * (0.35 + 0.30 * mountains2);
+		n += secV * (0.28 + 0.25 * mountains);
 
-		//n += 1.4*(continents - targ.continents.amplitude*targ.sealevel + (volcano_function(p)*1)) ;
-		//smooth canyon transitions and limit height of canyon placement
-		if (n < .01)
-			n += n * 100.0f * canyon3_ridged_function(m_fracdef[8], p);
-		else
-			n += canyon3_ridged_function(m_fracdef[8], p);
+		// Tectonic rift valleys carved smoothly into highlands
+		double rift = canyon3_ridged_function(m_fracdef[8], p) * 0.55 + canyon2_ridged_function(m_fracdef[8], p) * 0.35;
+		n += rift * Clamp(n * 8.0, 0.0, 1.0);
 
-		if (n < .01)
-			n += n * 100.0f * canyon2_ridged_function(m_fracdef[8], p);
-		else
-			n += canyon2_ridged_function(m_fracdef[8], p);
-		n *= 0.5;
+		// Ridged mountain chains & rolling ash/basalt hills
+		n += basinMask * mountains * mountain_distrib * m_fracdef[2].amplitude * 0.95;
+		n += basinMask * mountains2 * mountains2 * m_fracdef[3].amplitude * 0.32;
+		n += basinMask * hills * 0.65;
 
-		n += continents * hills * hill_distrib * mountain_distrib;
+		// Fine surface rock texture
+		n += basinMask * mountain_distrib * m_fracdef[9].amplitude * rocks * rocks * 1.4;
 
-		mountains = octavenoise(m_fracdef[1], 0.5, p) *
-			m_fracdef[2].amplitude * mountains * mountains * mountains;
-		mountains2 = octavenoise(m_fracdef[4], 0.5, p) *
-			m_fracdef[3].amplitude * mountains2 * mountains2 * mountains2;
-		/*mountains = fractal(2, targ.mountainDistrib, (m_seed>>2)&3, p) *
-			targ.mountains.amplitude * mountains*mountains*mountains;
-		mountains2 = fractal(24, targ.mountainDistrib, (m_seed>>2)&3, p) *
-			targ.mountains.amplitude * mountains*mountains*mountains;*/
-
-		n += continents * mountains * hill_distrib;
-		if (n < 0.01)
-			n += continents * mountains2 * n * 40.0f;
-		else
-			n += continents * mountains2 * .4f;
-		n *= 0.2;
-		n += mountains * mountains2 * mountains2 * hills * hills * hill_distrib * mountain_distrib * 20.0;
-
-		rocks = continents * mountain_distrib * m_fracdef[9].amplitude * rocks * rocks * rocks * 2.0;
-		n += rocks;
-
-		n = (n < 0.0 ? 0.0 : m_maxHeight * n);
-		heightsOut[i] = n;
+		n = Clamp(n, 0.0, 1.35);
+		heightsOut[i] = m_maxHeight * n;
 	}
 }

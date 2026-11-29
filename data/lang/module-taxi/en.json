@@ -99,6 +99,10 @@
     "description": "",
     "message": "Excellent."
   },
+  "EXPIRED": {
+    "description": "Displayed when a bulletin board mission posting has expired",
+    "message": "This posting has expired."
+  },
   "FLAVOUR_0_ADTEXT": {
     "description": "",
     "message": "Wanted: Passage for a small group to {system} system. Will pay {cash}."

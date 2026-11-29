@@ -521,6 +521,9 @@ void StarSystemCustomGenerator::CustomGetKidsOf(RefCountedPtr<StarSystem::Genera
 
 		// Copy all system body parameters from the custom system body
 		*kid = csbody->bodyData;
+		if (kid->GetSuperType() == SystemBody::SUPERTYPE_STAR && (kid->IsBlackHole() || kid->m_starColor == Color(255, 0, 255, 255))) {
+			kid->GenerateStarColor();
+		}
 
 		kid->SetOrbitFromParameters();
 		kid->SetAtmFromParameters();
@@ -579,6 +582,9 @@ bool StarSystemCustomGenerator::ApplyToSystem(Random &rng, RefCountedPtr<StarSys
 
 	SystemBody *rootBody = system->NewBody();
 	*rootBody = csbody->bodyData;
+	if (rootBody->GetSuperType() == SystemBody::SUPERTYPE_STAR && (rootBody->IsBlackHole() || rootBody->m_starColor == Color(255, 0, 255, 255))) {
+		rootBody->GenerateStarColor();
+	}
 	rootBody->m_parent = 0;
 	rootBody->m_isCustomBody = true;
 	rootBody->SetAtmFromParameters();
