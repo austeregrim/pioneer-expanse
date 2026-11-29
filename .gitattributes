@@ -4,3 +4,4 @@
 *.DAE -text
 *.obj -text
 *.OBJ -text
+data/music/old export-ignore
