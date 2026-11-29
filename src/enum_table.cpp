@@ -104,6 +104,7 @@ const struct EnumItem ENUM_ShipAICmdName[] = {
 	{ "CMD_HOLDPOSITION", int(AICommand::CmdName::CMD_HOLDPOSITION) },
 	{ "CMD_FORMATION", int(AICommand::CmdName::CMD_FORMATION) },
 	{ "CMD_DEPART", int(AICommand::CmdName::CMD_DEPART) },
+	{ "CMD_LAND", int(AICommand::CmdName::CMD_LAND) },
 	{ 0, 0 },
 };
 

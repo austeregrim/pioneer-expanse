@@ -5,9 +5,11 @@
 #include "Frame.h"
 #include "Game.h"
 #include "Pi.h"
+#include "Planet.h"
 #include "Player.h"
 #include "Ship.h"
 #include "ShipAICmd.h"
+#include "galaxy/SystemBody.h"
 #include "ship/Propulsion.h"
 #include "ship/SupercruiseController.h"
 #include "Space.h"
@@ -157,9 +159,13 @@ void Ship::AIClearInstructions()
 	}
 	if (!m_curAICmd) return;
 
+	const bool wasAutoDocking = (m_curAICmd->GetType() == AICommand::CMD_DOCK);
 	delete m_curAICmd; // rely on destructor to kill children
 	m_curAICmd = 0;
 	m_decelerating = false; // don't adjust unless AI is running
+	if (wasAutoDocking && IsType(ObjectType::PLAYER) && !IsDead() && Pi::game) {
+		LuaEvent::Queue("onAutoDockChanged", this, false);
+	}
 }
 
 void Ship::AIGetStatusText(char *str)
@@ -294,6 +300,9 @@ void Ship::AIDock(SpaceStation *target)
 	SetFuelReserve((GetFuel() < 0.5) ? GetFuel() / 2 : 0.25);
 
 	m_curAICmd = new AICmdDock(this, target);
+	if (IsType(ObjectType::PLAYER) && Pi::game) {
+		LuaEvent::Queue("onAutoDockChanged", this, true, target);
+	}
 }
 
 void Ship::AIDepart(SpaceStation *target)
@@ -342,6 +351,50 @@ void Ship::AIOrbit(Body *target, double alt)
 	SetFuelReserve((GetFuel() < 0.5) ? GetFuel() / 2 : 0.25);
 
 	m_curAICmd = new AICmdFlyAround(this, target, alt);
+}
+
+void Ship::AILand(Planet *target)
+{
+	if (!target || !target->GetSystemBody() ||
+		target->GetSystemBody()->GetSuperType() != SystemBody::SUPERTYPE_ROCKY_PLANET) {
+		return;
+	}
+	if (m_flightState == LANDED || m_flightState == DOCKED || m_flightState == HYPERSPACE)
+		return;
+
+	if (SpaceStation *st = FindContainingOrbitalStation(this)) {
+		if (!(m_curAICmd && m_curAICmd->GetType() == AICommand::CMD_DEPART))
+			AIDepart(st);
+		return;
+	}
+
+	AIClearInstructions();
+
+	if (IsType(ObjectType::PLAYER) && m_supercruise) {
+		const double dist = GetPositionRelTo(target).Length() - target->GetPhysRadius();
+		if (m_flightState == SUPERCRUISE || dist > SupercruiseController::SUBLIGHT_AUTOPILOT_MAX_DIST) {
+			if (m_flightState == SUPERCRUISE && m_supercruise->IsSafeDisengageReady()) {
+				m_supercruise->SafeDisengage();
+				return;
+			}
+			if (m_supercruise->HasAssistModule()) {
+				static_cast<Player *>(this)->SetNavTarget(target);
+				m_supercruise->SetAssistActive(true, false);
+			} else {
+				if (m_flightState == SUPERCRUISE && dist <= SupercruiseController::SAFE_DISENGAGE_DIST) {
+					m_supercruise->ShowStatusMessage("SLOW DOWN TO DISENGAGE VELOCITY (<1,000 KM/S) BEFORE LANDING", 5.0f);
+				} else {
+					m_supercruise->ShowStatusMessage("PLANET BEYOND SUB-LIGHT AUTOPILOT RANGE (>2,500 KM) — ENGAGE SUPERCRUISE [J] OR EQUIP AUTOPILOT MK 2", 5.0f);
+				}
+				Sound::BodyMakeNoise(this, "beep", 0.5f);
+			}
+			return;
+		}
+	}
+
+	SetFuelReserve((GetFuel() < 0.5) ? GetFuel() / 2 : 0.25);
+
+	m_curAICmd = new AICmdLand(this, target);
 }
 
 void Ship::AIHoldPosition()

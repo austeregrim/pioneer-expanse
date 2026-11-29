@@ -143,6 +143,37 @@ local function button_undock()
 	return false
 end
 
+local function button_land()
+	if player:IsDocked() or player:IsLanded() or player:IsSupercruiseActive() or player:IsSupercruiseCharging() then
+		return false
+	end
+	if (player["autopilot_cap"] or 0) < 1 then
+		return false
+	end
+	local fb = player.frameBody
+	if not fb or not fb:isa("Planet") then
+		return false
+	end
+	local sb = fb.GetSystemBody and fb:GetSystemBody()
+	if not sb or sb.superType ~= "ROCKY_PLANET" then
+		return false
+	end
+	local isLanding = player.GetCurrentAICommand and (player:GetCurrentAICommand() == "CMD_LAND") or false
+	local tip = isLanding
+		and ("Cancel Auto-Land on " .. fb.label)
+		or ("Autopilot: Land on " .. fb.label .. " (Nearest Surface)")
+	if ui.mainMenuButton(icons.landing_gear_down, tip .. "##auto_land", isLanding) then
+		if isLanding then
+			player:CancelAI()
+		else
+			player:SetFlightControlState("CONTROL_AUTOPILOT")
+			player:AILand(fb)
+		end
+		ui.playSfx("OK")
+	end
+	return true
+end
+
 local speed_limiter = (function()
 	-- 'const'
 	local ANIM_LENGTH = 15 -- frames
@@ -324,6 +355,7 @@ local function displayAutoPilotWindow()
 				if button_supercruise() then ui.sameLine() end
 				if button_hyperspace() then ui.sameLine() end
 				if button_undock() then ui.sameLine() end
+				if button_land() then ui.sameLine() end
 				if not player:IsSupercruiseActive() then
 					speed_limiter.show()
 				end

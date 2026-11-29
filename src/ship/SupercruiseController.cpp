@@ -750,8 +750,10 @@ void SupercruiseController::EnterSupercruise()
 
 	Sound::BodyMakeNoise(m_ship, "Hyperdrive_Jump", 1.0f);
 	ShowStatusMessage("SUPERCRUISE ENGAGED", 3.5f);
-	if (m_ship && m_ship->IsType(ObjectType::PLAYER))
+	if (m_ship && m_ship->IsType(ObjectType::PLAYER)) {
 		Sound::CockpitVoice::Enqueue("fsd_engaged", Sound::CockpitVoice::Priority::ADVISORY, 4.0f);
+		LuaEvent::Queue("onSupercruiseStateChanged", m_ship, true);
+	}
 }
 
 void SupercruiseController::EnterSupercruiseImmediate(double initialSpeed)
@@ -941,8 +943,12 @@ void SupercruiseController::DropIntoRing(Planet *planet, const std::string &reas
 
 	Sound::BodyMakeNoise(m_ship, "Hyperdrive_Abort", 1.0f);
 	ShowStatusMessage(reason.empty() ? "DROPPED INTO PLANETARY RING" : reason, 5.0f);
-	if (m_ship && m_ship->IsType(ObjectType::PLAYER))
+	if (m_ship && m_ship->IsType(ObjectType::PLAYER)) {
 		Sound::CockpitVoice::Enqueue("fsd_disengaged", Sound::CockpitVoice::Priority::ADVISORY, 4.0f);
+		LuaEvent::Queue("onSupercruiseStateChanged", m_ship, false);
+		if (planet)
+			LuaEvent::Queue("onEnterRing", m_ship, planet);
+	}
 }
 
 void SupercruiseController::ApplyExitForwardMomentum(const vector3d &baseRefVel, double forwardSpeed, bool preserveOrbitalVelocity, bool autoDocking)
@@ -1190,8 +1196,10 @@ void SupercruiseController::SafeDisengage()
 	} else {
 		ShowStatusMessage("SAFE DISENGAGE COMPLETE", 4.0f);
 	}
-	if (m_ship && m_ship->IsType(ObjectType::PLAYER))
+	if (m_ship && m_ship->IsType(ObjectType::PLAYER)) {
 		Sound::CockpitVoice::Enqueue("fsd_disengaged", Sound::CockpitVoice::Priority::ADVISORY, 4.0f);
+		LuaEvent::Queue("onSupercruiseStateChanged", m_ship, false);
+	}
 }
 
 void SupercruiseController::ClearStaleSupercruiseTarget()
@@ -1246,8 +1254,10 @@ void SupercruiseController::NormalDrop(const std::string &reason)
 
 	Sound::BodyMakeNoise(m_ship, "Hyperdrive_Abort", 1.0f);
 	ShowStatusMessage(reason.empty() ? "DROPPED FROM SUPERCRUISE" : reason, 4.0f);
-	if (m_ship && m_ship->IsType(ObjectType::PLAYER))
+	if (m_ship && m_ship->IsType(ObjectType::PLAYER)) {
 		Sound::CockpitVoice::Enqueue("fsd_disengaged", Sound::CockpitVoice::Priority::ADVISORY, 4.0f);
+		LuaEvent::Queue("onSupercruiseStateChanged", m_ship, false);
+	}
 }
 
 void SupercruiseController::EmergencyDrop(const std::string &reason)
@@ -1288,8 +1298,10 @@ void SupercruiseController::EmergencyDrop(const std::string &reason)
 
 	Sound::BodyMakeNoise(m_ship, "Hyperdrive_Abort", 1.0f);
 	ShowStatusMessage(reason.empty() ? "EMERGENCY DROP — SHIELD OVERLOAD & FSD COOLDOWN" : reason, 6.0f);
-	if (m_ship && m_ship->IsType(ObjectType::PLAYER))
+	if (m_ship && m_ship->IsType(ObjectType::PLAYER)) {
 		Sound::CockpitVoice::Enqueue("fsd_emergency_drop", Sound::CockpitVoice::Priority::CRITICAL, 5.0f);
+		LuaEvent::Queue("onSupercruiseStateChanged", m_ship, false);
+	}
 }
 
 void SupercruiseController::Reset()
@@ -2647,8 +2659,16 @@ int SupercruiseController::GetInterdictorLevel() const
 	return m_ship->Properties().Get("fsd_interdictor_cap");
 }
 
-void SupercruiseController::ClearInterdiction()
+void SupercruiseController::ClearInterdiction(bool emitEndedEvent)
 {
+	Ship *playerShip = nullptr;
+	if (emitEndedEvent && m_interdictRole != INTERDICT_NONE) {
+		if (m_ship && m_ship->IsType(ObjectType::PLAYER))
+			playerShip = m_ship;
+		else if (m_interdictPeer && m_interdictPeer->IsType(ObjectType::PLAYER))
+			playerShip = m_interdictPeer;
+	}
+
 	if (m_interdictPeer && m_interdictPeer->GetSupercruise()) {
 		SupercruiseController *peerSc = m_interdictPeer->GetSupercruise();
 		if (peerSc->m_interdictPeer == m_ship) {
@@ -2670,6 +2690,10 @@ void SupercruiseController::ClearInterdiction()
 	m_interdictElapsed = 0.0;
 	m_submitTimer = 0.0;
 	m_submitting = false;
+
+	if (playerShip && !playerShip->IsDead() && Pi::game) {
+		LuaEvent::Queue("onInterdictionEnded", playerShip);
+	}
 }
 
 bool SupercruiseController::CanInterdict(const Ship *target, std::string *outReason) const
@@ -2870,6 +2894,8 @@ bool SupercruiseController::StartInterdiction(Ship *target)
 		targetSc->ShowStatusMessage("INTERDICTION DETECTED — ALIGN WITH ESCAPE VECTOR OR THROTTLE TO 0% TO SUBMIT", 6.0f);
 		Sound::CockpitVoice::Enqueue("interdiction_detected", Sound::CockpitVoice::Priority::CRITICAL, 6.0f);
 	}
+	LuaEvent::Queue("onInterdictionStarted", m_ship, target);
+	LuaEvent::Emit();
 	return true;
 }
 
@@ -2974,7 +3000,7 @@ void SupercruiseController::DropPairFromInterdiction(Ship *attacker, Ship *targe
 	if (!attSc || !tgtSc)
 		return;
 
-	attSc->ClearInterdiction();
+	attSc->ClearInterdiction(false);
 
 	attSc->m_charging = false;
 	attSc->m_assistActive = false;
@@ -3068,5 +3094,9 @@ void SupercruiseController::DropPairFromInterdiction(Ship *attacker, Ship *targe
 	}
 
 	LuaEvent::Queue("onInterdictionDrop", attacker, target, submitted);
+	if (attacker->IsType(ObjectType::PLAYER))
+		LuaEvent::Queue("onSupercruiseStateChanged", attacker, false);
+	if (target->IsType(ObjectType::PLAYER))
+		LuaEvent::Queue("onSupercruiseStateChanged", target, false);
 	LuaEvent::Emit();
 }
