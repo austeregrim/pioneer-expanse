@@ -25,7 +25,8 @@ local function displayTimeWindow()
 	if Game.InHyperspace() and Game.CurrentView() == "WorldView" then
 		local dur = Game.GetHyperspaceDuration and Game.GetHyperspaceDuration() or 0
 		local prog = Game.GetHyperspaceProgress and Game.GetHyperspaceProgress() or 0
-		if dur >= 4.0 * 86400.0 and (prog / 100000.0) >= 0.55 then
+		local accelRate = math.max(1.0, (Game.GetTimeAccelRate and Game.GetTimeAccelRate()) or 100000.0)
+		if dur >= 4.0 * 86400.0 and (prog / accelRate) >= 0.40 then
 			return
 		end
 	end

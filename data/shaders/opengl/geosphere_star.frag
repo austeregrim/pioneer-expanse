@@ -59,6 +59,22 @@ float fbm3D(vec3 p)
 	return sum;
 }
 
+float ridgedFbm3D(vec3 p)
+{
+	float sum = 0.0;
+	float weight = 0.5;
+	float norm = 0.0;
+	for (int i = 0; i < 3; ++i) {
+		float r = 1.0 - abs(noise3D(p) * 2.0 - 1.0);
+		r *= r;
+		sum += weight * r;
+		norm += weight;
+		p = p * 2.13 + vec3(7.9, 15.3, 11.7);
+		weight *= 0.5;
+	}
+	return sum / norm;
+}
+
 void main(void)
 {
 	vec4 baseCol = material.emission + vertexColor;
@@ -76,7 +92,7 @@ void main(void)
 	vec3 V = normalize(-eyePos);
 	float NdotV = clamp(dot(N, V), 0.0, 1.0);
 
-	// Animated 3D domain-warped convective granulation & dense boiling plasma
+	// Animated 3D domain-warped convective granulation, ridged plasma filaments, and dense boiling cells
 	// objPos is the seamless unit sphere direction from a_normal
 	float t = uTime * 0.032;
 	vec3 sphereDir = normalize(objPos);
@@ -94,25 +110,29 @@ void main(void)
 	float granMicro = noise3D(p * 18.0 + warp * 2.0 + vec3(t * 1.8, -t * 1.2, t * 0.9));
 	float granGrain = noise3D(p * 36.0 - vec3(t * 2.2, t * 1.4, -t * 1.1));
 
-	float plasma = clamp(granMacro * 0.34 + granMid * 0.30 + granFine * 0.20 + granMicro * 0.10 + granGrain * 0.06, 0.0, 1.0);
+	// Multi-scale 3D ridged magnetic plasma filaments across the photosphere
+	float ridgeMacro = ridgedFbm3D(p * 0.95 + warp * 1.4 + vec3(0.0, t * 0.45, -t * 0.35));
+	float ridgeFine = ridgedFbm3D(p * 3.8 - warp * 1.1 + vec3(t * 0.8, -t * 0.5, 0.0));
+
+	float plasma = clamp(granMacro * 0.32 + granMid * 0.28 + granFine * 0.18 + ridgeMacro * 0.10 + granMicro * 0.07 + granGrain * 0.05, 0.0, 1.0);
 
 	// Crisp convective cell ridges & fine solar boiling network
-	float filaments = 1.0 - abs(granFine * 2.0 - 1.0);
-	filaments = pow(clamp(filaments, 0.0, 1.0), 2.2);
+	float filaments = clamp(ridgeMacro * 0.55 + ridgeFine * 0.45, 0.0, 1.0);
+	filaments = pow(filaments, 1.8);
 	float microCells = 1.0 - abs(granMicro * 2.0 - 1.0);
 	microCells = pow(clamp(microCells, 0.0, 1.0), 1.8);
 
 	// Magnetic sunspot pores and incandescent faculae ridges
 	float spotMask = smoothstep(0.24, 0.39, granMacro * 0.82 + granMid * 0.18);
-	float faculae = smoothstep(0.60, 0.83, plasma + filaments * 0.22 + microCells * 0.10);
+	float faculae = smoothstep(0.58, 0.84, plasma + filaments * 0.28 + microCells * 0.10);
 
 	// Eddington-style limb darkening + softer radiant chromosphere edge
 	float limbDark = pow(NdotV, 0.52);
 	float chromoRim = pow(1.0 - NdotV, 3.8);
 
-	vec3 starRGB = clamp(baseCol.rgb, vec3(0.08), vec3(1.0));
+	vec3 starRGB = clamp(mix(material.emission.rgb, material.emission.rgb * (0.45 + 0.85 * vertexColor.rgb), 0.75) + vertexColor.rgb * 0.15, vec3(0.06), vec3(1.0));
 	vec3 deepCool = starRGB * vec3(0.26, 0.10, 0.04);
-	vec3 fieryMid = starRGB * (0.58 + 0.66 * plasma + 0.24 * filaments + 0.12 * microCells);
+	vec3 fieryMid = starRGB * (0.58 + 0.62 * plasma + 0.28 * filaments + 0.12 * microCells);
 	vec3 hotCore = mix(starRGB, vec3(1.0, 0.97, 0.88), 0.72);
 
 	// Combine granulation, sunspots, limb darkening, and incandescent faculae

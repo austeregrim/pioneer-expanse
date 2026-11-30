@@ -82,8 +82,9 @@ void BaseSphere::DrawAtmosphereSurface(Graphics::Renderer *renderer,
 {
 	PROFILE_SCOPED()
 	assert(m_atmos != nullptr);
-	const vector3d yaxis = campos.Normalized();
-	const vector3d zaxis = vector3d(1.0, 0.0, 0.0).Cross(yaxis).Normalized();
+	const vector3d yaxis = campos.NormalizedSafe();
+	const vector3d ref = (std::abs(yaxis.x) < 0.9) ? vector3d(1.0, 0.0, 0.0) : vector3d(0.0, 1.0, 0.0);
+	const vector3d zaxis = ref.Cross(yaxis).NormalizedSafe();
 	const vector3d xaxis = yaxis.Cross(zaxis);
 	const matrix4x4d invrot = matrix4x4d::MakeRotMatrix(xaxis, yaxis, zaxis).Inverse();
 

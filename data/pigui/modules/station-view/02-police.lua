@@ -48,12 +48,12 @@ local militaryBannerColor = Color(100, 225, 165, 255)
 local deputyStatusBanner = nil
 local deputyBannerColor = Color(100, 225, 165, 255)
 local cachedFrontlines = nil
-local resolvedPathCache = {}
-local coreBubbleIndexed = false
+local showGalacticFrontlines = false
 
 local CRISIS_TYPE_LABELS = {
 	BLOCKADE = "Blockade",
 	INSURGENCY = "Insurgency",
+	PIRATE_RAID = "Pirate Raid",
 	INDUSTRIAL_DISASTER = "Industrial Disaster",
 }
 
@@ -70,21 +70,6 @@ local function formatCrisisTypeLabel(crisisType)
 	end))
 end
 
-local function indexNearbySystems(originSys)
-	if not originSys then return end
-	if originSys.name and originSys.path then
-		resolvedPathCache[string.lower(originSys.name)] = originSys.path:SystemOnly()
-	end
-	local ok, nearby = pcall(function() return originSys:GetNearbySystems(35) end)
-	if ok and nearby then
-		for _, s in ipairs(nearby) do
-			if s.name and s.path then
-				resolvedPathCache[string.lower(s.name)] = s.path:SystemOnly()
-			end
-		end
-	end
-end
-
 local function refreshActiveFrontlines()
 	cachedFrontlines = {}
 	local okFC, FrontlineCommon = pcall(require, 'modules.FrontlineSupport.FrontlineCommon')
@@ -93,83 +78,65 @@ local function refreshActiveFrontlines()
 		return
 	end
 
-	local frontlineCrises = {}
-	local missingAny = false
-	for _, c in ipairs(MacroGalaxyEngine.GetActiveCrises() or {}) do
-		if FrontlineCommon.IsFrontlineCrisis(c) and c.system and c.system ~= "" then
-			table.insert(frontlineCrises, c)
-			if not resolvedPathCache[string.lower(c.system)] then
-				missingAny = true
-			end
-		end
-	end
-	if #frontlineCrises == 0 then
-		return
+	local enlistedFaction = FactionRoles.GetActiveEnlistment()
+	if enlistedFaction and MacroGalaxyEngine.EnsureEnlistedFactionPresence then
+		MacroGalaxyEngine.EnsureEnlistedFactionPresence(enlistedFaction)
 	end
 
 	local curSys = Game.system
 	local curSysPath = curSys and curSys.path and curSys.path:SystemOnly() or nil
-	if missingAny and curSys then
-		indexNearbySystems(curSys)
-		missingAny = false
-		for _, c in ipairs(frontlineCrises) do
-			if not resolvedPathCache[string.lower(c.system)] then
-				missingAny = true
-				break
-			end
-		end
-	end
-
-	if missingAny and not coreBubbleIndexed then
-		coreBubbleIndexed = true
-		local okSol, solSys = pcall(function() return SystemPath.New(0, 0, 0, 0):GetStarSystem() end)
-		if okSol and solSys then
-			indexNearbySystems(solSys)
-		end
-	end
-
 	local localFactionName = (curSys and curSys.faction and curSys.faction.name) or nil
-	local enlistedFaction = FactionRoles.GetActiveEnlistment()
 
-	for _, c in ipairs(frontlineCrises) do
-		local systemPath = resolvedPathCache[string.lower(c.system)]
-		local starSystem = nil
-		if systemPath then
-			local okSys, ss = pcall(function() return systemPath:GetStarSystem() end)
-			if okSys and ss then
-				starSystem = ss
-			else
-				resolvedPathCache[string.lower(c.system)] = nil
-				systemPath = nil
-			end
-		end
+	for _, c in ipairs(MacroGalaxyEngine.GetActiveCrises() or {}) do
+		if FrontlineCommon.IsFrontlineCrisis(c) and c.system and c.system ~= "" then
+			local systemPath, starSystem = FrontlineCommon.ResolveCrisisPath(c, 60)
+			local factionName = c.factionName or (starSystem and starSystem.faction and starSystem.faction.name) or "Unknown"
+			local isEnlisted = (enlistedFaction ~= nil and factionName == enlistedFaction)
 
-		local factionName = (starSystem and starSystem.faction and starSystem.faction.name) or "Unknown"
-		local isHere = false
-		local distanceLy = nil
-		if systemPath and curSysPath then
-			if systemPath:IsSameSystem(curSysPath) then
-				isHere = true
-				distanceLy = 0.0
-			else
-				local okDist, dist = pcall(function() return curSysPath:DistanceTo(systemPath) end)
-				if okDist and dist then
-					distanceLy = dist
+			if showGalacticFrontlines or isEnlisted or not enlistedFaction then
+				local isHere = false
+				local distanceLy = nil
+				if systemPath and curSysPath then
+					if systemPath:IsSameSystem(curSysPath) then
+						isHere = true
+						distanceLy = 0.0
+					else
+						local okDist, dist = pcall(function() return curSysPath:DistanceTo(systemPath) end)
+						if okDist and dist then
+							distanceLy = dist
+						end
+					end
 				end
+
+				local activityLabel = formatCrisisTypeLabel(c.type)
+				if c.type == "BLOCKADE" and c.opponentFaction then
+					activityLabel = "Blockade vs. " .. c.opponentFaction
+				elseif c.type == "PIRATE_RAID" then
+					activityLabel = "Pirate Raid (Cartel)"
+				elseif c.type == "INSURGENCY" then
+					activityLabel = "Insurgency (Separatists)"
+				end
+
+				local progressPct = math.min(99, math.max(0, math.floor(c.progress or 0)))
+				local rate = math.max(0.5, tonumber(c.progressRate) or 2.0)
+				local daysLeft = math.max(1, math.ceil((100.0 - (c.progress or 0)) / rate))
+
+				table.insert(cachedFrontlines, {
+					systemName = c.system,
+					systemPath = systemPath,
+					factionName = factionName,
+					opponentFaction = c.opponentFaction,
+					activityLabel = activityLabel,
+					severity = c.severity or 1,
+					progressPct = progressPct,
+					daysLeft = daysLeft,
+					distanceLy = distanceLy,
+					isHere = isHere,
+					isEnlistedFaction = isEnlisted,
+					isLocalFaction = (localFactionName ~= nil and factionName == localFactionName),
+				})
 			end
 		end
-
-		table.insert(cachedFrontlines, {
-			systemName = c.system,
-			systemPath = systemPath,
-			factionName = factionName,
-			activityLabel = formatCrisisTypeLabel(c.type),
-			severity = c.severity or 1,
-			distanceLy = distanceLy,
-			isHere = isHere,
-			isEnlistedFaction = (enlistedFaction ~= nil and factionName == enlistedFaction),
-			isLocalFaction = (localFactionName ~= nil and factionName == localFactionName),
-		})
 	end
 
 	table.sort(cachedFrontlines, function(a, b)
@@ -678,6 +645,12 @@ local policeTabs = {
 					milInfo.commendations or 0
 				))
 
+				if (milInfo.reprimands or 0) > 0 then
+					ui.withStyleColors({ Text = (milInfo.reprimands >= 2) and colors.alertRed or amber }, function()
+						ui.text(string.format("Disciplinary Reprimands: %d / 3 (3 reprimands result in dishonourable discharge)", milInfo.reprimands))
+					end)
+				end
+
 				-- Rank XP Progress Gauge
 				local prevMinXP = 0
 				for _, r in ipairs(FactionRoles.MILITARY_RANKS) do
@@ -727,15 +700,154 @@ local policeTabs = {
 				end
 			end
 
-			-- Section 2: Active Military Frontlines (only visible while enlisted)
-			if FactionRoles.GetActiveEnlistment() ~= nil then
+			-- Section 2 & 3: Direct Naval Command Orders & Active Military Frontlines (visible while enlisted)
+			local enlistedFaction = FactionRoles.GetActiveEnlistment()
+			if enlistedFaction ~= nil then
+				local okMO, MilitaryOrders = pcall(require, 'modules.FrontlineSupport.MilitaryOrders')
+				if okMO and MilitaryOrders and MilitaryOrders.GetState then
+					ui.spacing()
+					ui.separator()
+					ui.spacing()
+
+					ui.withFont(orbiteer.heading, function()
+						ui.text("Naval Command Orders — " .. enlistedFaction)
+					end)
+					ui.sameLine()
+					if ui.button("Refresh Orders##moRefresh", nil) then
+						MilitaryOrders.RefreshOrders(true)
+						ui.playSfx("OK")
+					end
+					ui.spacing()
+
+					local moState = MilitaryOrders.GetState()
+					local mand = moState and moState.mandatoryOrder or nil
+					if mand then
+						ui.withStyleColors({ Text = colors.alertRed }, function()
+							ui.text("[REQUIRED PRIORITY ORDER] " .. mand.title)
+						end)
+						ui.textWrapped(mand.brief or "")
+						ui.withStyleColors({ Text = gold }, function()
+							ui.text(string.format("Target: %s (%s, %.1f ly)   |   Deadline: %s   |   Pay: %s (+%d XP)",
+								mand.targetStationName or "Port",
+								mand.targetSystemName or "System",
+								mand.distLy or 0,
+								Format.Date(mand.due),
+								Format.Money(mand.reward or 0, false),
+								mand.militaryXP or 0
+							))
+						end)
+						if ui.button("Accept Required Order##moAccReq", nil) then
+							local ok, msg = MilitaryOrders.AcceptOrder(mand.id)
+							militaryStatusBanner = msg
+							militaryBannerColor = ok and green or colors.alertRed
+							if ok then ui.playSfx("OK") end
+						end
+						ui.sameLine()
+						if ui.button("Plot Course##moPlotReq", nil) then
+							local ok, msg = MilitaryOrders.PlotOrderDestination(mand.id)
+							militaryStatusBanner = msg
+							militaryBannerColor = ok and green or colors.alertRed
+							if ok then ui.playSfx("OK") end
+						end
+						ui.sameLine()
+						if ui.button("Decline (Reprimand)##moDecReq", nil) then
+							local ok, msg = MilitaryOrders.DeclineMandatoryOrder(mand.id)
+							militaryStatusBanner = msg
+							militaryBannerColor = amber
+							cachedFrontlines = nil
+						end
+						ui.spacing()
+					end
+
+					if moState and moState.activeOrders and #moState.activeOrders > 0 then
+						ui.withFont(pionillium.heading, function()
+							ui.text("Active Assigned Orders")
+						end)
+						for idx, ord in ipairs(moState.activeOrders) do
+							local tag = ord.isMandatory and "[REQUIRED] " or "[ACTIVE] "
+							local statusExtra = ""
+							if ord.kind == "FRONTIER_PATROL" then
+								statusExtra = string.format(" (%d/%d hostiles)", ord.killsDone or 0, ord.killsRequired or 1)
+							elseif ord.kind == "GARRISON_EVAC" then
+								statusExtra = ord.pickupDone and " (Personnel Aboard)" or " (Awaiting Pickup)"
+							elseif ord.kind == "FRONTLINE_SUPPLY" or ord.kind == "DISASTER_RELIEF" then
+								statusExtra = ord.cargoLoaded and " (Cargo Loaded)" or " (Cargo Needed)"
+							end
+							ui.withStyleColors({ Text = ord.isMandatory and amber or green }, function()
+								ui.text(tag .. ord.title .. statusExtra)
+							end)
+							ui.text(string.format("  Target: %s (%.1f ly)  |  Due: %s  |  Pay: %s",
+								ord.targetSystemName or "Unknown",
+								ord.distLy or 0,
+								Format.Date(ord.due),
+								Format.Money(ord.reward or 0, false)
+							))
+							ui.sameLine()
+							if ui.button("Plot##moActPlot_" .. tostring(idx), nil) then
+								local ok, msg = MilitaryOrders.PlotOrderDestination(ord.id)
+								militaryStatusBanner = msg
+								militaryBannerColor = ok and green or colors.alertRed
+								if ok then ui.playSfx("OK") end
+							end
+						end
+						ui.spacing()
+					end
+
+					local standingList = moState and moState.standingOrders or {}
+					if #standingList > 0 then
+						ui.withFont(pionillium.heading, function()
+							ui.text("Available Standing Orders")
+						end)
+						for idx, ord in ipairs(standingList) do
+							ui.text(string.format("• %s  —  %.1f ly  |  %s (+%d XP)",
+								ord.title,
+								ord.distLy or 0,
+								Format.Money(ord.reward or 0, false),
+								ord.militaryXP or 0
+							))
+							ui.withStyleColors({ Text = colors.fontDim }, function()
+								ui.textWrapped("  " .. (ord.brief or ""))
+							end)
+							if ui.button("Accept##moAcc_" .. tostring(idx), nil) then
+								local ok, msg = MilitaryOrders.AcceptOrder(ord.id)
+								militaryStatusBanner = msg
+								militaryBannerColor = ok and green or colors.alertRed
+								if ok then ui.playSfx("OK") end
+							end
+							ui.sameLine()
+							if ui.button("Plot##moPlot_" .. tostring(idx), nil) then
+								local ok, msg = MilitaryOrders.PlotOrderDestination(ord.id)
+								militaryStatusBanner = msg
+								militaryBannerColor = ok and green or colors.alertRed
+								if ok then ui.playSfx("OK") end
+							end
+							ui.spacing()
+						end
+					elseif not mand then
+						ui.withStyleColors({ Text = colors.fontDim }, function()
+							ui.textWrapped("No standing orders currently posted. Click Refresh Orders to query Naval Command.")
+						end)
+					end
+				end
+
 				ui.spacing()
 				ui.separator()
 				ui.spacing()
 
 				ui.withFont(orbiteer.heading, function()
-					ui.text("Active Military Frontlines")
+					ui.text("Active Military Frontlines — " .. enlistedFaction)
 				end)
+				ui.spacing()
+
+				local changedFilter, newFilter = ui.checkbox("Show Other Factions' Conflicts (No Rank XP)##flFilter", showGalacticFrontlines)
+				if changedFilter then
+					showGalacticFrontlines = newFilter
+					cachedFrontlines = nil
+				end
+				ui.sameLine()
+				if ui.button("Refresh##flRefresh", nil) then
+					cachedFrontlines = nil
+				end
 				ui.spacing()
 
 				if cachedFrontlines == nil then
@@ -744,15 +856,21 @@ local policeTabs = {
 
 				if #cachedFrontlines == 0 then
 					ui.withStyleColors({ Text = colors.fontDim }, function()
-						ui.textWrapped("No active military frontlines or warzone deployments are currently reported across regional space.")
+						ui.textWrapped(string.format(
+							"No active shooting frontlines currently reported within %s territory. Standing Naval Command orders remain available above.",
+							enlistedFaction
+						))
 					end)
 				else
+					local numCols = showGalacticFrontlines and 6 or 5
 					ui.withStyleVars({ CellPadding = widgetSizes.tablePadding }, function()
-						if ui.beginTable("##FrontlinesTable", 6, { "BordersInnerH" }) then
+						if ui.beginTable("##FrontlinesTable", numCols, { "BordersInnerH" }) then
 							ui.tableSetupColumn("System", "WidthStretch")
-							ui.tableSetupColumn("Faction", "WidthStretch")
-							ui.tableSetupColumn("Activity", "WidthFixed")
-							ui.tableSetupColumn("Stage", "WidthFixed")
+							if showGalacticFrontlines then
+								ui.tableSetupColumn("Faction", "WidthStretch")
+							end
+							ui.tableSetupColumn("Conflict / Belligerents", "WidthStretch")
+							ui.tableSetupColumn("Status", "WidthFixed")
 							ui.tableSetupColumn("Distance", "WidthFixed")
 							ui.tableSetupColumn("Nav", "WidthFixed")
 							ui.withFont(pionillium.heading, function()
@@ -760,32 +878,26 @@ local policeTabs = {
 							end)
 							for idx, entry in ipairs(cachedFrontlines) do
 								ui.tableNextRow()
-								local rowColor = entry.isEnlistedFaction and gold or (entry.isHere and green or nil)
+								local rowColor = entry.isEnlistedFaction and gold or (entry.isHere and green or colors.fontDim)
 
 								ui.tableNextColumn()
-								if rowColor then
-									ui.withStyleColors({ Text = rowColor }, function()
-										ui.text(entry.systemName)
-									end)
-								else
+								ui.withStyleColors({ Text = rowColor }, function()
 									ui.text(entry.systemName)
-								end
+								end)
 
-								ui.tableNextColumn()
-								local facText = entry.isEnlistedFaction and (entry.factionName .. " (Enlisted)") or entry.factionName
-								if rowColor then
+								if showGalacticFrontlines then
+									ui.tableNextColumn()
+									local facText = entry.isEnlistedFaction and (entry.factionName .. " (Enlisted)") or (entry.factionName .. " (No XP)")
 									ui.withStyleColors({ Text = rowColor }, function()
 										ui.text(facText)
 									end)
-								else
-									ui.text(facText)
 								end
 
 								ui.tableNextColumn()
 								ui.text(entry.activityLabel)
 
 								ui.tableNextColumn()
-								ui.text(string.format("Stage %d", entry.severity))
+								ui.text(string.format("Stage %d (%d%%, ~%dd)", entry.severity, entry.progressPct or 0, entry.daysLeft or 1))
 
 								ui.tableNextColumn()
 								if entry.isHere then
@@ -951,14 +1063,12 @@ view = StationView:registerView({
 
 Event.Register("onGameStart", function()
 	cachedFrontlines = nil
-	resolvedPathCache = {}
-	coreBubbleIndexed = false
+	showGalacticFrontlines = false
 end)
 
 Event.Register("onGameEnd", function()
 	cachedFrontlines = nil
-	resolvedPathCache = {}
-	coreBubbleIndexed = false
+	showGalacticFrontlines = false
 end)
 
 Event.Register("onShipDocked", function(player, station)

@@ -41,13 +41,21 @@ void TerrainHeightFractal<TerrainHeightAsteroid2>::GetHeights(const vector3d *vP
 
 		double h = (oblate + highlands) * shapeScale;
 
-		// Rheasilvia-style southern polar mega-basin with central peak
-		if (q.y < -0.55) {
-			const double u = Clamp((1.0 + q.y) / 0.45, 0.0, 1.0); // 0 at south pole, 1 at rim
-			const double bowl = (u * u - 1.0) * 0.72;
-			const double rim = 0.28 * u * u * u * u;
-			const double peak = 0.32 * exp(-u * u * 18.0);
-			h += (bowl + rim + peak) * shapeScale * 0.42;
+		// Rheasilvia-style southern polar mega-basin with central peak and smooth outer ejecta rim
+		const double poleAng = acos(Clamp(-q.y, -1.0, 1.0));
+		constexpr double basinR = 0.85; // ~49 deg angular radius
+		if (poleAng < basinR * 1.55) {
+			const double u = poleAng / basinR;
+			const double peak = 0.30 * exp(-u * u * 18.0);
+			if (u < 1.0) {
+				const double bowl = (u * u - 1.0) * 0.72;
+				const double rim = 0.22 * u * u * u * u;
+				h += (bowl + rim + peak) * shapeScale * 0.40;
+			} else {
+				const double t = (1.55 - u) / 0.55;
+				const double outerRim = 0.22 * t * t * (3.0 - 2.0 * t);
+				h += (outerRim + peak) * shapeScale * 0.40;
+			}
 		}
 
 		// Dense multi-scale impact craters with central peaks on largest impacts

@@ -33,9 +33,9 @@ float getAtmosMieG()
 vec2 getDensityAtPoint(const in vec3 rayStart, const in sampler2D densityLUT)
 {
 	float height = length(rayStart) - geosphereRadius; // in meters
-	float maxHeight = (geosphereAtmosTopRad - 1.f) * geosphereRadius;
+	float maxHeight = max((geosphereAtmosTopRad - 1.f) * geosphereRadius, 1.0);
 
-	float ratio = height / maxHeight;
+	float ratio = clamp(height / maxHeight, 0.0, 1.0);
 
 	return exp(texture(densityLUT, vec2(0.0, ratio)).xy);
 }
@@ -120,8 +120,8 @@ vec3 calcTransmittancePrecomputed(const in vec2 opticalDepth, const in vec3 beta
 
 vec3 calculateRayTransmittancePrecomputed(const in vec3 rayStart, const in vec3 rayDir, const in sampler2D scatterLUT, const in vec3 betaR, const in vec3 betaM, const in vec3 betaOzone)
 {
-	float height_scaled = clamp((length(rayStart) - 1) / (geosphereAtmosTopRad - 1), 0, 1);
-	float cos_phi = dot(rayDir, normalize(rayStart));
+	float height_scaled = clamp((length(rayStart) - 1.0) / max(geosphereAtmosTopRad - 1.0, 1e-6), 0.0, 1.0);
+	float cos_phi = clamp(dot(rayDir, normalize(rayStart)), -1.0, 1.0);
 	float alpha = acos(cos_phi) / PI;
 	vec2 density = exp(texture(scatterLUT, vec2(alpha, height_scaled)).xy);
 	return calcTransmittancePrecomputed(density, betaR, betaM, betaOzone);
@@ -129,11 +129,14 @@ vec3 calculateRayTransmittancePrecomputed(const in vec3 rayStart, const in vec3 
 
 vec3 directLight2dLUTPrecomputed(const in vec3 a, const in vec3 b, const in sampler2D scatterLUT, const in vec3 betaR, const in vec3 betaM, const in vec3 betaOzone) {
 	float height = length(a) - geosphereRadius;
-	float maxHeight = geosphereAtmosTopRad * geosphereRadius - geosphereRadius;
+	float maxHeight = max((geosphereAtmosTopRad - 1.0) * geosphereRadius, 1.0);
 
-	float height_scaled = height / maxHeight;
+	float height_scaled = clamp(height / maxHeight, 0.0, 1.0);
 
-	float cos_phi = dot(normalize(b - a), normalize(a));
+	vec3 diffAB = b - a;
+	float abLen = length(diffAB);
+	vec3 abDir = (abLen > 1e-4) ? (diffAB / abLen) : normalize(a);
+	float cos_phi = clamp(dot(abDir, normalize(a)), -1.0, 1.0);
 	vec2 density = exp(texture(scatterLUT, vec2(acos(cos_phi) / PI, height_scaled)).xy);
 
 	return calcTransmittancePrecomputed(density, betaR, betaM, betaOzone);
@@ -333,11 +336,11 @@ vec3 calcTransmittance(const in vec2 opticalDepth)
 vec3 calculateRayTransmittance(const in vec3 rayStart, const in vec3 rayDir, const in sampler2D scatterLUT)
 {
 	// Compute the height of the sampled point in the atmosphere in 0..1
-	float height_scaled = clamp((length(rayStart) - 1) / (geosphereAtmosTopRad - 1), 0, 1);
+	float height_scaled = clamp((length(rayStart) - 1.0) / max(geosphereAtmosTopRad - 1.0, 1e-6), 0.0, 1.0);
 
 	// To compute the density of the atmosphere along the ray, we need to know
 	// the angle of the ray relative to vertical.
-	float cos_phi = dot(rayDir, normalize(rayStart)); //* 0.5 + 0.5;
+	float cos_phi = clamp(dot(rayDir, normalize(rayStart)), -1.0, 1.0); //* 0.5 + 0.5;
 	float alpha = acos(cos_phi) / PI;
 
 	// Density is stored to the texture in log scale

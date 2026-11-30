@@ -272,7 +272,11 @@ void Beam::StaticUpdate(const float timeStep)
 	CollisionContact c;
 
 	Frame *frame = Frame::GetFrame(GetFrame());
-	frame->GetCollisionSpace()->TraceRay(GetPosition(), m_dir.Normalized(), m_length, &c, static_cast<ModelBody *>(m_parent)->GetGeom());
+	if (!frame || !frame->GetCollisionSpace())
+		return;
+
+	ModelBody *parentModel = dynamic_cast<ModelBody *>(m_parent);
+	frame->GetCollisionSpace()->TraceRay(GetPosition(), m_dir.Normalized(), m_length, &c, parentModel ? parentModel->GetGeom() : nullptr);
 
 	if (c.userData1) {
 		Body *hit = static_cast<Body *>(c.userData1);

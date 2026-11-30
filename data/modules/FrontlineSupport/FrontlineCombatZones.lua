@@ -124,7 +124,7 @@ local function evaluateSystemZone()
 	local crisis = getMacroCrisis(sysName)
 	if not crisis then return end
 	if crisis.category ~= "FRONTLINE" then return end
-	if crisis.type ~= "INSURGENCY" and crisis.type ~= "BLOCKADE" then return end
+	if crisis.type ~= "INSURGENCY" and crisis.type ~= "BLOCKADE" and crisis.type ~= "PIRATE_RAID" then return end
 	if (crisis.severity or 1) < 2 then return end
 
 	local sysFaction = (Game.system.faction and Game.system.faction.name) or nil
@@ -215,7 +215,9 @@ local function trySpawnOrReinforceWave()
 		shipId = policeShipId,
 		label = activeZone.factionName .. " Defense Wing",
 	}
-	local hostileLabel = (activeZone.crisisType == "BLOCKADE") and "Blockade Enforcer" or "Insurgent Raider"
+	local hostileLabel = (activeZone.crisisType == "BLOCKADE") and "Blockade Enforcer"
+		or (activeZone.crisisType == "PIRATE_RAID") and "Corsair Raider"
+		or "Insurgent Raider"
 	local hostileTemplate = MissionUtils.ShipTemplates.GenericPirate:clone {
 		label = hostileLabel,
 	}

@@ -989,6 +989,34 @@ const float Game::s_timeInvAccelRates[] = {
 	0.00001f // hyperspace
 };
 
+float Game::GetTimeAccelRate() const
+{
+	if (m_timeAccel == TIMEACCEL_HYPERSPACE && m_hyperspaceDuration > 0.0) {
+		const double baseRate = static_cast<double>(s_timeAccelRates[TIMEACCEL_HYPERSPACE]);
+		const double days = m_hyperspaceDuration / 86400.0;
+		// Smoothly map multi-day jumps into a 5s..15s real-time window:
+		// ~5.4s (1 wk), ~6.8s (2 wk), ~9.3s (1 mo), ~12.1s (2 mo), ~13.5s (3 mo), -> 15.0s max
+		const double extraDays = std::max(0.0, days - 5.0);
+		const double targetRealDuration = 5.0 + 10.0 * (1.0 - exp(-extraDays / 45.0));
+		const double dynamicRate = m_hyperspaceDuration / targetRealDuration;
+		return static_cast<float>(std::max(baseRate, dynamicRate));
+	}
+	return s_timeAccelRates[m_timeAccel];
+}
+
+float Game::GetInvTimeAccelRate() const
+{
+	if (m_timeAccel == TIMEACCEL_HYPERSPACE) {
+		return 1.0f / GetTimeAccelRate();
+	}
+	return s_timeInvAccelRates[m_timeAccel];
+}
+
+float Game::GetTimeStep() const
+{
+	return GetTimeAccelRate() * (1.0f / PHYSICS_HZ);
+}
+
 void Game::SetTimeAccel(TimeAccel t)
 {
 	// don't want player to spin like mad when hitting time accel

@@ -86,14 +86,24 @@ void main(void)
 	// Distance outside stellar photosphere limb (r = 1.0)
 	float h = max(0.0, r - 0.97);
 
-	// 1. Tight boiling chromosphere atmosphere hugging the star's limb
-	float chromoNoise = fbm3D(limbDir * 5.2 + vec3(0.0, t * 0.28, 0.0));
+	// 1. Tight boiling chromosphere atmosphere hugging the star's limb (constant angular frequency)
+	vec3 chromoAnim = vec3(sin(t * 0.35) * 0.45, cos(t * 0.27) * 0.45, sin(t * 0.21 + 1.3) * 0.45);
+	float chromoNoise = fbm3D(limbDir * 4.2 + chromoAnim);
 	float chromosphere = exp(-h * (13.5 - 3.5 * chromoNoise)) * smoothstep(0.88, 1.0, r);
 
-	// 2. Animated radial coronal streamers / plasma plumes advecting outward along limbDir
-	float streamerNoise = fbm3D(limbDir * (2.6 + h * 1.25) - limbDir * (t * 0.34));
-	float finePlumes = fbm3D(limbDir * (5.0 + h * 2.05) + vec3(3.1, -1.7, 2.3) - limbDir * (t * 0.56));
-	float plumeMask = smoothstep(0.34, 0.78, streamerNoise * 0.72 + finePlumes * 0.28);
+	// 2. Animated radial coronal streamers / plasma plumes (constant angular frequency + bounded dual-phase outward flow)
+	float flowPhase1 = fract(h * 0.45 - t * 0.12);
+	float flowPhase2 = fract(flowPhase1 + 0.5);
+	float flowBlend = abs(flowPhase1 * 2.0 - 1.0);
+	float s1 = fbm3D(limbDir * 2.4 + limbDir * (flowPhase1 * 1.15));
+	float s2 = fbm3D(limbDir * 2.4 + limbDir * (flowPhase2 * 1.15) + vec3(13.7, -9.3, 5.1));
+	float streamerNoise = mix(s1, s2, flowBlend);
+
+	float p1 = fbm3D(limbDir * 4.2 + vec3(3.1, -1.7, 2.3) + limbDir * (flowPhase1 * 1.45));
+	float p2 = fbm3D(limbDir * 4.2 + vec3(16.8, -11.0, 7.4) + limbDir * (flowPhase2 * 1.45));
+	float finePlumes = mix(p1, p2, flowBlend);
+
+	float plumeMask = smoothstep(0.36, 0.76, streamerNoise * 0.72 + finePlumes * 0.28);
 	float streamers = exp(-h * 3.1) * plumeMask * smoothstep(0.92, 1.03, r);
 
 	// 3. Soft wide atmospheric corona glow

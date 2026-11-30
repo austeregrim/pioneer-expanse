@@ -115,15 +115,15 @@ void sampleOceanPlane(vec2 uv, vec2 duvdx, vec2 duvdy, float wt, float nearBlend
 
 	if (waterQual == 1) {
 		float s2 = 16.0 / 256.0;
-		vec4 c2 = textureGrad(oceanTexB, uv * s2 + vec2(-wt * 0.048, wt * 0.034), duvdx * s2, duvdy * s2);
+		vec4 c2 = textureGrad(oceanTexB, fract(uv * s2) + fract(vec2(-wt * 0.048, wt * 0.034)), duvdx * s2, duvdy * s2);
 		nXY = (c2.rg * 2.0 - 1.0) * 0.58;
 		texH = c2.b;
 		foamField = c2.a * 0.65;
 	} else if (waterQual == 2) {
 		float s1 = 4.0 / 256.0;
 		float s2 = 16.0 / 256.0;
-		vec4 c1 = textureGrad(oceanTexA, uv * s1 + vec2(wt * 0.022, wt * 0.013), duvdx * s1, duvdy * s1);
-		vec4 c2 = textureGrad(oceanTexB, uv * s2 + vec2(-wt * 0.048, wt * 0.034), duvdx * s2, duvdy * s2);
+		vec4 c1 = textureGrad(oceanTexA, fract(uv * s1) + fract(vec2(wt * 0.022, wt * 0.013)), duvdx * s1, duvdy * s1);
+		vec4 c2 = textureGrad(oceanTexB, fract(uv * s2) + fract(vec2(-wt * 0.048, wt * 0.034)), duvdx * s2, duvdy * s2);
 		vec2 n1 = c1.rg * 2.0 - 1.0;
 		vec2 n2 = c2.rg * 2.0 - 1.0;
 		nXY = n1 * 0.50 + n2 * 0.42;
@@ -134,10 +134,10 @@ void sampleOceanPlane(vec2 uv, vec2 duvdx, vec2 duvdy, float wt, float nearBlend
 		float s1 = 4.0 / 256.0;
 		float s2 = 16.0 / 256.0;
 		float s3 = 64.0 / 256.0;
-		vec4 c0 = textureGrad(oceanTexA, uv.yx * s0 + vec2(wt * 0.008, -wt * 0.006), duvdx.yx * s0, duvdy.yx * s0);
-		vec4 c1 = textureGrad(oceanTexA, uv * s1 + vec2(wt * 0.022, wt * 0.013), duvdx * s1, duvdy * s1);
-		vec4 c2 = textureGrad(oceanTexB, uv * s2 + vec2(-wt * 0.048, wt * 0.034), duvdx * s2, duvdy * s2);
-		vec4 c3 = textureGrad(oceanTexB, uv.yx * s3 + vec2(wt * 0.095, -wt * 0.072), duvdx.yx * s3, duvdy.yx * s3);
+		vec4 c0 = textureGrad(oceanTexA, fract(uv.yx * s0) + fract(vec2(wt * 0.008, -wt * 0.006)), duvdx.yx * s0, duvdy.yx * s0);
+		vec4 c1 = textureGrad(oceanTexA, fract(uv * s1) + fract(vec2(wt * 0.022, wt * 0.013)), duvdx * s1, duvdy * s1);
+		vec4 c2 = textureGrad(oceanTexB, fract(uv * s2) + fract(vec2(-wt * 0.048, wt * 0.034)), duvdx * s2, duvdy * s2);
+		vec4 c3 = textureGrad(oceanTexB, fract(uv.yx * s3) + fract(vec2(wt * 0.095, -wt * 0.072)), duvdx.yx * s3, duvdy.yx * s3);
 		vec2 n0 = c0.gr * 2.0 - 1.0;
 		vec2 n1 = c1.rg * 2.0 - 1.0;
 		vec2 n2 = c2.rg * 2.0 - 1.0;

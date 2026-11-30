@@ -100,7 +100,7 @@ namespace {
 			s_previewTime = customTime;
 			if (renderer) {
 				prevShaderTime = renderer->GetShaderTime();
-				renderer->SetShaderTime(float(std::fmod(std::max(0.0, customTime), 86400.0 * 365.0)));
+				renderer->SetShaderTime(float(std::fmod(std::max(0.0, customTime), 10000.0)));
 			}
 		}
 
@@ -203,6 +203,29 @@ namespace {
 			penX += int(slot->advance.x >> 6);
 		}
 	}
+
+	static double GetOrbitRefRadius(const Body *body, const SystemBody *sbody)
+	{
+		if (sbody && sbody->GetSuperType() == SystemBody::SUPERTYPE_STAR)
+			return std::max(sbody->GetRadius(), 100.0);
+		return body ? std::max(body->GetClipRadius(), 100.0) : 6371000.0;
+	}
+
+	static float GetOrbitMinDist(const Body *body, const SystemBody *sbody)
+	{
+		const double refRad = GetOrbitRefRadius(body, sbody);
+		if (sbody && sbody->GetSuperType() == SystemBody::SUPERTYPE_STAR)
+			return float(std::max(10.0, refRad * (sbody->IsBlackHole() ? 2.2 : 1.20)));
+		return float(std::max(10.0, refRad * 1.0005));
+	}
+
+	static float GetDefaultOrbitDist(const Body *body, const SystemBody *sbody)
+	{
+		const double refRad = GetOrbitRefRadius(body, sbody);
+		if (sbody && sbody->GetSuperType() == SystemBody::SUPERTYPE_STAR)
+			return float(refRad * (sbody->IsBlackHole() ? 8.5 : 3.0));
+		return float(refRad * 2.2);
+	}
 } // namespace
 
 bool ObjectViewerView::IsInspectorEnabled()
@@ -291,8 +314,7 @@ void ObjectViewerView::SetTargetBody(Body *body)
 	m_systemBody = nullptr;
 	if (body) {
 		ReloadState();
-		const double rad = std::max(body->GetClipRadius(), 100.0);
-		viewingDist = float(rad * 2.2);
+		viewingDist = GetDefaultOrbitDist(body, m_systemBody);
 		m_altitudeM = 2000.0;
 	}
 }
@@ -327,8 +349,7 @@ void ObjectViewerView::SetTargetSystemBody(RefCountedPtr<StarSystem> system, Sys
 	m_userSelectedBody = true;
 	m_explicitTargetOnSwitch = true;
 
-	const double rad = std::max(b->GetClipRadius(), 100.0);
-	viewingDist = float(rad * 2.2);
+	viewingDist = GetDefaultOrbitDist(b, sbody);
 	m_altitudeM = 2000.0;
 }
 
@@ -441,7 +462,7 @@ void ObjectViewerView::ValidateTargetBody()
 			m_isTerrainBody = false;
 			m_systemBody = nullptr;
 			ReloadState();
-			viewingDist = float(std::max(nav->GetClipRadius(), 100.0) * 2.2);
+			viewingDist = GetDefaultOrbitDist(nav, m_systemBody);
 		}
 	}
 
@@ -452,7 +473,7 @@ void ObjectViewerView::ValidateTargetBody()
 				m_isTerrainBody = false;
 				m_systemBody = nullptr;
 				ReloadState();
-				viewingDist = float(std::max(b->GetClipRadius(), 100.0) * 2.2);
+				viewingDist = GetDefaultOrbitDist(b, m_systemBody);
 				break;
 			}
 		}
@@ -843,8 +864,9 @@ void ObjectViewerView::Update()
 			const float step = shiftHeld ? 1.03f : 1.15f;
 			viewingDist *= (wheel > 0) ? (1.0f / step) : step;
 		}
-		const float minDist = float(std::max(10.0, m_targetBody->GetClipRadius() * 1.0005));
-		const float maxDist = float(std::max(1e12, m_targetBody->GetClipRadius() * 60.0));
+		const float minDist = GetOrbitMinDist(m_targetBody, m_systemBody);
+		const double maxRef = std::max(m_targetBody->GetClipRadius(), GetOrbitRefRadius(m_targetBody, m_systemBody));
+		const float maxDist = float(std::max(1e12, maxRef * 60.0));
 		viewingDist = Clamp(viewingDist, minDist, maxDist);
 	}
 
@@ -910,7 +932,7 @@ void ObjectViewerView::DrawInfoWindow()
 	const float ms = (fps > 0.001f) ? (1000.0f / fps) : 0.0f;
 	const double altMeters = m_surfaceMode
 		? m_altitudeM
-		: std::max(0.0, double(viewingDist) - m_targetBody->GetClipRadius());
+		: std::max(0.0, double(viewingDist) - GetOrbitRefRadius(m_targetBody, m_systemBody));
 
 	const double activeTime = m_useCustomTime ? m_customTime : (Pi::game ? Pi::game->GetTime() : 0.0);
 	const Time::DateTime dt(activeTime);
@@ -1022,7 +1044,8 @@ void ObjectViewerView::DrawControlsWindow()
 	if (ImGui::RadioButton("Surface / Horizon", m_surfaceMode))
 		m_surfaceMode = true;
 
-	const double bodyRad = m_targetBody ? std::max(m_targetBody->GetClipRadius(), 100.0) : 6371000.0;
+	const double bodyRad = GetOrbitRefRadius(m_targetBody, m_systemBody);
+	const float minOrbDist = GetOrbitMinDist(m_targetBody, m_systemBody);
 	if (ImGui::Button("50 m")) { m_surfaceMode = true; m_altitudeM = 50.0; }
 	ImGui::SameLine();
 	if (ImGui::Button("2 km")) { m_surfaceMode = true; m_altitudeM = 2000.0; }
@@ -1030,9 +1053,9 @@ void ObjectViewerView::DrawControlsWindow()
 	if (ImGui::Button("8 km")) { m_surfaceMode = true; m_altitudeM = 8000.0; }
 	ImGui::SameLine();
 	if (ImGui::Button("40 km")) { m_surfaceMode = true; m_altitudeM = 40000.0; }
-	if (ImGui::Button("Orbit (1.5R)")) { m_surfaceMode = false; viewingDist = float(bodyRad * 1.5); }
+	if (ImGui::Button("Orbit (1.5R)")) { m_surfaceMode = false; viewingDist = std::max(minOrbDist, float(bodyRad * 1.5)); }
 	ImGui::SameLine();
-	if (ImGui::Button("Far (4R)")) { m_surfaceMode = false; viewingDist = float(bodyRad * 4.0); }
+	if (ImGui::Button("Far (4R)")) { m_surfaceMode = false; viewingDist = std::max(minOrbDist, float(bodyRad * 4.0)); }
 	ImGui::SameLine();
 	if (ImGui::Button("Level Camera")) { m_rollDeg = 0.0f; m_pitchDeg = 0.0f; }
 

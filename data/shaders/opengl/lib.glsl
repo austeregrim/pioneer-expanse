@@ -14,10 +14,14 @@ vec2 raySphereIntersect(in vec3 sphereCenter, in vec3 rayDir, in float radius)
 {
 	vec3 v = -sphereCenter;
 	float b = -dot(v, rayDir);
-	float det = (b * b) - dot(v, v) + (radius * radius);
+	vec3 q = v + b * rayDir;
+	float qLen = length(q);
+	float det = (radius - qLen) * (radius + qLen);
+	if (det <= 0.0)
+		return vec2(0.0);
 	float sdet = sqrt(det);
 
-	return det > 0.0 ? max(vec2(b - sdet, b + sdet), vec2(0.0)) : vec2(0.0);
+	return max(vec2(b - sdet, b + sdet), vec2(0.0));
 }
 
 // ray starts at origin, rayDir and axis are pre-normalized
