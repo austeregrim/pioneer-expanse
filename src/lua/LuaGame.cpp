@@ -4,6 +4,7 @@
 #include "LuaGame.h"
 #include "DateTime.h"
 #include "DeathView.h"
+#include "EnumStrings.h"
 #include "FileSystem.h"
 #include "Game.h"
 #include "GameConfig.h"
@@ -18,6 +19,7 @@
 #include "Pi.h"
 #include "Player.h"
 #include "SaveGameManager.h"
+#include "SectorMap.h"
 #include "SectorView.h"
 #include "Space.h"
 #include "StringF.h"
@@ -850,7 +852,7 @@ static int l_game_get_factions(lua_State *l)
 	const Uint32 count = db->GetNumFactions();
 	for (Uint32 i = 0; i < count; ++i) {
 		const Faction *f = db->GetFaction(i);
-		if (!f || !f->IsValid() || !f->hasHomeworld)
+		if (!f || !f->IsValid() || !f->hasHomeworld || f->IsEliminated())
 			continue;
 		lua_pushinteger(l, idx++);
 		LuaObject<Faction>::PushToLua(const_cast<Faction *>(f));
@@ -893,6 +895,171 @@ static int l_game_get_faction(lua_State *l)
 	}
 	LuaObject<Faction>::PushToLua(const_cast<Faction *>(f));
 	return 1;
+}
+
+static int l_game_set_system_faction(lua_State *l)
+{
+	const SystemPath *path = LuaObject<SystemPath>::CheckFromLua(1);
+	std::string factionName = LuaPull<std::string>(l, 2);
+	if (!Pi::game || !Pi::game->GetGalaxy()) {
+		lua_pushboolean(l, false);
+		return 1;
+	}
+	Galaxy *gal = Pi::game->GetGalaxy().Get();
+	FactionsDatabase *db = gal->GetFactions();
+	if (!db || !path) {
+		lua_pushboolean(l, false);
+		return 1;
+	}
+	bool ok = db->SetSystemFactionOverride(*path, factionName);
+	if (ok) {
+		gal->RefreshSystemFactions();
+	}
+	lua_pushboolean(l, ok);
+	return 1;
+}
+
+static int l_game_adjust_faction_radius(lua_State *l)
+{
+	std::string factionName = LuaPull<std::string>(l, 1);
+	double deltaLy = LuaPull<double>(l, 2);
+	if (!Pi::game || !Pi::game->GetGalaxy()) {
+		lua_pushboolean(l, false);
+		return 1;
+	}
+	Galaxy *gal = Pi::game->GetGalaxy().Get();
+	FactionsDatabase *db = gal->GetFactions();
+	if (!db) {
+		lua_pushboolean(l, false);
+		return 1;
+	}
+	bool ok = db->AdjustFactionRadius(factionName, deltaLy);
+	if (ok) {
+		gal->RefreshSystemFactions();
+	}
+	lua_pushboolean(l, ok);
+	return 1;
+}
+
+static int l_game_eliminate_faction(lua_State *l)
+{
+	std::string factionName = LuaPull<std::string>(l, 1);
+	if (!Pi::game || !Pi::game->GetGalaxy()) {
+		lua_pushboolean(l, false);
+		return 1;
+	}
+	Galaxy *gal = Pi::game->GetGalaxy().Get();
+	FactionsDatabase *db = gal->GetFactions();
+	if (!db) {
+		lua_pushboolean(l, false);
+		return 1;
+	}
+	bool ok = db->EliminateFaction(factionName);
+	if (ok) {
+		gal->RefreshSystemFactions();
+	}
+	lua_pushboolean(l, ok);
+	return 1;
+}
+
+static int l_game_is_faction_eliminated(lua_State *l)
+{
+	std::string factionName = LuaPull<std::string>(l, 1);
+	if (!Pi::game || !Pi::game->GetGalaxy()) {
+		lua_pushboolean(l, false);
+		return 1;
+	}
+	FactionsDatabase *db = Pi::game->GetGalaxy()->GetFactions();
+	lua_pushboolean(l, db ? db->IsFactionEliminated(factionName) : false);
+	return 1;
+}
+
+static int l_game_create_dynamic_faction(lua_State *l)
+{
+	if (!lua_istable(l, 1) || !Pi::game || !Pi::game->GetGalaxy()) {
+		lua_pushnil(l);
+		return 1;
+	}
+	Galaxy *gal = Pi::game->GetGalaxy().Get();
+	FactionsDatabase *db = gal->GetFactions();
+	if (!db) {
+		lua_pushnil(l);
+		return 1;
+	}
+
+	LuaTable opts(l, 1);
+	std::string name = opts.Get<std::string>("name", "");
+	SystemPath hw(0, 0, 0, 0);
+	bool hasHw = false;
+	lua_getfield(l, 1, "homeworld");
+	if (const SystemPath *hwPtr = LuaObject<SystemPath>::GetFromLua(-1)) {
+		hw = *hwPtr;
+		hasHw = true;
+	}
+	lua_pop(l, 1);
+	if (!hasHw || name.empty()) {
+		lua_pushnil(l);
+		return 1;
+	}
+	double radius = opts.Get<double>("radius", 3.5);
+	std::string govStr = opts.Get<std::string>("govType", "CISLIBDEM");
+	std::string milName = opts.Get<std::string>("militaryName", "");
+	std::string polName = opts.Get<std::string>("policeName", "");
+
+	Color col(220, 180, 90, 255);
+	lua_getfield(l, 1, "colour");
+	if (lua_istable(l, -1)) {
+		lua_rawgeti(l, -1, 1);
+		lua_rawgeti(l, -2, 2);
+		lua_rawgeti(l, -3, 3);
+		if (lua_isnumber(l, -3) && lua_isnumber(l, -2) && lua_isnumber(l, -1)) {
+			col.r = static_cast<Uint8>(std::clamp(lua_tonumber(l, -3) * 255.0, 0.0, 255.0));
+			col.g = static_cast<Uint8>(std::clamp(lua_tonumber(l, -2) * 255.0, 0.0, 255.0));
+			col.b = static_cast<Uint8>(std::clamp(lua_tonumber(l, -1) * 255.0, 0.0, 255.0));
+		}
+		lua_pop(l, 3);
+	}
+	lua_pop(l, 1);
+
+	int gtVal = EnumStrings::GetValue("PolitGovType", govStr.c_str());
+	Polit::GovType gt = (gtVal >= 0) ? static_cast<Polit::GovType>(gtVal) : Polit::GOV_CISLIBDEM;
+
+	const Faction *fac = db->CreateDynamicFaction(name, hw, col, radius, gt, milName, polName);
+	if (!fac) {
+		lua_pushnil(l);
+		return 1;
+	}
+	gal->RefreshSystemFactions();
+	LuaObject<Faction>::PushToLua(const_cast<Faction *>(fac));
+	return 1;
+}
+
+static int l_game_get_overridden_systems_for_faction(lua_State *l)
+{
+	lua_newtable(l);
+	std::string factionName = LuaPull<std::string>(l, 1);
+	if (!Pi::game || !Pi::game->GetGalaxy()) {
+		return 1;
+	}
+	FactionsDatabase *db = Pi::game->GetGalaxy()->GetFactions();
+	if (!db) {
+		return 1;
+	}
+	std::vector<SystemPath> paths = db->GetOverriddenSystemsForFaction(factionName);
+	for (size_t i = 0; i < paths.size(); ++i) {
+		lua_pushinteger(l, int(i + 1));
+		LuaObject<SystemPath>::PushToLua(paths[i]);
+		lua_settable(l, -3);
+	}
+	return 1;
+}
+
+static int l_game_refresh_galaxy_borders(lua_State *l)
+{
+	if (Pi::game && Pi::game->GetSectorView()) {
+		Pi::game->GetSectorView()->GetMap().RebuildMacroGalaxy();
+	}
+	return 0;
 }
 
 void LuaGame::Register()
@@ -951,6 +1118,13 @@ void LuaGame::Register()
 
 		{ "GetFactions", l_game_get_factions },
 		{ "GetFaction", l_game_get_faction },
+		{ "SetSystemFaction", l_game_set_system_faction },
+		{ "AdjustFactionRadius", l_game_adjust_faction_radius },
+		{ "EliminateFaction", l_game_eliminate_faction },
+		{ "IsFactionEliminated", l_game_is_faction_eliminated },
+		{ "CreateDynamicFaction", l_game_create_dynamic_faction },
+		{ "GetOverriddenSystemsForFaction", l_game_get_overridden_systems_for_faction },
+		{ "RefreshGalaxyBorders", l_game_refresh_galaxy_borders },
 
 		{ 0, 0 }
 	};

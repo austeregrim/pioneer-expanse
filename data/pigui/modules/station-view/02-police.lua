@@ -50,6 +50,58 @@ local deputyBannerColor = Color(100, 225, 165, 255)
 local cachedFrontlines = nil
 local showGalacticFrontlines = false
 
+local function renderFleetDispatchButton(orderId, keySuffix, MilitaryOrders)
+	local okPF, PlayerFleet = pcall(require, 'modules.PlayerFleet.PlayerFleet')
+	if not (okPF and PlayerFleet and PlayerFleet.GetShips) then return end
+	local allFleet = PlayerFleet.GetShips() or {}
+	if #allFleet == 0 then return end
+
+	local eligible = MilitaryOrders.GetEligibleFleetShips and MilitaryOrders.GetEligibleFleetShips(orderId) or {}
+	local popupId = "moFleetPick_" .. tostring(keySuffix)
+	ui.sameLine()
+	if #eligible > 0 then
+		if ui.button("Dispatch Fleet...##btn_" .. tostring(keySuffix), nil) then
+			ui.openPopup(popupId)
+		end
+	else
+		ui.withStyleColors({ Button = ui.theme.buttonColors.disabled.normal, Text = colors.fontDim }, function()
+			ui.button("Dispatch Fleet...##btnDis_" .. tostring(keySuffix), nil)
+		end)
+		if ui.isItemHovered() then
+			ui.setTooltip("No idle crewed fleet ship meets the range, cargo, or berth requirements for this order.")
+		end
+	end
+
+	ui.popup(popupId, function()
+		ui.text("Select Fleet Vessel to Dispatch:")
+		ui.separator()
+		for _, ship in ipairs(eligible) do
+			local label = string.format("%s (%s) — %s [%s]##pick_%s_%s",
+				ship.shipName or "Vessel",
+				ship.shipType or "Ship",
+				ship.locationName or "Docked",
+				ship.note or "Ready",
+				tostring(keySuffix),
+				tostring(ship.uid)
+			)
+			if ui.button(label, Vector2(0, 0)) then
+				local ok, msg = MilitaryOrders.AssignOrderToFleet(orderId, ship.uid)
+				militaryStatusBanner = msg
+				militaryBannerColor = ok and Color(100, 225, 165, 255) or colors.alertRed
+				if ok then
+					ui.playSfx("OK")
+					cachedFrontlines = nil
+				end
+				ui.closeCurrentPopup()
+			end
+		end
+		ui.spacing()
+		if ui.button("Cancel##cancel_" .. tostring(keySuffix), Vector2(0, 0)) then
+			ui.closeCurrentPopup()
+		end
+	end)
+end
+
 local CRISIS_TYPE_LABELS = {
 	BLOCKADE = "Blockade",
 	INSURGENCY = "Insurgency",
@@ -749,6 +801,7 @@ local policeTabs = {
 							militaryBannerColor = ok and green or colors.alertRed
 							if ok then ui.playSfx("OK") end
 						end
+						renderFleetDispatchButton(mand.id, "req", MilitaryOrders)
 						ui.sameLine()
 						if ui.button("Decline (Reprimand)##moDecReq", nil) then
 							local ok, msg = MilitaryOrders.DeclineMandatoryOrder(mand.id)
@@ -772,9 +825,12 @@ local policeTabs = {
 								statusExtra = ord.pickupDone and " (Personnel Aboard)" or " (Awaiting Pickup)"
 							elseif ord.kind == "FRONTLINE_SUPPLY" or ord.kind == "DISASTER_RELIEF" then
 								statusExtra = ord.cargoLoaded and " (Cargo Loaded)" or " (Cargo Needed)"
+							elseif ord.kind == "NAVAL_SAR" then
+								statusExtra = ord.recoveryDone and " (Recovered — Return to Port)" or " (Awaiting Deep-Space Recovery)"
 							end
+							local fleetBadge = ord.fleetAssignedName and string.format(" [FLEET: %s]", ord.fleetAssignedName) or ""
 							ui.withStyleColors({ Text = ord.isMandatory and amber or green }, function()
-								ui.text(tag .. ord.title .. statusExtra)
+								ui.text(tag .. ord.title .. statusExtra .. fleetBadge)
 							end)
 							ui.text(string.format("  Target: %s (%.1f ly)  |  Due: %s  |  Pay: %s",
 								ord.targetSystemName or "Unknown",
@@ -788,6 +844,9 @@ local policeTabs = {
 								militaryStatusBanner = msg
 								militaryBannerColor = ok and green or colors.alertRed
 								if ok then ui.playSfx("OK") end
+							end
+							if not ord.fleetAssignedUid then
+								renderFleetDispatchButton(ord.id, "act_" .. tostring(idx), MilitaryOrders)
 							end
 						end
 						ui.spacing()
@@ -821,12 +880,73 @@ local policeTabs = {
 								militaryBannerColor = ok and green or colors.alertRed
 								if ok then ui.playSfx("OK") end
 							end
+							renderFleetDispatchButton(ord.id, "st_" .. tostring(idx), MilitaryOrders)
 							ui.spacing()
 						end
 					elseif not mand then
 						ui.withStyleColors({ Text = colors.fontDim }, function()
 							ui.textWrapped("No standing orders currently posted. Click Refresh Orders to query Naval Command.")
 						end)
+					end
+				end
+
+				local okMG, MacroGalaxyEngine = pcall(require, 'modules.MacroGalaxy.MacroGalaxyEngine')
+				if okMG and MacroGalaxyEngine then
+					local camps = MacroGalaxyEngine.GetActiveCampaigns and MacroGalaxyEngine.GetActiveCampaigns(enlistedFaction) or {}
+					local regMod = MacroGalaxyEngine.GetRegionalCampaignModifier and MacroGalaxyEngine.GetRegionalCampaignModifier(enlistedFaction) or nil
+					if #camps > 0 or regMod then
+						ui.spacing()
+						ui.separator()
+						ui.spacing()
+						ui.withFont(orbiteer.heading, function()
+							ui.text("Theater Campaigns — " .. enlistedFaction)
+						end)
+						ui.spacing()
+						if regMod then
+							local modColor = (regMod.outcome == "VICTORY") and green or ((regMod.outcome == "DEFEAT") and colors.alertRed or amber)
+							ui.withStyleColors({ Text = modColor }, function()
+								ui.textWrapped(string.format(
+									"Regional Campaign Outcome (%s): %s — Trade %+.0f%%, Piracy %+.0f%%, Patrols %s",
+									regMod.campaignName or "Recent Campaign",
+									regMod.outcome or "ARMISTICE",
+									regMod.tradeBonusPct or 0,
+									regMod.piracyDeltaPct or 0,
+									regMod.patrolIntensity or "NORMAL"
+								))
+							end)
+							ui.spacing()
+						end
+						for _, camp in ipairs(camps) do
+							local score = camp.warScore or 50
+							local statusLabel = (score >= 60) and "Friendly Advantage" or ((score <= 40) and "Enemy Pressure" or "Contested")
+							local sysCount = camp.systems and #camp.systems or 0
+							ui.withStyleColors({ Text = gold }, function()
+								ui.text(string.format("%s (%s vs. %s — %d contested %s)",
+									camp.name or "Theater Campaign",
+									camp.factionName or enlistedFaction,
+									camp.opponentFaction or "Hostiles",
+									sysCount,
+									sysCount == 1 and "system" or "systems"
+								))
+							end)
+							ui.progressBar(
+								math.max(0.0, math.min(1.0, score / 100.0)),
+								Vector2(ui.getContentRegion().x * 0.65, 0),
+								string.format("War Score: %d%% — %s", math.floor(score + 0.5), statusLabel)
+							)
+							ui.withStyleColors({ Text = colors.fontDim }, function()
+								ui.text(string.format("  War Exhaustion — Friendly: %.0f%%  |  Enemy: %.0f%%",
+									camp.defenderExhaustion or 0, camp.attackerExhaustion or 0))
+								if camp.territorialWar then
+									local stakeWin = camp.counterTargetSystem and ("Victory >=75%% annexes " .. camp.counterTargetSystem) or "Victory >=75%% repels invasion"
+									local stakeLose = camp.contestedSystem and ("Defeat <=25%% cedes " .. camp.contestedSystem) or "Defeat <=25%% risks border loss"
+									ui.textWrapped(string.format("  Territorial Stakes: %s  |  %s", stakeWin, stakeLose))
+								elseif camp.isCivilWar and camp.contestedSystem then
+									ui.textWrapped(string.format("  Civil War Stakes: Defeat <=25%% risks secession of %s", camp.contestedSystem))
+								end
+							end)
+							ui.spacing()
+						end
 					end
 				end
 

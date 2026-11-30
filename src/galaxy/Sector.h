@@ -73,6 +73,7 @@ public:
 			if (!m_faction) AssignFaction();
 			return m_faction;
 		}
+		void ClearFaction() const { m_faction = nullptr; }
 		fixed GetPopulation() const { return m_population; }
 		void SetPopulation(fixed pop) { m_population = pop; }
 		StarSystem::ExplorationState GetExplored() const { return m_explored; }

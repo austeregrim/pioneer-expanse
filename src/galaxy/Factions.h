@@ -5,6 +5,7 @@
 #define _FACTIONS_H
 
 #include "DeleteEmitter.h"
+#include "JsonFwd.h"
 #include "Polit.h"
 #include "fixed.h"
 #include "galaxy/Economy.h"
@@ -12,6 +13,8 @@
 #include "galaxy/StarSystem.h"
 #include "vector3.h"
 #include <map>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -62,8 +65,15 @@ public:
 
 	Color colour;
 
-	double Radius() const { return (FACTION_CURRENT_YEAR - foundingDate) * expansionRate; };
+	double Radius() const
+	{
+		if (m_eliminated) return 0.0;
+		return std::max(0.0, (FACTION_CURRENT_YEAR - foundingDate) * expansionRate + m_radiusDelta);
+	}
 	bool IsValid() const { return idx != BAD_FACTION_IDX; };
+	bool IsEliminated() const { return m_eliminated; }
+	bool IsDynamic() const { return m_isDynamic; }
+	double GetRadiusDelta() const { return m_radiusDelta; }
 	Color AdjustedColour(fixed population, bool shadow) const;
 	Polit::GovType PickGovType(Random &rand) const;
 
@@ -78,6 +88,9 @@ private:
 
 	Galaxy *const m_galaxy;							  // galaxy we are part of
 	RefCountedPtr<const Sector> m_homesector; // cache of home sector to use in distance calculations
+	double m_radiusDelta = 0.0;
+	bool m_eliminated = false;
+	bool m_isDynamic = false;
 	bool IsCloserAndContains(double &closestFactionDist, const Sector::System *sys) const;
 };
 
@@ -114,10 +127,25 @@ public:
 
 	bool MayAssignFactions() const;
 
+	// Dynamic Geopolitics (Plan J3)
+	bool SetSystemFactionOverride(const SystemPath &path, const std::string &factionName);
+	bool AdjustFactionRadius(const std::string &factionName, double deltaLy);
+	bool EliminateFaction(const std::string &factionName);
+	bool IsFactionEliminated(const std::string &factionName) const;
+	const Faction *CreateDynamicFaction(const std::string &name, const SystemPath &homeworld,
+		const Color &colour, double initialRadiusLy, Polit::GovType govType,
+		const std::string &militaryName, const std::string &policeName);
+	std::vector<SystemPath> GetOverriddenSystemsForFaction(const std::string &factionName) const;
+	void RebuildSpatialIndex();
+
+	void ToJson(Json &jsonObj) const;
+	void FromJson(const Json &jsonObj);
+
 private:
 	class Octsapling {
 	public:
 		void Add(const Faction *faction);
+		void Clear();
 		const std::vector<const Faction *> &CandidateFactions(const Sector::System *sys) const;
 
 	private:
@@ -133,6 +161,7 @@ private:
 	typedef std::map<std::string, Faction *> FactionMap;
 	typedef std::set<SystemPath> HomeSystemSet;
 	typedef std::map<std::string, std::list<CustomSystem *>> MissingFactionsMap;
+	typedef std::map<SystemPath, std::string, SystemPath::LessSystemOnly> SystemFactionOverrideMap;
 
 	void ClearHomeSectors();
 	void SetHomeSectors();
@@ -144,6 +173,9 @@ private:
 	FactionMap m_factions_byName;
 	HomeSystemSet m_homesystems;
 	Octsapling m_spatial_index;
+	SystemFactionOverrideMap m_systemFactionOverrides;
+	std::unordered_map<std::string, double> m_radiusDeltas;
+	std::unordered_set<std::string> m_eliminatedFactions;
 	bool m_may_assign_factions;
 	bool m_initialized = false;
 	MissingFactionsMap m_missingFactionsMap;

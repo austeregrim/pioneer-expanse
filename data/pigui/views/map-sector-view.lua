@@ -460,6 +460,22 @@ local function drawMacroGalacticDossier()
 			local modStr = pct == 0 and "Standard Pay" or string.format("%+d%% Contract Pay", pct)
 			textIcon(icons.comms, "Faction Standing")
 			ui.text(string.format("Standing: %s (%+d) — %s", standing.label, standing.score, modStr))
+
+			local okMG, MacroGalaxyEngine = pcall(require, 'modules.MacroGalaxy.MacroGalaxyEngine')
+			if okMG and MacroGalaxyEngine and MacroGalaxyEngine.GetFactionGeopolitics then
+				local geo = MacroGalaxyEngine.GetFactionGeopolitics(activeFaction.name)
+				if geo then
+					textIcon(icons.shield, "Geopolitical Status")
+					ui.text(string.format("Geopolitics: %s (+%d / -%d systems)", geo.status or "Stable", geo.gains or 0, geo.losses or 0))
+					if geo.truces and #geo.truces > 0 then
+						local tParts = {}
+						for _, tr in ipairs(geo.truces) do
+							table.insert(tParts, string.format("%s (%dd)", tr.faction, tr.daysLeft))
+						end
+						ui.textWrapped("Active Truces: " .. table.concat(tParts, ", "))
+					end
+				end
+			end
 		end)
 
 		if activeFaction.description and #activeFaction.description > 0 then

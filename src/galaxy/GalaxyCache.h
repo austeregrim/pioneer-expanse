@@ -38,6 +38,14 @@ public:
 	void ClearCache(); // Completely clear slave caches
 	bool IsEmpty() { return m_attic.empty(); }
 
+	template <typename Fn>
+	void ForEachAlive(Fn &&fn)
+	{
+		for (auto &kv : m_attic) {
+			if (kv.second) fn(kv.second);
+		}
+	}
+
 	void OutputCacheStatistics(bool reset = true);
 
 	typedef std::vector<SystemPath> PathVector;

@@ -102,6 +102,7 @@ public:
 	const Faction *GetSelectedFaction() const { return m_selectedFaction; }
 	void SetSelectedFaction(const Faction *faction) { m_selectedFaction = faction; }
 	const Faction *GetFactionAtPositionLy(const vector3f &posLy) const;
+	void RebuildMacroGalaxy();
 	void SetMacroMarkers(const vector3f &playerPosLy, const vector3f &selectedPosLy, bool hasSelected);
 	void ZoomIn();
 	void ZoomOut();

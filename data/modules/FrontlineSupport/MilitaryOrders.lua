@@ -56,6 +56,7 @@ local lastStandingRefreshAt = 0
 local orderCounter = 0
 local pollerActive = false
 local transientPatrolShips = {}
+local transientSarTargets = {}
 local loaded_data = nil
 
 local function getMacroEngine()
@@ -336,6 +337,33 @@ local function buildOrder(kind, factionName, targetInfo, options)
 			pax, options.originStationName or "Contested Port", options.originSystemName or "Frontline",
 			targetInfo.stationName, targetInfo.systemName
 		)
+
+	elseif kind == "NAVAL_SAR" then
+		local variant = options.sarVariant or "BLACK_BOX"
+		local baseReward = math.floor((3900 + distBonus) * priorityMult)
+		order.sarVariant = variant
+		order.recoveryDone = false
+		order.sarSpawned = false
+		order.passengerList = {}
+		order.crisisDelta = 11.0 + sev * 1.5
+		order.militaryXP = isMandatory and 65 or 50
+		order.standingDelta = isMandatory and 4 or 3
+		order.baseReward = baseReward
+		order.reward = FrontlineCommon.ComputeReward(baseReward, factionName, true, sev)
+		if variant == "CREW_POD" then
+			order.passengersRequired = 1
+			order.title = string.format("Naval SAR (Crew Pod): %s -> %s", targetInfo.systemName, targetInfo.stationName)
+			order.brief = string.format(
+				"Locate the stranded naval officer life pod in %s deep space (close within 500 m to recover) and return to %s (%s).",
+				targetInfo.systemName, targetInfo.stationName, targetInfo.systemName
+			)
+		else
+			order.title = string.format("Naval SAR (Black Box): %s -> %s", targetInfo.systemName, targetInfo.stationName)
+			order.brief = string.format(
+				"Recover encrypted flight-recorder core from the derelict naval beacon in %s deep space (0t cargo) and dock at %s.",
+				targetInfo.systemName, targetInfo.stationName
+			)
+		end
 	end
 
 	return order
@@ -371,12 +399,16 @@ local function generateOrderForFaction(factionName, isMandatory, preferredKinds)
 	local distToFaction = distanceFromPlayerLy(stations[1].systemPath)
 
 	if isMandatory then
-		-- Combat is NEVER mandatory. If player is very far away or low cargo, issue COURIER.
+		-- Combat is NEVER mandatory. If player is very far away or low cargo, issue COURIER (or NAVAL_SAR BLACK_BOX when within 45 ly).
 		local candidates = {}
-		if distToFaction > 45 or freeCargo < 2 then
+		if distToFaction > 45 then
 			table.insert(candidates, "GARRISON_COURIER")
+		elseif freeCargo < 2 then
+			table.insert(candidates, "GARRISON_COURIER")
+			table.insert(candidates, "NAVAL_SAR")
 		else
 			table.insert(candidates, "GARRISON_COURIER")
+			table.insert(candidates, "NAVAL_SAR")
 			if #frontlines > 0 then
 				table.insert(candidates, "FRONTLINE_SUPPLY")
 			end
@@ -405,6 +437,30 @@ local function generateOrderForFaction(factionName, isMandatory, preferredKinds)
 					crisisType = cc.crisis and cc.crisis.type,
 				})
 			end
+		elseif kind == "NAVAL_SAR" then
+			local target = nil
+			local sev = 1
+			local cType = nil
+			if #frontlines > 0 then
+				local fl = frontlines[Engine.rand:Integer(1, #frontlines)]
+				target = resolveTargetFromCrisis(fl)
+				sev = fl.severity or 1
+				cType = fl.crisis and fl.crisis.type
+			end
+			if not target then
+				for _, s in ipairs(stations) do
+					if s.isBorder then target = s break end
+				end
+				target = target or stations[Engine.rand:Integer(1, #stations)]
+			end
+			if target then
+				return buildOrder("NAVAL_SAR", factionName, target, {
+					isMandatory = true,
+					sarVariant = "BLACK_BOX",
+					severity = sev,
+					crisisType = cType,
+				})
+			end
 		end
 		local pick = stations[Engine.rand:Integer(1, #stations)]
 		return buildOrder("GARRISON_COURIER", factionName, pick, {
@@ -428,6 +484,7 @@ local function generateOrderForFaction(factionName, isMandatory, preferredKinds)
 		if (#frontlines > 0 or #civilCrises > 0) and freeBerths >= 1 and #stations >= 2 then
 			table.insert(kindsPool, "GARRISON_EVAC")
 		end
+		table.insert(kindsPool, "NAVAL_SAR")
 		table.insert(kindsPool, "GARRISON_COURIER")
 	end
 
@@ -502,6 +559,30 @@ local function generateOrderForFaction(factionName, isMandatory, preferredKinds)
 				})
 			end
 		end
+	elseif chosenKind == "NAVAL_SAR" then
+		local target = nil
+		local sev = 1
+		local cType = nil
+		if #frontlines > 0 then
+			local fl = frontlines[Engine.rand:Integer(1, #frontlines)]
+			target = resolveTargetFromCrisis(fl)
+			sev = fl.severity or 1
+			cType = fl.crisis and fl.crisis.type
+		end
+		if not target then
+			for _, s in ipairs(stations) do
+				if s.isBorder then target = s break end
+			end
+			target = target or stations[Engine.rand:Integer(1, #stations)]
+		end
+		if target then
+			local sarVariant = (freeBerths >= 1 and Engine.rand:Integer(1, 2) == 1) and "CREW_POD" or "BLACK_BOX"
+			return buildOrder("NAVAL_SAR", factionName, target, {
+				sarVariant = sarVariant,
+				severity = sev,
+				crisisType = cType,
+			})
+		end
 	end
 
 	local pick = stations[Engine.rand:Integer(1, #stations)]
@@ -532,8 +613,8 @@ local function refreshStandingOrders(factionName, force)
 
 	local desiredPools = {
 		{ "FRONTLINE_SUPPLY", "DISASTER_RELIEF", "GARRISON_COURIER" },
-		{ "FRONTIER_PATROL", "GARRISON_EVAC", "GARRISON_COURIER" },
-		{ "GARRISON_COURIER", "DISASTER_RELIEF", "FRONTLINE_SUPPLY" },
+		{ "FRONTIER_PATROL", "NAVAL_SAR", "GARRISON_EVAC" },
+		{ "NAVAL_SAR", "GARRISON_COURIER", "DISASTER_RELIEF" },
 	}
 
 	local attempts = 0
@@ -620,7 +701,8 @@ local function checkOverdueOrders()
 	for _, id in ipairs(expiredIds) do
 		local entry = activeOrders[id]
 		local ord = entry.order
-		if ord.kind == "GARRISON_EVAC" and ord.passengerList and #ord.passengerList > 0 and Game.player then
+		transientSarTargets[id] = nil
+		if (ord.kind == "GARRISON_EVAC" or ord.kind == "NAVAL_SAR") and ord.passengerList and #ord.passengerList > 0 and Game.player then
 			for _, pax in ipairs(ord.passengerList) do
 				pcall(Passengers.DisembarkPassenger, Game.player, pax)
 			end
@@ -697,6 +779,10 @@ local function buildMissionDescription(mission)
 		table.insert(details, { "Hostiles Neutralized", string.format("%d / %d", order.killsDone or 0, order.killsRequired or 1) })
 	elseif order.kind == "GARRISON_EVAC" then
 		table.insert(details, { "Personnel", string.format("%d (%s)", order.passengersRequired or 1, order.pickupDone and "Aboard" or "Awaiting Embarkation") })
+	elseif order.kind == "NAVAL_SAR" then
+		local sarLabel = (order.sarVariant == "CREW_POD") and "Stranded Naval Crew Pod" or "Black-Box Data Core"
+		table.insert(details, { "SAR Objective", sarLabel })
+		table.insert(details, { "Recovery Status", order.recoveryDone and "Recovered — Return to Port" or "Awaiting Deep-Space Recovery" })
 	end
 
 	table.insert(details, { "Deadline", ui.Format.Date(order.due) })
@@ -769,7 +855,7 @@ local function completeOrder(order, mission)
 end
 
 local function trySpawnPatrolRaidersForOrder(order)
-	if not order or order.kind ~= "FRONTIER_PATROL" or order.patrolSpawned then return end
+	if not order or order.kind ~= "FRONTIER_PATROL" or order.patrolSpawned or order.fleetAssignedUid then return end
 	if not Game.system or Game.InHyperspace() or not Game.player or not Game.player:exists() then return end
 	if Game.player:GetFlightState() ~= "FLYING" then return end
 	if Game.player.IsSupercruiseActive and Game.player:IsSupercruiseActive() then return end
@@ -799,6 +885,85 @@ local function trySpawnPatrolRaidersForOrder(order)
 		string.format("Patrol telemetry: %d hostile corsair signature(s) detected on intercept vector.", want),
 		(order.factionName or "Naval") .. " Command"
 	)
+end
+
+local function trySpawnAndCheckSarForOrder(order, mission)
+	if not order or order.kind ~= "NAVAL_SAR" or order.recoveryDone or order.fleetAssignedUid then return end
+	if not Game.system or Game.InHyperspace() or not Game.player or not Game.player:exists() then return end
+	if Game.player:GetFlightState() ~= "FLYING" then return end
+	if Game.player.IsSupercruiseActive and Game.player:IsSupercruiseActive() then return end
+	if not order.targetSystemPath or not Game.system.path or not Game.system.path:IsSameSystem(order.targetSystemPath) then
+		return
+	end
+
+	local target = transientSarTargets[order.id]
+	if target and (not target:exists()) then
+		transientSarTargets[order.id] = nil
+		target = nil
+	end
+
+	if not target and not order.sarSpawned then
+		local nearestStation = Game.player:FindNearestTo("SPACESTATION")
+		if nearestStation and nearestStation:exists() and Game.player:DistanceTo(nearestStation) <= 20000 then
+			return
+		end
+
+		order.sarSpawned = true
+		local label = (order.sarVariant == "CREW_POD") and "Stranded Naval Life Pod" or "Naval Black-Box Beacon"
+		local tpl = MissionUtils.ShipTemplates.GenericMerchant:clone {
+			label = label,
+		}
+		local okSpawn, ship = pcall(ShipBuilder.MakeShipNear, Game.player, tpl, 8, 4, 8)
+		if okSpawn and ship and ship:exists() then
+			pcall(function() ship:CancelAI() end)
+			transientSarTargets[order.id] = ship
+			target = ship
+			Comms.ImportantMessage(
+				string.format("Distress transponder acquired (%s) — close within 500 m to recover.", label),
+				(order.factionName or "Naval") .. " SAR"
+			)
+		end
+	end
+
+	if target and target:exists() and Game.player:DistanceTo(target) <= 500 then
+		if order.sarVariant == "CREW_POD" then
+			local freeBerths = Passengers.CountFreeBerths(Game.player)
+			if freeBerths < 1 then
+				if not order.sarBerthWarned then
+					order.sarBerthWarned = true
+					Comms.ImportantMessage(
+						"Cannot recover Stranded Naval Life Pod: at least 1 free passenger berth is required.",
+						(order.factionName or "Naval") .. " SAR"
+					)
+				end
+				return
+			end
+			order.passengerList = order.passengerList or {}
+			local officer = Character.New({ title = "Stranded Naval Officer" })
+			if Passengers.EmbarkPassenger(Game.player, officer) then
+				table.insert(order.passengerList, officer)
+			end
+			if #order.passengerList < 1 then return end
+			Comms.ImportantMessage(
+				string.format("Stranded Naval Officer recovered aboard. Return to %s (%s).",
+					order.targetStationName or "Command Port", order.targetSystemName or "System"),
+				(order.factionName or "Naval") .. " SAR"
+			)
+		else
+			Comms.ImportantMessage(
+				string.format("Encrypted Black-Box Data Core recovered (0t). Return to %s (%s).",
+					order.targetStationName or "Command Port", order.targetSystemName or "System"),
+				(order.factionName or "Naval") .. " SAR"
+			)
+		end
+
+		order.recoveryDone = true
+		if mission then
+			mission.recoveryDone = true
+			mission.destination = order.targetStationPath or order.targetSystemPath
+		end
+		transientSarTargets[order.id] = nil
+	end
 end
 
 -- Public API
@@ -856,7 +1021,9 @@ function MilitaryOrders.RefreshOrders(force)
 	return true
 end
 
-function MilitaryOrders.AcceptOrder(orderId)
+function MilitaryOrders.AcceptOrder(orderId, opts)
+	opts = opts or {}
+	local forFleet = opts.forFleet == true
 	local enlistedFaction = FactionRoles.GetActiveEnlistment()
 	if not enlistedFaction then
 		return false, "You are not actively enlisted in any military."
@@ -888,53 +1055,76 @@ function MilitaryOrders.AcceptOrder(orderId)
 	end
 
 	local cargoNote = ""
-	if order.kind == "FRONTLINE_SUPPLY" or order.kind == "DISASTER_RELIEF" then
-		local st = Game.player and Game.player:GetDockedWith()
-		if st and not FrontlineCommon.IsPrisonStationPath(st.path) and getPlayerFreeCargo() >= order.amount then
-			local loadedOk, loadMsg = tryLoadSupplyCargo(order, nil)
-			if loadedOk then
-				cargoNote = " " .. loadMsg
-			end
-		else
-			local comm = Commodities[order.cargoName]
-			local cname = comm and comm:GetName() or order.cargoName
-			cargoNote = string.format(" Deliver %dt of %s (or load requisition cargo at any friendly port via Missions).", order.amount, cname)
-		end
-	elseif order.kind == "GARRISON_EVAC" then
-		local freeBerths = Game.player and Passengers.CountFreeBerths(Game.player) or 0
-		if freeBerths < (order.passengersRequired or 1) then
-			return false, string.format("Insufficient passenger berths (%d required, %d available).", order.passengersRequired or 1, freeBerths)
-		end
-		local st = Game.player and Game.player:GetDockedWith()
-		if st and order.originStationPath and st.path == order.originStationPath then
-			order.passengerList = {}
-			for i = 1, order.passengersRequired do
-				local pax = Character.New({ title = "Naval Personnel" })
-				if Passengers.EmbarkPassenger(Game.player, pax) then
-					table.insert(order.passengerList, pax)
+	if not forFleet then
+		if order.kind == "FRONTLINE_SUPPLY" or order.kind == "DISASTER_RELIEF" then
+			local st = Game.player and Game.player:GetDockedWith()
+			if st and not FrontlineCommon.IsPrisonStationPath(st.path) and getPlayerFreeCargo() >= order.amount then
+				local loadedOk, loadMsg = tryLoadSupplyCargo(order, nil)
+				if loadedOk then
+					cargoNote = " " .. loadMsg
 				end
+			else
+				local comm = Commodities[order.cargoName]
+				local cname = comm and comm:GetName() or order.cargoName
+				cargoNote = string.format(" Deliver %dt of %s (or load requisition cargo at any friendly port via Missions).", order.amount, cname)
 			end
-			order.pickupDone = (#order.passengerList >= order.passengersRequired)
+		elseif order.kind == "GARRISON_EVAC" then
+			local freeBerths = Game.player and Passengers.CountFreeBerths(Game.player) or 0
+			if freeBerths < (order.passengersRequired or 1) then
+				return false, string.format("Insufficient passenger berths (%d required, %d available).", order.passengersRequired or 1, freeBerths)
+			end
+			local st = Game.player and Game.player:GetDockedWith()
+			if st and order.originStationPath and st.path == order.originStationPath then
+				order.passengerList = {}
+				for i = 1, order.passengersRequired do
+					local pax = Character.New({ title = "Naval Personnel" })
+					if Passengers.EmbarkPassenger(Game.player, pax) then
+						table.insert(order.passengerList, pax)
+					end
+				end
+				order.pickupDone = (#order.passengerList >= order.passengersRequired)
+			end
+		elseif order.kind == "NAVAL_SAR" and order.sarVariant == "CREW_POD" then
+			local freeBerths = Game.player and Passengers.CountFreeBerths(Game.player) or 0
+			if freeBerths < 1 then
+				return false, "At least 1 free passenger berth is required to recover a stranded naval crew pod."
+			end
 		end
 	end
 
 	local initialDest = order.targetStationPath or order.targetSystemPath
 	if order.kind == "GARRISON_EVAC" and not order.pickupDone and order.originStationPath then
 		initialDest = order.originStationPath
-	elseif order.kind == "FRONTIER_PATROL" then
+	elseif order.kind == "FRONTIER_PATROL" or (order.kind == "NAVAL_SAR" and not order.recoveryDone) then
 		initialDest = order.targetSystemPath
 	end
 
 	local client = Character.New({ title = (order.factionName or "Naval") .. " Command" })
 	local mission = Mission.New({
-		type         = "MilitaryOrder",
-		orderId      = order.id,
-		client       = client,
-		destination  = initialDest,
-		factionName  = order.factionName,
-		due          = order.due,
-		reward       = order.reward,
-		status       = "ACTIVE",
+		type               = "MilitaryOrder",
+		orderId            = order.id,
+		orderKind          = order.kind,
+		client             = client,
+		destination        = initialDest,
+		factionName        = order.factionName,
+		due                = order.due,
+		reward             = order.reward,
+		status             = "ACTIVE",
+		targetSystemPath   = order.targetSystemPath,
+		targetStationPath  = order.targetStationPath,
+		originStationPath  = order.originStationPath,
+		targetSystemName   = order.targetSystemName,
+		cargoName          = order.cargoName,
+		amount             = order.amount,
+		cargoLoaded        = order.cargoLoaded,
+		passengersRequired = order.passengersRequired,
+		sarVariant         = order.sarVariant,
+		crisisDelta        = order.crisisDelta,
+		militaryXP         = order.militaryXP,
+		standingDelta      = order.standingDelta,
+		isMandatory        = order.isMandatory,
+		pickupDone         = order.pickupDone,
+		recoveryDone       = order.recoveryDone,
 	})
 
 	order.accepted = true
@@ -943,7 +1133,9 @@ function MilitaryOrders.AcceptOrder(orderId)
 
 	if standingIdx then
 		table.remove(standingOrders, standingIdx)
-		refreshStandingOrders(enlistedFaction, false)
+		if not forFleet then
+			refreshStandingOrders(enlistedFaction, false)
+		end
 	end
 
 	return true, string.format("Order accepted: %s.%s", order.title, cargoNote)
@@ -991,6 +1183,207 @@ function MilitaryOrders.PlotOrderDestination(orderId)
 	return true, string.format("Hyperspace destination plotted: %s.", order.targetSystemName)
 end
 
+local function findOrderAnywhere(orderId)
+	if pendingMandatoryOrder and pendingMandatoryOrder.id == orderId then
+		return pendingMandatoryOrder, "MANDATORY"
+	elseif activeOrders[orderId] then
+		return activeOrders[orderId].order, "ACTIVE"
+	else
+		for _, ord in ipairs(standingOrders) do
+			if ord.id == orderId then
+				return ord, "STANDING"
+			end
+		end
+	end
+	return nil, nil
+end
+
+function MilitaryOrders.GetEligibleFleetShips(orderId)
+	local order = findOrderAnywhere(orderId)
+	if not order or order.fleetAssignedUid then
+		return {}
+	end
+	if (order.kind == "GARRISON_EVAC" and order.pickupDone)
+		or (order.kind == "NAVAL_SAR" and order.recoveryDone) then
+		return {}
+	end
+
+	local okPF, PlayerFleet = pcall(require, 'modules.PlayerFleet.PlayerFleet')
+	if not (okPF and PlayerFleet and PlayerFleet.GetShips) then
+		return {}
+	end
+
+	local ships = PlayerFleet.GetShips() or {}
+	local out = {}
+	for _, entry in ipairs(ships) do
+		if entry.captain and entry.order ~= "MISSION" and entry.status ~= "DESTROYED" then
+			local eligible = true
+			local note = "Ready"
+
+			local destPath = order.targetStationPath or order.targetSystemPath
+			local crossSys = true
+			if entry.locationPath and destPath and entry.locationPath.IsSameSystem then
+				local sameTarget = entry.locationPath:IsSameSystem(destPath)
+				local sameOrigin = (order.kind ~= "GARRISON_EVAC") or (not order.originStationPath) or entry.locationPath:IsSameSystem(order.originStationPath)
+				crossSys = not (sameTarget and sameOrigin)
+			end
+			if crossSys and PlayerFleet.HasHyperdrive and not PlayerFleet.HasHyperdrive(entry) then
+				eligible = false
+			end
+
+			if eligible and (order.kind == "FRONTLINE_SUPPLY" or order.kind == "DISASTER_RELIEF") then
+				local needed = order.amount or 0
+				local held = (order.cargoName and entry.cargo and entry.cargo[order.cargoName]) or 0
+				local free = PlayerFleet.GetCargoFree and PlayerFleet.GetCargoFree(entry) or 0
+				if (held + free) < needed then
+					eligible = false
+				end
+			elseif eligible and order.kind == "GARRISON_EVAC" then
+				local neededBerths = order.passengersRequired or 1
+				local cap = PlayerFleet.GetPassengerCap and PlayerFleet.GetPassengerCap(entry) or 0
+				if cap < neededBerths then
+					eligible = false
+				end
+			elseif eligible and order.kind == "NAVAL_SAR" and order.sarVariant == "CREW_POD" then
+				local cap = PlayerFleet.GetPassengerCap and PlayerFleet.GetPassengerCap(entry) or 0
+				if cap < 1 then
+					eligible = false
+				end
+			elseif eligible and order.kind == "FRONTIER_PATROL" then
+				if PlayerFleet.GetShipCombatScore and PlayerFleet.GetShipCombatScore(entry) < 20 then
+					note = "Low firepower (risky)"
+				end
+			end
+
+			if eligible then
+				table.insert(out, {
+					uid = entry.uid,
+					shipName = entry.shipName,
+					shipType = entry.shipType,
+					locationName = entry.locationName or "Docked",
+					note = note,
+				})
+			end
+		end
+	end
+	return out
+end
+
+function MilitaryOrders.AssignOrderToFleet(orderId, shipUid)
+	local okPF, PlayerFleet = pcall(require, 'modules.PlayerFleet.PlayerFleet')
+	if not (okPF and PlayerFleet and PlayerFleet.AssignMission) then
+		return false, "Fleet Command system unavailable."
+	end
+
+	local order, sourceKind = findOrderAnywhere(orderId)
+	if not order then
+		return false, "Order not found or expired."
+	end
+
+	local autoAccepted = false
+	if sourceKind ~= "ACTIVE" then
+		local accOk, accMsg = MilitaryOrders.AcceptOrder(orderId, { forFleet = true })
+		if not accOk then
+			return false, accMsg
+		end
+		autoAccepted = true
+	end
+
+	local entry = activeOrders[orderId]
+	if not entry or not entry.mission then
+		return false, "Failed to initialize mission record."
+	end
+
+	local assignOk, assignMsg = PlayerFleet.AssignMission(shipUid, entry.mission)
+	if not assignOk then
+		if autoAccepted then
+			if entry.mission then
+				entry.mission:Remove()
+			end
+			activeOrders[orderId] = nil
+			order.accepted = false
+			order.status = "PENDING"
+			if sourceKind == "STANDING" then
+				table.insert(standingOrders, 1, order)
+			end
+		end
+		return false, assignMsg or "Failed to assign order to fleet ship."
+	end
+
+	entry.order.fleetAssignedUid = shipUid
+	entry.order.fleetAssignedName = entry.mission.fleetAssignedName
+	entry.order.cargoLoaded = entry.mission.cargoLoaded
+	if autoAccepted and sourceKind == "STANDING" then
+		local enlisted = FactionRoles.GetActiveEnlistment()
+		if enlisted then
+			refreshStandingOrders(enlisted, false)
+		end
+	end
+
+	return true, assignMsg
+end
+
+function MilitaryOrders.CompleteDelegatedOrder(orderId, shipName)
+	local entry = activeOrders[orderId]
+	if not entry or not entry.order then
+		return false
+	end
+	local order = entry.order
+	local xp = math.floor((order.militaryXP or 35) * 0.65 + 0.5)
+
+	FrontlineCommon.RecordFrontlineContribution({
+		systemName    = order.targetSystemName,
+		factionName   = order.factionName,
+		crisisDelta   = order.crisisDelta or 0,
+		militaryXP    = xp,
+		commendations = 1,
+		standingDelta = order.standingDelta or 3,
+		reason        = string.format("Fleet vessel %s completed Naval Command order: %s", shipName or "Escort", order.title),
+		logTitle      = nil,
+		reward        = 0,
+	})
+
+	Comms.ImportantMessage(
+		string.format("Fleet Command: %s completed %s (+%d military XP).",
+			shipName or "Assigned vessel", order.title, xp),
+		(order.factionName or "Naval") .. " Command"
+	)
+
+	activeOrders[orderId] = nil
+	transientSarTargets[orderId] = nil
+	if pendingMandatoryOrder and pendingMandatoryOrder.id == orderId then
+		pendingMandatoryOrder = nil
+	end
+	if order.isMandatory then
+		nextMandatoryOrderAt = (Game.time or 0) + Engine.rand:Integer(10, 18) * DAYS
+	end
+	return true
+end
+
+function MilitaryOrders.FailDelegatedOrder(orderId, reason)
+	local entry = activeOrders[orderId]
+	if not entry or not entry.order then
+		return false
+	end
+	local order = entry.order
+	transientSarTargets[orderId] = nil
+	if order.isMandatory then
+		handleMandatoryFailure(order, reason or ("Fleet vessel failed mandatory order: " .. order.title))
+	else
+		if entry.mission then
+			entry.mission.status = "FAILED"
+			entry.mission:Remove()
+		end
+		activeOrders[orderId] = nil
+		FactionStanding.ApplyMissionOutcome(order.factionName, -2, nil, reason or "Delegated Naval Command order failed")
+		Comms.ImportantMessage(
+			string.format("Delegated standing order failed: %s.", order.title),
+			(order.factionName or "Naval") .. " Command"
+		)
+	end
+	return true
+end
+
 -- Event Handlers
 
 local function onPlayerDocked(player, station)
@@ -1003,7 +1396,7 @@ local function onPlayerDocked(player, station)
 	for id, entry in pairs(activeOrders) do
 		local ord = entry.order
 		local mission = entry.mission
-		if ord and (Game.time or 0) <= ord.due then
+		if ord and (not ord.fleetAssignedUid) and (Game.time or 0) <= ord.due then
 			if ord.kind == "GARRISON_COURIER" then
 				if ord.targetStationPath and station.path == ord.targetStationPath then
 					table.insert(completedList, id)
@@ -1038,7 +1431,10 @@ local function onPlayerDocked(player, station)
 						end
 						if #ord.passengerList >= (ord.passengersRequired or 1) then
 							ord.pickupDone = true
-							if mission then mission.destination = ord.targetStationPath end
+							if mission then
+								mission.pickupDone = true
+								mission.destination = ord.targetStationPath
+							end
 							Comms.ImportantMessage(
 								string.format("Personnel embarked (%d). Proceed to %s (%s).",
 									#ord.passengerList, ord.targetStationName, ord.targetSystemName),
@@ -1063,6 +1459,18 @@ local function onPlayerDocked(player, station)
 					local inTargetSys = ord.targetSystemPath and Game.system and Game.system.path and Game.system.path:IsSameSystem(ord.targetSystemPath)
 					local atFactionStation = Game.system and Game.system.faction and Game.system.faction.name == ord.factionName
 					if inTargetSys or atFactionStation then
+						table.insert(completedList, id)
+					end
+				end
+
+			elseif ord.kind == "NAVAL_SAR" then
+				if ord.recoveryDone then
+					local inTargetSys = ord.targetSystemPath and Game.system and Game.system.path and Game.system.path:IsSameSystem(ord.targetSystemPath)
+					local atFactionStation = Game.system and Game.system.faction and Game.system.faction.name == ord.factionName
+					if inTargetSys or atFactionStation then
+						for _, pax in ipairs(ord.passengerList or {}) do
+							pcall(Passengers.DisembarkPassenger, player, pax)
+						end
 						table.insert(completedList, id)
 					end
 				end
@@ -1100,7 +1508,7 @@ local function onShipDestroyed(ship, attacker)
 
 	for _, entry in pairs(activeOrders) do
 		local ord = entry.order
-		if ord and ord.kind == "FRONTIER_PATROL" and (ord.killsDone or 0) < (ord.killsRequired or 1) then
+		if ord and (not ord.fleetAssignedUid) and ord.kind == "FRONTIER_PATROL" and (ord.killsDone or 0) < (ord.killsRequired or 1) then
 			if ord.targetSystemPath and Game.system.path:IsSameSystem(ord.targetSystemPath) then
 				ord.killsDone = (ord.killsDone or 0) + 1
 				if ord.killsDone >= (ord.killsRequired or 1) then
@@ -1126,15 +1534,19 @@ end
 local function ensurePoller()
 	if pollerActive then return end
 	pollerActive = true
-	Timer:CallEvery(10, function()
+	Timer:CallEvery(3, function()
 		if not Game.player then
 			pollerActive = false
 			return true
 		end
 		checkOverdueOrders()
 		for _, entry in pairs(activeOrders) do
-			if entry.order and entry.order.kind == "FRONTIER_PATROL" then
-				trySpawnPatrolRaidersForOrder(entry.order)
+			if entry.order then
+				if entry.order.kind == "FRONTIER_PATROL" then
+					trySpawnPatrolRaidersForOrder(entry.order)
+				elseif entry.order.kind == "NAVAL_SAR" then
+					trySpawnAndCheckSarForOrder(entry.order, entry.mission)
+				end
 			end
 		end
 		return false
@@ -1143,12 +1555,13 @@ end
 
 Event.Register("onEnlistmentChanged", function(factionName, enlisted)
 	transientPatrolShips = {}
+	transientSarTargets = {}
 	if not enlisted then
 		pendingMandatoryOrder = nil
 		standingOrders = {}
 		nextMandatoryOrderAt = 0
 		for id, entry in pairs(activeOrders) do
-			if entry.order and entry.order.kind == "GARRISON_EVAC" and entry.order.passengerList and Game.player then
+			if entry.order and (entry.order.kind == "GARRISON_EVAC" or entry.order.kind == "NAVAL_SAR") and entry.order.passengerList and Game.player then
 				for _, pax in ipairs(entry.order.passengerList) do
 					pcall(Passengers.DisembarkPassenger, Game.player, pax)
 				end
@@ -1169,6 +1582,12 @@ end)
 
 Event.Register("onEnterSystem", function()
 	transientPatrolShips = {}
+	transientSarTargets = {}
+	for _, entry in pairs(activeOrders) do
+		if entry.order and entry.order.kind == "NAVAL_SAR" and not entry.order.recoveryDone then
+			entry.order.sarSpawned = false
+		end
+	end
 	checkOverdueOrders()
 	local enlisted = FactionRoles.GetActiveEnlistment()
 	if enlisted then
@@ -1181,6 +1600,7 @@ Event.Register("onShipDestroyed", onShipDestroyed)
 
 Event.Register("onGameStart", function()
 	transientPatrolShips = {}
+	transientSarTargets = {}
 	if loaded_data then
 		pendingMandatoryOrder = loaded_data.pendingMandatoryOrder
 		standingOrders = loaded_data.standingOrders or {}
@@ -1215,6 +1635,7 @@ Event.Register("onGameEnd", function()
 	orderCounter = 0
 	pollerActive = false
 	transientPatrolShips = {}
+	transientSarTargets = {}
 	loaded_data = nil
 end)
 

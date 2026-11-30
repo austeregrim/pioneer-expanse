@@ -1777,7 +1777,7 @@ const Faction *SectorMap::GetFactionAtPositionLy(const vector3f &posLy) const
 		const Uint32 numFactions = factionsDb->GetNumFactions();
 		for (Uint32 i = 0; i < numFactions; ++i) {
 			const Faction *f = factionsDb->GetFaction(i);
-			if (!f || !f->hasHomeworld || f->Radius() <= 0.0) continue;
+			if (!f || !f->hasHomeworld || f->IsEliminated() || f->Radius() <= 0.0) continue;
 			const vector3f fpos = Sector::SIZE * vector3f(float(f->homeworld.sectorX), float(f->homeworld.sectorY), float(f->homeworld.sectorZ));
 			const float dist3D = (posLy - fpos).Length();
 			if (dist3D <= float(f->Radius()) && dist3D < bestDist) {
@@ -1791,6 +1791,15 @@ const Faction *SectorMap::GetFactionAtPositionLy(const vector3f &posLy) const
 		bestFaction = factionsDb->GetFaction("Independent");
 	}
 	return bestFaction;
+}
+
+void SectorMap::RebuildMacroGalaxy()
+{
+	m_macroInitialized = false;
+	if (m_selectedFaction && m_selectedFaction->IsEliminated()) {
+		m_selectedFaction = nullptr;
+	}
+	InitMacroGalaxy();
 }
 
 void SectorMap::InitMacroGalaxy()
@@ -1810,7 +1819,7 @@ void SectorMap::InitMacroGalaxy()
 		m_factionSites.reserve(numFactions);
 		for (Uint32 i = 0; i < numFactions; ++i) {
 			const Faction *f = factionsDb->GetFaction(i);
-			if (!f || !f->hasHomeworld || f->Radius() <= 0.0) continue;
+			if (!f || !f->hasHomeworld || f->IsEliminated() || f->Radius() <= 0.0) continue;
 			RefCountedPtr<Sector> sec = GetCached(f->homeworld);
 			vector3f homePos = Sector::SIZE * vector3f(float(f->homeworld.sectorX), float(f->homeworld.sectorY), float(f->homeworld.sectorZ));
 			if (f->homeworld.systemIndex < sec->m_systems.size()) {

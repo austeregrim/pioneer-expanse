@@ -1,10 +1,10 @@
 # Plan J2: Living Galaxy Frontlines & Direct Naval Command Orders
 
-**Document Version**: 1.0  
-**Status**: Active Implementation (Phases 1 & 2 In Progress; Phase 3 Planned)  
+**Document Version**: 1.1  
+**Status**: Completed (Phases 1–3 Implemented)  
 **Priority Tier**: Plan J Extension (Military & Geopolitical Simulation)  
-**Parent Roadmap**: [`01_EXPANSE_LONG_TERM_ROADMAP.md`](./01_EXPANSE_LONG_TERM_ROADMAP.md)  
-**Builds Upon**: [`Completed/J_PLAN_MILITARY_FRONTLINE_AND_DEPUTY.md`](./Completed/J_PLAN_MILITARY_FRONTLINE_AND_DEPUTY.md)
+**Parent Roadmap**: [`01_EXPANSE_LONG_TERM_ROADMAP.md`](../01_EXPANSE_LONG_TERM_ROADMAP.md)  
+**Builds Upon**: [`J_PLAN_MILITARY_FRONTLINE_AND_DEPUTY.md`](./J_PLAN_MILITARY_FRONTLINE_AND_DEPUTY.md)
 
 ---
 
@@ -60,7 +60,10 @@ The initial Plan J implementation suffered from four core systemic gaps when pla
   * Add a **Direct Naval Command Orders** section (Mandatory Orders banner + Active Accepted Orders + Available Standing Orders — zero BBS waiting).
   * Filter **Active Military Frontlines** to the player's **enlisted faction** by default (with an optional `"Show Other Factions' Conflicts"` toggle), displaying **Conflict / Belligerents**, **Status / Est. Left**, **Distance**, and galaxy-wide **Plot** buttons.
 
-### Phase 3: Deep-Space Naval SAR, Multi-System Campaigns & Fleet Command (Planned)
-* **Deep-Space Naval SAR & Recovery**: Black-box data core and stranded naval crew pod recoveries in contested or frontier systems.
-* **Multi-System War-Score Campaigns**: Group adjacent border crises between the same two factions into persistent named theater campaigns (e.g., *"Rim–Obsidian Border Conflict"*) whose outcome shifts regional trade/patrol intensity.
-* **Plan A Fleet Command Integration**: Allow assigning **PlayerFleet** wings directly to `MilitaryOrders` standing/supply orders from the Military Command tab.
+### Phase 3: Deep-Space Naval SAR, Multi-System Campaigns & Fleet Command (Completed)
+* **Deep-Space Naval SAR & Recovery (`data/modules/FrontlineSupport/MilitaryOrders.lua`)**:
+  * Added `NAVAL_SAR` orders (`BLACK_BOX` `0t` flight-recorder data core recovery eligible for standing and mandatory priority orders, and `CREW_POD` stranded naval officer life-pod recovery for vessels with free passenger berths) with deep-space derelict transponder spawning and `< 500 m` proximity recovery.
+* **Multi-System War-Score Campaigns (`data/modules/MacroGalaxy/MacroGalaxyEngine.lua`)**:
+  * Grouped active frontline crises by `(factionName, opponentFaction)` into persistent named theater campaigns (`activeCampaigns`) with `0–100%` war score, gentle enemy pressure ticks, player contribution boosts, InterCast outcome bulletins, and 30-day regional piracy/trade/patrol modifiers (`campaignOutcomes`).
+* **Plan A Fleet Command Integration (`MilitaryOrders.lua`, `PlayerFleet.lua`, `02-police.lua`)**:
+  * Enabled `MilitaryOrder` delegation in `PlayerFleet`, added `GetEligibleFleetShips` / `AssignOrderToFleet` / `CompleteDelegatedOrder` / `FailDelegatedOrder` in `MilitaryOrders`, and added a **Theater Campaigns** progress panel plus direct **Dispatch Fleet...** vessel-picker popups on Mandatory, Active, and Standing orders in the Military Command tab.

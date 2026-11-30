@@ -30,6 +30,11 @@ local factionSystemCache = {}
 ---@field daysActive number
 
 local activeCrises = {}
+local activeCampaigns = {}
+local campaignOutcomes = {}
+local truceMap = {}
+local factionGeoStats = {}
+local collapsedFactions = {}
 local lastSimulationTime = 0
 local SECONDS_PER_DAY = 86400
 local LOTTERY_CYCLE_INTERVAL = 7 * SECONDS_PER_DAY -- 7 days per draw
@@ -508,14 +513,21 @@ end
 
 function MacroGalaxyEngine.GetPiracyEffectForCrisis(crisis)
 	if not crisis then return nil end
+	local base = nil
 	if crisis.type == "INSURGENCY" then
-		return { threatDeltaPct = 6.0, note = "Insurgent Raiding Activity (+6% effective lawlessness / interdiction risk)" }
+		base = { threatDeltaPct = 6.0, note = "Insurgent Raiding Activity (+6% effective lawlessness / interdiction risk)" }
 	elseif crisis.type == "BLOCKADE" then
-		return { threatDeltaPct = 6.0, note = "Contested Exclusion Zone (+6% interdiction & hostile patrol risk)" }
+		base = { threatDeltaPct = 6.0, note = "Contested Exclusion Zone (+6% interdiction & hostile patrol risk)" }
 	elseif crisis.type == "PIRATE_RAID" then
-		return { threatDeltaPct = 8.0, note = "Active Pirate Cartel Raids (+8% interdiction & hostile patrol risk)" }
+		base = { threatDeltaPct = 8.0, note = "Active Pirate Cartel Raids (+8% interdiction & hostile patrol risk)" }
 	end
-	return nil
+	if not base then return nil end
+	local mod = crisis.factionName and MacroGalaxyEngine.GetRegionalCampaignModifier(crisis.factionName) or nil
+	if mod and (mod.piracyDeltaPct or 0) ~= 0 then
+		base.threatDeltaPct = math.max(0.0, base.threatDeltaPct + mod.piracyDeltaPct)
+		base.note = string.format("%s [%s campaign: %+.0f%%]", base.note, mod.outcome, mod.piracyDeltaPct)
+	end
+	return base
 end
 
 local function buildCrisisArticleEffects(crisis)
@@ -594,6 +606,85 @@ local function clearGeoCaches()
 	factionSystemCache = {}
 end
 
+local function invalidateFactionCache(factionName)
+	factionNeighborCache = nil
+	if factionName then
+		factionSystemCache[factionName] = nil
+	else
+		factionSystemCache = {}
+	end
+end
+
+local CORE_RESILIENT_FACTIONS = {
+	["Solar Federation"] = 0.20,
+	["Commonwealth of Independent Worlds"] = 0.20,
+	["Haber Corporation"] = 0.15,
+}
+
+local function makeTruceKey(facA, facB)
+	local a = tostring(facA or "")
+	local b = tostring(facB or "")
+	if a <= b then
+		return a .. "::" .. b
+	end
+	return b .. "::" .. a
+end
+
+local function isTruceActive(facA, facB)
+	if not facA or not facB then return false end
+	local key = makeTruceKey(facA, facB)
+	local exp = truceMap[key]
+	if not exp then return false end
+	if (Game.time or 0) >= exp then
+		truceMap[key] = nil
+		return false
+	end
+	return true
+end
+
+local function setTruce(facA, facB, days)
+	if not facA or not facB or facA == facB then return end
+	local key = makeTruceKey(facA, facB)
+	truceMap[key] = (Game.time or 0) + (days or 90) * SECONDS_PER_DAY
+end
+
+local function ensureGeoStats(factionName)
+	if not factionName then return nil end
+	local st = factionGeoStats[factionName]
+	if not st then
+		st = {
+			gains = 0,
+			losses = 0,
+			threatScore = 0,
+			isSplinter = false,
+			parentFaction = nil,
+			recentHistory = {},
+		}
+		factionGeoStats[factionName] = st
+	end
+	return st
+end
+
+local function pushGeoHistory(factionName, msg)
+	local st = ensureGeoStats(factionName)
+	if not st or not msg then return end
+	table.insert(st.recentHistory, 1, msg)
+	while #st.recentHistory > 6 do
+		table.remove(st.recentHistory)
+	end
+end
+
+local function deserializePath(p)
+	if not p then return nil end
+	if type(p) == "userdata" and p.SystemOnly then
+		return p:SystemOnly()
+	elseif type(p) == "table" and p.x ~= nil and p.y ~= nil and p.z ~= nil and p.i ~= nil then
+		local ok, sp = pcall(SystemPath.New, p.x, p.y, p.z, p.i)
+		if ok and sp then return sp end
+	end
+	return nil
+end
+
 local function ensureNeighborCache()
 	if factionNeighborCache then return factionNeighborCache end
 	factionNeighborCache = {}
@@ -638,6 +729,10 @@ end
 
 local function resolveFactionSystems(factionName)
 	if not factionName or isStatelessFaction(factionName) then return {} end
+	if Game.IsFactionEliminated and Game.IsFactionEliminated(factionName) then
+		factionSystemCache[factionName] = {}
+		return {}
+	end
 	if factionSystemCache[factionName] ~= nil then
 		return factionSystemCache[factionName]
 	end
@@ -691,6 +786,30 @@ local function resolveFactionSystems(factionName)
 	classifySystem(homeSys)
 	for _, s in ipairs(nearbyPop) do
 		classifySystem(s)
+	end
+
+	-- Also include conquered/overridden systems outside the 24 ly homeworld radius
+	if Game.GetOverriddenSystemsForFaction then
+		local okOv, ovPaths = pcall(Game.GetOverriddenSystemsForFaction, factionName)
+		if okOv and ovPaths then
+			for _, ovPath in ipairs(ovPaths) do
+				local okSys, ovSys = pcall(function() return ovPath:GetStarSystem() end)
+				if okSys and ovSys then
+					classifySystem(ovSys)
+					-- Sample immediate neighbors of distant conquered world for border detection
+					local okSub, subNear = pcall(function()
+						return ovSys:GetNearbySystems(18, function(ns)
+							return #ns:GetStationPaths() > 0
+						end)
+					end)
+					if okSub and subNear then
+						for _, ns in ipairs(subNear) do
+							classifySystem(ns)
+						end
+					end
+				end
+			end
+		end
 	end
 
 	local topNeighbor = neighborsMap[factionName] and neighborsMap[factionName][1] and neighborsMap[factionName][1].name or nil
@@ -749,9 +868,10 @@ local function serializePath(sysPath)
 end
 
 local function chooseCrisisTypeForCandidate(cand, rand, preferFrontline)
+	local truceBlocked = cand.isBorder and cand.neighborFaction and isTruceActive(cand.factionName, cand.neighborFaction)
 	if preferFrontline then
 		local roll = rand:Number(0, 1)
-		if cand.isBorder and cand.neighborFaction then
+		if cand.isBorder and cand.neighborFaction and not truceBlocked then
 			if roll < 0.50 then return "BLOCKADE"
 			elseif roll < 0.75 then return "PIRATE_RAID"
 			else return "INSURGENCY" end
@@ -761,12 +881,12 @@ local function chooseCrisisTypeForCandidate(cand, rand, preferFrontline)
 		else
 			if roll < 0.45 then return "PIRATE_RAID"
 			elseif roll < 0.75 then return "INSURGENCY"
-			elseif cand.neighborFaction then return "BLOCKADE"
+			elseif cand.neighborFaction and not truceBlocked then return "BLOCKADE"
 			else return "PIRATE_RAID" end
 		end
 	end
 
-	if cand.isBorder and cand.neighborFaction then
+	if cand.isBorder and cand.neighborFaction and not truceBlocked then
 		local pool = {
 			"BLOCKADE", "BLOCKADE", "PIRATE_RAID", "INSURGENCY",
 			"TARIFF_WAR", "OUTBREAK", "FAMINE", "MINERAL_RUSH",
@@ -784,7 +904,467 @@ local function chooseCrisisTypeForCandidate(cand, rand, preferFrontline)
 		return pool[rand:Integer(1, #pool)]
 	end
 
-	return ALL_CRISIS_TYPES[rand:Integer(1, #ALL_CRISIS_TYPES)]
+	local fallbackPool = truceBlocked and {
+		"PIRATE_RAID", "INSURGENCY", "OUTBREAK", "FAMINE",
+		"MINERAL_RUSH", "LABOR_STRIKE", "SUPPLY_GLUT", "ANTITRUST_PROBE",
+		"INDUSTRIAL_DISASTER", "TARIFF_WAR"
+	} or ALL_CRISIS_TYPES
+	return fallbackPool[rand:Integer(1, #fallbackPool)]
+end
+
+local function makeCampaignKey(factionName, opponentFaction, crisisType, sysName)
+	if crisisType == "INSURGENCY" then
+		return tostring(factionName or "") .. "::INSURGENCY::" .. tostring(sysName or "")
+	end
+	return tostring(factionName or "") .. "::" .. tostring(opponentFaction or "")
+end
+
+local function buildCampaignName(factionName, opponentFaction, crisisType, sysName)
+	if crisisType == "INSURGENCY" and sysName then
+		return string.format("%s Civil War (%s)", sysName, factionName)
+	elseif crisisType == "BLOCKADE" or (opponentFaction and opponentFaction ~= "Pirate Cartel" and opponentFaction ~= "Separatist Insurgents") then
+		return string.format("%s–%s Border Campaign", factionName, opponentFaction)
+	elseif opponentFaction == "Pirate Cartel" then
+		return string.format("%s Anti-Corsair Campaign", factionName)
+	else
+		return string.format("%s Frontier Pacification Campaign", factionName)
+	end
+end
+
+local function isProtectedHomeworld(factionName, sysPath)
+	if not sysPath then return false end
+	if sysPath.sectorX == 0 and sysPath.sectorY == 0 and sysPath.sectorZ == 0 and sysPath.systemIndex == 0 then
+		return true
+	end
+	if not Game.GetFaction then return false end
+	local okF, fac = pcall(Game.GetFaction, factionName)
+	if okF and fac and fac.hasHomeworld and fac.homeworld then
+		local hw = fac.homeworld:SystemOnly()
+		if hw.sectorX == sysPath.sectorX and hw.sectorY == sysPath.sectorY and hw.sectorZ == sysPath.sectorZ and hw.systemIndex == sysPath.systemIndex then
+			return true
+		end
+	end
+	return false
+end
+
+local function findContestedTargetForFaction(factionName, excludeHomeworld)
+	local entries = resolveFactionSystems(factionName)
+	if #entries == 0 then return nil end
+	local candidates = {}
+	for _, e in ipairs(entries) do
+		if not (excludeHomeworld and isProtectedHomeworld(factionName, e.path)) then
+			table.insert(candidates, e)
+		end
+	end
+	if #candidates == 0 then return nil end
+	for _, e in ipairs(candidates) do
+		if e.isBorder then
+			return e
+		end
+	end
+	return candidates[1]
+end
+
+local function countActiveTerritorialWars()
+	local n = 0
+	for _, camp in ipairs(activeCampaigns) do
+		if camp.territorialWar then
+			n = n + 1
+		end
+	end
+	return n
+end
+
+local function checkAndApplyFactionCollapse(losingFaction, victorFaction, now)
+	if not losingFaction or isStatelessFaction(losingFaction) then return false end
+	if collapsedFactions[losingFaction] then return false end
+	invalidateFactionCache(losingFaction)
+	local remaining = resolveFactionSystems(losingFaction)
+
+	local homeworldLost = false
+	if Game.GetFaction then
+		local okF, fac = pcall(Game.GetFaction, losingFaction)
+		if okF and fac and fac.hasHomeworld and fac.homeworld then
+			local okSys, hwSys = pcall(function() return fac.homeworld:SystemOnly():GetStarSystem() end)
+			if okSys and hwSys and hwSys.faction and hwSys.faction.name ~= losingFaction then
+				homeworldLost = true
+			end
+		end
+	end
+
+	if #remaining > 0 and not homeworldLost then
+		return false
+	end
+
+	collapsedFactions[losingFaction] = true
+	if Game.EliminateFaction then
+		pcall(Game.EliminateFaction, losingFaction)
+	end
+	if Game.RefreshGalaxyBorders then
+		pcall(Game.RefreshGalaxyBorders)
+	end
+	invalidateFactionCache(losingFaction)
+	if victorFaction then
+		invalidateFactionCache(victorFaction)
+	end
+
+	local fr = getFactionRoles()
+	if fr and fr.DissolveEnlistmentForCollapsedFaction then
+		pcall(fr.DissolveEnlistmentForCollapsedFaction, losingFaction)
+	end
+
+	pushGeoHistory(losingFaction, "Faction government collapsed.")
+	if victorFaction then
+		pushGeoHistory(victorFaction, string.format("Absorbed collapsed territory of %s.", losingFaction))
+	end
+
+	InterCast.AddArticle({
+		id = "art_collapse_" .. losingFaction .. "_" .. tostring(math.floor(now)),
+		category = "POLITICS",
+		headline = string.format("HISTORIC COLLAPSE: %s DISSOLVES FOLLOWING TERRITORIAL DEFEAT", string.upper(losingFaction)),
+		system = losingFaction,
+		date = formatCurrentDate(),
+		bureau = "InterCast Galactic Geopolitics Desk",
+		summary = string.format("%s has ceased to function as an interstellar power%s.",
+			losingFaction, victorFaction and (" following decisive pressure from " .. victorFaction) or ""),
+		body = string.format("With its last core worlds lost or overrun, the central administration of %s has formally collapsed. Remaining outer outposts have reverted to independent governance, and galactic star charts have been redrawn.",
+			losingFaction),
+		urgent = true,
+	})
+	return true
+end
+
+local function buildSplinterName(sysName, rand)
+	local patterns = {
+		"Free " .. sysName .. " Coalition",
+		"New " .. sysName .. " Republic",
+		sysName .. " Separatist Pact",
+		sysName .. " Sovereign League",
+	}
+	for _, candidate in ipairs(patterns) do
+		local exists = false
+		if Game.GetFaction then
+			local okF, f = pcall(Game.GetFaction, candidate)
+			if okF and f then exists = true end
+		end
+		if not exists then
+			return candidate
+		end
+	end
+	return sysName .. " Vanguard (" .. tostring(rand:Integer(10, 99)) .. ")"
+end
+
+local function hsvToRgb(h, s, v)
+	local i = math.floor(h * 6)
+	local f = h * 6 - i
+	local p = v * (1 - s)
+	local q = v * (1 - f * s)
+	local t = v * (1 - (1 - f) * s)
+	local mod = i % 6
+	if mod == 0 then return v, t, p
+	elseif mod == 1 then return q, v, p
+	elseif mod == 2 then return p, v, t
+	elseif mod == 3 then return p, q, v
+	elseif mod == 4 then return t, p, v
+	else return v, p, q end
+end
+
+local function concludeCampaign(camp)
+	if not camp then return end
+	local score = camp.warScore or 50.0
+	local now = Game.time or 0
+	local isExhaustion = (camp.exhaustionTruce == true)
+	local outcome, piracyDeltaPct, tradeBonusPct, patrolIntensity
+	if isExhaustion then
+		outcome = "ARMISTICE"
+		piracyDeltaPct = 0.0
+		tradeBonusPct = 0.0
+		patrolIntensity = "NORMAL"
+	elseif score >= 60.0 then
+		outcome = "VICTORY"
+		piracyDeltaPct = -4.0
+		tradeBonusPct = 8.0
+		patrolIntensity = "HIGH"
+	elseif score < 40.0 then
+		outcome = "DEFEAT"
+		piracyDeltaPct = 4.0
+		tradeBonusPct = -5.0
+		patrolIntensity = "STRAINED"
+	else
+		outcome = "ARMISTICE"
+		piracyDeltaPct = 0.0
+		tradeBonusPct = 0.0
+		patrolIntensity = "NORMAL"
+	end
+
+	campaignOutcomes[camp.factionName] = {
+		outcome = outcome,
+		campaignName = camp.name,
+		opponentFaction = camp.opponentFaction,
+		expiresAt = now + 30 * SECONDS_PER_DAY,
+		piracyDeltaPct = piracyDeltaPct,
+		tradeBonusPct = tradeBonusPct,
+		patrolIntensity = patrolIntensity,
+	}
+
+	local geoNote = ""
+
+	-- Phase J3: Territorial Border Conquest
+	if camp.territorialWar and not isExhaustion and Game.SetSystemFaction then
+		local victor, loser, targetName, targetPath = nil, nil, nil, nil
+		if score <= 25.0 and camp.contestedSystem and camp.contestedSystemPath then
+			local sp = deserializePath(camp.contestedSystemPath)
+			local defCount = #resolveFactionSystems(camp.factionName)
+			if sp and (not isProtectedHomeworld(camp.factionName, sp) or defCount <= 1 or score <= 15.0) then
+				victor = camp.opponentFaction
+				loser = camp.factionName
+				targetName = camp.contestedSystem
+				targetPath = sp
+			end
+		elseif score >= 75.0 and camp.counterTargetSystem and camp.counterTargetSystemPath then
+			local sp = deserializePath(camp.counterTargetSystemPath)
+			local oppCount = #resolveFactionSystems(camp.opponentFaction)
+			if sp and (not isProtectedHomeworld(camp.opponentFaction, sp) or oppCount <= 1 or score >= 85.0) then
+				victor = camp.factionName
+				loser = camp.opponentFaction
+				targetName = camp.counterTargetSystem
+				targetPath = sp
+			end
+		end
+
+		if victor and loser and targetPath and not isStatelessFaction(victor) then
+			local okSet = pcall(Game.SetSystemFaction, targetPath, victor)
+			if okSet then
+				if Game.AdjustFactionRadius then
+					pcall(Game.AdjustFactionRadius, victor, 1.2)
+					pcall(Game.AdjustFactionRadius, loser, -1.2)
+				end
+				if Game.RefreshGalaxyBorders then
+					pcall(Game.RefreshGalaxyBorders)
+				end
+				invalidateFactionCache(victor)
+				invalidateFactionCache(loser)
+
+				local vStats = ensureGeoStats(victor)
+				local lStats = ensureGeoStats(loser)
+				if vStats then
+					vStats.gains = vStats.gains + 1
+					vStats.threatScore = vStats.threatScore + 10
+				end
+				if lStats then
+					lStats.losses = lStats.losses + 1
+				end
+				pushGeoHistory(victor, string.format("Annexed %s from %s.", targetName, loser))
+				pushGeoHistory(loser, string.format("Ceded %s to %s.", targetName, victor))
+
+				geoNote = string.format(" TERRITORIAL SHIFT: %s formally annexed %s from %s; galactic borders redrawn.",
+					victor, targetName, loser)
+
+				checkAndApplyFactionCollapse(loser, victor, now)
+			end
+		end
+
+		setTruce(camp.factionName, camp.opponentFaction, 90)
+	elseif camp.territorialWar and isExhaustion then
+		setTruce(camp.factionName, camp.opponentFaction, 90)
+	end
+
+	-- Phase J3: Civil War Secession or Dynamic Splinter Faction
+	if camp.isCivilWar and not isExhaustion and score <= 25.0 and camp.contestedSystem and camp.contestedSystemPath then
+		local sp = deserializePath(camp.contestedSystemPath)
+		if sp and not (sp.sectorX == 0 and sp.sectorY == 0 and sp.sectorZ == 0 and sp.systemIndex == 0) then
+			local rand = Rand.New(math.floor(now) + string.len(camp.contestedSystem) * 41)
+			local spawnSplinter = Game.CreateDynamicFaction and (rand:Number(0, 1) < 0.55)
+			local createdSplinter = nil
+			if spawnSplinter then
+				local splinterName = buildSplinterName(camp.contestedSystem, rand)
+				local r, g, b = hsvToRgb(rand:Number(0.05, 0.95), 0.72, 0.92)
+				local govChoices = { "CISLIBDEM", "SOCDEM", "MILDICT1", "PLUTOCRATIC", "COMMUNIST" }
+				local govPick = govChoices[rand:Integer(1, #govChoices)]
+				local okCreate, fac = pcall(Game.CreateDynamicFaction, {
+					name = splinterName,
+					homeworld = sp,
+					colour = { r, g, b },
+					radius = 3.5,
+					govType = govPick,
+					militaryName = splinterName .. " Defense Force",
+					policeName = splinterName .. " Security",
+				})
+				if okCreate and fac then
+					createdSplinter = splinterName
+					if Game.AdjustFactionRadius then
+						pcall(Game.AdjustFactionRadius, camp.factionName, -0.8)
+					end
+					if Game.RefreshGalaxyBorders then
+						pcall(Game.RefreshGalaxyBorders)
+					end
+					invalidateFactionCache(camp.factionName)
+					invalidateFactionCache(splinterName)
+					local sStats = ensureGeoStats(splinterName)
+					if sStats then
+						sStats.isSplinter = true
+						sStats.parentFaction = camp.factionName
+					end
+					local pStats = ensureGeoStats(camp.factionName)
+					if pStats then
+						pStats.losses = pStats.losses + 1
+					end
+					pushGeoHistory(splinterName, string.format("Declared independence from %s.", camp.factionName))
+					pushGeoHistory(camp.factionName, string.format("Lost %s to splinter state %s.", camp.contestedSystem, splinterName))
+					geoNote = string.format(" NEW FACTION FORMED: %s declared sovereignty over %s!", splinterName, camp.contestedSystem)
+				end
+			end
+
+			if not createdSplinter and Game.SetSystemFaction then
+				pcall(Game.SetSystemFaction, sp, "Independent")
+				if Game.RefreshGalaxyBorders then
+					pcall(Game.RefreshGalaxyBorders)
+				end
+				invalidateFactionCache(camp.factionName)
+				local pStats = ensureGeoStats(camp.factionName)
+				if pStats then
+					pStats.losses = pStats.losses + 1
+				end
+				pushGeoHistory(camp.factionName, string.format("%s seceded to Independent space.", camp.contestedSystem))
+				geoNote = string.format(" SECESSION: %s broke away from %s and declared Independent governance.", camp.contestedSystem, camp.factionName)
+			end
+
+			checkAndApplyFactionCollapse(camp.factionName, createdSplinter, now)
+		end
+	end
+
+	local headline, summary, body
+	if isExhaustion then
+		headline = string.format("EXHAUSTION ARMISTICE: %s ENDS IN STALEMATE", string.upper(camp.name))
+		summary = string.format("%s and %s signed a 90-day exhaustion ceasefire (War Score %.0f%%).",
+			camp.factionName, camp.opponentFaction, score)
+		body = string.format("With both sides at 100%% war exhaustion across %s, %s and %s agreed to a mandatory 90-day armistice along existing borders.",
+			table.concat(camp.systems or {}, ", "), camp.factionName, camp.opponentFaction)
+	elseif outcome == "VICTORY" then
+		headline = string.format("CAMPAIGN VICTORY: %s SECURES %s", string.upper(camp.factionName), string.upper(camp.name))
+		summary = string.format("%s forces prevailed against %s (War Score %.0f%%).%s",
+			camp.factionName, camp.opponentFaction, score, geoNote)
+		body = string.format("Following decisive theater operations across %s, %s Naval Command announced strategic victory in the %s.%s",
+			table.concat(camp.systems or {}, ", "), camp.factionName, camp.name, geoNote)
+	elseif outcome == "DEFEAT" then
+		headline = string.format("CAMPAIGN SETBACK: %s REGROUPS AFTER %s", string.upper(camp.factionName), string.upper(camp.name))
+		summary = string.format("%s suffered strategic setbacks against %s (War Score %.0f%%).%s",
+			camp.factionName, camp.opponentFaction, score, geoNote)
+		body = string.format("Hostile pressure across %s forced %s squadrons to concede theater initiative at the conclusion of the %s.%s",
+			table.concat(camp.systems or {}, ", "), camp.factionName, camp.name, geoNote)
+	else
+		headline = string.format("THEATER ARMISTICE: %s CONCLUDES IN STALEMATE", string.upper(camp.name))
+		summary = string.format("%s and %s signed an interim theater armistice (War Score %.0f%%). Patrol posture normalized.",
+			camp.factionName, camp.opponentFaction, score)
+		body = string.format("Sustained engagements across %s ended in a negotiated ceasefire between %s and %s forces. Regional shipping and defense patrols are returning to baseline readiness.",
+			table.concat(camp.systems or {}, ", "), camp.factionName, camp.opponentFaction)
+	end
+
+	InterCast.AddArticle({
+		id = "art_" .. tostring(camp.id) .. "_end_" .. tostring(math.floor(now)),
+		category = "FRONTLINE",
+		headline = headline,
+		system = (camp.systems and camp.systems[1]) or camp.factionName,
+		date = formatCurrentDate(),
+		bureau = string.format("InterCast %s Defense Desk", camp.factionName),
+		summary = summary,
+		body = body,
+		urgent = (outcome ~= "ARMISTICE" or geoNote ~= ""),
+	})
+end
+
+local function syncCampaignsFromCrises()
+	local groups = {}
+	for _, c in ipairs(activeCrises) do
+		if c.category == "FRONTLINE" and c.factionName and not isStatelessFaction(c.factionName) and c.opponentFaction then
+			local key = makeCampaignKey(c.factionName, c.opponentFaction, c.type, c.system)
+			local grp = groups[key]
+			if not grp then
+				grp = {
+					key = key,
+					factionName = c.factionName,
+					opponentFaction = c.opponentFaction,
+					firstCrisis = c,
+					isCivilWar = (c.type == "INSURGENCY"),
+					contestedSystem = c.system,
+					contestedSystemPath = c.systemPath,
+					systems = {},
+					systemSet = {},
+					crisisIds = {},
+					isBorder = false,
+				}
+				groups[key] = grp
+			end
+			if c.system and not grp.systemSet[c.system] then
+				grp.systemSet[c.system] = true
+				table.insert(grp.systems, c.system)
+			end
+			if c.id then
+				table.insert(grp.crisisIds, c.id)
+			end
+			if c.isBorder then
+				grp.isBorder = true
+			end
+		end
+	end
+
+	local existingByKey = {}
+	local keptCampaigns = {}
+	for _, camp in ipairs(activeCampaigns) do
+		local grp = groups[camp.key]
+		local score = camp.warScore or 50.0
+		if grp and (not camp.exhaustionTruce) and score > 0.0 and score < 100.0 then
+			camp.systems = grp.systems
+			camp.crisisIds = grp.crisisIds
+			camp.isBorder = grp.isBorder
+			existingByKey[camp.key] = camp
+			table.insert(keptCampaigns, camp)
+		else
+			concludeCampaign(camp)
+		end
+	end
+	activeCampaigns = keptCampaigns
+
+	for key, grp in pairs(groups) do
+		if not existingByKey[key] then
+			local firstType = grp.firstCrisis and grp.firstCrisis.type
+			local realOpponent = grp.opponentFaction
+				and grp.opponentFaction ~= "Pirate Cartel"
+				and grp.opponentFaction ~= "Separatist Insurgents"
+				and grp.opponentFaction ~= "Rival Naval Task Force"
+				and not isStatelessFaction(grp.opponentFaction)
+			local isTerritorial = (firstType == "BLOCKADE") and realOpponent
+				and (countActiveTerritorialWars() < 4)
+				and (not isTruceActive(grp.factionName, grp.opponentFaction))
+
+			local counterTarget = isTerritorial and findContestedTargetForFaction(grp.opponentFaction, true) or nil
+
+			table.insert(activeCampaigns, {
+				id = "camp_" .. tostring(math.floor(Game.time or 0)) .. "_" .. grp.factionName .. "_" .. tostring(grp.opponentFaction),
+				key = key,
+				name = buildCampaignName(grp.factionName, grp.opponentFaction, firstType, grp.contestedSystem),
+				factionName = grp.factionName,
+				opponentFaction = grp.opponentFaction,
+				warScore = 50.0,
+				defenderExhaustion = 0.0,
+				attackerExhaustion = 0.0,
+				exhaustionTruce = false,
+				territorialWar = isTerritorial,
+				isCivilWar = grp.isCivilWar == true,
+				contestedSystem = grp.contestedSystem,
+				contestedSystemPath = grp.contestedSystemPath,
+				counterTargetSystem = counterTarget and counterTarget.name or nil,
+				counterTargetSystemPath = counterTarget and serializePath(counterTarget.path) or nil,
+				systems = grp.systems,
+				crisisIds = grp.crisisIds,
+				isBorder = grp.isBorder,
+				startedAt = Game.time or 0,
+				daysActive = 0,
+				playerContributions = 0,
+				status = "ACTIVE",
+			})
+		end
+	end
 end
 
 local function createCrisisFromCandidate(cand, chosenType, rand)
@@ -858,6 +1438,8 @@ local function createCrisisFromCandidate(cand, chosenType, rand)
 		urgent = crisis.urgent,
 		effects = buildCrisisArticleEffects(crisis),
 	})
+
+	syncCampaignsFromCrises()
 
 	return crisis
 end
@@ -1061,6 +1643,95 @@ function MacroGalaxyEngine.GetActiveCrises()
 	return activeCrises
 end
 
+function MacroGalaxyEngine.GetActiveCampaigns(factionFilter)
+	local out = {}
+	for _, camp in ipairs(activeCampaigns) do
+		if not factionFilter or camp.factionName == factionFilter then
+			table.insert(out, camp)
+		end
+	end
+	return out
+end
+
+function MacroGalaxyEngine.GetCampaignForSystem(systemName)
+	if not systemName or systemName == "" then return nil end
+	local lower = string.lower(systemName)
+	for _, camp in ipairs(activeCampaigns) do
+		for _, sysName in ipairs(camp.systems or {}) do
+			if string.lower(sysName) == lower then
+				return camp
+			end
+		end
+	end
+	return nil
+end
+
+function MacroGalaxyEngine.GetRegionalCampaignModifier(factionName)
+	if not factionName then return nil end
+	local entry = campaignOutcomes[factionName]
+	if not entry then return nil end
+	if entry.expiresAt and (Game.time or 0) > entry.expiresAt then
+		campaignOutcomes[factionName] = nil
+		return nil
+	end
+	return entry
+end
+
+function MacroGalaxyEngine.GetFactionGeopolitics(factionName)
+	if not factionName then return nil end
+	local st = factionGeoStats[factionName]
+	local sysList = resolveFactionSystems(factionName)
+	local sysCount = #sysList
+	local now = Game.time or 0
+
+	local truces = {}
+	for key, exp in pairs(truceMap) do
+		if exp > now then
+			local a, b = key:match("^(.-)::(.-)$")
+			if a == factionName and b then
+				table.insert(truces, { faction = b, daysLeft = math.max(1, math.ceil((exp - now) / SECONDS_PER_DAY)) })
+			elseif b == factionName and a then
+				table.insert(truces, { faction = a, daysLeft = math.max(1, math.ceil((exp - now) / SECONDS_PER_DAY)) })
+			end
+		end
+	end
+
+	local inWar = false
+	for _, camp in ipairs(activeCampaigns) do
+		if camp.factionName == factionName or camp.opponentFaction == factionName then
+			inWar = true
+			break
+		end
+	end
+
+	local status = "Stable"
+	if collapsedFactions[factionName] or (Game.IsFactionEliminated and Game.IsFactionEliminated(factionName)) then
+		status = "Collapsed"
+	elseif st and st.isSplinter then
+		status = inWar and "Emergent Splinter (At War)" or "Emergent Splinter"
+	elseif sysCount > 14 then
+		status = inWar and "Overextended (At War)" or "Overextended"
+	elseif inWar then
+		status = "Contested"
+	elseif st and (st.gains or 0) > (st.losses or 0) then
+		status = "Expanding"
+	elseif st and (st.losses or 0) > (st.gains or 0) then
+		status = "Strained"
+	end
+
+	return {
+		status = status,
+		systemCount = sysCount,
+		gains = st and st.gains or 0,
+		losses = st and st.losses or 0,
+		threatScore = st and st.threatScore or 0,
+		isSplinter = st and st.isSplinter or false,
+		parentFaction = st and st.parentFaction or nil,
+		truces = truces,
+		recentHistory = st and st.recentHistory or {},
+	}
+end
+
 function MacroGalaxyEngine.GetCrisisForSystem(sysName)
 	if not sysName then return nil end
 	local lower = string.lower(sysName)
@@ -1139,6 +1810,50 @@ function MacroGalaxyEngine.AdvanceMacroTick(deltaDays)
 	-- Maintain active crises across the populated galaxy & enlisted faction space
 	maintainGalaxyCrises(4)
 
+	-- Update theater campaign durations, balanced AI-vs-AI battle swings, Stellaris war exhaustion, and outcome expiries
+	local now = Game.time or 0
+	for campIdx, camp in ipairs(activeCampaigns) do
+		camp.daysActive = (camp.daysActive or 0) + deltaDays
+
+		local defSysCount = math.max(1, #resolveFactionSystems(camp.factionName))
+		local isRealOpp = camp.opponentFaction
+			and camp.opponentFaction ~= "Pirate Cartel"
+			and camp.opponentFaction ~= "Separatist Insurgents"
+			and camp.opponentFaction ~= "Rival Naval Task Force"
+			and not isStatelessFaction(camp.opponentFaction)
+		local attSysCount = isRealOpp and math.max(1, #resolveFactionSystems(camp.opponentFaction)) or 4
+
+		local defSprawl = math.max(0.0, (defSysCount - 14) * 0.04)
+		local attSprawl = math.max(0.0, (attSysCount - 14) * 0.04)
+		local defPower = math.min(2.2, 0.8 + defSysCount * 0.04) - defSprawl + (CORE_RESILIENT_FACTIONS[camp.factionName] or 0.0)
+		local attPower = math.min(2.2, 0.8 + attSysCount * 0.04) - attSprawl + (CORE_RESILIENT_FACTIONS[camp.opponentFaction] or 0.0)
+		local bias = math.max(-0.35, math.min(0.35, (defPower - attPower) * 0.25))
+
+		local battleRand = Rand.New(math.floor(now) + campIdx * 97 + math.floor((camp.daysActive or 0) * 13))
+		local swing = (battleRand:Number(-1.35, 1.35) + bias) * deltaDays
+		camp.warScore = math.max(5.0, math.min(95.0, (camp.warScore or 50.0) + swing))
+
+		local defExhRate = (1.1 + defSprawl + ((camp.warScore < 50.0) and 0.35 or 0.0)) * deltaDays
+		local attExhRate = (1.1 + attSprawl + ((camp.warScore > 50.0) and 0.35 or 0.0)) * deltaDays
+		camp.defenderExhaustion = math.min(100.0, (camp.defenderExhaustion or 0.0) + defExhRate)
+		camp.attackerExhaustion = math.min(100.0, (camp.attackerExhaustion or 0.0) + attExhRate)
+		if camp.defenderExhaustion >= 100.0 and camp.attackerExhaustion >= 100.0
+			and camp.warScore > 25.0 and camp.warScore < 75.0 then
+			camp.exhaustionTruce = true
+		end
+	end
+	for fname, mod in pairs(campaignOutcomes) do
+		if mod.expiresAt and now > mod.expiresAt then
+			campaignOutcomes[fname] = nil
+		end
+	end
+	for key, exp in pairs(truceMap) do
+		if now >= exp then
+			truceMap[key] = nil
+		end
+	end
+	syncCampaignsFromCrises()
+
 	-- Inform Economy & Stock Market of the macro tick
 	local okStock, StockExchange = pcall(require, 'modules.Economy.StockExchange')
 	if okStock and StockExchange and StockExchange.OnMacroTick then
@@ -1156,7 +1871,29 @@ end
 function MacroGalaxyEngine.ContributeToCrisis(systemName, amount)
 	local crisis = MacroGalaxyEngine.GetCrisisForSystem(systemName)
 	if crisis then
-		crisis.progress = crisis.progress + (amount or 20.0)
+		local delta = amount or 20.0
+		crisis.progress = crisis.progress + delta
+
+		local lowerSys = systemName and string.lower(systemName) or ""
+		local matchedCamp = nil
+		for _, camp in ipairs(activeCampaigns) do
+			for _, sname in ipairs(camp.systems or {}) do
+				if string.lower(sname) == lowerSys then
+					matchedCamp = camp
+					break
+				end
+			end
+			if not matchedCamp and crisis.factionName and crisis.opponentFaction
+				and camp.factionName == crisis.factionName and camp.opponentFaction == crisis.opponentFaction then
+				matchedCamp = camp
+			end
+			if matchedCamp then break end
+		end
+		if matchedCamp then
+			matchedCamp.warScore = math.min(100.0, (matchedCamp.warScore or 50.0) + delta * 0.45)
+			matchedCamp.playerContributions = (matchedCamp.playerContributions or 0) + 1
+		end
+
 		return true
 	end
 	return false
@@ -1192,6 +1929,7 @@ Event.Register("onGameStart", function()
 		lastSimulationTime = Game.time or 0
 	end
 	maintainGalaxyCrises(TARGET_GALAXY_CRISES)
+	syncCampaignsFromCrises()
 	if not macroTimerActive then
 		macroTimerActive = true
 		Timer:CallEvery(300, function()
@@ -1213,6 +1951,11 @@ Event.Register("onEnterSystem", onEnterSystem)
 Event.Register("onGameEnd", function()
 	macroTimerActive = false
 	activeCrises = {}
+	activeCampaigns = {}
+	campaignOutcomes = {}
+	truceMap = {}
+	factionGeoStats = {}
+	collapsedFactions = {}
 	lastSimulationTime = 0
 	clearGeoCaches()
 end)
@@ -1220,6 +1963,11 @@ end)
 local function serialize()
 	return {
 		activeCrises = activeCrises,
+		activeCampaigns = activeCampaigns,
+		campaignOutcomes = campaignOutcomes,
+		truceMap = truceMap,
+		factionGeoStats = factionGeoStats,
+		collapsedFactions = collapsedFactions,
 		lastSimulationTime = lastSimulationTime,
 	}
 end
@@ -1227,9 +1975,19 @@ end
 local function unserialize(data)
 	if data and data.activeCrises then
 		activeCrises = data.activeCrises
+		activeCampaigns = data.activeCampaigns or {}
+		campaignOutcomes = data.campaignOutcomes or {}
+		truceMap = data.truceMap or {}
+		factionGeoStats = data.factionGeoStats or {}
+		collapsedFactions = data.collapsedFactions or {}
 		lastSimulationTime = data.lastSimulationTime or (Game.time or 0)
 	else
 		activeCrises = {}
+		activeCampaigns = {}
+		campaignOutcomes = {}
+		truceMap = {}
+		factionGeoStats = {}
+		collapsedFactions = {}
 		lastSimulationTime = Game.time or 0
 	end
 end
