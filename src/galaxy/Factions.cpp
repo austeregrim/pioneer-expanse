@@ -11,8 +11,10 @@
 
 #include "enum_table.h"
 
+#include "EnumStrings.h"
 #include "FileSystem.h"
 #include "GameSaveError.h"
+#include "Json.h"
 #include "Lang.h"
 #include "Pi.h"
 #include "Polit.h"
@@ -418,14 +420,12 @@ static luaL_Reg LuaFaction_meta[] = {
 
 FactionsDatabase::~FactionsDatabase()
 {
-	if (m_initialized) {
-		m_initialized = false;
-		for (FactionIterator it = m_factions.begin(); it != m_factions.end(); ++it) {
-			delete *it;
-		}
-		m_factions.clear();
-		m_factions_byName.clear();
+	m_initialized = false;
+	for (FactionIterator it = m_factions.begin(); it != m_factions.end(); ++it) {
+		delete *it;
 	}
+	m_factions.clear();
+	m_factions_byName.clear();
 }
 
 static void register_class(lua_State *L, const char *tname, luaL_Reg *meta)
@@ -556,7 +556,9 @@ void FactionsDatabase::AddFaction(Faction *faction)
 		m_missingFactionsMap.erase(it);
 	}
 
-	faction->GenerateHomeSector();
+	if (m_galaxy) {
+		faction->GenerateHomeSector();
+	}
 	m_spatial_index.Add(faction);
 
 	if (faction->hasHomeworld) m_homesystems.insert(faction->homeworld.SystemOnly());
@@ -596,17 +598,34 @@ bool FactionsDatabase::MayAssignFactions() const
 const Faction *FactionsDatabase::GetNearestClaimant(const Sector::System *sys) const
 {
 	PROFILE_SCOPED()
-	// firstly if this a custom StarSystem it may already have a faction assigned
-	if (sys->GetCustomSystem() && sys->GetCustomSystem()->faction) {
+	// 1. Dynamic system ownership overrides take highest precedence (including custom systems)
+	const SystemPath sysPath = sys->GetPath().SystemOnly();
+	auto ovIt = m_systemFactionOverrides.find(sysPath);
+	if (ovIt != m_systemFactionOverrides.end()) {
+		if (ovIt->second.empty() || ovIt->second == "Independent") {
+			const Faction *ind = GetFaction("Independent");
+			return (ind && ind->IsValid()) ? ind : &m_no_faction;
+		}
+		const Faction *ovFac = GetFaction(ovIt->second);
+		if (ovFac && ovFac->IsValid() && !ovFac->IsEliminated()) {
+			return ovFac;
+		}
+		const Faction *ind = GetFaction("Independent");
+		return (ind && ind->IsValid()) ? ind : &m_no_faction;
+	}
+
+	// 2. Custom StarSystem allegiance (unless that faction was eliminated)
+	if (sys->GetCustomSystem() && sys->GetCustomSystem()->faction && !sys->GetCustomSystem()->faction->IsEliminated()) {
 		return sys->GetCustomSystem()->faction;
 	}
 
-	// if it didn't, or it wasn't a custom StarStystem, then we go ahead and assign it a faction allegiance like normal below...
+	// 3. Nearest non-eliminated claimant within effective radius
 	const Faction *result = &m_no_faction;
 	double closestFactionDist = HUGE_VAL;
 	ConstFactionList &candidates = m_spatial_index.CandidateFactions(sys);
 
 	for (ConstFactionIterator it = candidates.begin(); it != candidates.end(); ++it) {
+		if ((*it)->IsEliminated()) continue;
 		if ((*it)->IsClaimed(sys->GetPath()))
 			return *it; // this is a very specific claim, no further checks for distance from another factions homeworld is needed.
 		if ((*it)->IsCloserAndContains(closestFactionDist, sys))
@@ -618,6 +637,270 @@ const Faction *FactionsDatabase::GetNearestClaimant(const Sector::System *sys) c
 bool FactionsDatabase::IsHomeSystem(const SystemPath &sysPath) const
 {
 	return m_homesystems.find(sysPath.SystemOnly()) != m_homesystems.end();
+}
+
+void FactionsDatabase::RebuildSpatialIndex()
+{
+	m_spatial_index.Clear();
+	for (Faction *f : m_factions) {
+		if (f && !f->m_eliminated) {
+			if (f->hasHomeworld && !f->m_homesector && m_galaxy) {
+				f->GenerateHomeSector();
+			}
+			m_spatial_index.Add(f);
+		}
+	}
+}
+
+bool FactionsDatabase::SetSystemFactionOverride(const SystemPath &path, const std::string &factionName)
+{
+	const SystemPath sysPath = path.SystemOnly();
+	if (factionName.empty() || factionName == "Independent") {
+		m_systemFactionOverrides[sysPath] = "Independent";
+		return true;
+	}
+	const Faction *f = GetFaction(factionName);
+	if (!f || !f->IsValid() || f->IsEliminated()) {
+		return false;
+	}
+	m_systemFactionOverrides[sysPath] = f->name;
+	return true;
+}
+
+bool FactionsDatabase::AdjustFactionRadius(const std::string &factionName, double deltaLy)
+{
+	auto it = m_factions_byName.find(factionName);
+	if (it == m_factions_byName.end() || !it->second) return false;
+	Faction *f = it->second;
+	if (!f->IsValid() || f->m_eliminated) return false;
+
+	const double baseRadius = (Faction::FACTION_CURRENT_YEAR - f->foundingDate) * f->expansionRate;
+	double nextDelta = f->m_radiusDelta + deltaLy;
+	if (f->hasHomeworld && (baseRadius + nextDelta) < 4.0) {
+		nextDelta = 4.0 - baseRadius;
+	}
+	f->m_radiusDelta = nextDelta;
+	m_radiusDeltas[f->name] = nextDelta;
+	RebuildSpatialIndex();
+	return true;
+}
+
+bool FactionsDatabase::EliminateFaction(const std::string &factionName)
+{
+	if (factionName.empty() || factionName == "Independent") return false;
+	auto it = m_factions_byName.find(factionName);
+	if (it == m_factions_byName.end() || !it->second) return false;
+	Faction *f = it->second;
+	if (!f->IsValid() || f->m_eliminated) return false;
+
+	f->m_eliminated = true;
+	m_eliminatedFactions.insert(f->name);
+	if (f->hasHomeworld) {
+		m_homesystems.erase(f->homeworld.SystemOnly());
+	}
+	for (auto &kv : m_systemFactionOverrides) {
+		if (kv.second == f->name) {
+			kv.second = "Independent";
+		}
+	}
+	RebuildSpatialIndex();
+	return true;
+}
+
+bool FactionsDatabase::IsFactionEliminated(const std::string &factionName) const
+{
+	if (m_eliminatedFactions.find(factionName) != m_eliminatedFactions.end()) {
+		return true;
+	}
+	auto it = m_factions_byName.find(factionName);
+	if (it != m_factions_byName.end() && it->second) {
+		return it->second->IsEliminated();
+	}
+	return false;
+}
+
+const Faction *FactionsDatabase::CreateDynamicFaction(const std::string &name, const SystemPath &homeworld,
+	const Color &colour, double initialRadiusLy, Polit::GovType govType,
+	const std::string &militaryName, const std::string &policeName)
+{
+	if (name.empty() || name == "Independent") return nullptr;
+	if (m_factions_byName.find(name) != m_factions_byName.end()) return nullptr;
+
+	const SystemPath hwSys = homeworld.SystemOnly();
+	if (m_galaxy) {
+		RefCountedPtr<const Sector> sec = m_galaxy->GetSector(hwSys);
+		if (!sec || hwSys.systemIndex >= sec->m_systems.size()) {
+			return nullptr;
+		}
+	}
+
+	Faction *fac = new Faction(m_galaxy);
+	fac->name = name;
+	fac->description_short = "Emergent frontier faction";
+	fac->description = "A breakaway sovereign coalition established during frontier civil conflict.";
+	fac->hasHomeworld = true;
+	fac->homeworld = hwSys;
+	fac->foundingDate = Faction::FACTION_CURRENT_YEAR - 1.0;
+	fac->expansionRate = std::clamp(initialRadiusLy, 2.0, 6.0);
+	fac->colour = colour;
+	fac->military_name = militaryName.empty() ? (name + " Defense Fleet") : militaryName;
+	fac->police_name = policeName.empty() ? (name + " Security") : policeName;
+	fac->police_ship = "kanara";
+	fac->m_isDynamic = true;
+	fac->m_eliminated = false;
+	fac->m_radiusDelta = 0.0;
+
+	Polit::GovType pickedGov = (govType != Polit::GOV_INVALID && govType != Polit::GOV_NONE) ? govType : Polit::GOV_CISLIBDEM;
+	fac->govtype_weights.push_back(std::make_pair(pickedGov, 100));
+	fac->govtype_weights_total = 100;
+
+	const Faction *ind = GetFaction("Independent");
+	if (ind && ind->IsValid()) {
+		fac->commodity_legality = ind->commodity_legality;
+	}
+
+	AddFaction(fac);
+	m_systemFactionOverrides[hwSys] = fac->name;
+	RebuildSpatialIndex();
+	return fac;
+}
+
+std::vector<SystemPath> FactionsDatabase::GetOverriddenSystemsForFaction(const std::string &factionName) const
+{
+	std::vector<SystemPath> out;
+	for (const auto &kv : m_systemFactionOverrides) {
+		if (kv.second == factionName) {
+			out.push_back(kv.first);
+		}
+	}
+	return out;
+}
+
+void FactionsDatabase::ToJson(Json &jsonObj) const
+{
+	Json geo = Json::object();
+
+	Json dynArr = Json::array();
+	for (const Faction *f : m_factions) {
+		if (!f || !f->m_isDynamic) continue;
+		Json entry = Json::object();
+		entry["name"] = f->name;
+		Json hwJson;
+		f->homeworld.ToJson(hwJson);
+		entry["homeworld"] = hwJson;
+		entry["colour"] = Json::array({ f->colour.r, f->colour.g, f->colour.b, f->colour.a });
+		entry["initial_radius"] = f->expansionRate;
+		const Polit::GovType gt = f->govtype_weights.empty() ? Polit::GOV_CISLIBDEM : f->govtype_weights.front().first;
+		const char *gtStr = EnumStrings::GetString("PolitGovType", gt);
+		entry["gov_type"] = gtStr ? gtStr : "CISLIBDEM";
+		entry["military_name"] = f->military_name;
+		entry["police_name"] = f->police_name;
+		entry["radius_delta"] = f->m_radiusDelta;
+		entry["eliminated"] = f->m_eliminated;
+		dynArr.push_back(entry);
+	}
+	geo["dynamic_factions"] = dynArr;
+
+	Json deltaObj = Json::object();
+	for (const auto &kv : m_radiusDeltas) {
+		deltaObj[kv.first] = kv.second;
+	}
+	geo["radius_deltas"] = deltaObj;
+
+	Json elimArr = Json::array();
+	for (const std::string &name : m_eliminatedFactions) {
+		elimArr.push_back(name);
+	}
+	geo["eliminated_factions"] = elimArr;
+
+	Json ovArr = Json::array();
+	for (const auto &kv : m_systemFactionOverrides) {
+		Json item = Json::object();
+		Json pathJson;
+		kv.first.ToJson(pathJson);
+		item["path"] = pathJson;
+		item["faction"] = kv.second;
+		ovArr.push_back(item);
+	}
+	geo["system_overrides"] = ovArr;
+
+	jsonObj["dynamic_geopolitics"] = geo;
+}
+
+void FactionsDatabase::FromJson(const Json &jsonObj)
+{
+	if (!jsonObj.is_object() || !jsonObj.contains("dynamic_geopolitics")) {
+		return;
+	}
+	const Json &geo = jsonObj["dynamic_geopolitics"];
+	if (!geo.is_object()) {
+		return;
+	}
+
+	if (geo.contains("dynamic_factions") && geo["dynamic_factions"].is_array()) {
+		for (const Json &entry : geo["dynamic_factions"]) {
+			if (!entry.is_object() || !entry.contains("name") || !entry.contains("homeworld")) continue;
+			const std::string name = entry["name"].get<std::string>();
+			const SystemPath hw = SystemPath::FromJson(entry["homeworld"]);
+			Color col(220, 180, 90, 255);
+			if (entry.contains("colour") && entry["colour"].is_array() && entry["colour"].size() >= 3) {
+				col.r = entry["colour"][0].get<Uint8>();
+				col.g = entry["colour"][1].get<Uint8>();
+				col.b = entry["colour"][2].get<Uint8>();
+				if (entry["colour"].size() >= 4) {
+					col.a = entry["colour"][3].get<Uint8>();
+				}
+			}
+			const double initRad = entry.value("initial_radius", 3.5);
+			const std::string gtStr = entry.value("gov_type", std::string("CISLIBDEM"));
+			int gtVal = EnumStrings::GetValue("PolitGovType", gtStr.c_str());
+			Polit::GovType gt = (gtVal >= 0) ? static_cast<Polit::GovType>(gtVal) : Polit::GOV_CISLIBDEM;
+			const std::string milName = entry.value("military_name", std::string());
+			const std::string polName = entry.value("police_name", std::string());
+
+			const Faction *created = CreateDynamicFaction(name, hw, col, initRad, gt, milName, polName);
+			if (created) {
+				auto it = m_factions_byName.find(name);
+				if (it != m_factions_byName.end() && it->second) {
+					it->second->m_radiusDelta = entry.value("radius_delta", 0.0);
+					if (entry.value("eliminated", false)) {
+						EliminateFaction(name);
+					}
+				}
+			}
+		}
+	}
+
+	if (geo.contains("radius_deltas") && geo["radius_deltas"].is_object()) {
+		for (auto it = geo["radius_deltas"].begin(); it != geo["radius_deltas"].end(); ++it) {
+			const std::string fname = it.key();
+			const double delta = it.value().get<double>();
+			m_radiusDeltas[fname] = delta;
+			auto fit = m_factions_byName.find(fname);
+			if (fit != m_factions_byName.end() && fit->second) {
+				fit->second->m_radiusDelta = delta;
+			}
+		}
+	}
+
+	if (geo.contains("eliminated_factions") && geo["eliminated_factions"].is_array()) {
+		for (const Json &el : geo["eliminated_factions"]) {
+			if (el.is_string()) {
+				EliminateFaction(el.get<std::string>());
+			}
+		}
+	}
+
+	if (geo.contains("system_overrides") && geo["system_overrides"].is_array()) {
+		for (const Json &item : geo["system_overrides"]) {
+			if (!item.is_object() || !item.contains("path") || !item.contains("faction")) continue;
+			SystemPath sp = SystemPath::FromJson(item["path"]);
+			std::string fn = item["faction"].get<std::string>();
+			SetSystemFactionOverride(sp, fn);
+		}
+	}
+
+	RebuildSpatialIndex();
 }
 
 // ------- Factions proper --------
@@ -643,6 +926,9 @@ bool Faction::IsClaimed(SystemPath path) const
 */
 bool Faction::IsCloserAndContains(double &closestFactionDist, const Sector::System *sys) const
 {
+	if (m_eliminated) {
+		return false;
+	}
 	// PROFILE_SCOPED() // verbose profiling, this gets called a lot
 	/*	Treat factions without homeworlds as if they are of effectively infinite radius,
 		so every world is potentially within their borders, but also treat them as if
@@ -654,18 +940,19 @@ bool Faction::IsCloserAndContains(double &closestFactionDist, const Sector::Syst
 
 	/*	Factions that have a homeworld... */
 	if (hasHomeworld) {
-		/* ...automatically gain the allegiance of worlds within the same sector... */
-		if (sys->InSameSector(homeworld)) {
+		/* ...automatically gain the allegiance of their homeworld (and non-dynamic factions gain their home sector)... */
+		if (sys->IsSameSystem(homeworld) || (!m_isDynamic && sys->InSameSector(homeworld))) {
 			distance = 0;
 		}
 
 		/* ...otherwise we need to calculate whether the world is inside the
 		   the faction border, and how far away it is. */
-		else {
-			RefCountedPtr<const Sector> homeSec = GetHomeSector();
-			const Sector::System *homeSys = &homeSec->m_systems[homeworld.systemIndex];
+		else if (m_homesector && homeworld.systemIndex < m_homesector->m_systems.size()) {
+			const Sector::System *homeSys = &m_homesector->m_systems[homeworld.systemIndex];
 			distance = Sector::System::DistanceBetween(homeSys, sys);
 			inside = distance < Radius();
+		} else {
+			inside = false;
 		}
 	}
 
@@ -797,7 +1084,9 @@ RefCountedPtr<const Sector> Faction::GetHomeSector() const
 
 void Faction::GenerateHomeSector()
 {
-	m_homesector = m_galaxy->GetSector(homeworld);
+	if (m_galaxy) {
+		m_homesector = m_galaxy->GetSector(homeworld);
+	}
 }
 
 Faction::Faction(Galaxy *galaxy) :
@@ -815,29 +1104,22 @@ Faction::Faction(Galaxy *galaxy) :
 
 // ------ Factions Spatial Indexing ------
 
+void FactionsDatabase::Octsapling::Clear()
+{
+	for (int x = 0; x < 2; ++x)
+		for (int y = 0; y < 2; ++y)
+			for (int z = 0; z < 2; ++z)
+				octbox[x][y][z].clear();
+}
+
 void FactionsDatabase::Octsapling::Add(const Faction *faction)
 {
-	/*  The general principle here is to put the faction in every octbox cell that a system
-	    that is a member of that faction could be in. This should let us cut the number
-		of factions that have to be checked by GetNearestFaction, by eliminating right off
-		all the those Factions that aren't in the same cell.
-
-		As I'm just going for the quick performance win, I'm being very sloppy and
-		treating a Faction as if it was a cube rather than a sphere. I'm also not even
-		attempting to work out real faction boundaries for this.
-
-		Obviously this all could be improved even without this Octsapling growing into
-		a full Octree.
-
-		This part happens at faction generation time so shouldn't be too performance
-		critical
-	*/
-	RefCountedPtr<const Sector> sec = faction->GetHomeSector();
+	RefCountedPtr<const Sector> sec = faction->m_homesector;
 
 	/* only factions with homeworlds that are available at faction generation time can
 	   be added to specific cells...
 	*/
-	if (faction->hasHomeworld && (faction->homeworld.systemIndex < sec->m_systems.size())) {
+	if (faction->hasHomeworld && sec && (faction->homeworld.systemIndex < sec->m_systems.size())) {
 		/* calculate potential indexes for the octbox cells the faction needs to go into
 		*/
 		Sector::System sys = sec->m_systems[faction->homeworld.systemIndex];

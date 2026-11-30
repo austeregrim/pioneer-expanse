@@ -50,6 +50,7 @@ public:
 	const StarSystemCache *GetStarSystemCache() const { return &m_starSystemCache; }
 
 	void FlushCaches();
+	void RefreshSystemFactions();
 	void Dump(FILE *file, Sint32 centerX, Sint32 centerY, Sint32 centerZ, Sint32 radius);
 
 	RefCountedPtr<GalaxyGenerator> GetGenerator() const;

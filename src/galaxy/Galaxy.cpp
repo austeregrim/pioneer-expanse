@@ -37,12 +37,14 @@ RefCountedPtr<Galaxy> Galaxy::LoadFromJson(const Json &jsonObj)
 
 	RefCountedPtr<Galaxy> galaxy = GalaxyGenerator::CreateFromJson(galaxyGenObj);
 	galaxy->m_galaxyGenerator->FromJson(galaxyGenObj, galaxy);
+	galaxy->m_factions.FromJson(jsonObj);
 	return galaxy;
 }
 
 void Galaxy::ToJson(Json &jsonObj)
 {
 	m_galaxyGenerator->ToJson(jsonObj, RefCountedPtr<Galaxy>(this));
+	m_factions.ToJson(jsonObj);
 }
 
 void Galaxy::SetGalaxyGenerator(RefCountedPtr<GalaxyGenerator> galaxyGenerator)
@@ -87,6 +89,27 @@ void Galaxy::FlushCaches()
 	m_sectorCache.OutputCacheStatistics();
 	m_sectorCache.ClearCache();
 	assert(m_sectorCache.IsEmpty());
+}
+
+void Galaxy::RefreshSystemFactions()
+{
+	m_sectorCache.ForEachAlive([](Sector *sec) {
+		for (auto &sys : sec->m_systems) {
+			sys.ClearFaction();
+		}
+	});
+
+	m_starSystemCache.ForEachAlive([this](StarSystem *ss) {
+		const SystemPath path = ss->GetPath();
+		RefCountedPtr<const Sector> sec = GetSector(path);
+		if (sec && path.systemIndex < sec->m_systems.size()) {
+			const Faction *newFac = sec->m_systems[path.systemIndex].GetFaction();
+			if (ss->GetFaction() != newFac) {
+				ss->SetFaction(newFac);
+				ss->ReapplyFactionPolitics();
+			}
+		}
+	});
 }
 
 void Galaxy::Dump(FILE *file, Sint32 centerX, Sint32 centerY, Sint32 centerZ, Sint32 radius)

@@ -82,6 +82,8 @@ public:
 	}
 
 	const Faction *GetFaction() const { return m_faction; }
+	void SetFaction(const Faction *faction) { m_faction = faction; }
+	void ReapplyFactionPolitics();
 	bool GetUnexplored() const { return m_explored == eUNEXPLORED; }
 	ExplorationState GetExplored() const { return m_explored; }
 	double GetExploredTime() const { return m_exploredTime; }

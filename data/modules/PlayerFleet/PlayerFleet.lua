@@ -5093,6 +5093,7 @@ local SUPPORTED_MISSION_TYPES = {
 	Assassination = true,
 	FrontlineSupply = true,
 	FrontlineExtraction = true,
+	MilitaryOrder = true,
 }
 
 function PlayerFleet.IsMissionDelegatable(mission)
@@ -5108,6 +5109,14 @@ function PlayerFleet.IsMissionDelegatable(mission)
 	end
 	if mission.type == "FrontlineExtraction" and mission.pickupDone then
 		return false, "Evacuees are already embarked on the Flagship."
+	end
+	if mission.type == "MilitaryOrder" then
+		if mission.orderKind == "GARRISON_EVAC" and mission.pickupDone then
+			return false, "Evacuees are already embarked on the Flagship."
+		end
+		if mission.orderKind == "NAVAL_SAR" and mission.recoveryDone then
+			return false, "Recovered SAR asset is already aboard the Flagship."
+		end
 	end
 	return true
 end
@@ -5152,6 +5161,33 @@ function PlayerFleet.GetEligibleShipsForMission(mission)
 				if PlayerFleet.GetShipCombatScore(entry) < 20 then
 					note = "Low combat firepower (risky)"
 				end
+			elseif mission.type == "MilitaryOrder" then
+				local kind = mission.orderKind
+				if kind == "FRONTLINE_SUPPLY" or kind == "DISASTER_RELIEF" then
+					local needed = mission.amount or 0
+					local held = (mission.cargoName and entry.cargo and entry.cargo[mission.cargoName]) or 0
+					if (held + PlayerFleet.GetCargoFree(entry)) < needed then
+						eligible = false
+						note = string.format("Cargo cap too small (%dt needed)", needed)
+					end
+				elseif kind == "GARRISON_EVAC" then
+					local neededBerths = mission.passengersRequired or 1
+					local cap = PlayerFleet.GetPassengerCap(entry)
+					if cap < neededBerths then
+						eligible = false
+						note = string.format("Needs %d passenger berths (%d installed)", neededBerths, cap)
+					end
+				elseif kind == "NAVAL_SAR" and mission.sarVariant == "CREW_POD" then
+					local cap = PlayerFleet.GetPassengerCap(entry)
+					if cap < 1 then
+						eligible = false
+						note = "Needs 1 passenger berth"
+					end
+				elseif kind == "FRONTIER_PATROL" then
+					if PlayerFleet.GetShipCombatScore(entry) < 20 then
+						note = "Low combat firepower (risky)"
+					end
+				end
 			end
 			if eligible then
 				table.insert(list, { entry = entry, note = note })
@@ -5193,6 +5229,26 @@ function PlayerFleet.AssignMission(uid, mission)
 				or entry.locationPath
 			retPath = nil
 		end
+	elseif mission.type == "MilitaryOrder" then
+		local kind = mission.orderKind
+		if kind == "GARRISON_EVAC" then
+			destPath = (type(mission.originStationPath) == "userdata" and mission.originStationPath)
+				or (type(mission.destination) == "userdata" and mission.destination)
+				or entry.locationPath
+			retPath = (type(mission.targetStationPath) == "userdata" and mission.targetStationPath)
+				or entry.locationPath
+		elseif kind == "FRONTIER_PATROL" or kind == "NAVAL_SAR" then
+			destPath = (type(mission.targetSystemPath) == "userdata" and mission.targetSystemPath)
+				or (type(mission.targetStationPath) == "userdata" and mission.targetStationPath)
+				or entry.locationPath
+			retPath = (type(mission.targetStationPath) == "userdata" and mission.targetStationPath)
+				or entry.locationPath
+		else
+			destPath = (type(mission.targetStationPath) == "userdata" and mission.targetStationPath)
+				or (type(mission.destination) == "userdata" and mission.destination)
+				or entry.locationPath
+			retPath = nil
+		end
 	else
 		destPath = (type(mission.location) == "userdata" and mission.location)
 			or (type(mission.destination) == "userdata" and mission.destination)
@@ -5205,7 +5261,9 @@ function PlayerFleet.AssignMission(uid, mission)
 		end
 	end
 
-	if destPath and (not destPath:IsBodyPath()) and (mission.type == "Delivery" or mission.type == "CargoRun" or mission.type == "Assassination" or mission.type == "FrontlineSupply" or mission.type == "FrontlineExtraction") then
+	local needsDestStation = (mission.type == "Delivery" or mission.type == "CargoRun" or mission.type == "Assassination" or mission.type == "FrontlineSupply" or mission.type == "FrontlineExtraction")
+		or (mission.type == "MilitaryOrder" and mission.orderKind ~= "FRONTIER_PATROL" and mission.orderKind ~= "NAVAL_SAR")
+	if destPath and (not destPath:IsBodyPath()) and needsDestStation then
 		destPath = findNearestStationPath(destPath) or destPath
 	end
 	if retPath and not retPath:IsBodyPath() then
@@ -5233,6 +5291,31 @@ function PlayerFleet.AssignMission(uid, mission)
 			end
 			local moved = pCargoMgr:RemoveCommodity(mission.cargotype, stillNeed)
 			entry.cargo[mission.cargotype.name] = held + moved
+			if entry.liveShip and entry.liveShip:exists() then
+				applyCargoToShip(entry.liveShip, entry.cargo)
+			end
+		end
+	elseif mission.type == "MilitaryOrder" and (mission.orderKind == "FRONTLINE_SUPPLY" or mission.orderKind == "DISASTER_RELIEF") and mission.cargoName then
+		local needed = mission.amount or 0
+		local held = (entry.cargo and entry.cargo[mission.cargoName]) or 0
+		if held < needed then
+			local stillNeed = needed - held
+			if PlayerFleet.GetCargoFree(entry) < stillNeed then
+				return false, "Insufficient cargo hold space on " .. entry.shipName
+			end
+			local comm = Commodities[mission.cargoName]
+			if mission.cargoLoaded and comm and Game.player then
+				local pCargoMgr = Game.player:GetComponent('CargoManager')
+				local pHeld = pCargoMgr and pCargoMgr:CountCommodity(comm) or 0
+				if pHeld < stillNeed then
+					return false, string.format("Flagship must hold %dt of %s.", stillNeed, comm:GetName())
+				end
+				local moved = pCargoMgr:RemoveCommodity(comm, stillNeed)
+				entry.cargo[mission.cargoName] = held + moved
+			else
+				entry.cargo[mission.cargoName] = held + stillNeed
+				mission.cargoLoaded = true
+			end
 			if entry.liveShip and entry.liveShip:exists() then
 				applyCargoToShip(entry.liveShip, entry.cargo)
 			end
@@ -5301,13 +5384,23 @@ local function completeFleetMission(entry, simNow, silentComms)
 		if not silentComms then
 			Comms.ImportantMessage(string.format("%s: Missed contract deadline at %s.", entry.shipName, entry.locationName), entry.captain and entry.captain.name or entry.shipName)
 		end
-		mission.status = "FAILED"
-		mission:Remove()
+		if mission.type == "MilitaryOrder" and mission.orderId then
+			local okMO, MilitaryOrders = pcall(require, 'modules.FrontlineSupport.MilitaryOrders')
+			if okMO and MilitaryOrders and MilitaryOrders.FailDelegatedOrder then
+				MilitaryOrders.FailDelegatedOrder(mission.orderId, entry.shipName .. " missed Naval Command order deadline")
+			else
+				mission.status = "FAILED"
+				mission:Remove()
+			end
+		else
+			mission.status = "FAILED"
+			mission:Remove()
+		end
 		if dockedPath then maintainFleetShipAtStation(entry, dockedPath, now, silentComms) end
 		return
 	end
 
-	-- Handle cargo consumption if CargoRun or FrontlineSupply
+	-- Handle cargo consumption if CargoRun, FrontlineSupply, or MilitaryOrder supply/relief
 	if (mission.type == "CargoRun" or mission.type == "FrontlineSupply") and mission.cargotype then
 		local cname = mission.cargotype.name
 		local held = entry.cargo[cname] or 0
@@ -5318,10 +5411,21 @@ local function completeFleetMission(entry, simNow, silentComms)
 			applyCargoToShip(entry.liveShip, entry.cargo)
 		end
 		entry.stats.cargoHauled = (entry.stats.cargoHauled or 0) + (mission.amount or 0)
+	elseif mission.type == "MilitaryOrder" and (mission.orderKind == "FRONTLINE_SUPPLY" or mission.orderKind == "DISASTER_RELIEF") and mission.cargoName then
+		local cname = mission.cargoName
+		local held = entry.cargo[cname] or 0
+		local take = math.min(held, mission.amount or 0)
+		entry.cargo[cname] = held - take
+		if entry.cargo[cname] <= 0 then entry.cargo[cname] = nil end
+		if entry.liveShip and entry.liveShip:exists() then
+			applyCargoToShip(entry.liveShip, entry.cargo)
+		end
+		entry.stats.cargoHauled = (entry.stats.cargoHauled or 0) + (mission.amount or 0)
 	end
 
-	-- Combat wear roll for Combat / Assassination contracts
-	if mission.type == "Combat" or mission.type == "Assassination" then
+	-- Combat wear roll for Combat / Assassination / MilitaryOrder Frontier Patrol contracts
+	if mission.type == "Combat" or mission.type == "Assassination"
+		or (mission.type == "MilitaryOrder" and mission.orderKind == "FRONTIER_PATROL") then
 		local dmg = math.max(0, Engine.rand:Integer(0, 14) - math.floor(PlayerFleet.GetShipCombatScore(entry) / 15))
 		entry.hullPercent = math.max(25, (entry.hullPercent or 100) - dmg)
 		applyOperationalFlightWear(entry, dockedPath, "COMBAT")
@@ -5344,7 +5448,12 @@ local function completeFleetMission(entry, simNow, silentComms)
 	Character.persistent.player.reputation = oldRep + 1.5
 	Event.Queue("onReputationChanged", oldRep, Character.persistent.player.killcount, Character.persistent.player.reputation, Character.persistent.player.killcount)
 
-	if mission.type == "FrontlineSupply" or mission.type == "FrontlineExtraction" then
+	if mission.type == "MilitaryOrder" and mission.orderId then
+		local okMO, MilitaryOrders = pcall(require, 'modules.FrontlineSupport.MilitaryOrders')
+		if okMO and MilitaryOrders and MilitaryOrders.CompleteDelegatedOrder then
+			MilitaryOrders.CompleteDelegatedOrder(mission.orderId, entry.shipName)
+		end
+	elseif mission.type == "FrontlineSupply" or mission.type == "FrontlineExtraction" then
 		local okFC, FrontlineCommon = pcall(require, 'modules.FrontlineSupport.FrontlineCommon')
 		if okFC and FrontlineCommon and FrontlineCommon.RecordFrontlineContribution then
 			local mTypeLabel = (mission.type == "FrontlineSupply") and "frontline supply" or "frontline extraction"
@@ -5381,7 +5490,8 @@ local function completeFleetMission(entry, simNow, silentComms)
 		maintainFleetShipAtStation(entry, dockedPath, now, silentComms)
 	end
 
-	local primarySkill = (mission.type == "Combat" or mission.type == "Assassination") and "piloting" or "navigation"
+	local primarySkill = (mission.type == "Combat" or mission.type == "Assassination" or (mission.type == "MilitaryOrder" and mission.orderKind == "FRONTIER_PATROL"))
+		and "piloting" or "navigation"
 	PlayerFleet.AwardCaptainXP(entry, primarySkill)
 
 	local taxNote = (tax > 0) and string.format(" | Tax %s", Format.Money(tax, false)) or ""
@@ -6055,7 +6165,7 @@ tickMissionOrder = function(entry, simNow, isCatchUp, silentComms)
 
 		local m = entry.missionRef
 		local retPath = p.missionReturnPath
-		if m and retPath and (m.type == "Scout" or m.type == "Combat" or ((m.type == "CargoRun" or m.type == "FrontlineSupply") and m.pickup and not m.cargo_picked_up) or m.type == "FrontlineExtraction") then
+		if m and retPath and (m.type == "Scout" or m.type == "Combat" or ((m.type == "CargoRun" or m.type == "FrontlineSupply") and m.pickup and not m.cargo_picked_up) or m.type == "FrontlineExtraction" or m.type == "MilitaryOrder") then
 			if (m.type == "CargoRun" or m.type == "FrontlineSupply") and m.pickup and not m.cargo_picked_up and m.cargotype and (m.amount or 0) > 0 then
 				local cname = m.cargotype.name
 				entry.cargo[cname] = (entry.cargo[cname] or 0) + (m.amount or 0)
@@ -6065,6 +6175,12 @@ tickMissionOrder = function(entry, simNow, isCatchUp, silentComms)
 				m.cargo_picked_up = true
 			elseif m.type == "FrontlineExtraction" then
 				m.pickupDone = true
+			elseif m.type == "MilitaryOrder" then
+				if m.orderKind == "GARRISON_EVAC" then
+					m.pickupDone = true
+				elseif m.orderKind == "NAVAL_SAR" then
+					m.recoveryDone = true
+				end
 			end
 			local siteDur = 60
 			p.missionStage = "ON_SITE"
@@ -6087,9 +6203,9 @@ tickMissionOrder = function(entry, simNow, isCatchUp, silentComms)
 		if now < endT then return end
 
 		local m = entry.missionRef
-		if m and (m.type == "Combat" or m.type == "Assassination") then
+		if m and (m.type == "Combat" or m.type == "Assassination" or (m.type == "MilitaryOrder" and m.orderKind == "FRONTIER_PATROL")) then
 			applyOperationalFlightWear(entry, entry.locationPath, "COMBAT")
-		elseif m and m.type == "Scout" then
+		elseif m and (m.type == "Scout" or (m.type == "MilitaryOrder" and m.orderKind == "NAVAL_SAR")) then
 			applyOperationalFlightWear(entry, entry.locationPath, "TRANSIT")
 		end
 

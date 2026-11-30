@@ -404,7 +404,7 @@ list(APPEND UNITTEST_SRC_FOLDERS
 add_source_folders(UNITTEST UNITTEST_SRC_FOLDERS)
 
 add_executable(${PROJECT_NAME} WIN32 src/main.cpp ${RESOURCES})
-add_executable(unittest ${UNITTEST_CXX_FILES})
+add_executable(unittest ${UNITTEST_CXX_FILES} src/versioningInfo.cpp)
 add_executable(modelcompiler src/modelcompiler.cpp)
 add_executable(savegamedump
 	src/savegamedump.cpp

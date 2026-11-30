@@ -14,6 +14,7 @@
 #include "StringF.h"
 #include "enum_table.h"
 #include "galaxy/Economy.h"
+#include "galaxy/Factions.h"
 #include "lua/LuaEvent.h"
 #include "core/StringUtils.h"
 #include "profiler/Profiler.h"
@@ -625,4 +626,34 @@ void StarSystem::DumpToJson(Json &obj)
 
 	obj["index"] = m_path.systemIndex;
 	obj["overrideRandom"] = true;
+}
+
+void StarSystem::ReapplyFactionPolitics()
+{
+	if (!m_faction) return;
+	if (m_polit.govType == Polit::GOV_NONE) return;
+
+	Uint32 nameHash = 2166136261u;
+	for (unsigned char c : m_faction->name) {
+		nameHash ^= c;
+		nameHash *= 16777619u;
+	}
+	const Uint32 _init[5] = { m_seed, Uint32(m_path.sectorX), Uint32(m_path.sectorY), Uint32(m_path.sectorZ), nameHash };
+	Random rand(_init, 5);
+
+	Polit::GovType picked = m_faction->PickGovType(rand);
+	if (picked == Polit::GOV_INVALID) {
+		picked = static_cast<Polit::GovType>(rand.Int32(Polit::GOV_RAND_MIN, Polit::GOV_RAND_MAX));
+	}
+	m_polit.govType = picked;
+	m_polit.lawlessness = Polit::GetBaseLawlessness(m_polit.govType) * rand.Fixed();
+
+	std::fill(m_commodityLegal.begin(), m_commodityLegal.end(), true);
+	if (m_faction->idx != Faction::BAD_FACTION_IDX) {
+		for (const std::pair<const GalacticEconomy::CommodityId, Uint32> &legality : m_faction->commodity_legality) {
+			if (legality.first < m_commodityLegal.size()) {
+				m_commodityLegal[legality.first] = (rand.Int32(100) >= int(legality.second));
+			}
+		}
+	}
 }

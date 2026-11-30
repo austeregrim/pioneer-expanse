@@ -653,6 +653,57 @@ function FactionRoles.ResignMilitary(isDishonourable, reason)
 	return true, string.format("Resigned commission from %s (%d standing, %d-day re-enlistment cooldown). Prior rival lockouts remain permanent.", name, standingDelta, cooldownDays)
 end
 
+function FactionRoles.DissolveEnlistmentForCollapsedFaction(factionOrName)
+	local name = resolveFactionName(factionOrName)
+	if not name or activeEnlistment ~= name then
+		return false
+	end
+
+	local now = Game.time or 0
+	activeEnlistment = nil
+
+	local rec = ensureFactionRecord(name)
+	if rec and rec.enlisted then
+		rec.enlisted.perpetual = false
+		rec.enlisted.expiresAt = nil
+		rec.enlisted.resignedAt = now
+	end
+
+	local hist = type(serviceHistory[name]) == "table" and serviceHistory[name] or {
+		firstEnlistedAt = (rec and rec.enlisted and rec.enlisted.enlistedAt) or now,
+		totalXP = (rec and rec.enlisted and rec.enlisted.xp) or 0,
+		commendations = (rec and rec.enlisted and rec.enlisted.commendations) or 0,
+	}
+	hist.resignedAt = now
+	hist.reenlistCooldownUntil = nil
+	serviceHistory[name] = hist
+
+	recordFlightLog(
+		"SERVICE",
+		string.format("Honorable Dissolution (%s)", name),
+		0,
+		{
+			{ "Faction", name },
+			{ "Standing Impact", "0 (Honorable)" },
+			{ "Re-enlistment Cooldown", "None" },
+		},
+		string.format("Commission honorably dissolved following the geopolitical collapse of %s. All personal ships, hangars, and combat bonds remain preserved.", name)
+	)
+
+	Event.Queue("onEnlistmentChanged", name, false, "FACTION_COLLAPSED")
+	Event.Queue("onFactionRoleChanged", name, "enlisted", nil)
+
+	local okComms, Comms = pcall(require, 'Comms')
+	if okComms and Comms and Comms.ImportantMessage then
+		Comms.ImportantMessage(
+			string.format("%s has collapsed. Your military commission has been honorably dissolved with zero penalty; all ships, hangars, and bonds remain safe.", name),
+			"Galactic Naval Registry"
+		)
+	end
+
+	return true
+end
+
 function FactionRoles.GetMilitaryInfo(factionOrName)
 	local name = resolveFactionName(factionOrName)
 	local rec = name and rolesByFaction[name] or nil
