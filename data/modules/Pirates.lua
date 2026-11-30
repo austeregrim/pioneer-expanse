@@ -17,6 +17,7 @@ local ShipRegistry = require 'modules.ShipRegistry.ShipRegistry'
 
 local Character = require 'Character'
 local Comms = require 'Comms'
+local UniverseOptions = require 'UniverseOptions'
 
 local function hasActiveFrontlineConvoyInSystem()
 	if not Game.system or not Game.system.name then return false end
@@ -291,6 +292,9 @@ local function spawnSystemPirates(player)
 	end
 	if #orbitalHosts == 0 then return end
 
+	local pirateMult = UniverseOptions.GetValue("pirateActivity") or 1.0
+	if pirateMult <= 0.01 then return end
+
 	local hasStations = stationPaths and #stationPaths > 0
 	local max_pirates
 	if lawlessness < 0.15 then
@@ -300,11 +304,12 @@ local function spawnSystemPirates(player)
 	else
 		max_pirates = math.min(6, 2 + math.floor(lawlessness * 4.0))
 	end
+	max_pirates = math.max(1, math.min(10, math.floor(max_pirates * pirateMult + 0.5)))
 	local stars = Game.system:GetStars()
 	local primaryStar = stars and stars[1]
 
 	for i = 1, max_pirates do
-		local mustSpawn = (i == 1 and lawlessness >= 0.40 and population > 0 and hasStations)
+		local mustSpawn = (i == 1 and lawlessness >= 0.40 and population > 0 and hasStations and pirateMult >= 0.5)
 		local spawnChance
 		if lawlessness < 0.15 then
 			spawnChance = lawlessness * 2.0
@@ -313,6 +318,7 @@ local function spawnSystemPirates(player)
 		else
 			spawnChance = math.min(0.90, 0.35 + lawlessness * 0.65)
 		end
+		spawnChance = math.min(0.98, spawnChance * pirateMult)
 		if mustSpawn or Engine.rand:Number(1) <= spawnChance then
 			local threat = calculateThreat(lawlessness)
 			local hostSb = orbitalHosts[Engine.rand:Integer(1, #orbitalHosts)]:GetSystemBody()

@@ -9,11 +9,17 @@ local Space = require 'Space'
 local utils = require 'utils'
 local Commodities = require 'Commodities'
 
-local Core         = require 'modules.TradeShips.Core'
-local Trader       = require 'modules.TradeShips.Trader'
-local ShipRegistry = require 'modules.ShipRegistry.ShipRegistry'
+local Core            = require 'modules.TradeShips.Core'
+local Trader          = require 'modules.TradeShips.Trader'
+local ShipRegistry    = require 'modules.ShipRegistry.ShipRegistry'
+local UniverseOptions = require 'UniverseOptions'
 
 local Flow = {}
+
+local function getMaxShips()
+	local mult = UniverseOptions.GetValue("trafficDensity") or 1.0
+	return math.max(20, math.floor(Core.MAX_SHIPS * mult + 0.5))
+end
 -- this module creates all tradeships, and ensures the flow of new ships into the system
 
 -- UTILS
@@ -250,7 +256,7 @@ Flow.calculateSystemParams = function()
 		end
 		calculateFlowForLocalRoutes()
 		-- checking if we shouldn't reduce the number of ships
-		local allowed_ships = utils.asymptote(ships_in_space, Core.MAX_SHIPS, 0.6)
+		local allowed_ships = utils.asymptote(ships_in_space, getMaxShips(), 0.6)
 		if ships_in_space > allowed_ships then
 			print(string.format("WARNING: lowering ships flow by %.2f for performance reasons", allowed_ships / ships_in_space))
 			-- the required amount is too large
@@ -967,9 +973,10 @@ end
 
 Flow.processHangars = function()
 	if not Game.system or not Core.params or not Core.params.ports then return end
+	local maxShips = getMaxShips()
 	local inFlight, docked = Flow.countActiveShips()
 	local totalActive = inFlight + docked
-	if totalActive >= Core.MAX_SHIPS then return end
+	if totalActive >= maxShips then return end
 
 	local ports = Core.params.ports
 	if #ports == 0 then return end
@@ -984,7 +991,7 @@ Flow.processHangars = function()
 
 	local launched = 0
 	for _, port in ipairs(orderedPorts) do
-		if totalActive >= Core.MAX_SHIPS or launched >= 6 then break end
+		if totalActive >= maxShips or launched >= 6 then break end
 		if port and port:exists() and (port.freeDocks or 0) >= 2 and port.path then
 			local readyList = ShipRegistry.GetHangarReadyShips(Game.system, port.path.bodyIndex, Game.time)
 			if #readyList > 0 then
@@ -1076,15 +1083,16 @@ Flow.run = function()
 	Flow.cleanTradeShipsTable()
 	Flow.recoverIdleTraders()
 	Flow.processHangars()
+	local maxShips = getMaxShips()
 	local inFlight, docked, clouds = Flow.countActiveShips()
 	local _, maxInFlight = Flow.getTrafficTargets()
 	local totalActive = inFlight + docked + clouds
-	if totalActive < Core.MAX_SHIPS and (inFlight + clouds) < maxInFlight then
+	if totalActive < maxShips and (inFlight + clouds) < maxInFlight then
 		local focusPort = getPlayerFocusPort(Core.params.ports)
 		local deficit = maxInFlight - (inFlight + clouds)
 		local spawnCount = (deficit >= 8) and 3 or ((deficit >= 3) and 2 or 1)
 		for i = 1, spawnCount do
-			if totalActive >= Core.MAX_SHIPS then break end
+			if totalActive >= maxShips then break end
 			local ship_name = utils.chooseEqual(Core.params.ship_names)
 			local hyperRoutes = ship_name and Core.params.hyper_routes[ship_name]
 			local localRoutes = ship_name and Core.params.local_routes[ship_name]

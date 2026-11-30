@@ -2069,11 +2069,13 @@ function ShipSummary:draw()
 end
 
 
+local panelFlags = ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders' }
+
 --
 -- draw tab
 --
 local function draw()
-	ui.child("params_and_cargo", Vector2(layout.leftWidth, Defs.contentRegion.y), function()
+	ui.child("params_and_cargo", Vector2(layout.leftWidth, Defs.contentRegion.y), nil, panelFlags, function()
 
 		ShipType:draw()
 		ShipLabel:draw()
@@ -2086,7 +2088,7 @@ local function draw()
 
 	ui.sameLine()
 
-	ui.child("ship_and_equip", Vector2(layout.rightWidth, Defs.contentRegion.y), function()
+	ui.child("ship_and_equip", Vector2(0, Defs.contentRegion.y), nil, panelFlags, function()
 
 		local top = ui.getCursorPos()
 		ShipModel:draw()
@@ -2122,11 +2124,14 @@ end
 
 local function updateLayout()
 
+	local pad = ui.getWindowPadding()
 	layout.leftWidth = math.round(0.35 * Defs.contentRegion.x)
 	layout.rightWidth = Defs.contentRegion.x - layout.leftWidth - Defs.gap.x
 	layout.patternDragWidth = ui.calcTextSize("<-- " .. lui.PATTERN .. " 00/00 -->").x
 
-	local paramWidth = layout.leftWidth - Defs.gap.x
+	local paramWidth = layout.leftWidth - pad.x * 2
+	local rightInnerW = layout.rightWidth - pad.x * 2
+	local rightInnerH = Defs.contentRegion.y - pad.y * 2
 
 	-- link layouts to align the width of labels
 	ShipType.layout = { width = paramWidth }
@@ -2137,15 +2142,15 @@ local function updateLayout()
 	ShipLabel.layout = { width = paramWidth }
 
 	ShipModel.layout = {
-		width = layout.rightWidth,
-		height = Defs.contentRegion.y * 0.5
+		width = rightInnerW,
+		height = rightInnerH * 0.48
 	}
 	ShipSummary.layout = { width = paramWidth, table1_height = 0, table2_height = 0 }
 	ShipSummary.valueWidth = ui.calcTextSize("--3000t / 3000t--").x -- to update
 
 	ShipEquip.layout = {
-		width = ShipModel.layout.width,
-		height = Defs.contentRegion.y - ShipModel.layout.height - Defs.gap.y
+		width = rightInnerW,
+		height = rightInnerH - ShipModel.layout.height - Defs.gap.y
 	}
 
 	ShipEquip.editDialog.layout = {

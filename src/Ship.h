@@ -42,6 +42,7 @@ class Planet;
 class Sensors;
 class ShipController;
 class ShipLights;
+class SublightBooster;
 class SupercruiseController;
 class Space;
 class GunManager;
@@ -162,6 +163,7 @@ public:
 	};
 
 	SupercruiseController *GetSupercruise() const { return m_supercruise.get(); }
+	SublightBooster *GetSublightBooster() const { return m_sublightBooster.get(); }
 	void DepleteShieldsForEmergencyDrop(float cooldownTime);
 
 	// vector3d CalcAtmoPassiveControl() const;
@@ -459,6 +461,7 @@ private:
 	std::unique_ptr<NavLights> m_navLights;
 	std::unique_ptr<ShipLights> m_shipLights;
 	std::unique_ptr<SupercruiseController> m_supercruise;
+	std::unique_ptr<SublightBooster> m_sublightBooster;
 	bool m_beaconsEnabled = true;
 	bool m_forwardLightsEnabled = false;
 	bool m_landingLightsEnabled = false;

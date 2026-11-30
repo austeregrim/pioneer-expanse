@@ -139,13 +139,16 @@ void Star::BuildCmeBuffer(Graphics::Renderer *renderer)
 		const float phase = float(rng.Double(0.0, 1.0));
 		const float speed = float(rng.Double(0.55, 1.25));
 
+		const double ar = (sbody && sbody->GetAspectRatio() > 1.0) ? sbody->GetAspectRatio() : 1.0;
+
 		for (int s = 0; s <= kSegs; ++s) {
 			const double frac = double(s) / double(kSegs);
 			const double u = 2.0 * frac - 1.0;
 			const double theta = u * halfSpan;
 			const vector3d dir = (N * std::cos(theta) + T * std::sin(theta)).Normalized();
 			const double archShape = std::pow(std::max(0.0, 1.0 - u * u), 0.85);
-			const double r = 0.985 + peakHeight * archShape;
+			const double surfaceR = ar / std::sqrt(dir.x * dir.x + dir.z * dir.z + ar * ar * dir.y * dir.y);
+			const double r = surfaceR * (0.985 + peakHeight * archShape);
 			centers[s] = vector3f(dir * r);
 		}
 
@@ -348,7 +351,10 @@ void Star::Render(Graphics::Renderer *renderer, const Camera *camera, const vect
 		const vector3d localZ = localX.Cross(localY).NormalizedSafe();
 		const vector3f cxLocal(float(cxaxis.Dot(localX)), float(cxaxis.Dot(localY)), float(cxaxis.Dot(localZ)));
 		const vector3f cyLocal(float(cyaxis.Dot(localX)), float(cyaxis.Dot(localY)), float(cyaxis.Dot(localZ)));
-		m_coronaMat->SetPushConstant(s_starBasisXName, cxLocal, 0.0f);
+		const double ar = (sbody && sbody->GetAspectRatio() > 1.0) ? sbody->GetAspectRatio() : 1.0;
+		const double cosTheta = Clamp(std::abs(localY.Dot(zaxis)), 0.0, 1.0);
+		const double bProj = std::sqrt((1.0 + (ar * ar - 1.0) * cosTheta * cosTheta) / (ar * ar));
+		m_coronaMat->SetPushConstant(s_starBasisXName, cxLocal, float(bProj));
 		m_coronaMat->SetPushConstant(s_starBasisYName, cyLocal, 0.0f);
 
 		renderer->SetTransform(matrix4x4f(ctrans * matrix4x4d::ScaleMatrix(coronaRad) * coronaRot));

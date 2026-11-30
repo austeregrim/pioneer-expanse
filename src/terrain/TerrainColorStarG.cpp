@@ -42,9 +42,9 @@ vector3d TerrainColorFractal<TerrainColorStarG>::GetColor(const vector3d &p, dou
 
 	vector3d col;
 	if (t < 0.45) {
-		col = interpolate_color(t / 0.45, vector3d(0.38, 0.16, 0.02), vector3d(0.82, 0.62, 0.22));
+		col = interpolate_color(t / 0.45, vector3d(0.62, 0.30, 0.04), vector3d(0.96, 0.82, 0.38));
 	} else {
-		col = interpolate_color((t - 0.45) / 0.55, vector3d(0.82, 0.62, 0.22), vector3d(0.98, 0.92, 0.72));
+		col = interpolate_color((t - 0.45) / 0.55, vector3d(0.96, 0.82, 0.38), vector3d(1.0, 0.98, 0.86));
 	}
-	return interpolate_color(ridgeBoost * 0.55, col, vector3d(1.0, 0.98, 0.88));
+	return interpolate_color(ridgeBoost * 0.65, col, vector3d(1.0, 1.0, 0.96));
 }

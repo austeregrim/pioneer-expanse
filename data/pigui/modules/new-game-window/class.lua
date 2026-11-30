@@ -22,6 +22,8 @@ local StartVariants = require 'pigui.modules.new-game-window.start-variants'
 local FlightLogParam = require 'pigui.modules.new-game-window.flight-log'
 local ShipParam = require 'pigui.modules.new-game-window.ship'
 local LocationParam = require 'pigui.modules.new-game-window.location'
+local UniverseParam = require 'pigui.modules.new-game-window.universe'
+local UniverseOptions = require 'UniverseOptions'
 local Widgets = require 'pigui.modules.new-game-window.widgets'
 local Game = require 'Game'
 
@@ -385,10 +387,21 @@ local function startGame(gameParams)
 	if startTime < 0 then
 		startTime = util.standardGameStartTime()
 	end
+	if gameParams.universe then
+		UniverseOptions.Set(gameParams.universe)
+	else
+		UniverseOptions.Set(nil)
+	end
 	Game.StartGame(gameParams.location.path, startTime, gameParams.ship.type)
 	if Game.SetHardcore then
 		Game.SetHardcore(isHardcore)
 	end
+	local chosenFaction = nil
+	if startMode == "PREDEFINED" then
+		local selAllegiance = ALLEGIANCES[allegianceCombo.selected + 1]
+		chosenFaction = selAllegiance and selAllegiance.faction or nil
+	end
+	UniverseOptions.ApplyStartingGalaxySetup(chosenFaction, gameParams.location and gameParams.location.path, LocationParam:getGalaxy())
 	local player = Game.player
 
 	PlayerState.SetMoney(gameParams.player.money)
@@ -601,7 +614,8 @@ local function applyCustomBudgetStart()
 	ShipParam.Type:setAllowedShips(CUSTOM_START_SHIPS, true)
 	ShipParam.Equip.budgetTotal = CUSTOM_START_BUDGET
 	setStartVariant({
-		name      = "Custom Start — Independent Budget",
+		name          = "Custom Start — Independent Budget",
+		isCustomStart = true,
 		desc      = "CUSTOM START (INDEPENDENT BUDGET — 115,000 Cr)\nChoose any basic starter hull on the Ship tab, purchase your own equipment loadout within budget (unspent credits become starting cash), and select your starting system or station on the Location tab.\n\nRESIDENCY: Stateless / Unregistered (no home station residency assigned at start).",
 		location  = SystemPath.New(-1, 0, 0, 0, 16), -- Barnard's Star orbital default; freely changeable
 		logmsg    = "Departing on an independent custom charter with no faction residency.",
@@ -649,10 +663,12 @@ NewGameWindow = ModalWindow.New("New Game", function()
 		if NewGameWindow.mode == 'RECOVER' then
 			ui.text(lui.RECOVER_SAVEGAME)
 		else
-			local comboWidth = math.floor(Defs.winSize.x * 0.38)
-			ui.text((lui.ALLEGIANCE or "Allegiance") .. ":")
+			local allegianceWidth = math.floor(Defs.winSize.x * 0.41)
+			local roleWidth = math.floor(Defs.winSize.x * 0.34)
+			local allegianceLbl = string.gsub(lui.ALLEGIANCE or "Allegiance", ":$", "") .. ":"
+			ui.text(allegianceLbl)
 			ui.sameLine()
-			ui.nextItemWidth(comboWidth)
+			ui.nextItemWidth(allegianceWidth)
 			if startMode == "CUSTOM_BUDGET" then
 				Widgets.combo(true, "##allegiance_select", 0, { "Independent / Select on Location Tab (No Residency)" })
 			else
@@ -666,7 +682,7 @@ NewGameWindow = ModalWindow.New("New Game", function()
 			ui.sameLine(0, ui.getItemSpacing().x * 2)
 			ui.text("Career Role:")
 			ui.sameLine()
-			ui.nextItemWidth(comboWidth)
+			ui.nextItemWidth(roleWidth)
 			local changedRole, retRole = ui.combo("##role_select", roleCombo.selected, roleCombo.items)
 			if changedRole then
 				roleCombo.selected = retRole
@@ -789,6 +805,7 @@ function NewGameWindow:open()
 		ShipParam.Type:setAllowedShips(nil, false)
 		allegianceCombo.selected = 0
 		roleCombo.selected = 0
+		UniverseParam:resetDefaults()
 		setStartVariant(composeStartVariant(1, 1))
 		updateParams()
 	end

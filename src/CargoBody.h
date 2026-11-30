@@ -20,6 +20,8 @@ public:
 	CargoBody(const Json &jsonObj, Space *space);
 	LuaRef GetCargoType() const { return m_cargo; }
 	uint8_t GetCargoQuantity() const { return m_quantity; }
+	void SetSourceTag(const std::string &tag) { m_sourceTag = tag; }
+	const std::string &GetSourceTag() const { return m_sourceTag; }
 	void SetLabel(const std::string &label) override;
 	void Render(Graphics::Renderer *r, const Camera *camera, const vector3d &viewCoords, const matrix4x4d &viewTransform) override;
 	void TimeStepUpdate(const float timeStep) override;
@@ -37,6 +39,7 @@ private:
 	float m_hitpoints;
 	float m_selfdestructTimer;
 	uint8_t m_quantity; // how many instaces of the cargo does this contain
+	std::string m_sourceTag;
 };
 
 #endif /* _CARGOBODY_H */

@@ -8,6 +8,7 @@ local Defs = require 'pigui.modules.new-game-window.defs'
 local Format = require 'Format'
 local Widgets = require 'pigui.modules.new-game-window.widgets'
 local GameParam = require 'pigui.modules.new-game-window.game-param'
+local Universe = require 'pigui.modules.new-game-window.universe'
 local ShipDef = require 'ShipDef'
 local Lang = require 'Lang'
 local lui = Lang.GetResource("ui-core")
@@ -15,6 +16,8 @@ local lc = Lang.GetResource("core")
 local ls = Lang.GetResource("ships")
 
 local Summary = {}
+
+local panelFlags = ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders' }
 
 local layout = {}
 
@@ -43,7 +46,7 @@ function Summary:updateLayout()
 	layout.shipParam = {}
 	layout.paramsGroup = {
 		child_id = "params",
-		width = layout.leftWidth - layout.picsize - Defs.gap.x,
+		width = layout.leftWidth - layout.picsize - Defs.gap.x - ui.getWindowPadding().x * 2,
 		height = layout.picsize
 	}
 end
@@ -51,7 +54,7 @@ end
 function Summary:draw()
 	local player = Crew.Player.Char.value
 
-	ui.child("leftside", Vector2(layout.leftWidth, Defs.contentRegion.y), function()
+	ui.child("leftside", Vector2(layout.leftWidth, Defs.contentRegion.y), nil, panelFlags, function()
 		local player_member = Crew.Player.Char
 		Crew:initMemberFace(player_member)
 		ui.child("face", Vector2(layout.picsize, layout.picsize), function()
@@ -79,7 +82,7 @@ function Summary:draw()
 
 	ui.sameLine()
 
-	ui.child("rightside", Vector2(layout.rightWidth - Defs.scrollWidth, Defs.contentRegion.y), function()
+	ui.child("rightside", Vector2(0, Defs.contentRegion.y), nil, panelFlags, function()
 
 		ui.text("")
 		if Description.value and Description.value ~= "" then
@@ -88,6 +91,19 @@ function Summary:draw()
 		end
 		Widgets.alignLabel(lui.HYPERDRIVE, layout.shipParam, function()
 			ui.text(Ship.Equip.hyperDriveClass > 0 and lui.YES or lui.NO)
+		end)
+		Widgets.alignLabel("Geopolitics Pace", layout.shipParam, function()
+			local scale = Universe.value and Universe.value.geopoliticsScale or 1.0
+			ui.text(Universe.getPaceLabel(scale))
+		end)
+		Widgets.alignLabel("Starting Factions", layout.shipParam, function()
+			local pct = Universe.value and Universe.value.startingFactionPct or 100
+			local enclave = Universe.value and Universe.value.distantEnclave
+			local txt = string.format("%d%%", pct)
+			if enclave then
+				txt = txt .. " (+Far West Enclave)"
+			end
+			ui.text(txt)
 		end)
 		ui.text("")
 		if #Ship.Equip.summaryList == 0 then

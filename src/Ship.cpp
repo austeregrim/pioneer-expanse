@@ -25,6 +25,7 @@
 #include "Shields.h"
 #include "ShipAICmd.h"
 #include "ship/ShipLights.h"
+#include "ship/SublightBooster.h"
 #include "ship/SupercruiseController.h"
 #include "ship/Visibility.h"
 #include "Space.h"
@@ -316,6 +317,8 @@ Ship::Ship(const Json &jsonObj, Space *space) :
 		m_transponder.warmupRemaining = Clamp(shipObj.value("transponder_warmup", 0.0f), 0.0f, Visibility::TransponderState::WARMUP_TIME);
 		if (m_supercruise)
 			m_supercruise->LoadFromJson(shipObj);
+		if (m_sublightBooster)
+			m_sublightBooster->LoadFromJson(shipObj);
 		if (m_flightState == SUPERCRUISE) {
 			SetMoving(true);
 			if (m_supercruise && m_supercruise->GetSpeed() > 0.0 && GetVelocity().LengthSqr() < 1.0)
@@ -359,6 +362,7 @@ void Ship::Init()
 	m_navLights->SetEnabled(m_beaconsEnabled);
 	m_shipLights.reset(new ShipLights(GetModel(), GetPhysRadius()));
 	m_supercruise.reset(new SupercruiseController(this));
+	m_sublightBooster.reset(new SublightBooster(this));
 
 	SetMassDistributionFromModel();
 	UpdateEquipStats();
@@ -462,6 +466,8 @@ void Ship::SaveToJson(Json &jsonObj, Space *space)
 	shipObj["transponder_warmup"] = m_transponder.warmupRemaining;
 	if (m_supercruise)
 		m_supercruise->SaveToJson(shipObj, space);
+	if (m_sublightBooster)
+		m_sublightBooster->SaveToJson(shipObj);
 
 	m_shields->SaveToJson(shipObj["shields"]);
 
@@ -1026,8 +1032,9 @@ bool Ship::OnCollision(Body *b, Uint32 flags, double relVel)
 	// hitting cargo scoop surface shouldn't do damage
 	int cargoscoop_cap = Properties().Get("cargo_scoop_cap");
 	if (cargoscoop_cap > 0 && b->IsType(ObjectType::CARGOBODY) && !b->IsDead()) {
+		CargoBody *cb = static_cast<CargoBody *>(b);
 		bool scooped = LuaObject<Ship>::CallMethod<bool>(this, "OnScoopCargo",
-			static_cast<CargoBody *>(b)->GetCargoType(), static_cast<CargoBody *>(b)->GetCargoQuantity());
+			cb->GetCargoType(), cb->GetCargoQuantity(), cb->GetSourceTag());
 
 		if (scooped) {
 			Pi::game->GetSpace()->KillBody(b);
@@ -1102,6 +1109,9 @@ void Ship::Explode()
 	if (m_supercruise) {
 		m_supercruise->Reset();
 	}
+	if (m_sublightBooster) {
+		m_sublightBooster->Reset();
+	}
 	if (IsType(ObjectType::PLAYER)) {
 		if (Pi::input) {
 			Pi::input->ClearAllInput();
@@ -1157,6 +1167,9 @@ void Ship::Revive()
 	}
 	if (m_supercruise) {
 		m_supercruise->Reset();
+	}
+	if (m_sublightBooster) {
+		m_sublightBooster->Reset();
 	}
 	if (IsType(ObjectType::PLAYER)) {
 		if (Pi::input) {
@@ -1247,7 +1260,8 @@ void Ship::UpdateEquipStats()
 
 	float shield_cap = p.Get("shield_cap");
 	const float shieldEff = Subsystems::CalcPerformanceMultiplier(m_shieldHealth);
-	m_stats.shield_mass = TONS_HULL_PER_SHIELD * shield_cap * shieldEff;
+	const float shieldTuning = Clamp(float(p.Get("shield_tuning_mult").get_number(1.0)), 1.0f, 3.0f);
+	m_stats.shield_mass = TONS_HULL_PER_SHIELD * shield_cap * shieldEff * shieldTuning;
 	m_stats.shield_mass_left = std::min(m_stats.shield_mass_left, m_stats.shield_mass);
 	p.Set("shieldMass", m_stats.shield_mass);
 	p.Set("shieldMassLeft", m_stats.shield_mass_left);
@@ -1498,6 +1512,8 @@ void Ship::SetFlightState(Ship::FlightState newState)
 		m_launchLockTimeout = 0.0;
 		ClearLinThrusterState();
 		ClearAngThrusterState();
+		if (m_sublightBooster)
+			m_sublightBooster->Reset();
 		if (newState == LANDED) {
 			m_dockedWith = nullptr;
 		}
@@ -1671,6 +1687,13 @@ void Ship::TimeStepUpdate(const float timeStep)
 
 		//apply extra atmospheric flight forces
 		AddTorque(CalcAtmoTorque());
+
+		if (m_sublightBooster) {
+			if (m_flightState == FLYING)
+				m_sublightBooster->Update(timeStep);
+			else
+				m_sublightBooster->Reset();
+		}
 	}
 
 	if (m_landingGearAnimation) {
@@ -1829,9 +1852,12 @@ double Ship::GetHullTemperature() const
 	// TODO: fix this to properly account for heating due to air friction instead of G-force.
 	double dragGs = GetAtmosForce().Length() / (GetMass() * 9.81);
 	double atmoTemp = dragGs / (15.0 * (1.0 + m_stats.atmo_shield_cap + (2.0 * (1.0 - m_wheelState))));
+	double temp = atmoTemp;
 	if (m_supercruise)
-		return std::max(atmoTemp, m_supercruise->GetHeatSpike());
-	return atmoTemp;
+		temp = std::max(temp, m_supercruise->GetHeatSpike());
+	if (m_sublightBooster)
+		temp = std::max(temp, double(m_sublightBooster->GetHeat()) * 0.55);
+	return temp;
 }
 
 void Ship::SetAlertState(AlertState as)

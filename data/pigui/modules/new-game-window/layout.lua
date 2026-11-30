@@ -7,6 +7,7 @@ local Ship = require 'pigui.modules.new-game-window.ship'
 local Location = require 'pigui.modules.new-game-window.location'
 local Summary = require 'pigui.modules.new-game-window.summary'
 local FlightLog = require 'pigui.modules.new-game-window.flight-log'
+local Universe = require 'pigui.modules.new-game-window.universe'
 
 local Layout = {}
 
@@ -27,10 +28,11 @@ Layout.UpdateOrder = {
 	Location,
 	Location.Time,
 	FlightLog,
+	Universe,
 	Summary.Description
 }
 
-Layout.Tabs = { Summary, Crew, Ship, Location }
+Layout.Tabs = { Summary, Crew, Ship, Location, Universe }
 
 function Layout.updateLayout(contentRegion)
 

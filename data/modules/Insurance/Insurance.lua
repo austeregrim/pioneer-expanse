@@ -11,8 +11,9 @@ local Commodities = require 'Commodities'
 local PlayerState = require 'PlayerState'
 local Serializer  = require 'Serializer'
 local HullConfig  = require 'HullConfig'
-local Character   = require 'Character'
-local Ship        = require 'Ship'
+local Character       = require 'Character'
+local Ship            = require 'Ship'
+local UniverseOptions = require 'UniverseOptions'
 
 local Insurance = {}
 
@@ -162,7 +163,8 @@ local function getDeductibleRate()
 			deductibleRate = 3 -- 40% subsidized discount for lawful registered residents
 		end
 	end
-	return deductibleRate
+	local scale = UniverseOptions.GetValue("insuranceScale") or 1.0
+	return math.max(1, math.min(25, math.floor(deductibleRate * scale + 0.5)))
 end
 
 local function computeDeductible(total, rate)

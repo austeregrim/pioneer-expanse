@@ -7,8 +7,9 @@ local Timer      = require 'Timer'
 local Format     = require 'Format'
 local Serializer = require 'Serializer'
 local Rand       = require 'Rand'
-local SystemPath = require 'SystemPath'
-local InterCast  = require 'modules.InterCast.InterCast'
+local SystemPath      = require 'SystemPath'
+local InterCast       = require 'modules.InterCast.InterCast'
+local UniverseOptions = require 'UniverseOptions'
 
 local MacroGalaxyEngine = {}
 local macroTimerActive = false
@@ -36,8 +37,27 @@ local truceMap = {}
 local factionGeoStats = {}
 local collapsedFactions = {}
 local lastSimulationTime = 0
+local frontierExpansionAccum = 0
 local SECONDS_PER_DAY = 86400
 local LOTTERY_CYCLE_INTERVAL = 7 * SECONDS_PER_DAY -- 7 days per draw
+
+function MacroGalaxyEngine.GetUniverseOptions()
+	return UniverseOptions.Get()
+end
+
+function MacroGalaxyEngine.SetUniverseOptions(opts)
+	UniverseOptions.Set(opts)
+end
+
+local function getTargetGalaxyCrises()
+	local mult = UniverseOptions.GetValue("crisisIntensity") or 1.0
+	return math.max(6, math.min(45, math.floor(20 * mult + 0.5)))
+end
+
+local function getMaxTerritorialWars()
+	local mult = UniverseOptions.GetValue("crisisIntensity") or 1.0
+	return math.max(1, math.min(10, math.floor(4 * mult + 0.5)))
+end
 
 -- Core systems in the inhabited bubble that experience dynamic events
 local REGIONAL_SYSTEMS = {
@@ -616,9 +636,9 @@ local function invalidateFactionCache(factionName)
 end
 
 local CORE_RESILIENT_FACTIONS = {
-	["Solar Federation"] = 0.20,
-	["Commonwealth of Independent Worlds"] = 0.20,
-	["Haber Corporation"] = 0.15,
+	["Solar Federation"] = 0.25,
+	["Commonwealth of Independent Worlds"] = 0.25,
+	["Haber Corporation"] = 0.18,
 }
 
 local function makeTruceKey(facA, facB)
@@ -869,26 +889,31 @@ end
 
 local function chooseCrisisTypeForCandidate(cand, rand, preferFrontline)
 	local truceBlocked = cand.isBorder and cand.neighborFaction and isTruceActive(cand.factionName, cand.neighborFaction)
+	local piratesAllowed = (UniverseOptions.GetValue("pirateActivity") or 1.0) > 0.01
+	local function pickNonPirate(fallback)
+		return piratesAllowed and "PIRATE_RAID" or fallback
+	end
+
 	if preferFrontline then
 		local roll = rand:Number(0, 1)
 		if cand.isBorder and cand.neighborFaction and not truceBlocked then
 			if roll < 0.50 then return "BLOCKADE"
-			elseif roll < 0.75 then return "PIRATE_RAID"
+			elseif roll < 0.75 then return pickNonPirate("INSURGENCY")
 			else return "INSURGENCY" end
 		elseif (cand.lawlessness or 0) >= 0.30 then
-			if roll < 0.55 then return "PIRATE_RAID"
+			if roll < 0.55 then return pickNonPirate("INSURGENCY")
 			else return "INSURGENCY" end
 		else
-			if roll < 0.45 then return "PIRATE_RAID"
+			if roll < 0.45 then return pickNonPirate("INSURGENCY")
 			elseif roll < 0.75 then return "INSURGENCY"
 			elseif cand.neighborFaction and not truceBlocked then return "BLOCKADE"
-			else return "PIRATE_RAID" end
+			else return pickNonPirate("INSURGENCY") end
 		end
 	end
 
 	if cand.isBorder and cand.neighborFaction and not truceBlocked then
 		local pool = {
-			"BLOCKADE", "BLOCKADE", "PIRATE_RAID", "INSURGENCY",
+			"BLOCKADE", "BLOCKADE", pickNonPirate("INSURGENCY"), "INSURGENCY",
 			"TARIFF_WAR", "OUTBREAK", "FAMINE", "MINERAL_RUSH",
 			"LABOR_STRIKE", "SUPPLY_GLUT", "ANTITRUST_PROBE", "INDUSTRIAL_DISASTER"
 		}
@@ -897,7 +922,7 @@ local function chooseCrisisTypeForCandidate(cand, rand, preferFrontline)
 
 	if (cand.lawlessness or 0) >= 0.30 then
 		local pool = {
-			"PIRATE_RAID", "PIRATE_RAID", "INSURGENCY", "OUTBREAK",
+			pickNonPirate("INSURGENCY"), pickNonPirate("OUTBREAK"), "INSURGENCY", "OUTBREAK",
 			"FAMINE", "MINERAL_RUSH", "LABOR_STRIKE", "SUPPLY_GLUT",
 			"ANTITRUST_PROBE", "INDUSTRIAL_DISASTER", "TARIFF_WAR"
 		}
@@ -905,11 +930,15 @@ local function chooseCrisisTypeForCandidate(cand, rand, preferFrontline)
 	end
 
 	local fallbackPool = truceBlocked and {
-		"PIRATE_RAID", "INSURGENCY", "OUTBREAK", "FAMINE",
+		pickNonPirate("OUTBREAK"), "INSURGENCY", "OUTBREAK", "FAMINE",
 		"MINERAL_RUSH", "LABOR_STRIKE", "SUPPLY_GLUT", "ANTITRUST_PROBE",
 		"INDUSTRIAL_DISASTER", "TARIFF_WAR"
 	} or ALL_CRISIS_TYPES
-	return fallbackPool[rand:Integer(1, #fallbackPool)]
+	local picked = fallbackPool[rand:Integer(1, #fallbackPool)]
+	if picked == "PIRATE_RAID" and not piratesAllowed then
+		return "OUTBREAK"
+	end
+	return picked
 end
 
 local function makeCampaignKey(factionName, opponentFaction, crisisType, sysName)
@@ -1108,9 +1137,10 @@ local function concludeCampaign(camp)
 	}
 
 	local geoNote = ""
+	local allowGeoShift = (UniverseOptions.GetValue("geopoliticsScale") or 1.0) > 0.001 or (camp.playerContributions or 0) > 0
 
 	-- Phase J3: Territorial Border Conquest
-	if camp.territorialWar and not isExhaustion and Game.SetSystemFaction then
+	if allowGeoShift and camp.territorialWar and not isExhaustion and Game.SetSystemFaction then
 		local victor, loser, targetName, targetPath = nil, nil, nil, nil
 		if score <= 25.0 and camp.contestedSystem and camp.contestedSystemPath then
 			local sp = deserializePath(camp.contestedSystemPath)
@@ -1170,11 +1200,12 @@ local function concludeCampaign(camp)
 	end
 
 	-- Phase J3: Civil War Secession or Dynamic Splinter Faction
-	if camp.isCivilWar and not isExhaustion and score <= 25.0 and camp.contestedSystem and camp.contestedSystemPath then
+	if allowGeoShift and camp.isCivilWar and not isExhaustion and score <= 25.0 and camp.contestedSystem and camp.contestedSystemPath then
 		local sp = deserializePath(camp.contestedSystemPath)
 		if sp and not (sp.sectorX == 0 and sp.sectorY == 0 and sp.sectorZ == 0 and sp.systemIndex == 0) then
 			local rand = Rand.New(math.floor(now) + string.len(camp.contestedSystem) * 41)
-			local spawnSplinter = Game.CreateDynamicFaction and (rand:Number(0, 1) < 0.55)
+			local splinterProb = UniverseOptions.GetValue("splinterChance") or 0.55
+			local spawnSplinter = Game.CreateDynamicFaction and (rand:Number(0, 1) < splinterProb)
 			local createdSplinter = nil
 			if spawnSplinter then
 				local splinterName = buildSplinterName(camp.contestedSystem, rand)
@@ -1334,7 +1365,7 @@ local function syncCampaignsFromCrises()
 				and grp.opponentFaction ~= "Rival Naval Task Force"
 				and not isStatelessFaction(grp.opponentFaction)
 			local isTerritorial = (firstType == "BLOCKADE") and realOpponent
-				and (countActiveTerritorialWars() < 4)
+				and (countActiveTerritorialWars() < getMaxTerritorialWars())
 				and (not isTruceActive(grp.factionName, grp.opponentFaction))
 
 			local counterTarget = isTerritorial and findContestedTargetForFaction(grp.opponentFaction, true) or nil
@@ -1630,9 +1661,10 @@ end
 
 local function maintainGalaxyCrises(maxSeed)
 	MacroGalaxyEngine.EnsureEnlistedFactionPresence()
+	local target = getTargetGalaxyCrises()
 	local seeded = 0
-	local limit = maxSeed or TARGET_GALAXY_CRISES
-	while #activeCrises < TARGET_GALAXY_CRISES and seeded < limit do
+	local limit = maxSeed or target
+	while #activeCrises < target and seeded < limit do
 		local newC = seedEmergentCrisis()
 		if not newC then break end
 		seeded = seeded + 1
@@ -1743,6 +1775,156 @@ function MacroGalaxyEngine.GetCrisisForSystem(sysName)
 	return nil
 end
 
+local function computeFactionMilitaryPower(factionName, sysCount)
+	local basePower = 1.0 + 0.52 * math.log(math.max(1, sysCount))
+	local coreBonus = UniverseOptions.GetValue("coreResilience") and (CORE_RESILIENT_FACTIONS[factionName] or 0.0) or 0.0
+	return basePower + coreBonus
+end
+
+local function buildFactionPressureTable()
+	local pressure = {}
+	local function ensure(fn)
+		if not fn then return nil end
+		local p = pressure[fn]
+		if not p then
+			p = {
+				borderFronts = 0,
+				civilFronts = 0,
+				pirateIncursions = 0,
+				domesticCrises = 0,
+			}
+			pressure[fn] = p
+		end
+		return p
+	end
+
+	for _, camp in ipairs(activeCampaigns) do
+		if camp.territorialWar then
+			local pf = ensure(camp.factionName)
+			if pf then pf.borderFronts = pf.borderFronts + 1 end
+			if camp.opponentFaction and not isStatelessFaction(camp.opponentFaction) then
+				local po = ensure(camp.opponentFaction)
+				if po then po.borderFronts = po.borderFronts + 1 end
+			end
+		elseif camp.isCivilWar then
+			local pf = ensure(camp.factionName)
+			if pf then pf.civilFronts = pf.civilFronts + 1 end
+		end
+	end
+
+	for _, cr in ipairs(activeCrises) do
+		local pf = ensure(cr.factionName)
+		if pf then
+			if cr.type == "PIRATE_RAID" then
+				pf.pirateIncursions = pf.pirateIncursions + 1
+			elseif cr.type == "OUTBREAK" or cr.type == "FAMINE"
+				or cr.type == "LABOR_STRIKE" or cr.type == "INDUSTRIAL_DISASTER" then
+				pf.domesticCrises = pf.domesticCrises + 1
+			end
+		end
+	end
+
+	return pressure
+end
+
+local function computeEffectivePower(factionName, sysCount, camp, pressureTbl)
+	local basePower = computeFactionMilitaryPower(factionName, sysCount)
+	local p = pressureTbl[factionName]
+	if not p then
+		return basePower, 0, 0
+	end
+
+	local extraBorder = math.max(0, (p.borderFronts or 0) - (camp.territorialWar and 1 or 0))
+	local extraCivil = math.max(0, (p.civilFronts or 0) - ((camp.isCivilWar and camp.factionName == factionName) and 1 or 0))
+	local isThisPirateCamp = (camp.opponentFaction == "Pirate Cartel" and camp.factionName == factionName)
+	local pirates = math.max(0, (p.pirateIncursions or 0) - (isThisPirateCamp and 1 or 0))
+	local domestic = math.min(3, p.domesticCrises or 0)
+
+	local rawPenalty = extraBorder * 0.55 + extraCivil * 0.35 + pirates * 0.30 + domestic * 0.10
+	local overstretchMult = 1.0 + math.min(0.65, math.max(0.0, (sysCount - 15) * 0.008))
+	local effPower = math.max(0.45, basePower - rawPenalty * overstretchMult)
+	return effPower, extraBorder + extraCivil, pirates
+end
+
+local function tryAdvanceFrontierExpansion(deltaDays, geoScale, pressureTbl, now, dateStr)
+	local frontPace = UniverseOptions.GetValue("frontierExpansion") or 1.0
+	if frontPace <= 0.001 or geoScale <= 0.001 then return end
+	if not Game.GetFactions or not Game.AdjustFactionRadius then return end
+
+	frontierExpansionAccum = frontierExpansionAccum + deltaDays * frontPace
+	if frontierExpansionAccum < 90.0 then return end
+
+	local okF, rawFactions = pcall(Game.GetFactions)
+	if not okF or type(rawFactions) ~= "table" or #rawFactions == 0 then return end
+
+	local enclave = UniverseOptions.GetDistantEnclave()
+	local enclaveName = enclave and enclave.name or nil
+
+	local candidates = {}
+	for _, f in ipairs(rawFactions) do
+		if f and f.name and not isStatelessFaction(f.name) and f.hasHomeworld and f.homeworld then
+			local rad = f.radius or 0
+			local p = pressureTbl[f.name]
+			local atWar = p and ((p.borderFronts or 0) > 0 or (p.civilFronts or 0) > 0)
+			local isCore = CORE_RESILIENT_FACTIONS[f.name] ~= nil
+			if not atWar and not isCore and rad > 0 and rad < 28.0 then
+				local hw = f.homeworld
+				local distLy = math.sqrt((hw.sectorX or 0)^2 + (hw.sectorY or 0)^2 + (hw.sectorZ or 0)^2) * 8.0
+				local isEnclave = (enclaveName ~= nil and f.name == enclaveName)
+				if isEnclave or distLy >= 30.0 then
+					table.insert(candidates, {
+						name = f.name,
+						isEnclave = isEnclave,
+						radius = rad,
+					})
+				end
+			end
+		end
+	end
+
+	while frontierExpansionAccum >= 90.0 do
+		frontierExpansionAccum = frontierExpansionAccum - 90.0
+		if #candidates > 0 then
+			local rand = Rand.New(math.floor(now) + math.floor(frontierExpansionAccum * 100) + 409)
+			local picked = nil
+			-- Prefer the Distant Frontier Enclave periodically if present
+			if enclaveName and rand:Number(0, 1) < 0.35 then
+				for _, c in ipairs(candidates) do
+					if c.isEnclave and c.radius < 28.0 then
+						picked = c
+						break
+					end
+				end
+			end
+			if not picked then
+				picked = candidates[rand:Integer(1, #candidates)]
+			end
+			if picked and picked.radius < 28.0 then
+				local okAdj = pcall(Game.AdjustFactionRadius, picked.name, 0.45)
+				if okAdj then
+					picked.radius = picked.radius + 0.45
+					if Game.RefreshGalaxyBorders then
+						pcall(Game.RefreshGalaxyBorders)
+					end
+					invalidateFactionCache(picked.name)
+					pushGeoHistory(picked.name, "Expanded frontier claims into deep space.")
+					InterCast.AddArticle({
+						id = "art_frontier_" .. picked.name .. "_" .. tostring(math.floor(now)),
+						category = "POLITICS",
+						headline = string.format("FRONTIER SURVEY: %s EXTENDS OUTER COLONIAL CLAIMS", string.upper(picked.name)),
+						system = picked.name,
+						date = dateStr,
+						bureau = "InterCast Frontier Cartography Desk",
+						summary = string.format("%s survey charters have pushed colonial jurisdiction +0.45 ly outward into neighboring frontier sectors.", picked.name),
+						body = string.format("Independent beacon-layers and deep-range prospectors operating under %s charter have established new frontier outposts beyond prior patrol perimeters, expanding sovereign navigation claims.", picked.name),
+						urgent = false,
+					})
+				end
+			end
+		end
+	end
+end
+
 function MacroGalaxyEngine.AdvanceMacroTick(deltaDays)
 	if deltaDays <= 0 then return end
 
@@ -1810,8 +1992,12 @@ function MacroGalaxyEngine.AdvanceMacroTick(deltaDays)
 	-- Maintain active crises across the populated galaxy & enlisted faction space
 	maintainGalaxyCrises(4)
 
-	-- Update theater campaign durations, balanced AI-vs-AI battle swings, Stellaris war exhaustion, and outcome expiries
+	-- Update theater campaign durations, asymmetric power + multi-front/pirate pressure, tick-rate-independent swings, and exhaustion
 	local now = Game.time or 0
+	local geoScale = UniverseOptions.GetValue("geopoliticsScale") or 1.0
+	local simScale = (geoScale > 0.001) and geoScale or 0.35
+	local pressureTbl = buildFactionPressureTable()
+
 	for campIdx, camp in ipairs(activeCampaigns) do
 		camp.daysActive = (camp.daysActive or 0) + deltaDays
 
@@ -1823,18 +2009,26 @@ function MacroGalaxyEngine.AdvanceMacroTick(deltaDays)
 			and not isStatelessFaction(camp.opponentFaction)
 		local attSysCount = isRealOpp and math.max(1, #resolveFactionSystems(camp.opponentFaction)) or 4
 
-		local defSprawl = math.max(0.0, (defSysCount - 14) * 0.04)
-		local attSprawl = math.max(0.0, (attSysCount - 14) * 0.04)
-		local defPower = math.min(2.2, 0.8 + defSysCount * 0.04) - defSprawl + (CORE_RESILIENT_FACTIONS[camp.factionName] or 0.0)
-		local attPower = math.min(2.2, 0.8 + attSysCount * 0.04) - attSprawl + (CORE_RESILIENT_FACTIONS[camp.opponentFaction] or 0.0)
-		local bias = math.max(-0.35, math.min(0.35, (defPower - attPower) * 0.25))
+		local defEffPower, defExtraFronts, defPirates = computeEffectivePower(camp.factionName, defSysCount, camp, pressureTbl)
+		local attEffPower, attExtraFronts, attPirates
+		if isRealOpp then
+			attEffPower, attExtraFronts, attPirates = computeEffectivePower(camp.opponentFaction, attSysCount, camp, pressureTbl)
+		elseif camp.isCivilWar then
+			attEffPower, attExtraFronts, attPirates = 1.35, 0, 0
+		else
+			attEffPower, attExtraFronts, attPirates = 1.25, 0, 0
+		end
+
+		local powerDiff = defEffPower - attEffPower
+		local dailyDrift = math.max(-0.85, math.min(0.85, powerDiff * 0.42)) * simScale
 
 		local battleRand = Rand.New(math.floor(now) + campIdx * 97 + math.floor((camp.daysActive or 0) * 13))
-		local swing = (battleRand:Number(-1.35, 1.35) + bias) * deltaDays
+		local noise = battleRand:Number(-1.0, 1.0) * 1.45 * math.sqrt(deltaDays) * math.sqrt(simScale)
+		local swing = dailyDrift * deltaDays + noise
 		camp.warScore = math.max(5.0, math.min(95.0, (camp.warScore or 50.0) + swing))
 
-		local defExhRate = (1.1 + defSprawl + ((camp.warScore < 50.0) and 0.35 or 0.0)) * deltaDays
-		local attExhRate = (1.1 + attSprawl + ((camp.warScore > 50.0) and 0.35 or 0.0)) * deltaDays
+		local defExhRate = (0.85 + defExtraFronts * 0.45 + defPirates * 0.25 + ((camp.warScore < 50.0) and 0.35 or 0.0)) * deltaDays
+		local attExhRate = (0.85 + attExtraFronts * 0.45 + attPirates * 0.25 + ((camp.warScore > 50.0) and 0.35 or 0.0)) * deltaDays
 		camp.defenderExhaustion = math.min(100.0, (camp.defenderExhaustion or 0.0) + defExhRate)
 		camp.attackerExhaustion = math.min(100.0, (camp.attackerExhaustion or 0.0) + attExhRate)
 		if camp.defenderExhaustion >= 100.0 and camp.attackerExhaustion >= 100.0
@@ -1853,6 +2047,7 @@ function MacroGalaxyEngine.AdvanceMacroTick(deltaDays)
 		end
 	end
 	syncCampaignsFromCrises()
+	tryAdvanceFrontierExpansion(deltaDays, geoScale, pressureTbl, now, dateStr)
 
 	-- Inform Economy & Stock Market of the macro tick
 	local okStock, StockExchange = pcall(require, 'modules.Economy.StockExchange')
@@ -1902,7 +2097,7 @@ end
 local function checkMacroSimulation(forceAnyElapsed)
 	local curTime = Game.time or 0
 	if #activeCrises == 0 then
-		maintainGalaxyCrises(TARGET_GALAXY_CRISES)
+		maintainGalaxyCrises(getTargetGalaxyCrises())
 	else
 		MacroGalaxyEngine.EnsureEnlistedFactionPresence()
 	end
@@ -1928,7 +2123,7 @@ Event.Register("onGameStart", function()
 	if lastSimulationTime == 0 then
 		lastSimulationTime = Game.time or 0
 	end
-	maintainGalaxyCrises(TARGET_GALAXY_CRISES)
+	maintainGalaxyCrises(getTargetGalaxyCrises())
 	syncCampaignsFromCrises()
 	if not macroTimerActive then
 		macroTimerActive = true
@@ -1957,6 +2152,7 @@ Event.Register("onGameEnd", function()
 	factionGeoStats = {}
 	collapsedFactions = {}
 	lastSimulationTime = 0
+	frontierExpansionAccum = 0
 	clearGeoCaches()
 end)
 
@@ -1969,6 +2165,7 @@ local function serialize()
 		factionGeoStats = factionGeoStats,
 		collapsedFactions = collapsedFactions,
 		lastSimulationTime = lastSimulationTime,
+		frontierExpansionAccum = frontierExpansionAccum,
 	}
 end
 
@@ -1981,6 +2178,12 @@ local function unserialize(data)
 		factionGeoStats = data.factionGeoStats or {}
 		collapsedFactions = data.collapsedFactions or {}
 		lastSimulationTime = data.lastSimulationTime or (Game.time or 0)
+		frontierExpansionAccum = data.frontierExpansionAccum or 0
+		if type(data.universeOptions) == "table" and data.universeOptions.geopoliticsScale ~= nil then
+			local cur = UniverseOptions.Get()
+			cur.geopoliticsScale = data.universeOptions.geopoliticsScale
+			UniverseOptions.Set(cur)
+		end
 	else
 		activeCrises = {}
 		activeCampaigns = {}
@@ -1989,6 +2192,7 @@ local function unserialize(data)
 		factionGeoStats = {}
 		collapsedFactions = {}
 		lastSimulationTime = Game.time or 0
+		frontierExpansionAccum = 0
 	end
 end
 

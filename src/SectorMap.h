@@ -157,6 +157,7 @@ private:
 	void PutFactionLabels(const vector3f &secPos);
 
 	void InitMacroGalaxy();
+	void DrawMacroGalaxyBackground(const matrix4x4f &modelview);
 	void DrawMacroGalaxy(const matrix4x4f &modelview);
 	void PutMacroLabels(const matrix4x4f &modelview);
 	void HandleMacroClick(const ImVec2 &mpos);
@@ -304,13 +305,27 @@ private:
 		float radiusLy;
 		Color color;
 	};
+	struct GalacticBeacon {
+		vector3f posLy;
+		float coreRadiusLy;
+		float haloRadiusLy;
+		Color coreColor;
+		Color haloColor;
+		float jetLengthLy;
+		float jetAngleRad;
+		float pulsePhase;
+	};
 	std::vector<VoronoiEdge> m_voronoiEdges;
 	std::vector<FactionSite> m_factionSites;
 	std::vector<GlowBillboard> m_galaxyGlowBillboards;
+	std::vector<GalacticBeacon> m_galaxyBeacons;
 
+	std::unique_ptr<Graphics::VertexArray> m_galaxyVolumeVerts;
 	std::unique_ptr<Graphics::VertexArray> m_galaxyDiscVerts;
 	std::unique_ptr<Graphics::VertexArray> m_galaxyGlowVerts;
 	std::unique_ptr<Graphics::VertexArray> m_macroLineVerts;
+	RefCountedPtr<Graphics::Material> m_galaxyVolumeMat;
+	RefCountedPtr<Graphics::Texture> m_galaxyDensityTex;
 	RefCountedPtr<Graphics::Material> m_galaxyDiscMat;
 	RefCountedPtr<Graphics::Material> m_galaxyGlowMat;
 	RefCountedPtr<Graphics::Material> m_macroStarCloudMat;

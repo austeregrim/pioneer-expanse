@@ -15,6 +15,10 @@ local Widgets = require 'pigui.modules.new-game-window.widgets'
 local Helpers = require 'pigui.modules.new-game-window.helpers'
 local Table = require 'pigui.libs.table'
 
+local panelFlags = ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders' }
+local cardFlags = ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders', 'AutoResizeY' }
+local noScrollFlags = ui.WindowFlags { 'NoScrollbar', 'NoScrollWithMouse' }
+
 local Crew
 
 --
@@ -26,6 +30,10 @@ local PlayerChar = GameParam.New(lui.CHARACTER, "player.char")
 PlayerChar.value = Character.New({ title = lui.COMMANDER })
 PlayerChar.value.player = true
 PlayerChar.face = false
+PlayerChar.startingAllegiance = "Independent"
+PlayerChar.startingLog = ""
+PlayerChar.startingProfileName = ""
+PlayerChar.isCustomStart = false
 
 function PlayerChar:random()
 	self.value = Character.New()
@@ -37,6 +45,10 @@ function PlayerChar:fromStartVariant(variant)
 	if variant.faction then
 		self.value.factionName = variant.faction
 	end
+	self.startingAllegiance = variant.faction or "Independent"
+	self.startingLog = variant.logmsg or ""
+	self.startingProfileName = variant.name or ""
+	self.isCustomStart = (variant.isCustomStart == true) or (variant.faction == nil)
 end
 
 function PlayerChar:isValid()
@@ -246,6 +258,7 @@ Crew.currentChar = 1
 Crew.list = false
 Crew.listItems = {}
 Crew.layout = {}
+Crew.rosterWidth = 180
 
 local function crewTraits(lock, char, tableWidth)
 	local even = 0
@@ -297,69 +310,108 @@ function Crew:drawMember(memberEntry)
 
 	self:initMemberFace(memberEntry)
 
-	local crewPictureSize = Defs.mainFont.size * 10
+	local isPlayer = (memberEntry.value.player == true)
+	local crewPictureSize = isPlayer and (Defs.mainFont.size * 14) or (Defs.mainFont.size * 11)
+	local colors = ui.theme.colors
 
 	-- common lock for the whole crew except for the player
 	local lock
-	if memberEntry.value.player then
+	if isPlayer then
 		lock = PlayerChar.lock
 	else
 		lock = self.lock
 	end
 
-	ui.child("Face", Vector2(crewPictureSize, crewPictureSize), function()
-		memberEntry.face:renderFaceDisplay()
-	end)
-
-	ui.sameLine()
-
-	local margin = Defs.gap.x * 3
-	self.layout.width = ui.getContentRegion().x - margin * 2
-	self.layout.height = crewPictureSize
-	PlayerReputation.layout.width = self.layout.width
-	ui.sameLine(0, margin + ui.getWindowPadding().x)
-	ui.child("character_params", Vector2(0, crewPictureSize), function()
-		Widgets.verticalCenter(self.layout, function()
-			Widgets.alignLabel(lui.NAME_PERSON, self.layout, function()
-				local txt, changed = Widgets.inputText(lock, memberEntry:isValid(), "##charname" .. tostring(memberEntry), tostring(memberEntry.value.name), function()
-					return NameGen.FullName(memberEntry.value.female)
-				end)
-				if changed then
-					memberEntry.value.name = txt
-				end
+	ui.child("crew_detail_col", Vector2(0, Defs.contentRegion.y), noScrollFlags, function()
+		ui.child("crew_identity_card", Vector2(ui.getContentRegion().x, 0), noScrollFlags, cardFlags, function()
+			ui.child("Face", Vector2(crewPictureSize, crewPictureSize), noScrollFlags, function()
+				memberEntry.face:renderFaceDisplay()
 			end)
-			if memberEntry.value.player then
-				PlayerMoney:draw()
-				PlayerKills:draw()
-				PlayerReputation:draw()
-			else
-				local member = memberEntry.value
-				Widgets.alignLabel(lui.WAGE, self.layout, function()
-					local value, changed = Widgets.incrementDrag(lock, "##crewwage", member.contract.wage, 1, 0, 100000, Format.Money(member.contract.wage, false))
-					if changed then
-						member.contract.wage = value
-					end
-				end)
-				ui.text("")
-				crewTraits(lock, member, self.layout.width)
-				if not lock then
-					ui.text("")
-					buttonLayout.width = self.layout.width
-					Widgets.horizontalCenter(buttonLayout, function()
-						if ui.button(lui.DISMISS) then
-							local popup = Widgets.ConfirmPopup()
-							popup.drawQuestion = function()
-								ui.text(lui.DISMISS)
-							end
-							popup.yesAction = function()
-								self:removeMember(member)
-							end
-							popup:open()
+
+			ui.sameLine(0, Defs.gap.x * 2)
+
+			local availW = ui.getContentRegion().x
+			self.layout.width = availW
+			self.layout.height = crewPictureSize
+			PlayerReputation.layout.width = availW
+
+			ui.child("character_params", Vector2(availW, crewPictureSize), function()
+				Widgets.verticalCenter(self.layout, function()
+					Widgets.alignLabel(lui.NAME_PERSON, self.layout, function()
+						local txt, changed = Widgets.inputText(lock, memberEntry:isValid(), "##charname" .. tostring(memberEntry), tostring(memberEntry.value.name), function()
+							return NameGen.FullName(memberEntry.value.female)
+						end)
+						if changed then
+							memberEntry.value.name = txt
 						end
 					end)
-				end
-			end
+					if isPlayer then
+						PlayerMoney:draw()
+						PlayerKills:draw()
+						PlayerReputation:draw()
+					else
+						local member = memberEntry.value
+						Widgets.alignLabel(lui.WAGE, self.layout, function()
+							local value, changed = Widgets.incrementDrag(lock, "##crewwage", member.contract.wage, 1, 0, 100000, Format.Money(member.contract.wage, false))
+							if changed then
+								member.contract.wage = value
+							end
+						end)
+						ui.text("")
+						crewTraits(lock, member, self.layout.width)
+						if not lock then
+							ui.text("")
+							buttonLayout.width = self.layout.width
+							Widgets.horizontalCenter(buttonLayout, function()
+								if ui.button(lui.DISMISS) then
+									local popup = Widgets.ConfirmPopup()
+									popup.drawQuestion = function()
+										ui.text(lui.DISMISS)
+									end
+									popup.yesAction = function()
+										self:removeMember(member)
+									end
+									popup:open()
+								end
+							end)
+						end
+					end
+				end)
+			end)
 		end)
+
+		if isPlayer then
+			ui.dummy(Vector2(0, Defs.gap.y * 0.5))
+			ui.child("commander_dossier_card", Vector2(ui.getContentRegion().x, 0), nil, panelFlags, function()
+				local innerW = ui.getContentRegion().x
+				local colX = math.floor(innerW * 0.28)
+
+				ui.textColored(colors.uiPrimaryLight or colors.white, "COMMISSION & CHARTER BRIEFING")
+				ui.separator()
+
+				local function drawDossierRow(lbl, val)
+					ui.textColored(colors.fontDim, lbl)
+					ui.sameLine(colX)
+					ui.textWrapped(val)
+				end
+
+				drawDossierRow("Allegiance:", PlayerChar.startingAllegiance or "Independent")
+				drawDossierRow("Residency:", PlayerChar.isCustomStart
+					and "Stateless / Unregistered (no home residency)"
+					or "Home Station Registered (42-day initial lock)")
+				drawDossierRow("Pilots License:", "Pilots Federation — Active Commander")
+				if PlayerChar.startingProfileName and PlayerChar.startingProfileName ~= "" then
+					drawDossierRow("Starting Charter:", PlayerChar.startingProfileName)
+				end
+
+				if PlayerChar.startingLog and PlayerChar.startingLog ~= "" then
+					ui.dummy(Vector2(0, Defs.gap.y * 0.75))
+					ui.textColored(colors.uiPrimaryLight or colors.white, "DISPATCH LOG")
+					ui.separator()
+					ui.textWrapped(PlayerChar.startingLog)
+				end
+			end)
+		end
 	end)
 end
 
@@ -443,7 +495,8 @@ function Crew:updateLayout()
 		self:initCrewListTable(namesWidth)
 		self:fillCrewListTable()
 	end
-	self.list.style.size = Vector2(namesWidth, Defs.contentRegion.y)
+	self.rosterWidth = namesWidth + ui.getWindowPadding().x * 2
+	self.list.style.size = Vector2(namesWidth, Defs.contentRegion.y - ui.getWindowPadding().y * 2)
 end
 
 function Crew:updateParams()
@@ -454,7 +507,9 @@ end
 
 function Crew:draw()
 	if self.list then
-		self.list:render()
+		ui.child("crew_roster_panel", Vector2(self.rosterWidth or 180, Defs.contentRegion.y), noScrollFlags, panelFlags, function()
+			self.list:render()
+		end)
 		ui.sameLine()
 		self:drawMember(self.list.selectedItem)
 	end

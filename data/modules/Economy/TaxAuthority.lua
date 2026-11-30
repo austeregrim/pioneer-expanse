@@ -8,6 +8,7 @@ local Event = require 'Event'
 local Timer = require 'Timer'
 local Comms = require 'Comms'
 local SystemPath = require 'SystemPath'
+local UniverseOptions = require 'UniverseOptions'
 
 local SECONDS_PER_DAY = 24 * 60 * 60
 local RESIDENCY_TERM_DAYS = 90
@@ -320,7 +321,8 @@ function TaxAuthority.GetResidencyInfo()
 
 	local baseline = getFactionBaseline(state.homeFaction)
 	local mod = getSystemModifier(state.homeSystemName)
-	local effectiveRate = math.max(0, baseline + mod)
+	local taxScale = UniverseOptions.GetValue("taxScale") or 1.0
+	local effectiveRate = math.max(0, (baseline + mod) * taxScale)
 	if baseline == 0 then effectiveRate = 0 end
 
 	return {

@@ -24,6 +24,7 @@
 #include "pigui/PiGui.h"
 #include "profiler/Profiler.h"
 
+#include <SDL_timer.h>
 #include <float.h>
 #include <array>
 #include <cmath>
@@ -625,10 +626,18 @@ void SectorMap::InitObject()
 	m_macroLineVerts.reset(new Graphics::VertexArray(Graphics::ATTRIB_POSITION, 2000));
 	m_starVerts.reset(new Graphics::VertexArray(
 		Graphics::ATTRIB_POSITION | Graphics::ATTRIB_DIFFUSE | Graphics::ATTRIB_UV0, 500));
+	m_galaxyVolumeVerts.reset(new Graphics::VertexArray(Graphics::ATTRIB_POSITION, 6));
+	m_galaxyVolumeVerts->Add(vector3f(-1.0f, -1.0f, 0.0f));
+	m_galaxyVolumeVerts->Add(vector3f( 1.0f, -1.0f, 0.0f));
+	m_galaxyVolumeVerts->Add(vector3f( 1.0f,  1.0f, 0.0f));
+	m_galaxyVolumeVerts->Add(vector3f(-1.0f, -1.0f, 0.0f));
+	m_galaxyVolumeVerts->Add(vector3f( 1.0f,  1.0f, 0.0f));
+	m_galaxyVolumeVerts->Add(vector3f(-1.0f,  1.0f, 0.0f));
+
 	m_galaxyDiscVerts.reset(new Graphics::VertexArray(
 		Graphics::ATTRIB_POSITION | Graphics::ATTRIB_DIFFUSE | Graphics::ATTRIB_UV0, 64));
 	m_galaxyGlowVerts.reset(new Graphics::VertexArray(
-		Graphics::ATTRIB_POSITION | Graphics::ATTRIB_DIFFUSE | Graphics::ATTRIB_UV0, 2400));
+		Graphics::ATTRIB_POSITION | Graphics::ATTRIB_DIFFUSE | Graphics::ATTRIB_UV0, 6000));
 
 	Graphics::RenderStateDesc rsd{};
 	rsd.blendMode = Graphics::BLEND_ALPHA;
@@ -658,8 +667,17 @@ void SectorMap::InitObject()
 	m_macroStarCloudMat->emissive = Color::WHITE;
 	m_macroStarCloudMat->SetPushConstant("starBoost"_hash, vector3f(1.0f, 1.0f, 0.0f), 0.0f);
 
+	Graphics::RenderStateDesc volRsd{};
+	volRsd.blendMode = Graphics::BLEND_ALPHA;
+	volRsd.depthWrite = false;
+	volRsd.depthTest = false;
+	volRsd.cullMode = CULL_NONE;
+	Graphics::MaterialDescriptor volMatDesc;
+	auto volVfmt = Graphics::VertexFormatDesc::FromAttribSet(m_galaxyVolumeVerts->GetAttributeSet());
+	m_galaxyVolumeMat.Reset(m_context.renderer->CreateMaterial("galaxy_volume", volMatDesc, volRsd, volVfmt));
+
 	Graphics::RenderStateDesc discRsd{};
-	discRsd.blendMode = Graphics::BLEND_ALPHA_ONE;
+	discRsd.blendMode = Graphics::BLEND_ALPHA;
 	discRsd.depthWrite = false;
 	discRsd.depthTest = true;
 	discRsd.cullMode = CULL_NONE;
@@ -672,7 +690,9 @@ void SectorMap::InitObject()
 	Graphics::Texture *galTex = tb.GetOrCreateTexture(m_context.renderer, "galaxy_4k");
 	m_galaxyDiscMat->SetTexture("texture0"_hash, galTex);
 
-	m_galaxyGlowMat.Reset(m_context.renderer->CreateMaterial("unlit", discMatDesc, discRsd, discVfmt));
+	Graphics::RenderStateDesc glowRsd = discRsd;
+	glowRsd.blendMode = Graphics::BLEND_ALPHA_ONE;
+	m_galaxyGlowMat.Reset(m_context.renderer->CreateMaterial("unlit", discMatDesc, glowRsd, discVfmt));
 	Graphics::Texture *glowTex = Graphics::TextureBuilder::Billboard("textures/halo.dds").GetOrCreateTexture(m_context.renderer, "billboard");
 	m_galaxyGlowMat->SetTexture("texture0"_hash, glowTex);
 
@@ -750,6 +770,13 @@ void SectorMap::Draw3D()
 	Graphics::Renderer::MatrixTicket ticket(renderer);
 
 	matrix4x4f modelview = PointOfView();
+
+	// Render true 3D volumetric galaxy (or 2D classic fallback) behind all sector/regional stars
+	matrix4x4f macroModelview = modelview;
+	macroModelview.Translate(-m_pos * Sector::SIZE);
+	if (m_macroAlpha > 0.01f) {
+		DrawMacroGalaxyBackground(macroModelview);
+	}
 
 	// sector drawing expects only the fractional part of the position,
 	// and handles sector offset internally
@@ -1549,9 +1576,9 @@ void SectorMap::Update(float frameTime)
 		float tMac = Clamp((m_zoom - ZOOM_MACRO_START) / (ZOOM_MACRO_FULL - ZOOM_MACRO_START), 0.0f, 1.0f);
 		m_macroAlpha = tMac * tMac * (3.0f - 2.0f * tMac);
 
-		// Regional Star Field LOD: smoothly fades in as camera zooms from macro toward regional clusters (15 ly to 500 ly)
+		// Regional Star Field LOD: smoothly fades in as camera zooms from macro toward regional clusters (15 ly to 950 ly)
 		const float regIn = Clamp((m_zoom - 14.0f) / 10.0f, 0.0f, 1.0f);
-		const float regOut = Clamp((550.0f - m_zoom) / 380.0f, 0.0f, 1.0f);
+		const float regOut = Clamp((950.0f - m_zoom) / 650.0f, 0.0f, 1.0f);
 		m_regionalAlpha = (regIn * regIn * (3.0f - 2.0f * regIn)) * (regOut * regOut * (3.0f - 2.0f * regOut));
 	}
 
@@ -1928,16 +1955,84 @@ void SectorMap::InitMacroGalaxy()
 		}
 	}
 
-	// 2. Generate 3D Volumetric Galactic Star Cloud from Galaxy Density Map (45,000 points)
-	m_galaxyCloudPos.clear();
-	m_galaxyCloudBaseColor.clear();
 	const vector3f corePos = GetGalacticCorePositionLy();
 	const float galRad = GetGalaxyRadiusLy();
 
+	// 2. Build 4-Channel Pioneer Density GPU Texture (512x512 RGBA8) for 3D Volumetric Raymarching
+	if (!m_galaxyDensityTex.Valid()) {
+		constexpr int kTexSize = 512;
+		std::vector<float> rawD(kTexSize * kTexSize);
+		for (int iy = 0; iy < kTexSize; ++iy) {
+			const float wy = corePos.y + (((float(iy) + 0.5f) / float(kTexSize)) * 2.0f - 1.0f) * galRad;
+			const int sy = int(std::floor(wy / Sector::SIZE));
+			for (int ix = 0; ix < kTexSize; ++ix) {
+				const float wx = corePos.x + (((float(ix) + 0.5f) / float(kTexSize)) * 2.0f - 1.0f) * galRad;
+				const int sx = int(std::floor(wx / Sector::SIZE));
+				rawD[iy * kTexSize + ix] = float(m_context.galaxy->GetSectorDensity(sx, sy, 0)) / 255.0f;
+			}
+		}
+
+		auto boxBlurPass = [&](const std::vector<float> &src, int radius) {
+			std::vector<float> horiz(kTexSize * kTexSize);
+			std::vector<float> dst(kTexSize * kTexSize);
+			const float invSpan = 1.0f / float(2 * radius + 1);
+			for (int y = 0; y < kTexSize; ++y) {
+				const int row = y * kTexSize;
+				for (int x = 0; x < kTexSize; ++x) {
+					float sum = 0.0f;
+					for (int dx = -radius; dx <= radius; ++dx)
+						sum += src[row + Clamp(x + dx, 0, kTexSize - 1)];
+					horiz[row + x] = sum * invSpan;
+				}
+			}
+			for (int y = 0; y < kTexSize; ++y) {
+				for (int x = 0; x < kTexSize; ++x) {
+					float sum = 0.0f;
+					for (int dy = -radius; dy <= radius; ++dy)
+						sum += horiz[Clamp(y + dy, 0, kTexSize - 1) * kTexSize + x];
+					dst[y * kTexSize + x] = sum * invSpan;
+				}
+			}
+			return dst;
+		};
+
+		auto smoothBlur = [&](const std::vector<float> &src, int radius) {
+			return boxBlurPass(boxBlurPass(src, radius), radius);
+		};
+
+		std::vector<float> dKnot = smoothBlur(rawD, 1);
+		std::vector<float> dArm = smoothBlur(rawD, 4);
+		std::vector<float> dBroad = smoothBlur(rawD, 18);
+
+		std::vector<uint8_t> rgba(kTexSize * kTexSize * 4);
+		for (int i = 0; i < kTexSize * kTexSize; ++i) {
+			const float kPeak = Clamp((dKnot[i] - dArm[i] * 1.02f) * 9.0f, 0.0f, 1.0f);
+			rgba[i * 4 + 0] = Uint8(Clamp(rawD[i] * 255.0f, 0.0f, 255.0f));
+			rgba[i * 4 + 1] = Uint8(Clamp(dArm[i] * 255.0f, 0.0f, 255.0f));
+			rgba[i * 4 + 2] = Uint8(Clamp(dBroad[i] * 255.0f, 0.0f, 255.0f));
+			rgba[i * 4 + 3] = Uint8(Clamp(kPeak * 255.0f, 0.0f, 255.0f));
+		}
+
+		const vector3f texSize(float(kTexSize), float(kTexSize), 0.f);
+		const Graphics::TextureDescriptor texDesc(
+			Graphics::TEXTURE_RGBA_8888, texSize, Graphics::LINEAR_CLAMP, false, false, false, 0, Graphics::TEXTURE_2D);
+		m_galaxyDensityTex.Reset(m_context.renderer->CreateTexture(texDesc));
+		m_galaxyDensityTex->Update(rgba.data(), texSize, Graphics::TEXTURE_RGBA_8888);
+		if (m_galaxyVolumeMat.Valid()) {
+			m_galaxyVolumeMat->SetTexture("texture0"_hash, m_galaxyDensityTex.Get());
+		}
+	}
+
+	// 3. Generate LOD 0 3D Volumetric Galactic Star Cloud from Galaxy Density Map (60,000 points)
+	m_galaxyCloudPos.clear();
+	m_galaxyCloudBaseColor.clear();
+	std::vector<float> galaxyCloudSizes;
+
 	Random rng(0x50104E34);
-	const int targetParticles = 45000;
+	const int targetParticles = 60000;
 	m_galaxyCloudPos.reserve(targetParticles);
 	m_galaxyCloudBaseColor.reserve(targetParticles);
+	galaxyCloudSizes.reserve(targetParticles);
 
 	for (int attempt = 0; attempt < targetParticles * 5 && int(m_galaxyCloudPos.size()) < targetParticles; ++attempt) {
 		const float u = float(rng.Double());
@@ -1952,7 +2047,7 @@ void SectorMap::InitMacroGalaxy()
 
 		const Uint8 density = m_context.galaxy->GetSectorDensity(sx, sy, 0);
 		const float normDens = float(density) / 255.0f;
-		const float bulgeBoost = std::exp(-(r * r) / (8500.0f * 8500.0f)) * 0.45f;
+		const float bulgeBoost = std::exp(-(r * r) / (8500.0f * 8500.0f)) * 0.22f;
 
 		if (float(rng.Double()) > (normDens * 0.85f + bulgeBoost)) continue;
 
@@ -1969,32 +2064,40 @@ void SectorMap::InitMacroGalaxy()
 		const Uint8 cr = Uint8(Clamp(175.0f + 80.0f * coreFactor - 25.0f * armFactor + float(rng.Int32(-12, 12)), 120.0f, 255.0f));
 		const Uint8 cg = Uint8(Clamp(185.0f + 35.0f * coreFactor + 15.0f * armFactor + float(rng.Int32(-10, 10)), 140.0f, 255.0f));
 		const Uint8 cb = Uint8(Clamp(210.0f - 55.0f * coreFactor + 45.0f * armFactor + float(rng.Int32(-10, 10)), 135.0f, 255.0f));
-		const Uint8 ca = Uint8(Clamp(95.0f + 115.0f * normDens + 40.0f * coreFactor, 65.0f, 225.0f));
+		const Uint8 ca = Uint8(Clamp(95.0f + 100.0f * normDens + 35.0f * armFactor - 18.0f * coreFactor, 65.0f, 225.0f));
 
 		m_galaxyCloudBaseColor.push_back(Color(cr, cg, cb, ca));
+
+		// Varied point sizes so bright O/B arm peaks and supergiants emit strong bloom halos via starfield.frag
+		const float sizeRoll = float(rng.Double());
+		float starSize = 0.55f + 0.55f * normDens;
+		if (sizeRoll < 0.03f) {
+			starSize = 2.40f + 1.40f * float(rng.Double());
+		} else if (sizeRoll < 0.06f + 0.08f * armFactor) {
+			starSize = 1.60f + 0.80f * float(rng.Double());
+		} else if (sizeRoll < 0.24f) {
+			starSize = 0.95f + 0.55f * float(rng.Double());
+		}
+		galaxyCloudSizes.push_back(Clamp(starSize, 0.55f, 3.80f));
 	}
 	if (!m_galaxyCloudPos.empty()) {
-		std::vector<float> sizes(m_galaxyCloudPos.size(), 0.75f);
 		m_galaxyCloudPoints.reset(new Graphics::Drawables::PointSprites());
-		m_galaxyCloudPoints->SetData(int(m_galaxyCloudPos.size()), m_galaxyCloudPos.data(), m_galaxyCloudBaseColor.data(), sizes.data());
+		m_galaxyCloudPoints->SetData(int(m_galaxyCloudPos.size()), m_galaxyCloudPos.data(), m_galaxyCloudBaseColor.data(), galaxyCloudSizes.data());
 	} else {
 		m_galaxyCloudPoints.reset();
 	}
 
-	// 3. Generate 3D Volumetric Galactic Glow Billboards (Central Bulge, Sagittarius A* & Spiral Arm Nebulae)
+	// 3. Generate 3D Volumetric Galactic Glow Billboards (Central Bulge & Spiral Arm Stellar Nurseries)
 	m_galaxyGlowBillboards.clear();
-	m_galaxyGlowBillboards.reserve(360);
+	m_galaxyGlowBillboards.reserve(280);
 
-	// A. Multi-layer Sagittarius A* & Central Galactic Core Glow
-	m_galaxyGlowBillboards.push_back({ corePos, 18500.0f, Color(255, 190, 110, 85) });
-	m_galaxyGlowBillboards.push_back({ corePos, 11000.0f, Color(255, 220, 155, 135) });
-	m_galaxyGlowBillboards.push_back({ corePos, 5200.0f,  Color(255, 245, 215, 195) });
-	m_galaxyGlowBillboards.push_back({ corePos + vector3f(0.0f, 0.0f, 950.0f),  9200.0f, Color(255, 200, 130, 75) });
-	m_galaxyGlowBillboards.push_back({ corePos + vector3f(0.0f, 0.0f, -950.0f), 9200.0f, Color(255, 200, 130, 75) });
+	// A. Gentle 3D Central Bulge & Sagittarius A* Warm Glow (kept subtle to avoid core blowout)
+	m_galaxyGlowBillboards.push_back({ corePos, 14000.0f, Color(255, 195, 125, 22) });
+	m_galaxyGlowBillboards.push_back({ corePos, 5800.0f,  Color(255, 225, 175, 28) });
 
-	// B. 3D Ellipsoidal Galactic Bulge Glow Cloud (rising +/- 2,400 ly above and below the plane)
+	// B. 3D Ellipsoidal Galactic Bulge Glow Cloud (28 subtle puffs for 3D tilt depth)
 	Random glowRng(0x610A9E4B);
-	for (int i = 0; i < 70; ++i) {
+	for (int i = 0; i < 28; ++i) {
 		const float u = float(glowRng.Double());
 		const float rXY = 9500.0f * std::pow(u, 0.7f);
 		const float theta = float(glowRng.Double()) * 2.0f * float(M_PI);
@@ -2004,20 +2107,20 @@ void SectorMap::InitMacroGalaxy()
 			corePos.x + rXY * std::cos(theta),
 			corePos.y + rXY * std::sin(theta),
 			gZ * sigmaZ);
-		const float puffRad = 3600.0f + float(glowRng.Double()) * 4600.0f;
+		const float puffRad = 3200.0f + float(glowRng.Double()) * 3600.0f;
 		const float warm = std::exp(-(rXY * rXY) / (8000.0f * 8000.0f));
 		const Uint8 cr = Uint8(Clamp(225.0f + 30.0f * warm, 200.0f, 255.0f));
 		const Uint8 cg = Uint8(Clamp(175.0f + 45.0f * warm, 150.0f, 235.0f));
 		const Uint8 cb = Uint8(Clamp(125.0f + 35.0f * warm, 100.0f, 190.0f));
-		const Uint8 ca = Uint8(Clamp(26.0f + 36.0f * warm, 18.0f, 68.0f));
+		const Uint8 ca = Uint8(Clamp(8.0f + 10.0f * warm, 8.0f, 18.0f));
 		m_galaxyGlowBillboards.push_back({ pos, puffRad, Color(cr, cg, cb, ca) });
 	}
 
-	// C. 3D Spiral Arm & Star-Forming Nebula Glow Puffs distributed in 3D across the disc
-	const int targetArmGlows = 280;
-	for (int attempt = 0; attempt < targetArmGlows * 8 && int(m_galaxyGlowBillboards.size()) < 75 + targetArmGlows; ++attempt) {
+	// C. 3D Spiral Arm & Star-Forming Nursery Glow Puffs anchored to local density peaks
+	const int targetArmGlows = 240;
+	for (int attempt = 0; attempt < targetArmGlows * 12 && int(m_galaxyGlowBillboards.size()) < 30 + targetArmGlows; ++attempt) {
 		const float u = float(glowRng.Double());
-		const float r = 4500.0f + (galRad * 0.92f - 4500.0f) * std::pow(u, 0.62f);
+		const float r = 7200.0f + (galRad * 0.92f - 7200.0f) * std::pow(u, 0.62f);
 		const float theta = float(glowRng.Double()) * 2.0f * float(M_PI);
 		const float wx = corePos.x + r * std::cos(theta);
 		const float wy = corePos.y + r * std::sin(theta);
@@ -2026,29 +2129,151 @@ void SectorMap::InitMacroGalaxy()
 
 		const Uint8 density = m_context.galaxy->GetSectorDensity(sx, sy, 0);
 		const float normDens = float(density) / 255.0f;
-		if (normDens < 0.34f || float(glowRng.Double()) > normDens * 0.95f) continue;
+		if (normDens < 0.24f) continue;
 
-		const float sigmaZ = 340.0f + 780.0f * std::exp(-(r * r) / (15000.0f * 15000.0f));
+		// Compare against 4 cardinal neighbors +/- 32 sectors (+/- 256 ly) for local peak prominence
+		const float dN = float(m_context.galaxy->GetSectorDensity(sx, sy + 32, 0)) / 255.0f;
+		const float dS = float(m_context.galaxy->GetSectorDensity(sx, sy - 32, 0)) / 255.0f;
+		const float dE = float(m_context.galaxy->GetSectorDensity(sx + 32, sy, 0)) / 255.0f;
+		const float dW = float(m_context.galaxy->GetSectorDensity(sx - 32, sy, 0)) / 255.0f;
+		const float prominence = normDens - 0.25f * (dN + dS + dE + dW);
+
+		const bool isNurseryKnot = (prominence > 0.035f && normDens > 0.32f);
+		const float acceptProb = isNurseryKnot ? Clamp(normDens * 0.85f + prominence * 2.5f, 0.2f, 0.95f) : (normDens * 0.35f);
+		if (float(glowRng.Double()) > acceptProb) continue;
+
+		const float sigmaZ = 280.0f + 620.0f * std::exp(-(r * r) / (15000.0f * 15000.0f));
 		const float gZ = float(glowRng.Double()) + float(glowRng.Double()) - 1.0f;
 		const float wz = gZ * sigmaZ;
-		const float puffRad = 2600.0f + float(glowRng.Double()) * 3600.0f;
+		const float puffRad = 1200.0f + float(glowRng.Double()) * 1400.0f;
 
 		const float coreBlend = std::exp(-(r * r) / (14000.0f * 14000.0f));
-		const bool isNebulaKnot = (glowRng.Double() < 0.22);
-		Uint8 cr, cg, cb;
-		if (isNebulaKnot) {
-			// Luminous rose-violet / magenta H-II star-forming nebula glow
-			cr = Uint8(Clamp(210.0f + 35.0f * normDens, 180.0f, 255.0f));
-			cg = Uint8(Clamp(115.0f + 45.0f * coreBlend, 95.0f, 180.0f));
-			cb = Uint8(Clamp(220.0f - 30.0f * coreBlend, 165.0f, 255.0f));
+		Uint8 cr, cg, cb, ca;
+		if (isNurseryKnot) {
+			if (glowRng.Double() < 0.12) {
+				// Rare subtle warm dusty-rose H-II accent matching galaxy_colour.png
+				cr = 210;
+				cg = 162;
+				cb = 155;
+				ca = Uint8(Clamp(10.0f + 4.0f * Clamp(prominence * 8.0f, 0.0f, 1.0f), 10.0f, 14.0f));
+			} else {
+				// Crisp ice-blue / silver-white OB star-forming complex glow
+				cr = Uint8(Clamp(172.0f + 30.0f * coreBlend, 165.0f, 215.0f));
+				cg = Uint8(Clamp(206.0f + 16.0f * normDens, 195.0f, 232.0f));
+				cb = Uint8(Clamp(248.0f - 18.0f * coreBlend, 225.0f, 255.0f));
+				ca = Uint8(Clamp(11.0f + 9.0f * Clamp(prominence * 8.0f, 0.0f, 1.0f), 11.0f, 20.0f));
+			}
 		} else {
-			// Cool sapphire-cyan spiral arm starlight glow blending to golden inner arms
-			cr = Uint8(Clamp(125.0f + 115.0f * coreBlend, 110.0f, 245.0f));
-			cg = Uint8(Clamp(170.0f + 40.0f * coreBlend + 25.0f * normDens, 145.0f, 240.0f));
-			cb = Uint8(Clamp(245.0f - 75.0f * coreBlend, 155.0f, 255.0f));
+			// Subtle silver-blue spiral arm ridge starlight glow
+			cr = Uint8(Clamp(135.0f + 80.0f * coreBlend, 125.0f, 225.0f));
+			cg = Uint8(Clamp(170.0f + 38.0f * coreBlend + 18.0f * normDens, 155.0f, 230.0f));
+			cb = Uint8(Clamp(235.0f - 55.0f * coreBlend, 175.0f, 250.0f));
+			ca = Uint8(Clamp(10.0f + 10.0f * normDens, 10.0f, 18.0f));
 		}
-		const Uint8 ca = Uint8(Clamp(18.0f + 34.0f * normDens, 14.0f, 52.0f));
 		m_galaxyGlowBillboards.push_back({ vector3f(wx, wy, wz), puffRad, Color(cr, cg, cb, ca) });
+	}
+
+	// 4. Generate 3D Blooming Beacons: Large Supergiants/Hypergiants, Pulsars with Jets & Stellar Nursery Halos
+	m_galaxyBeacons.clear();
+	m_galaxyBeacons.reserve(300);
+	Random beaconRng(0xB3A0C47D);
+
+	// 4A. ~180 Blooming Large Supergiant / Hypergiant Stars across spiral arms & inner disc
+	for (int attempt = 0; attempt < 2400 && int(m_galaxyBeacons.size()) < 180; ++attempt) {
+		const float u = float(beaconRng.Double());
+		const float r = 2400.0f + (galRad * 0.93f - 2400.0f) * std::pow(u, 0.62f);
+		const float theta = float(beaconRng.Double()) * 2.0f * float(M_PI);
+		const float wx = corePos.x + r * std::cos(theta);
+		const float wy = corePos.y + r * std::sin(theta);
+		const int sx = int(std::floor(wx / Sector::SIZE));
+		const int sy = int(std::floor(wy / Sector::SIZE));
+
+		const float normDens = float(m_context.galaxy->GetSectorDensity(sx, sy, 0)) / 255.0f;
+		if (normDens < 0.20f || float(beaconRng.Double()) > normDens * 0.90f) continue;
+
+		const float sigmaZ = 240.0f + 680.0f * std::exp(-(r * r) / (12000.0f * 12000.0f));
+		const float wz = (float(beaconRng.Double()) + float(beaconRng.Double()) - 1.0f) * sigmaZ;
+		const float coreRad = 85.0f + 95.0f * float(beaconRng.Double());
+		const float haloRad = 300.0f + 380.0f * float(beaconRng.Double());
+
+		const double typeRoll = beaconRng.Double();
+		Color coreCol, haloCol;
+		if (typeRoll < 0.48) {
+			// Blue Supergiant
+			coreCol = Color(240, 250, 255, 225);
+			haloCol = Color(135, 205, 255, 110);
+		} else if (typeRoll < 0.78) {
+			// Golden Hypergiant
+			coreCol = Color(255, 248, 225, 225);
+			haloCol = Color(255, 210, 105, 105);
+		} else {
+			// Red Supergiant
+			coreCol = Color(255, 215, 180, 220);
+			haloCol = Color(255, 105, 55, 100);
+		}
+		m_galaxyBeacons.push_back({ vector3f(wx, wy, wz), coreRad, haloRad, coreCol, haloCol, 0.0f, 0.0f, 0.0f });
+	}
+
+	// 4B. ~45 Blooming Pulsar / Neutron Stars with bipolar relativistic jets
+	int pulsarCount = 0;
+	for (int attempt = 0; attempt < 1500 && pulsarCount < 45; ++attempt) {
+		const float u = float(beaconRng.Double());
+		const float r = 3800.0f + (galRad * 0.90f - 3800.0f) * std::pow(u, 0.65f);
+		const float theta = float(beaconRng.Double()) * 2.0f * float(M_PI);
+		const float wx = corePos.x + r * std::cos(theta);
+		const float wy = corePos.y + r * std::sin(theta);
+		const int sx = int(std::floor(wx / Sector::SIZE));
+		const int sy = int(std::floor(wy / Sector::SIZE));
+
+		const float normDens = float(m_context.galaxy->GetSectorDensity(sx, sy, 0)) / 255.0f;
+		if (normDens < 0.30f || float(beaconRng.Double()) > normDens * 0.85f) continue;
+
+		const float sigmaZ = 260.0f + 540.0f * std::exp(-(r * r) / (12000.0f * 12000.0f));
+		const float wz = (float(beaconRng.Double()) + float(beaconRng.Double()) - 1.0f) * sigmaZ;
+		const float coreRad = 95.0f + 70.0f * float(beaconRng.Double());
+		const float haloRad = 340.0f + 280.0f * float(beaconRng.Double());
+		const float jetLen = 420.0f + 480.0f * float(beaconRng.Double());
+		const float jetAng = float(beaconRng.Double()) * float(M_PI);
+		const float phase = float(beaconRng.Double()) * 2.0f * float(M_PI);
+
+		const bool violetTint = (beaconRng.Double() < 0.32);
+		const Color coreCol(230, 252, 255, 235);
+		const Color haloCol = violetTint ? Color(180, 165, 255, 120) : Color(95, 235, 255, 125);
+		m_galaxyBeacons.push_back({ vector3f(wx, wy, wz), coreRad, haloRad, coreCol, haloCol, jetLen, jetAng, phase });
+		++pulsarCount;
+	}
+
+	// 4C. ~75 Bright Stellar Nursery 3D Bloom Halos anchored to local density peaks
+	int nurseryCount = 0;
+	for (int attempt = 0; attempt < 3600 && nurseryCount < 75; ++attempt) {
+		const float u = float(beaconRng.Double());
+		const float r = 7000.0f + (galRad * 0.90f - 7000.0f) * std::pow(u, 0.60f);
+		const float theta = float(beaconRng.Double()) * 2.0f * float(M_PI);
+		const float wx = corePos.x + r * std::cos(theta);
+		const float wy = corePos.y + r * std::sin(theta);
+		const int sx = int(std::floor(wx / Sector::SIZE));
+		const int sy = int(std::floor(wy / Sector::SIZE));
+
+		const float normDens = float(m_context.galaxy->GetSectorDensity(sx, sy, 0)) / 255.0f;
+		if (normDens < 0.30f) continue;
+
+		const float dN = float(m_context.galaxy->GetSectorDensity(sx, sy + 32, 0)) / 255.0f;
+		const float dS = float(m_context.galaxy->GetSectorDensity(sx, sy - 32, 0)) / 255.0f;
+		const float dE = float(m_context.galaxy->GetSectorDensity(sx + 32, sy, 0)) / 255.0f;
+		const float dW = float(m_context.galaxy->GetSectorDensity(sx - 32, sy, 0)) / 255.0f;
+		const float prominence = normDens - 0.25f * (dN + dS + dE + dW);
+		if (prominence <= 0.040f) continue;
+
+		const float sigmaZ = 180.0f + 320.0f * std::exp(-(r * r) / (15000.0f * 15000.0f));
+		const float wz = (float(beaconRng.Double()) + float(beaconRng.Double()) - 1.0f) * sigmaZ;
+		const float coreRad = 240.0f + 180.0f * float(beaconRng.Double());
+		const float haloRad = 650.0f + 600.0f * float(beaconRng.Double());
+
+		const bool hAlpha = (beaconRng.Double() < 0.58);
+		const Color coreCol = hAlpha ? Color(255, 215, 225, 145) : Color(235, 248, 255, 145);
+		const Color haloCol = hAlpha ? Color(255, 95, 130, 82)   : Color(125, 215, 255, 82);
+		m_galaxyBeacons.push_back({ vector3f(wx, wy, wz), coreRad, haloRad, coreCol, haloCol, 0.0f, 0.0f, 0.0f });
+		++nurseryCount;
 	}
 }
 
@@ -2061,12 +2286,14 @@ void SectorMap::UpdateRegionalStarField(const vector3f &centerLy)
 	if (!m_context.galaxy)
 		return;
 
-	const int targetRegionalStars = 24000;
+	const int targetRegionalStars = 28000;
 	m_regionalStarPos.reserve(targetRegionalStars);
 	m_regionalStarBaseColor.reserve(targetRegionalStars);
+	std::vector<float> regionalStarSizes;
+	regionalStarSizes.reserve(targetRegionalStars);
 
 	Random rng(0x7A1F2C5B);
-	const float maxRadiusLy = 2800.0f;
+	const float maxRadiusLy = 4200.0f;
 
 	for (int attempt = 0; attempt < targetRegionalStars * 5 && int(m_regionalStarPos.size()) < targetRegionalStars; ++attempt) {
 		const float u = float(rng.Double());
@@ -2101,33 +2328,127 @@ void SectorMap::UpdateRegionalStarField(const vector3f &centerLy)
 		// Spectral type determination matching stellar population distribution
 		const double stRoll = rng.Double();
 		Uint8 cr, cg, cb, ca;
+		float starSize = 0.65f;
 		if (stRoll < 0.05) {
-			// Type O/B: luminous blue giant
-			cr = 180; cg = 210; cb = 255; ca = 240;
+			// Type O/B: luminous blue giant with strong bloom halo
+			cr = 180; cg = 210; cb = 255; ca = 245;
+			starSize = (rng.Double() < 0.35) ? (2.40f + 1.40f * float(rng.Double())) : (1.65f + 0.95f * float(rng.Double()));
 		} else if (stRoll < 0.18) {
 			// Type A: bright white star
-			cr = 225; cg = 235; cb = 255; ca = 220;
+			cr = 225; cg = 235; cb = 255; ca = 225;
+			starSize = (rng.Double() < 0.10) ? (2.40f + 1.10f * float(rng.Double())) : (1.10f + 0.70f * float(rng.Double()));
 		} else if (stRoll < 0.38) {
 			// Type F/G: yellow-white / solar type
 			cr = 255; cg = 245; cb = 195; ca = 205;
+			starSize = 0.80f + 0.45f * float(rng.Double());
 		} else if (stRoll < 0.68) {
 			// Type K: orange star
 			cr = 255; cg = 190; cb = 115; ca = 185;
+			starSize = 0.65f + 0.35f * float(rng.Double());
 		} else {
 			// Type M: red dwarf
 			cr = 255; cg = 135; cb = 90; ca = 160;
+			starSize = 0.60f + 0.25f * float(rng.Double());
 		}
 
 		m_regionalStarBaseColor.push_back(Color(cr, cg, cb, ca));
+		regionalStarSizes.push_back(Clamp(starSize, 0.60f, 3.80f));
 	}
 
 	if (!m_regionalStarPos.empty()) {
-		std::vector<float> sizes(m_regionalStarPos.size(), 0.95f);
 		m_regionalStarPoints.reset(new Graphics::Drawables::PointSprites());
-		m_regionalStarPoints->SetData(int(m_regionalStarPos.size()), m_regionalStarPos.data(), m_regionalStarBaseColor.data(), sizes.data());
+		m_regionalStarPoints->SetData(int(m_regionalStarPos.size()), m_regionalStarPos.data(), m_regionalStarBaseColor.data(), regionalStarSizes.data());
 	} else {
 		m_regionalStarPoints.reset();
 	}
+}
+
+void SectorMap::DrawMacroGalaxyBackground(const matrix4x4f &modelview)
+{
+	PROFILE_SCOPED()
+	InitMacroGalaxy();
+
+	if (m_macroAlpha <= 0.01f)
+		return;
+
+	auto &renderer = m_context.renderer;
+	const vector3f corePos = GetGalacticCorePositionLy();
+	const float galRad = GetGalaxyRadiusLy();
+
+	if (renderer->IsEnhancedGraphicsEnabled() && m_galaxyVolumeMat.Valid() && m_galaxyDensityTex.Valid()) {
+		const float aspect = m_size.x / std::max(m_size.y, 1.0f);
+		const float tanHalfFov = std::tan(DEG2RAD(20.0f));
+		const float camDist = 10.0f + 10.0f * m_zoom;
+		const matrix3x3f invRot = modelview.GetOrient().Transpose();
+		const vector3f camOriginLy = m_pos * Sector::SIZE + invRot * vector3f(0.0f, 0.0f, camDist);
+		const vector3f camRight = invRot * vector3f(1.0f, 0.0f, 0.0f);
+		const vector3f camUp    = invRot * vector3f(0.0f, 1.0f, 0.0f);
+		const vector3f camFwd   = invRot * vector3f(0.0f, 0.0f, -1.0f);
+
+		m_galaxyVolumeMat->SetPushConstant("uCamPos"_hash, camOriginLy, m_zoom);
+		m_galaxyVolumeMat->SetPushConstant("uCamRight"_hash, camRight * (aspect * tanHalfFov), m_macroAlpha);
+		m_galaxyVolumeMat->SetPushConstant("uCamUp"_hash, camUp * tanHalfFov, m_regionalAlpha);
+		m_galaxyVolumeMat->SetPushConstant("uCamFwd"_hash, camFwd, galRad);
+		m_galaxyVolumeMat->SetPushConstant("uCorePos"_hash, corePos, 0.0f);
+
+		renderer->SetTransform(matrix4x4f::Identity);
+		renderer->DrawBuffer(m_galaxyVolumeVerts.get(), m_galaxyVolumeMat.Get());
+		return;
+	}
+
+	// Classic Fallback: 2D multi-plane disc stack using galaxy_4k.png
+	const matrix3x3f camOrient = modelview.GetOrient().Transpose();
+	m_galaxyDiscVerts->Clear();
+
+	auto addDiscLayer = [&](float zOffset, float radialScale, const Color &tint, float alphaScale) {
+		const Uint8 a = Uint8(Clamp(m_macroAlpha * alphaScale * 255.0f, 0.0f, 255.0f));
+		if (a == 0) return;
+		const Color c(tint.r, tint.g, tint.b, a);
+		const float rScaled = galRad * radialScale;
+		const float xMin = corePos.x - rScaled;
+		const float xMax = corePos.x + rScaled;
+		const float yMin = corePos.y - rScaled;
+		const float yMax = corePos.y + rScaled;
+
+		const vector3f pTL(xMin, yMax, zOffset);
+		const vector3f pBL(xMin, yMin, zOffset);
+		const vector3f pBR(xMax, yMin, zOffset);
+		const vector3f pTR(xMax, yMax, zOffset);
+
+		m_galaxyDiscVerts->Add(pTL, c, vector2f(0.0f, 0.0f));
+		m_galaxyDiscVerts->Add(pBL, c, vector2f(0.0f, 1.0f));
+		m_galaxyDiscVerts->Add(pBR, c, vector2f(1.0f, 1.0f));
+
+		m_galaxyDiscVerts->Add(pTL, c, vector2f(0.0f, 0.0f));
+		m_galaxyDiscVerts->Add(pBR, c, vector2f(1.0f, 1.0f));
+		m_galaxyDiscVerts->Add(pTR, c, vector2f(1.0f, 0.0f));
+	};
+
+	const float discAlphaScale = Clamp((m_zoom - 35.0f) / 120.0f, 0.15f, 1.0f);
+	struct DiscLayer {
+		float zOffset;
+		float radialScale;
+		Color tint;
+		float alpha;
+	};
+	const DiscLayer layers[5] = {
+		{ -480.0f, 0.96f, Color(230, 220, 245), 0.10f },
+		{ -200.0f, 0.99f, Color(245, 242, 255), 0.18f },
+		{    0.0f, 1.00f, Color(255, 255, 255), 0.92f },
+		{  200.0f, 0.99f, Color(245, 242, 255), 0.18f },
+		{  480.0f, 0.96f, Color(230, 220, 245), 0.10f },
+	};
+	const float camViewZ = (camOrient * vector3f(0.0f, 0.0f, 1.0f)).z;
+	if (camViewZ >= 0.0f) {
+		for (int i = 0; i < 5; ++i)
+			addDiscLayer(layers[i].zOffset, layers[i].radialScale, layers[i].tint, discAlphaScale * layers[i].alpha);
+	} else {
+		for (int i = 4; i >= 0; --i)
+			addDiscLayer(layers[i].zOffset, layers[i].radialScale, layers[i].tint, discAlphaScale * layers[i].alpha);
+	}
+
+	renderer->SetTransform(modelview);
+	renderer->DrawBuffer(m_galaxyDiscVerts.get(), m_galaxyDiscMat.Get());
 }
 
 void SectorMap::DrawMacroGalaxy(const matrix4x4f &modelview)
@@ -2137,9 +2458,8 @@ void SectorMap::DrawMacroGalaxy(const matrix4x4f &modelview)
 
 	auto &renderer = m_context.renderer;
 	const vector3f corePos = GetGalacticCorePositionLy();
-	const float galRad = GetGalaxyRadiusLy();
 
-	// 1. Render Multi-Layered 3D Textured Galactic Disc Stack, 3D Volumetric Glow Cloud & Global Star Cloud
+	// 1. 3D Volumetric Glow Billboards & Global 3D Star Cloud
 	const matrix3x3f camOrient = modelview.GetOrient().Transpose();
 	const vector3f camRight = camOrient * vector3f(1.0f, 0.0f, 0.0f);
 	const vector3f camUp    = camOrient * vector3f(0.0f, 1.0f, 0.0f);
@@ -2160,61 +2480,62 @@ void SectorMap::DrawMacroGalaxy(const matrix4x4f &modelview)
 	m_galaxyGlowVerts->Clear();
 
 	if (m_macroAlpha > 0.01f) {
-		m_galaxyDiscVerts->Clear();
-
-		auto addDiscLayer = [&](float zOffset, float radialScale, const Color &tint, float alphaScale) {
-			const Uint8 a = Uint8(Clamp(m_macroAlpha * alphaScale * 255.0f, 0.0f, 255.0f));
-			if (a == 0) return;
-			const Color c(tint.r, tint.g, tint.b, a);
-			const float rScaled = galRad * radialScale;
-			const float xMin = corePos.x - rScaled;
-			const float xMax = corePos.x + rScaled;
-			const float yMin = corePos.y - rScaled;
-			const float yMax = corePos.y + rScaled;
-
-			const vector3f pTL(xMin, yMax, zOffset);
-			const vector3f pBL(xMin, yMin, zOffset);
-			const vector3f pBR(xMax, yMin, zOffset);
-			const vector3f pTR(xMax, yMax, zOffset);
-
-			m_galaxyDiscVerts->Add(pTL, c, vector2f(0.0f, 0.0f));
-			m_galaxyDiscVerts->Add(pBL, c, vector2f(0.0f, 1.0f));
-			m_galaxyDiscVerts->Add(pBR, c, vector2f(1.0f, 1.0f));
-
-			m_galaxyDiscVerts->Add(pTL, c, vector2f(0.0f, 0.0f));
-			m_galaxyDiscVerts->Add(pBR, c, vector2f(1.0f, 1.0f));
-			m_galaxyDiscVerts->Add(pTR, c, vector2f(1.0f, 0.0f));
-		};
-
-		// Fade disc smoothly when zooming into regional scale so 3D stars take over
-		const float discAlphaScale = 0.85f * Clamp((m_zoom - 35.0f) / 120.0f, 0.15f, 1.0f);
-		// Multi-plane 3D vertical stack so the galactic disc has true 3D thickness and glow when tilted
-		addDiscLayer(0.0f,     1.00f, Color(255, 255, 255), discAlphaScale * 0.62f);
-		addDiscLayer(180.0f,   0.99f, Color(245, 240, 255), discAlphaScale * 0.16f);
-		addDiscLayer(-180.0f,  0.99f, Color(245, 240, 255), discAlphaScale * 0.16f);
-		addDiscLayer(420.0f,   0.95f, Color(235, 220, 250), discAlphaScale * 0.10f);
-		addDiscLayer(-420.0f,  0.95f, Color(235, 220, 250), discAlphaScale * 0.10f);
-		addDiscLayer(780.0f,   0.86f, Color(255, 205, 175), discAlphaScale * 0.06f);
-		addDiscLayer(-780.0f,  0.86f, Color(255, 205, 175), discAlphaScale * 0.06f);
-		addDiscLayer(1250.0f,  0.70f, Color(255, 190, 140), discAlphaScale * 0.035f);
-		addDiscLayer(-1250.0f, 0.70f, Color(255, 190, 140), discAlphaScale * 0.035f);
-
-		renderer->SetTransform(modelview);
-		renderer->DrawBuffer(m_galaxyDiscVerts.get(), m_galaxyDiscMat.Get());
-
-		// Populate 3D volumetric glow billboards for Galactic Core, 3D Bulge & Spiral Arm Nebulae
-		const float glowFade = Clamp((m_zoom - 25.0f) / 90.0f, 0.2f, 1.0f) * m_macroAlpha;
-		for (const auto &gb : m_galaxyGlowBillboards) {
-			Color gc = gb.color;
-			gc.a = Uint8(Clamp(float(gb.color.a) * glowFade, 0.0f, 255.0f));
-			addGlowQuad(gb.posLy, gb.radiusLy, gc);
+		// Only emit legacy halo.dds core/arm puffs when Enhanced Graphics is OFF
+		if (!renderer->IsEnhancedGraphicsEnabled()) {
+			const float glowFade = Clamp((m_zoom - 25.0f) / 90.0f, 0.2f, 1.0f) * m_macroAlpha;
+			for (const auto &gb : m_galaxyGlowBillboards) {
+				Color gc = gb.color;
+				gc.a = Uint8(Clamp(float(gb.color.a) * glowFade, 0.0f, 255.0f));
+				addGlowQuad(gb.posLy, gb.radiusLy, gc);
+			}
 		}
 
-		// Draw 3D volumetric star particle cloud (Global Milky Way Cloud - 45,000 points)
+		// Render 3D Blooming Large Stars, Pulsars with Relativistic Jets & Stellar Nursery Halos
+		const float beaconFade = Clamp((m_zoom - 30.0f) / 110.0f, 0.15f, 1.0f) * m_macroAlpha;
+		const float timeSec = float(SDL_GetTicks()) * 0.001f;
+		for (const auto &b : m_galaxyBeacons) {
+			const bool isPulsar = (b.jetLengthLy > 0.0f);
+			const float shimmer = isPulsar ? (0.78f + 0.22f * std::sin(timeSec * 3.8f + b.pulsePhase)) : 1.0f;
+
+			Color hc = b.haloColor;
+			hc.a = Uint8(Clamp(float(b.haloColor.a) * beaconFade * shimmer, 0.0f, 255.0f));
+			addGlowQuad(b.posLy, b.haloRadiusLy, hc);
+
+			Color cc = b.coreColor;
+			cc.a = Uint8(Clamp(float(b.coreColor.a) * beaconFade * shimmer, 0.0f, 255.0f));
+			addGlowQuad(b.posLy, b.coreRadiusLy, cc);
+
+			if (isPulsar && hc.a > 2) {
+				const float cAng = std::cos(b.jetAngleRad);
+				const float sAng = std::sin(b.jetAngleRad);
+				const vector3f dir = camRight * cAng + camUp * sAng;
+				const vector3f perp = camRight * (-sAng) + camUp * cAng;
+				const float halfLen = b.jetLengthLy * (0.85f + 0.15f * shimmer);
+				const float halfWid = b.jetLengthLy * 0.08f;
+
+				Color jc = b.haloColor;
+				jc.a = Uint8(Clamp(float(b.haloColor.a) * 1.15f * beaconFade * shimmer, 0.0f, 255.0f));
+
+				const vector3f p0 = b.posLy - dir * halfLen - perp * halfWid;
+				const vector3f p1 = b.posLy - dir * halfLen + perp * halfWid;
+				const vector3f p2 = b.posLy + dir * halfLen + perp * halfWid;
+				const vector3f p3 = b.posLy + dir * halfLen - perp * halfWid;
+
+				m_galaxyGlowVerts->Add(p0, jc, vector2f(0.0f, 0.0f));
+				m_galaxyGlowVerts->Add(p1, jc, vector2f(0.0f, 1.0f));
+				m_galaxyGlowVerts->Add(p2, jc, vector2f(1.0f, 1.0f));
+
+				m_galaxyGlowVerts->Add(p0, jc, vector2f(0.0f, 0.0f));
+				m_galaxyGlowVerts->Add(p2, jc, vector2f(1.0f, 1.0f));
+				m_galaxyGlowVerts->Add(p3, jc, vector2f(1.0f, 0.0f));
+			}
+		}
+
+		// Draw 3D volumetric star particle cloud (LOD 0 - Global Milky Way Cloud - 60,000 points)
 		if (m_galaxyCloudPoints && m_macroStarCloudMat) {
-			const float ptScale = Clamp(1.1f * (renderer->GetWindowHeight() / 720.0f), 0.75f, 3.0f);
+			const float ptScale = Clamp(1.15f * (renderer->GetWindowHeight() / 720.0f), 0.75f, 3.0f);
 			m_macroStarCloudMat->emissive = Color(255, 255, 255, Uint8(Clamp(m_macroAlpha * 255.0f, 0.0f, 255.0f)));
-			m_macroStarCloudMat->SetPushConstant("starBoost"_hash, vector3f(ptScale, 1.0f, 0.0f), 0.0f);
+			m_macroStarCloudMat->SetPushConstant("starBoost"_hash, vector3f(ptScale, 1.45f, 0.0f), 0.0f);
 			renderer->SetTransform(modelview);
 			m_galaxyCloudPoints->Draw(renderer, m_macroStarCloudMat.Get());
 		}
@@ -2240,16 +2561,16 @@ void SectorMap::DrawMacroGalaxy(const matrix4x4f &modelview)
 		renderer->DrawBuffer(m_galaxyGlowVerts.get(), m_galaxyGlowMat.Get());
 	}
 
-	// 2. Render Regional 3D Star Cloud (LOD 1 - 200 to 5,000 ly)
+	// 2. Render Regional 3D Star Cloud (LOD 1 - 150 to 4,200 ly, 28,000 points)
 	if (m_regionalAlpha > 0.01f) {
 		const vector3f curCenterLy = m_pos * Sector::SIZE;
-		if ((curCenterLy - m_lastRegionalCenterLy).Length() > 75.0f || m_regionalStarPos.empty()) {
+		if ((curCenterLy - m_lastRegionalCenterLy).Length() > 350.0f || m_regionalStarPos.empty()) {
 			UpdateRegionalStarField(curCenterLy);
 		}
 		if (m_regionalStarPoints && m_macroStarCloudMat) {
-			const float ptScale = Clamp(1.35f * (renderer->GetWindowHeight() / 720.0f), 0.85f, 3.5f);
+			const float ptScale = Clamp(1.40f * (renderer->GetWindowHeight() / 720.0f), 0.85f, 3.5f);
 			m_macroStarCloudMat->emissive = Color(255, 255, 255, Uint8(Clamp(m_regionalAlpha * 255.0f, 0.0f, 255.0f)));
-			m_macroStarCloudMat->SetPushConstant("starBoost"_hash, vector3f(ptScale, 1.0f, 0.0f), 0.0f);
+			m_macroStarCloudMat->SetPushConstant("starBoost"_hash, vector3f(ptScale, 1.30f, 0.0f), 0.0f);
 			renderer->SetTransform(modelview);
 			m_regionalStarPoints->Draw(renderer, m_macroStarCloudMat.Get());
 		}
@@ -2401,14 +2722,15 @@ void SectorMap::DrawMacroGalaxy(const matrix4x4f &modelview)
 			const bool isMajor = (site.faction->name == "Solar Federation" ||
 				site.faction->name == "Commonwealth of Independent Worlds" ||
 				site.faction->name == "Haber Corporation");
-			if (!isSelected && !isMajor && std::fabs(site.homePosLy.z) < 15.0f) continue;
+			const bool isDistantEnclave = (site.homePosLy.Length() > 1000.0f);
+			if (!isSelected && !isMajor && !isDistantEnclave && std::fabs(site.homePosLy.z) < 15.0f) continue;
 
 			Color hCol = site.faction->colour;
-			hCol.a = Uint8(Clamp((isSelected ? 235.0f : (isMajor ? 140.0f : 65.0f)) * effBubbleAlpha, 0.0f, 255.0f));
+			hCol.a = Uint8(Clamp((isSelected ? 235.0f : ((isMajor || isDistantEnclave) ? 140.0f : 65.0f)) * effBubbleAlpha, 0.0f, 255.0f));
 			const vector3f planePt(site.homePosLy.x, site.homePosLy.y, 0.0f);
 			m_macroLineVerts->Add(planePt, hCol);
 			m_macroLineVerts->Add(site.homePosLy, hCol);
-			if (isSelected || isMajor) {
+			if (isSelected || isMajor || isDistantEnclave) {
 				const float rRet = std::max(6.0f, m_zoom * (isSelected ? 0.12f : 0.07f));
 				addCircleXY(planePt, rRet, 24, hCol);
 			}
@@ -2494,11 +2816,27 @@ void SectorMap::PutMacroLabels(const matrix4x4f &modelview)
 		addMarker(corePos, Color(255, 205, 115, coreAlpha), "SAGITTARIUS A*", coreBuf, 10.0f);
 	}
 
-	// 3. Major Superpowers & Selected Faction Labels at Bubble/Regional Scale
+	// 3. Distant Frontier Enclaves (visible across full galactic disc scale)
+	for (const auto &site : m_factionSites) {
+		const Faction *f = site.faction;
+		if (!f || m_hiddenFactions.find(f) != m_hiddenFactions.end()) continue;
+		const float distSol = site.homePosLy.Length();
+		if (distSol <= 1000.0f) continue;
+
+		const bool isSelected = (f == m_selectedFaction);
+		char distBuf[96];
+		snprintf(distBuf, sizeof(distBuf), "Distant Enclave  |  %.0f ly from Sol", distSol);
+		Color fCol = f->colour;
+		fCol.a = alpha;
+		addMarker(site.homePosLy, fCol, f->name, distBuf, isSelected ? 9.0f : 7.5f, f);
+	}
+
+	// 4. Major Superpowers & Selected Faction Labels at Bubble/Regional Scale
 	if (m_zoom < 600.0f) {
 		for (const auto &site : m_factionSites) {
 			const Faction *f = site.faction;
 			if (m_hiddenFactions.find(f) != m_hiddenFactions.end()) continue;
+			if (site.homePosLy.Length() > 1000.0f) continue;
 
 			const bool isSelected = (f == m_selectedFaction);
 			const bool isMajor = (f->name == "Solar Federation" ||

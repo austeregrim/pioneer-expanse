@@ -8,6 +8,7 @@
 #include "GameConfig.h"
 #include "GameLog.h"
 #include "HyperspaceCloud.h"
+#include "Json.h"
 #include "Lang.h"
 #include "Pi.h"
 #include "SectorView.h"
@@ -53,6 +54,9 @@ Player::Player(const Json &jsonObj, Space *space) :
 	m_takeoffDuration(4.0f),
 	m_takeoffFromStation(false)
 {
+	m_materials.LoadFromJson(jsonObj);
+	m_fsdJumpBoost = Clamp(jsonObj.value("fsd_jump_boost", 1.0), 1.0, 2.5);
+
 	InitCockpit();
 
 	static_cast<PlayerShipController *>(m_controller)->onChangeTarget.connect([=](Body *target) {
@@ -87,6 +91,8 @@ void Player::SetShipType(const ShipType::Id &shipId)
 void Player::SaveToJson(Json &jsonObj, Space *space)
 {
 	Ship::SaveToJson(jsonObj, space);
+	m_materials.SaveToJson(jsonObj);
+	jsonObj["fsd_jump_boost"] = m_fsdJumpBoost;
 }
 
 void Player::InitCockpit()
@@ -271,6 +277,7 @@ void Player::OnEnterHyperspace()
 		s_soundHyperdrive.Play(m_hyperspace.sounds.jump_sound.c_str());
 	}
 	m_hyperspaceJumpSoundPlayed = false;
+	m_fsdJumpBoost = 1.0; // Consume synthesized FSD jump charge upon hyperspace transit
 	SetNavTarget(0);
 	SetCombatTarget(0);
 	SetFollowTarget(0);

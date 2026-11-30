@@ -102,6 +102,12 @@ function HyperdriveType:GetEfficiencyTerm(ship, extraMass)
 	return self.factor_eff / (ship.staticMass + ship.fuelMassLeft + extraMass)^(3/5) * (1 + self.capabilities.hyperclass) / self.capabilities.hyperclass
 end
 
+function HyperdriveType:GetRangeMultiplier(ship)
+	local modMult = (self.appliedMod and self.appliedMod.statMultipliers and self.appliedMod.statMultipliers.fsd_range) or 1.0
+	local boostMult = (ship and ship.IsPlayer and ship:IsPlayer() and ship.GetFsdJumpBoost) and ship:GetFsdJumpBoost() or 1.0
+	return modMult * boostMult
+end
+
 -- Function: GetMaximumRange
 --
 -- Returns the maximum range of the hyperdrive under their current lading state of the ship.
@@ -109,7 +115,7 @@ end
 function HyperdriveType:GetMaximumRange(ship)
 	-- Account for the extra mass needed to reach full fuel state
 	local E = self:GetEfficiencyTerm(ship, self.fuel_resv_size - self.storedFuel)
-	return (self.fuel_resv_size * E)^fuel_use_exp_inv
+	return ((self.fuel_resv_size * E)^fuel_use_exp_inv) * self:GetRangeMultiplier(ship)
 end
 
 -- Function: GetFuelUse
@@ -119,7 +125,8 @@ end
 ---@param distance number Distance to jump, in light years
 ---@return number fuelUsed Amount of fuel used, in tons
 function HyperdriveType:GetFuelUse(ship, distance)
-	return distance^fuel_use_exp / self:GetEfficiencyTerm(ship, 0)
+	local effDist = distance / math.max(1.0, self:GetRangeMultiplier(ship))
+	return effDist^fuel_use_exp / self:GetEfficiencyTerm(ship, 0)
 end
 
 -- Function: GetDuration
@@ -142,7 +149,8 @@ end
 ---@return number maxRange
 function HyperdriveType:GetRange(ship)
 	local E, E1 = self:GetEfficiencyTerm(ship, 0), self:GetEfficiencyTerm(ship, self.fuel_resv_size - self.storedFuel)
-	return (self.storedFuel * E)^fuel_use_exp_inv, (self.fuel_resv_size * E1)^fuel_use_exp_inv
+	local mult = self:GetRangeMultiplier(ship)
+	return ((self.storedFuel * E)^fuel_use_exp_inv) * mult, ((self.fuel_resv_size * E1)^fuel_use_exp_inv) * mult
 end
 
 -- Function: SetFuel

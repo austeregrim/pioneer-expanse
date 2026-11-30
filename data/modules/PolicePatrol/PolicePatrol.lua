@@ -19,6 +19,7 @@ local ui = require 'pigui'
 local MissionUtils = require 'modules.MissionUtils'
 local ShipBuilder  = require 'modules.MissionUtils.ShipBuilder'
 local ShipRegistry = require 'modules.ShipRegistry.ShipRegistry'
+local UniverseOptions = require 'UniverseOptions'
 
 local l = Lang.GetResource("module-policepatrol")
 local l_ui_core = Lang.GetResource("ui-core")
@@ -849,6 +850,8 @@ end
 
 local function spawnAmbientPatrols(system)
 	if not system then return end
+	local policeMult = UniverseOptions.GetValue("policePresence") or 1.0
+	if policeMult <= 0.01 then return end
 	local policeId = system.faction and system.faction.policeShip
 	if not policeId then return end
 
@@ -856,6 +859,7 @@ local function spawnAmbientPatrols(system)
 		local stations = system:GetStationPaths()
 		if stations and #stations > 0 then
 			local desiredPatrols = math.min(10, math.max(3, math.floor((1.0 - system.lawlessness) * 4.5 + #stations * 0.30)))
+			desiredPatrols = math.min(14, math.max(1, math.floor(desiredPatrols * policeMult + 0.5)))
 			local needed = math.max(0, desiredPatrols - #patrol)
 			if needed == 0 then return end
 

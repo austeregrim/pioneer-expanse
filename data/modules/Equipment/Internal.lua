@@ -96,6 +96,14 @@ Equipment.Register("misc.subsystem_targeting_computer", EquipType.New {
 	icon_name="equip_scanner"
 })
 
+Equipment.Register("misc.scrap_reclaimer_1", EquipType.New {
+	l10n_key="SCRAP_RECLAIMER_1",
+	price=8500, purchasable=true, tech_level=3,
+	slot={ type="computer", size=1 },
+	mass=1.5, volume=0, capabilities={ scrap_reclaimer=1 },
+	icon_name="equip_trade_computer"
+})
+
 --===============================================
 -- Sensors
 --===============================================

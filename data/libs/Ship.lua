@@ -455,7 +455,16 @@ end
 --
 -- Returns true if the body was successfully scooped.
 --
-function Ship:OnScoopCargo(cargoType, quantity)
+function Ship:OnScoopCargo(cargoType, quantity, sourceTag)
+	if self:IsPlayer() and ((type(sourceTag) == "string" and sourceTag:sub(1, 6) == "wreck:") or (cargoType and cargoType.name == "ship_wreckage")) then
+		local okMat, Materials = pcall(require, 'modules.Engineering.Materials')
+		if okMat and Materials and Materials.ExtractFromWreckScoop then
+			Materials.ExtractFromWreckScoop(self, sourceTag)
+		end
+		Event.Queue('onShipScoopCargo', self, true, cargoType)
+		return true
+	end
+
 	---@type CargoManager
 	local cargoMgr = self:GetComponent('CargoManager')
 
@@ -473,6 +482,13 @@ function Ship:OnScoopCargo(cargoType, quantity)
 	end
 
 	local success = cargoMgr:AddCommodity(cargoType, quantity)
+
+	if success and self:IsPlayer() and type(sourceTag) == "string" and (sourceTag:sub(1, 5) == "ring:" or sourceTag:sub(1, 9) == "asteroid:") then
+		local okMat, Materials = pcall(require, 'modules.Engineering.Materials')
+		if okMat and Materials and Materials.ExtractFromMiningScoop then
+			Materials.ExtractFromMiningScoop(self, sourceTag)
+		end
+	end
 
 	Event.Queue('onShipScoopCargo', self, success, cargoType)
 

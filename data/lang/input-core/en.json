@@ -219,6 +219,10 @@
     "description": "Descriptive name for the ThrustLowPower action.",
     "message": "Low Power Thrust Mode (hold)"
   },
+  "BIND_SUBLIGHT_BOOST": {
+    "description": "Hold to fire the Sub-Light Booster (0 -> 300 km/s)",
+    "message": "Sub-Light Booster (Hold)"
+  },
   "BIND_TOGGLE_CRUISE": {
     "description": "Descriptive name for the action binding.",
     "message": "Toggle Cruise Mode"
@@ -250,6 +254,10 @@
   "BIND_TOGGLE_TRANSPONDER": {
     "description": "Toggle ship identification transponder on or off",
     "message": "Toggle Ship Transponder"
+  },
+  "BIND_TRIGGER_BOOST_CELL": {
+    "description": "Trigger an Overdrive Boost Cell to vent heat and reset boost cooldown",
+    "message": "Trigger Overdrive Boost Cell"
   },
   "BIND_TOP_CAMERA": {
     "description": "Descriptive name for the TopCamera action.",

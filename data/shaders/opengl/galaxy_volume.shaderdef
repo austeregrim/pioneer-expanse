@@ -1,0 +1,19 @@
+## Copyright © 2008-2026 Pioneer Developers. See AUTHORS.txt for details
+## Licensed under the terms of the GPL v3. See licenses/GPL-3.txt
+
+# True 3D volumetric raymarched Milky Way galaxy map driven by Pioneer density math
+
+Shader galaxy_volume
+
+Texture sampler2D texture0
+
+PushConstant vec4 uCamPos
+PushConstant vec4 uCamRight
+PushConstant vec4 uCamUp
+PushConstant vec4 uCamFwd
+PushConstant vec4 uCorePos
+
+Buffer DrawData binding=1
+
+Vertex "galaxy_volume.vert"
+Fragment "galaxy_volume.frag"

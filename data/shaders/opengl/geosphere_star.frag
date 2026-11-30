@@ -124,25 +124,36 @@ void main(void)
 
 	// Magnetic sunspot pores and incandescent faculae ridges
 	float spotMask = smoothstep(0.24, 0.39, granMacro * 0.82 + granMid * 0.18);
-	float faculae = smoothstep(0.58, 0.84, plasma + filaments * 0.28 + microCells * 0.10);
 
-	// Eddington-style limb darkening + softer radiant chromosphere edge
-	float limbDark = pow(NdotV, 0.52);
-	float chromoRim = pow(1.0 - NdotV, 3.8);
+	// Spectral cues from emission color: separate hot blue/white stars from cooler warm/dim stars
+	vec3 em = clamp(material.emission.rgb, vec3(0.05), vec3(1.0));
+	float blueHotness = smoothstep(0.55, 0.92, em.b / max(em.r, 0.001));
+	float isDimStar = 1.0 - smoothstep(0.55, 0.85, max(max(em.r, em.g), em.b));
 
-	vec3 starRGB = clamp(mix(material.emission.rgb, material.emission.rgb * (0.45 + 0.85 * vertexColor.rgb), 0.75) + vertexColor.rgb * 0.15, vec3(0.06), vec3(1.0));
-	vec3 deepCool = starRGB * vec3(0.26, 0.10, 0.04);
-	vec3 fieryMid = starRGB * (0.58 + 0.62 * plasma + 0.28 * filaments + 0.12 * microCells);
-	vec3 hotCore = mix(starRGB, vec3(1.0, 0.97, 0.88), 0.72);
+	// Eddington-style limb darkening + radiant boiling chromosphere rim
+	float limbDark = pow(NdotV, 0.44);
+	float chromoRim = pow(1.0 - NdotV, 3.4);
+	float hotBlowout = smoothstep(0.42, 0.78, plasma + filaments * 0.34 + microCells * 0.12) * (1.0 - isDimStar);
+	float centerGlare = pow(NdotV, 1.15) * (1.0 - isDimStar);
 
-	// Combine granulation, sunspots, limb darkening, and incandescent faculae
+	vec3 starRGB = clamp(mix(em, em * (0.68 + 0.52 * vertexColor.rgb), 0.65) + vertexColor.rgb * 0.22, vec3(0.08), vec3(1.0));
+	vec3 deepCool = starRGB * mix(vec3(0.38, 0.14, 0.04), vec3(0.16, 0.28, 0.68), blueHotness);
+	vec3 fieryMid = starRGB * (0.82 + 0.68 * plasma + 0.38 * filaments + 0.16 * microCells);
+	vec3 hotCore = mix(
+		mix(starRGB, vec3(1.0, 0.98, 0.90), 0.84),
+		mix(starRGB, vec3(0.94, 0.98, 1.0), 0.88),
+		blueHotness
+	);
+
+	// Combine granulation, sunspots, limb darkening, and blinding incandescent core/faculae
 	vec3 surfaceCol = mix(deepCool, fieryMid, spotMask);
-	surfaceCol = mix(surfaceCol * 0.50, mix(surfaceCol, hotCore, 0.30), limbDark);
-	surfaceCol = mix(surfaceCol, hotCore, faculae * 0.62);
+	surfaceCol = mix(surfaceCol * 0.62, mix(surfaceCol, hotCore, 0.48 * (1.0 - isDimStar)), limbDark);
+	surfaceCol = mix(surfaceCol, hotCore, clamp(hotBlowout * 0.78 + centerGlare * 0.32, 0.0, 0.92));
 
 	// Radiant boiling chromosphere rim blending naturally into the solar corona & flares
-	vec3 rimCol = mix(starRGB * 1.15, vec3(1.0, 0.82, 0.48), 0.25) * (0.68 + 0.52 * granFine);
-	surfaceCol += rimCol * chromoRim * 0.58;
+	vec3 rimTint = mix(vec3(1.0, 0.85, 0.50), vec3(0.72, 0.90, 1.0), blueHotness);
+	vec3 rimCol = mix(starRGB * 1.22, rimTint, 0.30) * (0.72 + 0.56 * granFine + 0.32 * ridgeFine);
+	surfaceCol += rimCol * chromoRim * (0.68 - 0.35 * isDimStar);
 
 	frag_color = vec4(clamp(surfaceCol, 0.0, 1.0), baseCol.a);
 }

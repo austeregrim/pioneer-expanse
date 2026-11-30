@@ -253,6 +253,8 @@ static void MiningLaserSpawnTastyStuff(FrameId fId, const SystemBody *asteroid, 
 	lua_pop(l, 1);
 	LUA_DEBUG_END(l, 0);
 
+	cargo->SetSourceTag("asteroid:" + std::to_string(asteroid->GetMetallicityAsFixed().ToDouble()));
+
 	cargo->SetFrame(fId);
 	cargo->SetPosition(pos);
 	const double x = Pi::rng.Double();
