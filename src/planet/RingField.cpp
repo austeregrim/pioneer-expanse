@@ -1022,6 +1022,8 @@ void RingField::SpawnMiningFragment(const vector3d &hitPosOrb, const vector3d &n
 	lua_pop(l, 1);
 	LUA_DEBUG_END(l, 0);
 
+	cargo->SetSourceTag(std::string("ring:") + RingStyle::GetCompositionName(band.composition) + ":" + RingStyle::GetReserveGradeName(band.reserveGrade));
+
 	const FrameId orbFrameId = GetOrbitalFrameId();
 	cargo->SetFrame(orbFrameId);
 	cargo->SetPosition(hitPosOrb + normalOrb * 3.5);

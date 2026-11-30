@@ -73,14 +73,9 @@ Terrain *Terrain::InstanceTerrain(const SystemBody *body)
 	case SystemBody::TYPE_STAR_G:
 	case SystemBody::TYPE_STAR_G_GIANT:
 	case SystemBody::TYPE_STAR_G_SUPER_GIANT:
-	case SystemBody::TYPE_STAR_G_HYPER_GIANT: {
-		const GeneratorInstancer choices[] = {
-			InstanceGenerator<TerrainHeightEllipsoid, TerrainColorStarWhiteDwarf>,
-			InstanceGenerator<TerrainHeightEllipsoid, TerrainColorStarG>
-		};
-		gi = choices[rand.Int32(COUNTOF(choices))];
+	case SystemBody::TYPE_STAR_G_HYPER_GIANT:
+		gi = InstanceGenerator<TerrainHeightEllipsoid, TerrainColorStarG>;
 		break;
-	}
 
 	case SystemBody::TYPE_STAR_F:
 	case SystemBody::TYPE_STAR_F_GIANT:
@@ -99,7 +94,7 @@ Terrain *Terrain::InstanceTerrain(const SystemBody *body)
 	case SystemBody::TYPE_STAR_O_HYPER_GIANT:
 	case SystemBody::TYPE_STAR_O_SUPER_GIANT:
 	case SystemBody::TYPE_STAR_O_WF:
-		gi = InstanceGenerator<TerrainHeightEllipsoid, TerrainColorWhite>;
+		gi = InstanceGenerator<TerrainHeightEllipsoid, TerrainColorStarWhiteDwarf>;
 		break;
 
 	case SystemBody::TYPE_STAR_S_BH:

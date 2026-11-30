@@ -14,6 +14,9 @@ local SectorMap = require 'SectorMap'
 local SystemPath = require 'SystemPath'
 local SystemOverviewWidget = require 'pigui.modules.system-overview-window'
 
+local panelFlags = ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders' }
+local noScrollFlags = ui.WindowFlags { 'NoScrollbar', 'NoScrollWithMouse' }
+
 local mapLayout, timeLayout, pathLayout
 
 
@@ -191,9 +194,13 @@ function Location:onClickSystem(path)
 end
 
 function Location:updateLayout()
+	local pad = ui.getWindowPadding()
+	local leftPanelWidth = math.floor(Defs.contentRegion.x * 0.6)
+	local innerLeftW = leftPanelWidth - pad.x * 2
+
 	timeLayout = {
 		child_id = "timebar",
-		width = Defs.contentRegion.x * 0.6,
+		width = innerLeftW,
 		height = Defs.lineHeight * 3,
 		h_indent = 0,
 		v_indent = 0,
@@ -201,12 +208,13 @@ function Location:updateLayout()
 		timeWidth = ui.calcTextSize("<-- 00-00-00 -->").x
 	}
 	mapLayout = {
-		width = timeLayout.width,
-		height = Defs.contentRegion.y - timeLayout.height - ui.getItemSpacing().y,
+		panelWidth = leftPanelWidth,
+		width = innerLeftW,
+		height = Defs.contentRegion.y - pad.y * 2 - timeLayout.height - ui.getItemSpacing().y,
 	}
 	pathLayout = {
 		labelWidth = 0,
-		width = Defs.contentRegion.x - mapLayout.width - ui.getItemSpacing().x
+		width = Defs.contentRegion.x - leftPanelWidth - ui.getItemSpacing().x - pad.x * 2
 	}
 	if not self.map then self:initMap() end
 	self.map:SetSize(Vector2(mapLayout.width, mapLayout.height))
@@ -230,13 +238,13 @@ function Location:draw()
 
 	if not self.map then return end
 
-	ui.child("location_leftpanel", Vector2(mapLayout.width, Defs.contentRegion.y), function()
+	ui.child("location_leftpanel", Vector2(mapLayout.panelWidth, Defs.contentRegion.y), noScrollFlags, panelFlags, function()
 		self.map:Draw()
 		Time:draw()
 	end)
 	ui.sameLine()
 
-	ui.child("location_rightpanel", Vector2(Defs.contentRegion.x - mapLayout.width - Defs.gap.x, Defs.contentRegion.y), function()
+	ui.child("location_rightpanel", Vector2(0, Defs.contentRegion.y), nil, panelFlags, function()
 
 		Widgets.alignLabel("Sector", pathLayout, function()
 			ui.nextItemWidth(Defs.secWidth)

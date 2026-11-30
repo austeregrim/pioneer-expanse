@@ -6,7 +6,8 @@ local Event      = require 'Event'
 local Game       = require 'Game'
 local Serializer = require 'Serializer'
 local Timer      = require 'Timer'
-local Comms      = require 'Comms'
+local Comms           = require 'Comms'
+local UniverseOptions = require 'UniverseOptions'
 
 local ComponentIntegrity = {}
 local integrityTimerActive = false
@@ -97,7 +98,8 @@ function ComponentIntegrity.ComputeGravityWear(gEarth, dtSeconds, category, isSt
 	end
 	local catMult = CATEGORY_GRAVITY_MULT[category or "utility"] or 0.5
 	local stateMult = isStaticSurface and 0.25 or 1.0
-	return ComponentIntegrity.GRAVITY_BASE_RATE * gFactor * catMult * stateMult * dtSeconds
+	local wearScale = UniverseOptions.GetValue("wearScale") or 1.0
+	return ComponentIntegrity.GRAVITY_BASE_RATE * gFactor * catMult * stateMult * wearScale * dtSeconds
 end
 
 --- Compute hyperjump integrity wear per transit (very slight: ~0.18% to ~0.75% on drive; 15% of that on other gear).
@@ -121,7 +123,8 @@ function ComponentIntegrity.ComputeHyperjumpWear(durationSeconds, isHyperdrive, 
 		gradeMult = 0.70
 	end
 
-	return base * gradeMult
+	local wearScale = UniverseOptions.GetValue("wearScale") or 1.0
+	return base * gradeMult * wearScale
 end
 
 --- Compute station drydock repair cost for an installed module.

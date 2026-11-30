@@ -42,9 +42,9 @@ vector3d TerrainColorFractal<TerrainColorStarWhiteDwarf>::GetColor(const vector3
 
 	vector3d col;
 	if (t < 0.45) {
-		col = interpolate_color(t / 0.45, vector3d(0.22, 0.36, 0.78), vector3d(0.62, 0.78, 0.98));
+		col = interpolate_color(t / 0.45, vector3d(0.48, 0.62, 0.98), vector3d(0.84, 0.90, 1.0));
 	} else {
-		col = interpolate_color((t - 0.45) / 0.55, vector3d(0.62, 0.78, 0.98), vector3d(0.94, 0.97, 1.0));
+		col = interpolate_color((t - 0.45) / 0.55, vector3d(0.84, 0.90, 1.0), vector3d(0.98, 0.99, 1.0));
 	}
-	return interpolate_color(ridgeBoost * 0.65, col, vector3d(0.96, 0.99, 1.0));
+	return interpolate_color(ridgeBoost * 0.70, col, vector3d(1.0, 1.0, 1.0));
 }

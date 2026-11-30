@@ -26,6 +26,7 @@
 #include "ship/GunManager.h"
 #include "ship/PlayerShipController.h"
 #include "ship/PrecalcPath.h"
+#include "ship/SublightBooster.h"
 #include "ship/SupercruiseController.h"
 #include "ship/Visibility.h"
 #include "lua.h"
@@ -2359,6 +2360,59 @@ static int l_ship_get_hyperspace_target_obscured_by(lua_State *l)
 	return 1;
 }
 
+static int l_ship_is_booster_active(lua_State *l)
+{
+	Ship *s = LuaObject<Ship>::CheckFromLua(1);
+	lua_pushboolean(l, s->GetSublightBooster() && s->GetSublightBooster()->IsActive());
+	return 1;
+}
+
+static int l_ship_get_booster_capacitor(lua_State *l)
+{
+	Ship *s = LuaObject<Ship>::CheckFromLua(1);
+	LuaPush(l, s->GetSublightBooster() ? double(s->GetSublightBooster()->GetCapacitor()) : 0.0);
+	return 1;
+}
+
+static int l_ship_get_booster_heat(lua_State *l)
+{
+	Ship *s = LuaObject<Ship>::CheckFromLua(1);
+	LuaPush(l, s->GetSublightBooster() ? double(s->GetSublightBooster()->GetHeat()) : 0.0);
+	return 1;
+}
+
+static int l_ship_is_booster_overheated(lua_State *l)
+{
+	Ship *s = LuaObject<Ship>::CheckFromLua(1);
+	lua_pushboolean(l, s->GetSublightBooster() && s->GetSublightBooster()->IsOverheated());
+	return 1;
+}
+
+static int l_ship_get_booster_overdrive_timer(lua_State *l)
+{
+	Ship *s = LuaObject<Ship>::CheckFromLua(1);
+	LuaPush(l, s->GetSublightBooster() ? double(s->GetSublightBooster()->GetOverdriveTimer()) : 0.0);
+	return 1;
+}
+
+static int l_ship_trigger_boost_cell(lua_State *l)
+{
+	Ship *s = LuaObject<Ship>::CheckFromLua(1);
+	bool ok = s->GetSublightBooster() ? s->GetSublightBooster()->TriggerBoostCell() : false;
+	lua_pushboolean(l, ok);
+	return 1;
+}
+
+static int l_ship_set_booster_tuning(lua_State *l)
+{
+	Ship *s = LuaObject<Ship>::CheckFromLua(1);
+	float longerMult = static_cast<float>(luaL_optnumber(l, 2, 1.0));
+	float quickerMult = static_cast<float>(luaL_optnumber(l, 3, 1.0));
+	if (s->GetSublightBooster())
+		s->GetSublightBooster()->SetTuning(longerMult, quickerMult);
+	return 0;
+}
+
 template <>
 const char *LuaObject<Ship>::s_type = "Ship";
 
@@ -2536,6 +2590,13 @@ void LuaObject<Ship>::RegisterClass()
 		{ "SyncSubsystems", l_ship_sync_subsystems },
 		{ "SetSubsystemHealthSummary", l_ship_set_subsystem_health_summary },
 		{ "GetSubsystemHealthSummary", l_ship_get_subsystem_health_summary },
+		{ "IsBoosterActive", l_ship_is_booster_active },
+		{ "GetBoosterCapacitor", l_ship_get_booster_capacitor },
+		{ "GetBoosterHeat", l_ship_get_booster_heat },
+		{ "IsBoosterOverheated", l_ship_is_booster_overheated },
+		{ "GetBoosterOverdriveTimer", l_ship_get_booster_overdrive_timer },
+		{ "TriggerBoostCell", l_ship_trigger_boost_cell },
+		{ "SetBoosterTuning", l_ship_set_booster_tuning },
 
 		{ 0, 0 }
 	};

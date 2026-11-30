@@ -1287,26 +1287,31 @@ void StarSystemRandomGenerator::MakeStarOfType(SystemBody *sbody, SystemBody::Bo
 	// Bright stars whose equatorial to polar radius ratio (the aspect ratio) is known
 	// seem to tend to have values between 1.0 and around 1.5 (brief survey).
 	// The limiting factor preventing much higher values seems to be stability as they
-	// are rotating 80-95% of their breakup velocity.
+	// Main-sequence hot stars (F, A, B, O, Wolf-Rayet) can have noticeable rotational oblateness,
+	// while expanded giants/supergiants rotate much slower and remain nearly spherical.
 	case SystemBody::TYPE_STAR_F:
+	case SystemBody::TYPE_STAR_A:
+	case SystemBody::TYPE_STAR_B:
+	case SystemBody::TYPE_STAR_B_WF:
+	case SystemBody::TYPE_STAR_O:
+	case SystemBody::TYPE_STAR_O_WF: {
+		fixed rnd = rand.Fixed();
+		sbody->m_aspectRatio = fixed(1, 1) + fixed(18, 100) * rnd * rnd * rnd;
+		break;
+	}
 	case SystemBody::TYPE_STAR_F_GIANT:
 	case SystemBody::TYPE_STAR_F_HYPER_GIANT:
 	case SystemBody::TYPE_STAR_F_SUPER_GIANT:
-	case SystemBody::TYPE_STAR_A:
 	case SystemBody::TYPE_STAR_A_GIANT:
 	case SystemBody::TYPE_STAR_A_HYPER_GIANT:
 	case SystemBody::TYPE_STAR_A_SUPER_GIANT:
-	case SystemBody::TYPE_STAR_B:
 	case SystemBody::TYPE_STAR_B_GIANT:
 	case SystemBody::TYPE_STAR_B_SUPER_GIANT:
-	case SystemBody::TYPE_STAR_B_WF:
-	case SystemBody::TYPE_STAR_O:
 	case SystemBody::TYPE_STAR_O_GIANT:
 	case SystemBody::TYPE_STAR_O_HYPER_GIANT:
-	case SystemBody::TYPE_STAR_O_SUPER_GIANT:
-	case SystemBody::TYPE_STAR_O_WF: {
+	case SystemBody::TYPE_STAR_O_SUPER_GIANT: {
 		fixed rnd = rand.Fixed();
-		sbody->m_aspectRatio = fixed(1, 1) + fixed(8, 10) * rnd * rnd;
+		sbody->m_aspectRatio = fixed(1, 1) + fixed(6, 100) * rnd * rnd;
 		break;
 	}
 	// aspect ratio is initialised to 1.0 for other stars currently

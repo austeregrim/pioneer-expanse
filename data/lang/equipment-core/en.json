@@ -1262,5 +1262,13 @@
   "WEAPONS": {
     "description": "Category name of weapon-related equipment",
     "message": "Weapons"
+  },
+  "SCRAP_RECLAIMER_1": {
+    "description": "Ship equipment that boosts salvaged engineering material yields from ship wreckage",
+    "message": "Scrap Reclamation Unit"
+  },
+  "SCRAP_RECLAIMER_1_DESCRIPTION": {
+    "description": "",
+    "message": "Automated molecular separator that boosts engineering component recovery from scooped ship wreckage by +75%."
   }
 }

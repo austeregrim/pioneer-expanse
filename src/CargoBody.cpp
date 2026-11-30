@@ -46,6 +46,7 @@ CargoBody::CargoBody(const Json &jsonObj, Space *space) :
 		m_hitpoints = cargoBodyObj["hit_points"];
 		m_selfdestructTimer = cargoBodyObj["self_destruct_timer"];
 		m_quantity = cargoBodyObj.value("quantity", 1); // SAVEBUMP
+		m_sourceTag = cargoBodyObj.value("source_tag", std::string());
 	} catch (Json::type_error &) {
 		throw SavedGameCorruptException();
 	}
@@ -61,6 +62,8 @@ void CargoBody::SaveToJson(Json &jsonObj, Space *space)
 	cargoBodyObj["hit_points"] = m_hitpoints;
 	cargoBodyObj["self_destruct_timer"] = m_selfdestructTimer;
 	cargoBodyObj["quantity"] = m_quantity;
+	if (!m_sourceTag.empty())
+		cargoBodyObj["source_tag"] = m_sourceTag;
 
 	jsonObj["cargo_body"] = cargoBodyObj; // Add cargo body object to supplied object.
 }

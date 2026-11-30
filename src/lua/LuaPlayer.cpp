@@ -15,6 +15,7 @@
 #include "WorldView.h"
 #include "galaxy/Galaxy.h"
 #include "ship/PlayerShipController.h"
+#include <algorithm>
 
 /*
  * Class: Player
@@ -768,6 +769,97 @@ static int l_player_cycle_targets(lua_State *l)
 	return 0;
 }
 
+static int l_player_add_material(lua_State *l)
+{
+	Player *player = LuaObject<Player>::CheckFromLua(1);
+	std::string id = LuaPull<std::string>(l, 2);
+	uint32_t qty = static_cast<uint32_t>(std::max<lua_Integer>(0, luaL_optinteger(l, 3, 1)));
+	uint32_t cap = static_cast<uint32_t>(std::max<lua_Integer>(1, luaL_optinteger(l, 4, MaterialsInventory::DEFAULT_CAP)));
+	LuaPush(l, static_cast<int>(player->GetMaterials().Add(id, qty, cap)));
+	return 1;
+}
+
+static int l_player_get_material_count(lua_State *l)
+{
+	Player *player = LuaObject<Player>::CheckFromLua(1);
+	std::string id = LuaPull<std::string>(l, 2);
+	LuaPush(l, static_cast<int>(player->GetMaterials().Get(id)));
+	return 1;
+}
+
+static int l_player_consume_material(lua_State *l)
+{
+	Player *player = LuaObject<Player>::CheckFromLua(1);
+	std::string id = LuaPull<std::string>(l, 2);
+	uint32_t qty = static_cast<uint32_t>(std::max<lua_Integer>(0, luaL_optinteger(l, 3, 1)));
+	lua_pushboolean(l, player->GetMaterials().Consume(id, qty));
+	return 1;
+}
+
+static int l_player_get_all_materials(lua_State *l)
+{
+	Player *player = LuaObject<Player>::CheckFromLua(1);
+	lua_newtable(l);
+	for (const auto &kv : player->GetMaterials().GetAll()) {
+		LuaPush(l, static_cast<int>(kv.second));
+		lua_setfield(l, -2, kv.first.c_str());
+	}
+	return 1;
+}
+
+static int l_player_add_consumable(lua_State *l)
+{
+	Player *player = LuaObject<Player>::CheckFromLua(1);
+	std::string id = LuaPull<std::string>(l, 2);
+	uint32_t qty = static_cast<uint32_t>(std::max<lua_Integer>(0, luaL_optinteger(l, 3, 1)));
+	uint32_t cap = static_cast<uint32_t>(std::max<lua_Integer>(1, luaL_optinteger(l, 4, MaterialsInventory::DEFAULT_CONSUMABLE_CAP)));
+	LuaPush(l, static_cast<int>(player->GetMaterials().AddConsumable(id, qty, cap)));
+	return 1;
+}
+
+static int l_player_get_consumable_count(lua_State *l)
+{
+	Player *player = LuaObject<Player>::CheckFromLua(1);
+	std::string id = LuaPull<std::string>(l, 2);
+	LuaPush(l, static_cast<int>(player->GetMaterials().GetConsumable(id)));
+	return 1;
+}
+
+static int l_player_consume_consumable(lua_State *l)
+{
+	Player *player = LuaObject<Player>::CheckFromLua(1);
+	std::string id = LuaPull<std::string>(l, 2);
+	uint32_t qty = static_cast<uint32_t>(std::max<lua_Integer>(0, luaL_optinteger(l, 3, 1)));
+	lua_pushboolean(l, player->GetMaterials().ConsumeConsumable(id, qty));
+	return 1;
+}
+
+static int l_player_get_all_consumables(lua_State *l)
+{
+	Player *player = LuaObject<Player>::CheckFromLua(1);
+	lua_newtable(l);
+	for (const auto &kv : player->GetMaterials().GetAllConsumables()) {
+		LuaPush(l, static_cast<int>(kv.second));
+		lua_setfield(l, -2, kv.first.c_str());
+	}
+	return 1;
+}
+
+static int l_player_set_fsd_jump_boost(lua_State *l)
+{
+	Player *player = LuaObject<Player>::CheckFromLua(1);
+	double mult = LuaPull<double>(l, 2);
+	player->SetFsdJumpBoost(mult);
+	return 0;
+}
+
+static int l_player_get_fsd_jump_boost(lua_State *l)
+{
+	Player *player = LuaObject<Player>::CheckFromLua(1);
+	LuaPush(l, player->GetFsdJumpBoost());
+	return 1;
+}
+
 template <>
 const char *LuaObject<Player>::s_type = "Player";
 
@@ -819,6 +911,16 @@ void LuaObject<Player>::RegisterClass()
 		{ "SetTargetSubsystem", l_player_set_target_subsystem },
 		{ "CycleTargetSubsystem", l_player_cycle_target_subsystem },
 		{ "CycleTargets", l_player_cycle_targets },
+		{ "AddMaterial", l_player_add_material },
+		{ "GetMaterialCount", l_player_get_material_count },
+		{ "ConsumeMaterial", l_player_consume_material },
+		{ "GetAllMaterials", l_player_get_all_materials },
+		{ "AddConsumable", l_player_add_consumable },
+		{ "GetConsumableCount", l_player_get_consumable_count },
+		{ "ConsumeConsumable", l_player_consume_consumable },
+		{ "GetAllConsumables", l_player_get_all_consumables },
+		{ "SetFsdJumpBoost", l_player_set_fsd_jump_boost },
+		{ "GetFsdJumpBoost", l_player_get_fsd_jump_boost },
 		{ 0, 0 }
 	};
 

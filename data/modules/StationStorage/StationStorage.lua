@@ -198,6 +198,22 @@ function StationStorage.CanRemoveEquipmentFromShip(ship, equip)
 	return true
 end
 
+local function copyAppliedMod(mod)
+	if type(mod) ~= "table" then return nil end
+	local mults = {}
+	if type(mod.statMultipliers) == "table" then
+		for k, v in pairs(mod.statMultipliers) do
+			mults[k] = v
+		end
+	end
+	return {
+		blueprintId = mod.blueprintId,
+		tier = mod.tier,
+		experimentalId = mod.experimentalId,
+		statMultipliers = mults,
+	}
+end
+
 function StationStorage.PackEquipmentRecord(equip)
 	local isUsed = rawget(equip, "isUsed") == true
 	local integrity = rawget(equip, "integrity")
@@ -209,6 +225,7 @@ function StationStorage.PackEquipmentRecord(equip)
 		isUsed = isUsed or nil,
 		usedPrice = isUsed and rawget(equip, "price") or nil,
 		subsidized = (rawget(equip, "price") == 0) or (equip.insuranceSubsidized == true) or nil,
+		appliedMod = copyAppliedMod(rawget(equip, "appliedMod")),
 	}
 end
 
@@ -232,6 +249,9 @@ function StationStorage.InstantiateRecordForConfig(rec, config)
 	else
 		if rec.isUsed then inst.isUsed = true end
 		if rec.usedPrice ~= nil then inst.price = rec.usedPrice end
+	end
+	if rec.appliedMod then
+		inst.appliedMod = copyAppliedMod(rec.appliedMod)
 	end
 	return inst
 end

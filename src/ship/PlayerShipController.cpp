@@ -18,6 +18,7 @@
 #include "lua/LuaObject.h"
 #include "ship/GunManager.h"
 #include "ship/ShipController.h"
+#include "ship/SublightBooster.h"
 #include "ship/SupercruiseController.h"
 #include "ship/Visibility.h"
 #include "sound/Sound.h"
@@ -119,6 +120,7 @@ struct PlayerShipController::Util {
 	static void LimitActualSpeed(PlayerShipController &c, const float timeStep, TotalDesiredAction &outParams)
 	{
 		if (!c.m_speedLimiterActive) return; // limiter is off
+		if (c.m_ship->GetSublightBooster() && c.m_ship->GetSublightBooster()->IsActive()) return;
 		// external forces and forces from thrusters
 		vector3d &levels = outParams.desiredLinear; // assume that desiredLinear is a thrust
 		vector3d f = levels * c.m_ship->GetPropulsion()->GetThrust(levels);
@@ -173,6 +175,8 @@ REGISTER_INPUT_BINDING(PlayerShipController)
 	input->AddActionBinding("BindToggleSpeedLimiter", speedGroup, Action({ SDLK_l, SDLK_RALT }));
 	input->AddActionBinding("BindToggleSupercruise", speedGroup, Action({ SDLK_j }));
 	input->AddActionBinding("BindToggleTransponder", speedGroup, Action({ SDLK_BACKSLASH }));
+	input->AddActionBinding("BindSublightBoost", speedGroup, Action({ SDLK_LALT }));
+	input->AddActionBinding("BindTriggerBoostCell", speedGroup, Action({ SDLK_SEMICOLON }, { SDLK_LALT, SDLK_LSHIFT }));
 
 	auto landingGroup = controlsPage->GetBindingGroup("LandingControl");
 	input->AddActionBinding("BindToggleLandingGear", landingGroup, Action({ SDLK_n }));
@@ -224,6 +228,13 @@ PlayerShipController::PlayerShipController() :
 
 	m_toggleTransponder = InputBindings.toggleTransponder->onPressed.connect(
 		sigc::mem_fun(this, &PlayerShipController::ToggleTransponder));
+
+	m_triggerBoostCell = InputBindings.triggerBoostCell->onPressed.connect(
+		[this]() {
+			if (m_ship && m_ship->GetSublightBooster() && !this->AreControlsLocked()) {
+				m_ship->GetSublightBooster()->TriggerBoostCell();
+			}
+		});
 
 	m_selectTarget = InputBindings.targetObject->onPressed.connect (
 		sigc::mem_fun(this, &PlayerShipController::SelectTarget));
@@ -283,6 +294,8 @@ void PlayerShipController::InputBinding::RegisterBindings()
 	toggleSpeedLimiter = AddAction("BindToggleSpeedLimiter");
 	toggleSupercruise = AddAction("BindToggleSupercruise");
 	toggleTransponder = AddAction("BindToggleTransponder");
+	sublightBoost = AddAction("BindSublightBoost");
+	triggerBoostCell = AddAction("BindTriggerBoostCell");
 
 	toggleLandingGear = AddAction("BindToggleLandingGear");
 	controlLandingGear = AddAxis("BindControlLandingGear");
@@ -655,6 +668,8 @@ void PlayerShipController::StaticUpdate(const float timeStep)
 	}
 
 	if (m_ship->GetFlightState() == Ship::SUPERCRUISE) {
+		if (SublightBooster *b = m_ship->GetSublightBooster())
+			b->SetInputHeld(false);
 		SetFlightControlState(CONTROL_MANUAL);
 		PollControls(timeStep, mouseMotion, act);
 		if (auto gunManager = m_ship->GetComponent<GunManager>())
@@ -679,6 +694,9 @@ void PlayerShipController::StaticUpdate(const float timeStep)
 	}
 
 	if (m_ship->GetFlightState() == Ship::FLYING) {
+		if (SublightBooster *b = m_ship->GetSublightBooster()) {
+			b->SetInputHeld(!AreControlsLocked() && InputBindings.sublightBoost->IsActive());
+		}
 
 		if (m_followTarget) {
 			double distSqr = m_followTarget->GetPositionRelTo(m_ship).LengthSqr();
@@ -691,6 +709,9 @@ void PlayerShipController::StaticUpdate(const float timeStep)
 		switch (m_flightControlState) {
 		case CONTROL_FIXSPEED:
 			PollControls(timeStep, mouseMotion, act);
+			if (m_ship->GetSublightBooster() && m_ship->GetSublightBooster()->IsActive()) {
+				Util::SetCruiseSpeedFromActualVelocity(*this);
+			}
 			FlightAssist(timeStep, act);
 			ApplyTotalAction(act);
 			break;

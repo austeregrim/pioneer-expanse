@@ -231,6 +231,14 @@
     "description": "This is an artistic description of the commodity. Translate as you deem appropriate or come up with your own description, long or short, its up to you.",
     "message": "The byproduct of civilization, consisting of industrial waste, household garbage, and worn down equipment. Most waste is reprocessed, recycled or sent to starports for transport off-world. Dumping garbage in inhabited systems is almost always illegal. Starports usually charge a fee for waste disposal, but will also pay you to take it away."
   },
+  "SHIP_WRECKAGE": {
+    "description": "Salvageable ship wreckage canister",
+    "message": "ship wreckage"
+  },
+  "SHIP_WRECKAGE_DESCRIPTION": {
+    "description": "Description for salvageable ship wreckage canisters",
+    "message": "Salvageable drive coils, capacitor banks, and hull fragments from a destroyed vessel. Scooping extracts engineering components directly into micro-storage."
+  },
   "SLAVES": {
     "description": "",
     "message": "slaves"

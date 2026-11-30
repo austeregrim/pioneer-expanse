@@ -134,6 +134,8 @@ private:
 		Action *toggleSpeedLimiter;
 		Action *toggleSupercruise;
 		Action *toggleTransponder;
+		Action *sublightBoost;
+		Action *triggerBoostCell;
 
 		// Landing Controls
 		Action *toggleLandingGear;
@@ -200,6 +202,7 @@ private:
 	ConnectionTicket m_toggleSpeedLimiter;
 	ConnectionTicket m_toggleSupercruise;
 	ConnectionTicket m_toggleTransponder;
+	ConnectionTicket m_triggerBoostCell;
 	ConnectionTicket m_selectTarget;
 	ConnectionTicket m_clearNavTarget;
 	ConnectionTicket m_clearCombatTarget;

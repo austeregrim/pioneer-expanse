@@ -25,9 +25,6 @@ local scanDisplay = {
 	icon = icons.equip_orbit_scanner,
 	tooltip = ls.SCAN_MANAGER or "Scan Manager",
 	exclusive = false,
-	getWidth = function(self, baseWidth)
-		return math.clamp(math.floor(baseWidth * 0.52), 250, 340)
-	end,
 
 	debugReload = function()
 		package.reimport('pigui.libs.item-card')

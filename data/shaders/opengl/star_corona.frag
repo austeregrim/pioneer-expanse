@@ -7,7 +7,7 @@
 in vec2 coronaUV;
 
 // starColor:  rgb = spectral star color, a = quad half-extent in stellar radii (e.g. 2.6)
-// starBasisX: xyz = billboard +X axis in star-local 3D coordinates
+// starBasisX: xyz = billboard +X axis in star-local 3D coordinates, w = projected polar semi-axis ratio bProj in (0, 1]
 // starBasisY: xyz = billboard +Y axis in star-local 3D coordinates
 uniform vec4 starColor;
 uniform vec4 starBasisX;
@@ -73,8 +73,12 @@ void main(void)
 		discard;
 
 	// Map 2D billboard radial direction into 3D star-local space so flares and streamers
-	// stay locked to the rotating star surface and orbit naturally in 3D
-	vec2 dir = p / max(r, 0.0001);
+	// stay locked to the rotating star surface and orbit naturally in 3D, matching oblate star silhouette
+	float bProj = (starBasisX.w > 0.05) ? starBasisX.w : 1.0;
+	vec2 pEllip = vec2(p.x, p.y / bProj);
+	float rEllip = length(pEllip);
+
+	vec2 dir = pEllip / max(rEllip, 0.0001);
 	vec3 bX = normalize(starBasisX.xyz);
 	vec3 bY = normalize(starBasisY.xyz);
 	vec3 limbDir = normalize(dir.x * bX + dir.y * bY);
@@ -83,13 +87,13 @@ void main(void)
 	vec3 baseCol = clamp(starColor.rgb, vec3(0.12), vec3(1.0));
 	vec3 hotCol = mix(baseCol, vec3(1.0, 0.96, 0.85), 0.65);
 
-	// Distance outside stellar photosphere limb (r = 1.0)
-	float h = max(0.0, r - 0.97);
+	// Distance outside stellar photosphere limb (rEllip = 1.0)
+	float h = max(0.0, rEllip - 0.97);
 
 	// 1. Tight boiling chromosphere atmosphere hugging the star's limb (constant angular frequency)
 	vec3 chromoAnim = vec3(sin(t * 0.35) * 0.45, cos(t * 0.27) * 0.45, sin(t * 0.21 + 1.3) * 0.45);
 	float chromoNoise = fbm3D(limbDir * 4.2 + chromoAnim);
-	float chromosphere = exp(-h * (13.5 - 3.5 * chromoNoise)) * smoothstep(0.88, 1.0, r);
+	float chromosphere = exp(-h * (13.5 - 3.5 * chromoNoise)) * smoothstep(0.88, 1.0, rEllip);
 
 	// 2. Animated radial coronal streamers / plasma plumes (constant angular frequency + bounded dual-phase outward flow)
 	float flowPhase1 = fract(h * 0.45 - t * 0.12);
@@ -104,7 +108,7 @@ void main(void)
 	float finePlumes = mix(p1, p2, flowBlend);
 
 	float plumeMask = smoothstep(0.36, 0.76, streamerNoise * 0.72 + finePlumes * 0.28);
-	float streamers = exp(-h * 3.1) * plumeMask * smoothstep(0.92, 1.03, r);
+	float streamers = exp(-h * 3.1) * plumeMask * smoothstep(0.92, 1.03, rEllip);
 
 	// 3. Soft wide atmospheric corona glow
 	float outerCorona = exp(-h * 1.95) * 0.36;

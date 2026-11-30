@@ -4,6 +4,7 @@
 #ifndef _PLAYER_H
 #define _PLAYER_H
 
+#include "MaterialsInventory.h"
 #include "Ship.h"
 #include "ShipCockpit.h"
 
@@ -64,6 +65,11 @@ public:
 	bool IsTakeoffFromStation() const { return IsTakingOff() && m_takeoffFromStation; }
 	float GetTakeoffTimeElapsed() const { return m_takeoffDuration - m_takeoffTimer; }
 
+	MaterialsInventory &GetMaterials() { return m_materials; }
+	const MaterialsInventory &GetMaterials() const { return m_materials; }
+	double GetFsdJumpBoost() const { return m_fsdJumpBoost; }
+	void SetFsdJumpBoost(double mult) { m_fsdJumpBoost = Clamp(mult, 1.0, 2.5); }
+
 protected:
 	virtual void SaveToJson(Json &jsonObj, Space *space) override;
 
@@ -81,6 +87,8 @@ private:
 	float m_takeoffDuration;
 	bool m_takeoffFromStation;
 	bool m_hyperspaceJumpSoundPlayed = false;
+	MaterialsInventory m_materials;
+	double m_fsdJumpBoost = 1.0;
 };
 
 #endif /* _PLAYER_H */
