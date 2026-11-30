@@ -2013,7 +2013,7 @@ void SectorMap::InitMacroGalaxy()
 			rgba[i * 4 + 3] = Uint8(Clamp(kPeak * 255.0f, 0.0f, 255.0f));
 		}
 
-		const vector3f texSize(float(kTexSize), float(kTexSize), 0.f);
+		const vector3f texSize(static_cast<float>(kTexSize), static_cast<float>(kTexSize), 0.f);
 		const Graphics::TextureDescriptor texDesc(
 			Graphics::TEXTURE_RGBA_8888, texSize, Graphics::LINEAR_CLAMP, false, false, false, 0, Graphics::TEXTURE_2D);
 		m_galaxyDensityTex.Reset(m_context.renderer->CreateTexture(texDesc));
