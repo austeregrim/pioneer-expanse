@@ -899,7 +899,7 @@ void Pi::App::PreUpdate()
 	if (Pi::renderer) {
 		if (Pi::game) {
 			// Tie animated shaders (clouds, oceans, star plasma) to simulation time so Time Stop freezes them cleanly
-			Pi::renderer->SetShaderTime(float(std::fmod(Pi::game->GetTime(), 86400.0)));
+			Pi::renderer->SetShaderTime(float(std::fmod(Pi::game->GetTime(), 10000.0)));
 		} else {
 			Pi::renderer->SetShaderTime(float(SDL_GetTicks64() % 3600000ULL) * 0.001f);
 		}
@@ -1007,8 +1007,14 @@ void GameLoop::Update(float deltaTime)
 				break;
 			}
 
+			const bool wasHyperspace = Pi::game->IsHyperspace();
 			Pi::game->TimeStep(step);
 			BaseSphere::UpdateAllBaseSphereDerivatives();
+
+			if (wasHyperspace && !Pi::game->IsHyperspace()) {
+				accumulator = 0.0;
+				break;
+			}
 
 			accumulator -= step;
 		}

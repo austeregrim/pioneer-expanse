@@ -5,12 +5,19 @@ local Event           = require 'Event'
 local FactionRoles    = require 'FactionRoles'
 local FactionStanding = require 'FactionStanding'
 local Game            = require 'Game'
+local SystemPath      = require 'SystemPath'
 
 local FrontlineCommon = {}
 
 FrontlineCommon.FRONTLINE_CRISIS_TYPES = {
 	BLOCKADE = true,
 	INSURGENCY = true,
+	PIRATE_RAID = true,
+}
+
+FrontlineCommon.CIVIL_DEFENSE_CRISIS_TYPES = {
+	OUTBREAK = true,
+	FAMINE = true,
 	INDUSTRIAL_DISASTER = true,
 }
 
@@ -52,6 +59,34 @@ function FrontlineCommon.IsFrontlineCrisis(crisis)
 	if not crisis then return false end
 	return crisis.category == "FRONTLINE"
 		or FrontlineCommon.FRONTLINE_CRISIS_TYPES[crisis.type] == true
+end
+
+function FrontlineCommon.IsCivilDefenseCrisis(crisis)
+	if not crisis then return false end
+	return FrontlineCommon.CIVIL_DEFENSE_CRISIS_TYPES[crisis.type] == true
+end
+
+function FrontlineCommon.ResolveCrisisPath(crisis, maxRangeLy)
+	if not crisis then return nil, nil end
+	local p = crisis.systemPath
+	if type(p) == "table" and p.x ~= nil and p.y ~= nil and p.z ~= nil and p.i ~= nil then
+		local okPath, sysPath = pcall(SystemPath.New, p.x, p.y, p.z, p.i)
+		if okPath and sysPath then
+			local okSys, starSys = pcall(function() return sysPath:GetStarSystem() end)
+			if okSys and starSys then
+				if crisis.system and crisis.system ~= "" then
+					systemPathCache[string.lower(crisis.system)] = sysPath
+				end
+				return sysPath, starSys
+			end
+		end
+	elseif type(p) == "userdata" and p.GetStarSystem then
+		local okSys, starSys = pcall(function() return p:GetStarSystem() end)
+		if okSys and starSys then
+			return p:SystemOnly(), starSys
+		end
+	end
+	return FrontlineCommon.ResolveSystemByName(crisis.system, maxRangeLy)
 end
 
 function FrontlineCommon.ResolveSystemByName(systemName, maxRangeLy)
@@ -109,21 +144,75 @@ function FrontlineCommon.GetActiveFrontlines(factionFilter, maxRangeLy)
 	if not macro or not macro.GetActiveCrises then return {} end
 
 	local crises = macro.GetActiveCrises() or {}
+	local curSysPath = (Game.system and Game.system.path) and Game.system.path:SystemOnly() or nil
 	local results = {}
 	for _, c in ipairs(crises) do
 		if FrontlineCommon.IsFrontlineCrisis(c) and c.system then
-			local systemPath, starSystem = FrontlineCommon.ResolveSystemByName(c.system, maxRangeLy or 60)
+			local systemPath, starSystem = FrontlineCommon.ResolveCrisisPath(c, maxRangeLy or 60)
 			if systemPath and starSystem then
-				local factionName = (starSystem.faction and starSystem.faction.name) or "Independent"
+				local factionName = c.factionName or (starSystem.faction and starSystem.faction.name) or "Independent"
 				if not factionFilter or factionName == factionFilter then
-					table.insert(results, {
-						crisis = c,
-						systemName = c.system,
-						systemPath = systemPath,
-						starSystem = starSystem,
-						factionName = factionName,
-						severity = c.severity or 1,
-					})
+					local withinRange = true
+					if maxRangeLy and curSysPath then
+						local okDist, dist = pcall(function() return curSysPath:DistanceTo(systemPath) end)
+						if okDist and dist and dist > maxRangeLy then
+							withinRange = false
+						end
+					end
+					if withinRange then
+						table.insert(results, {
+							crisis = c,
+							systemName = c.system,
+							systemPath = systemPath,
+							starSystem = starSystem,
+							factionName = factionName,
+							opponentFaction = c.opponentFaction,
+							conflictReason = c.conflictReason,
+							isBorder = c.isBorder == true,
+							severity = c.severity or 1,
+							progress = c.progress or 0,
+							progressRate = c.progressRate or 2.0,
+						})
+					end
+				end
+			end
+		end
+	end
+	return results
+end
+
+function FrontlineCommon.GetCivilDefenseCrises(factionFilter, maxRangeLy)
+	local macro = getMacroEngine()
+	if not macro or not macro.GetActiveCrises then return {} end
+
+	local crises = macro.GetActiveCrises() or {}
+	local curSysPath = (Game.system and Game.system.path) and Game.system.path:SystemOnly() or nil
+	local results = {}
+	for _, c in ipairs(crises) do
+		if FrontlineCommon.IsCivilDefenseCrisis(c) and c.system then
+			local systemPath, starSystem = FrontlineCommon.ResolveCrisisPath(c, maxRangeLy or 60)
+			if systemPath and starSystem then
+				local factionName = c.factionName or (starSystem.faction and starSystem.faction.name) or "Independent"
+				if not factionFilter or factionName == factionFilter then
+					local withinRange = true
+					if maxRangeLy and curSysPath then
+						local okDist, dist = pcall(function() return curSysPath:DistanceTo(systemPath) end)
+						if okDist and dist and dist > maxRangeLy then
+							withinRange = false
+						end
+					end
+					if withinRange then
+						table.insert(results, {
+							crisis = c,
+							systemName = c.system,
+							systemPath = systemPath,
+							starSystem = starSystem,
+							factionName = factionName,
+							severity = c.severity or 1,
+							progress = c.progress or 0,
+							progressRate = c.progressRate or 4.0,
+						})
+					end
 				end
 			end
 		end

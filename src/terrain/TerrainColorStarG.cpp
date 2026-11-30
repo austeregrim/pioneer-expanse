@@ -2,11 +2,9 @@
 // Licensed under the terms of the GPL v3. See licenses/GPL-3.txt
 
 #include "Terrain.h"
-#include "TerrainFeature.h"
 #include "TerrainNoise.h"
 
 using namespace TerrainNoise;
-using namespace TerrainFeature;
 
 template <>
 const char *TerrainColorFractal<TerrainColorStarG>::GetColorFractalName() const { return "StarG"; }
@@ -15,44 +13,38 @@ template <>
 TerrainColorFractal<TerrainColorStarG>::TerrainColorFractal(const SystemBody *body) :
 	Terrain(body)
 {
-	double height = m_maxHeightInMeters * 0.1;
-	SetFracDef(0, height, 8e8, 1000.0);
-	SetFracDef(1, height, 7e8, 10000.0);
-	SetFracDef(2, height, 4e6, 100.0);
-	SetFracDef(3, height, 2e5, 100.0);
+	const double height = m_maxHeightInMeters * 0.1;
+	const double r = std::max(m_planetRadius, 1.0);
+	SetFracDef(0, height, r * 0.55, r * 0.55 / 32.0);
+	SetFracDef(1, height, r * 0.22, r * 0.22 / 32.0);
+	SetFracDef(2, height, r * 0.08, r * 0.08 / 32.0);
+	SetFracDef(3, height, r * 0.03, r * 0.03 / 16.0);
 }
 
 template <>
 vector3d TerrainColorFractal<TerrainColorStarG>::GetColor(const vector3d &p, double height, const vector3d &norm) const
 {
-	double n;
+	const vector3d warp(
+		noise(p * 3.1),
+		noise(p * 3.1 + vector3d(5.2, 1.3, 2.8)),
+		noise(p * 3.1 + vector3d(-2.7, 4.9, 6.1)));
+	const vector3d pw = p + warp * 0.10;
+
+	const double macro = octavenoise(m_fracdef[0], 0.55, pw);
+	const double cells = billow_octavenoise(m_fracdef[1], 0.55, pw) * 0.5;
+	const double r1 = ridged_octavenoise(m_fracdef[1], 0.65, pw);
+	const double r2 = ridged_octavenoise(m_fracdef[2], 0.65, p);
+	const double micro = octavenoise(m_fracdef[3], 0.55, p);
+
+	const double ridges = Clamp(r1 * 0.6 + r2 * 0.4, 0.0, 1.0);
+	const double ridgeBoost = ridges * ridges;
+	const double t = Clamp(macro * 0.42 + cells * 0.26 + micro * 0.18 + ridgeBoost * 0.14, 0.0, 1.0);
+
 	vector3d col;
-	n = octavenoise(m_fracdef[0], 0.5, p) * 0.5;
-	n += voronoiscam_octavenoise(m_fracdef[1], 0.5, p) * 0.5;
-	n += octavenoise(m_fracdef[0], 0.5, p) * billow_octavenoise(m_fracdef[1], 0.5, p);
-	n += octavenoise(m_fracdef[2], 0.5, p) * 0.5 * Clamp(m_fracdef[0].amplitude - 0.2, 0.0, 1.0);
-	n += 15.0 * billow_octavenoise(m_fracdef[0], 0.8, noise(p * 3.142) * p) *
-		megavolcano_function(m_fracdef[1], p);
-	n *= n * 0.15;
-	n = 1.0 - n;
-	if (n > 0.666) {
-		//n -= 0.666; n *= 3.0;
-		//col = interpolate_color(n, vector3d(1.0, 1.0, 1.0), vector3d(1.0, 1.0, 1.0) );
-		col = vector3d(1.0, 1.0, 1.0);
-		return col;
-	} else if (n > 0.333) {
-		n -= 0.333;
-		n *= 3.0;
-		col = interpolate_color(n, vector3d(.6, .6, .0), vector3d(1.0, 1.0, 1.0));
-		return col;
-	} else if (n > 0.05) {
-		n -= 0.05;
-		n *= 3.533;
-		col = interpolate_color(n, vector3d(.8, .8, .0), vector3d(.6, .6, .0));
-		return col;
+	if (t < 0.45) {
+		col = interpolate_color(t / 0.45, vector3d(0.38, 0.16, 0.02), vector3d(0.82, 0.62, 0.22));
 	} else {
-		n *= 20.0;
-		col = interpolate_color(n, vector3d(.02, .0, .0), vector3d(.8, .8, .0));
-		return col;
+		col = interpolate_color((t - 0.45) / 0.55, vector3d(0.82, 0.62, 0.22), vector3d(0.98, 0.92, 0.72));
 	}
+	return interpolate_color(ridgeBoost * 0.55, col, vector3d(1.0, 0.98, 0.88));
 }

@@ -25,6 +25,7 @@
 #include "WorldView.h"
 #include "buildopts.h"
 #include "core/GZipFormat.h"
+#include "galaxy/Factions.h"
 #include "galaxy/Galaxy.h"
 #include "galaxy/SystemBody.h"
 #include "pigui/LuaPiGui.h"
@@ -511,6 +512,12 @@ static int l_game_get_requested_time_acceleration(lua_State *l)
 	return pushTimeAccel(l, accel);
 }
 
+static int l_game_get_time_accel_rate(lua_State *l)
+{
+	LuaPush(l, Pi::game ? double(Pi::game->GetTimeAccelRate()) : 0.0);
+	return 1;
+}
+
 static int l_game_set_time_acceleration(lua_State *l)
 {
 	const std::string accel = LuaPull<std::string>(l, 1);
@@ -820,6 +827,74 @@ static int l_game_set_planet_inspector_enabled(lua_State *l)
 	return 0;
 }
 
+/*
+ * Function: GetFactions
+ *
+ * Return an array of all valid major <Faction> objects with a homeworld in the current galaxy.
+ *
+ * > factions = Game.GetFactions()
+ *
+ * Return:
+ *
+ *   factions - array of <Faction> objects
+ */
+static int l_game_get_factions(lua_State *l)
+{
+	lua_newtable(l);
+	if (!Pi::game || !Pi::game->GetGalaxy())
+		return 1;
+	FactionsDatabase *db = Pi::game->GetGalaxy()->GetFactions();
+	if (!db)
+		return 1;
+	int idx = 1;
+	const Uint32 count = db->GetNumFactions();
+	for (Uint32 i = 0; i < count; ++i) {
+		const Faction *f = db->GetFaction(i);
+		if (!f || !f->IsValid() || !f->hasHomeworld)
+			continue;
+		lua_pushinteger(l, idx++);
+		LuaObject<Faction>::PushToLua(const_cast<Faction *>(f));
+		lua_settable(l, -3);
+	}
+	return 1;
+}
+
+/*
+ * Function: GetFaction
+ *
+ * Look up a <Faction> by its exact name in the current galaxy.
+ *
+ * > faction = Game.GetFaction(name)
+ *
+ * Parameters:
+ *
+ *   name - string name of the faction
+ *
+ * Return:
+ *
+ *   faction - <Faction> object or nil if not found
+ */
+static int l_game_get_faction(lua_State *l)
+{
+	std::string name = LuaPull<std::string>(l, 1);
+	if (!Pi::game || !Pi::game->GetGalaxy()) {
+		lua_pushnil(l);
+		return 1;
+	}
+	FactionsDatabase *db = Pi::game->GetGalaxy()->GetFactions();
+	if (!db) {
+		lua_pushnil(l);
+		return 1;
+	}
+	const Faction *f = db->GetFaction(name);
+	if (!f || !f->IsValid()) {
+		lua_pushnil(l);
+		return 1;
+	}
+	LuaObject<Faction>::PushToLua(const_cast<Faction *>(f));
+	return 1;
+}
+
 void LuaGame::Register()
 {
 	lua_State *l = Lua::manager->GetLuaState();
@@ -852,6 +927,7 @@ void LuaGame::Register()
 		{ "SetTimeAcceleration", l_game_set_time_acceleration },
 		{ "GetTimeAcceleration", l_game_get_time_acceleration },
 		{ "GetRequestedTimeAcceleration", l_game_get_requested_time_acceleration },
+		{ "GetTimeAccelRate", l_game_get_time_accel_rate },
 		{ "GetHyperspaceTravelledPercentage", l_game_get_hyperspace_travelled_percentage },
 		{ "GetHyperspaceProgress", l_game_get_hyperspace_progress },
 		{ "GetHyperspaceDuration", l_game_get_hyperspace_duration },
@@ -872,6 +948,9 @@ void LuaGame::Register()
 		{ "SetConfigFloat", l_game_set_config<float> },
 		{ "GetConfigString", l_game_get_config<std::string> },
 		{ "SetConfigString", l_game_set_config<std::string> },
+
+		{ "GetFactions", l_game_get_factions },
+		{ "GetFaction", l_game_get_faction },
 
 		{ 0, 0 }
 	};

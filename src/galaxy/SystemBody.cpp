@@ -566,6 +566,10 @@ void SystemBody::CalcAtmosphereParams(AtmosphereParameters &params) const
 {
 	PROFILE_SCOPED()
 
+	std::fill(std::begin(params.logDensityMap), std::end(params.logDensityMap), vector2f(-128.0f, -128.0f));
+	std::fill(std::begin(params.logDensityMapR), std::end(params.logDensityMapR), 0.0f);
+	std::fill(std::begin(params.logDensityMapM), std::end(params.logDensityMapM), 0.0f);
+
 	double atmosDensity;
 
 	GetAtmosphereFlavor(&params.atmosCol, &atmosDensity);
@@ -573,6 +577,13 @@ void SystemBody::CalcAtmosphereParams(AtmosphereParameters &params) const
 	atmosDensity *= 1e-5;
 
 	params.atmosDensity = static_cast<float>(atmosDensity);
+	if (m_atmosRadius <= 1.0) {
+		params.atmosDensity = 0.0f;
+		params.atmosRadius = 1.0f;
+		params.atmosInvScaleHeight = 20.0f;
+		params.planetRadius = static_cast<float>(GetRadius());
+		return;
+	}
 
 	// Derive per-planet Rayleigh/Mie spectral scattering coefficients from atmospheric chemistry
 	const double ox = m_atmosOxidizing.ToDouble();

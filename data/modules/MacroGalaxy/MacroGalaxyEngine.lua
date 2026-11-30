@@ -7,10 +7,13 @@ local Timer      = require 'Timer'
 local Format     = require 'Format'
 local Serializer = require 'Serializer'
 local Rand       = require 'Rand'
+local SystemPath = require 'SystemPath'
 local InterCast  = require 'modules.InterCast.InterCast'
 
 local MacroGalaxyEngine = {}
 local macroTimerActive = false
+local factionNeighborCache = nil
+local factionSystemCache = {}
 
 ---@class MacroCrisis
 ---@field id string
@@ -260,7 +263,7 @@ local CRISIS_DEFINITIONS = {
 	},
 
 	INDUSTRIAL_DISASTER = {
-		category = "FRONTLINE",
+		category = "HUMANITARIAN",
 		stages = {
 			[1] = {
 				name = "Catastrophic Facility Rupture",
@@ -308,6 +311,33 @@ local CRISIS_DEFINITIONS = {
 				headline = "TARIFF TRUCE: INTER-SYSTEM SUMMIT RATIFIES FREE-TRADE TREATY IN %s",
 				summary = "Diplomats repeal punitive tariffs; customs duties normalized across interstellar lanes.",
 				body = "A landmark bilateral trade pact signed in %s has dismantled all emergency border tariffs and restored reciprocal most-favored-nation trading status. Commercial shipping schedules are rapidly realigning to clear border backlogs.",
+				urgent = false,
+			},
+		}
+	},
+
+	PIRATE_RAID = {
+		category = "FRONTLINE",
+		stages = {
+			[1] = {
+				name = "Pirate Incursions Reported",
+				headline = "PIRATE ACTIVITY: CORSAIR RAIDS REPORTED IN %s SHIPPING LANES",
+				summary = "Armed raider wings harass outer-belt freighters and probe orbital patrol perimeters.",
+				body = "Local traffic control in %s has issued a commerce advisory following coordinated pirate ambushes along inbound jump corridors. Naval patrols are sweeping outer beacons while merchant captains are urged to travel in armed convoys.",
+				urgent = false,
+			},
+			[2] = {
+				name = "Cartel Raiding Escalation",
+				headline = "CORSAIR ESCALATION: ARMED RAIDER FLOTILLAS THREATEN %s TRADE ROUTES",
+				summary = "Organized pirate flotillas contest navigation buoys and interdict civilian haulers.",
+				body = "Pirate syndicate raiders have established staging anchors across %s, overwhelming routine customs patrols. System command has authorized naval combat patrols, convoy escorts, and priority supply runs to keep starport lifelines open.",
+				urgent = true,
+			},
+			[3] = {
+				name = "Trade Lanes Secured",
+				headline = "LANES CLEARED: NAVAL PATROLS SUPPRESS PIRATE CELL IN %s",
+				summary = "Joint defense wings scatter raider flotillas; commercial shipping lanes reopen.",
+				body = "Sustained naval sweeps and escort operations in %s have dismantled the corsair staging network. Surviving raider craft have retreated beyond sensor range, restoring normal hyperlane transit.",
 				urgent = false,
 			},
 		}
@@ -434,6 +464,16 @@ function MacroGalaxyEngine.GetCommodityEffectsForCrisis(crisis)
 				note = isRes and "RECERTIFICATION RECOVERY: +10% Supply Tightness" or "REFINERY CORE BREACH: +45% Propellant & Parts Shortage",
 			}
 		}
+	elseif cType == "PIRATE_RAID" then
+		return {
+			{
+				label = "Weapons, Consumer Goods, Metal Alloys",
+				patterns = { "WEAPON", "CONSUMER", "ALLOY" },
+				buyMult = isRes and 1.05 or 1.35,
+				sellMult = isRes and 1.05 or 1.35,
+				note = isRes and "LANES REOPENING: +5% Residual Transit Premium" or "CORSAIR RAIDS: +35% Escort & Replacement Parts Premium",
+			}
+		}
 	end
 	return {}
 end
@@ -472,6 +512,8 @@ function MacroGalaxyEngine.GetPiracyEffectForCrisis(crisis)
 		return { threatDeltaPct = 6.0, note = "Insurgent Raiding Activity (+6% effective lawlessness / interdiction risk)" }
 	elseif crisis.type == "BLOCKADE" then
 		return { threatDeltaPct = 6.0, note = "Contested Exclusion Zone (+6% interdiction & hostile patrol risk)" }
+	elseif crisis.type == "PIRATE_RAID" then
+		return { threatDeltaPct = 8.0, note = "Active Pirate Cartel Raids (+8% interdiction & hostile patrol risk)" }
 	end
 	return nil
 end
@@ -500,52 +542,307 @@ local function buildCrisisArticleEffects(crisis)
 	}
 end
 
-local function seedEmergentCrisis(preferredSystem)
-	local usedSystems = {}
-	for _, c in ipairs(activeCrises) do
-		usedSystems[c.system] = true
-	end
+local TARGET_GALAXY_CRISES = 20
 
-	local eligible = {}
-	for _, sys in ipairs(REGIONAL_SYSTEMS) do
-		if not usedSystems[sys] then
-			table.insert(eligible, sys)
+local ALL_CRISIS_TYPES = {
+	"OUTBREAK", "FAMINE", "BLOCKADE", "INSURGENCY", "PIRATE_RAID",
+	"MINERAL_RUSH", "LABOR_STRIKE", "SUPPLY_GLUT", "ANTITRUST_PROBE",
+	"INDUSTRIAL_DISASTER", "TARIFF_WAR"
+}
+
+local FRONTLINE_CRISIS_TYPES = { "BLOCKADE", "INSURGENCY", "PIRATE_RAID" }
+
+local CONFLICT_REASON_MAP = {
+	BLOCKADE = "BORDER_WAR",
+	PIRATE_RAID = "PIRATE_RAID",
+	INSURGENCY = "INSURGENCY",
+	OUTBREAK = "CIVIL_EMERGENCY",
+	FAMINE = "CIVIL_EMERGENCY",
+	INDUSTRIAL_DISASTER = "CIVIL_EMERGENCY",
+	MINERAL_RUSH = "ECONOMIC",
+	SUPPLY_GLUT = "ECONOMIC",
+	LABOR_STRIKE = "POLITICAL",
+	ANTITRUST_PROBE = "POLITICAL",
+	TARIFF_WAR = "POLITICAL",
+}
+
+local function getFactionRoles()
+	local ok, mod = pcall(require, 'FactionRoles')
+	if ok and mod then return mod end
+	return nil
+end
+
+local function isStatelessFaction(factionName)
+	if not factionName or factionName == "" then return true end
+	local fr = getFactionRoles()
+	if fr and fr.IsStatelessFaction then
+		return fr.IsStatelessFaction(factionName)
+	end
+	return factionName == "Independent" or factionName == "Independent Systems" or factionName == "Local Authority"
+end
+
+local function getEnlistedFactionName()
+	local fr = getFactionRoles()
+	if fr and fr.GetActiveEnlistment then
+		return fr.GetActiveEnlistment()
+	end
+	return nil
+end
+
+local function clearGeoCaches()
+	factionNeighborCache = nil
+	factionSystemCache = {}
+end
+
+local function ensureNeighborCache()
+	if factionNeighborCache then return factionNeighborCache end
+	factionNeighborCache = {}
+	if not Game.GetFactions then return factionNeighborCache end
+
+	local okF, rawFactions = pcall(Game.GetFactions)
+	if not okF or not rawFactions then return factionNeighborCache end
+
+	local valid = {}
+	for _, f in ipairs(rawFactions) do
+		if f and f.name and not isStatelessFaction(f.name) and f.hasHomeworld and f.homeworld then
+			table.insert(valid, {
+				name = f.name,
+				sx = f.homeworld.sectorX or 0,
+				sy = f.homeworld.sectorY or 0,
+				sz = f.homeworld.sectorZ or 0,
+			})
 		end
 	end
 
-	if #eligible == 0 then return nil end
+	for i, a in ipairs(valid) do
+		local neighbors = {}
+		for j, b in ipairs(valid) do
+			if i ~= j then
+				local dx = a.sx - b.sx
+				local dy = a.sy - b.sy
+				local dz = a.sz - b.sz
+				local distLy = 8.0 * math.sqrt(dx * dx + dy * dy + dz * dz)
+				table.insert(neighbors, { name = b.name, distLy = distLy })
+			end
+		end
+		table.sort(neighbors, function(x, y) return x.distLy < y.distLy end)
+		local top = {}
+		for k = 1, math.min(3, #neighbors) do
+			table.insert(top, neighbors[k])
+		end
+		factionNeighborCache[a.name] = top
+	end
 
-	local seed = math.floor(Game.time or 98765) + #activeCrises
-	local rand = Rand.New(seed)
-	local targetSys = preferredSystem or eligible[rand:Integer(1, #eligible)]
+	return factionNeighborCache
+end
 
-	local typeKeys = {
-		"OUTBREAK", "FAMINE", "BLOCKADE", "INSURGENCY", "MINERAL_RUSH", "LABOR_STRIKE",
-		"SUPPLY_GLUT", "ANTITRUST_PROBE", "INDUSTRIAL_DISASTER", "TARIFF_WAR"
+local function resolveFactionSystems(factionName)
+	if not factionName or isStatelessFaction(factionName) then return {} end
+	if factionSystemCache[factionName] ~= nil then
+		return factionSystemCache[factionName]
+	end
+
+	local neighborsMap = ensureNeighborCache()
+	if not Game.GetFaction then
+		factionSystemCache[factionName] = {}
+		return {}
+	end
+
+	local okF, faction = pcall(Game.GetFaction, factionName)
+	if not okF or not faction or not faction.hasHomeworld or not faction.homeworld then
+		factionSystemCache[factionName] = {}
+		return {}
+	end
+
+	local homePath = faction.homeworld:SystemOnly()
+	local okHome, homeSys = pcall(function() return homePath:GetStarSystem() end)
+	if not okHome or not homeSys then
+		factionSystemCache[factionName] = {}
+		return {}
+	end
+
+	local nearbyPop = {}
+	local okNear, resNear = pcall(function()
+		return homeSys:GetNearbySystems(24, function(s)
+			return #s:GetStationPaths() > 0
+		end)
+	end)
+	if okNear and resNear then
+		nearbyPop = resNear
+	end
+
+	local owned = {}
+	local foreign = {}
+	local seenNames = {}
+
+	local function classifySystem(s)
+		if not s or not s.name or seenNames[s.name] then return end
+		local stPaths = s:GetStationPaths()
+		if not stPaths or #stPaths == 0 then return end
+		seenNames[s.name] = true
+		local sf = (s.faction and s.faction.name) or "Independent"
+		if sf == factionName then
+			table.insert(owned, s)
+		elseif not isStatelessFaction(sf) then
+			table.insert(foreign, { sys = s, factionName = sf })
+		end
+	end
+
+	classifySystem(homeSys)
+	for _, s in ipairs(nearbyPop) do
+		classifySystem(s)
+	end
+
+	local topNeighbor = neighborsMap[factionName] and neighborsMap[factionName][1] and neighborsMap[factionName][1].name or nil
+	local borderThreshold = math.max(8.0, (faction.radius or 24) * 0.45)
+
+	local entries = {}
+	for _, s in ipairs(owned) do
+		local closestForeign = nil
+		local closestForeignDist = math.huge
+		for _, fEntry in ipairs(foreign) do
+			local okD, d = pcall(function() return s:DistanceTo(fEntry.sys) end)
+			if okD and d and d <= 18.0 and d < closestForeignDist then
+				closestForeignDist = d
+				closestForeign = fEntry.factionName
+			end
+		end
+
+		local isBorder = (closestForeign ~= nil)
+		local neighborFaction = closestForeign
+		if not isBorder then
+			local okHD, hd = pcall(function() return s:DistanceTo(homeSys) end)
+			if okHD and hd and hd >= borderThreshold and topNeighbor then
+				isBorder = true
+				neighborFaction = topNeighbor
+			end
+		end
+
+		local sysPath = s.path:SystemOnly()
+		table.insert(entries, {
+			name = s.name,
+			path = sysPath,
+			factionName = factionName,
+			isBorder = isBorder,
+			neighborFaction = neighborFaction or topNeighbor,
+			lawlessness = s.lawlessness or 0.20,
+			stationCount = #s:GetStationPaths(),
+		})
+	end
+
+	factionSystemCache[factionName] = entries
+	return entries
+end
+
+function MacroGalaxyEngine.GetFactionSystems(factionName)
+	return resolveFactionSystems(factionName)
+end
+
+local function serializePath(sysPath)
+	if not sysPath then return nil end
+	return {
+		x = sysPath.sectorX,
+		y = sysPath.sectorY,
+		z = sysPath.sectorZ,
+		i = sysPath.systemIndex,
 	}
-	local chosenType = typeKeys[rand:Integer(1, #typeKeys)]
+end
+
+local function chooseCrisisTypeForCandidate(cand, rand, preferFrontline)
+	if preferFrontline then
+		local roll = rand:Number(0, 1)
+		if cand.isBorder and cand.neighborFaction then
+			if roll < 0.50 then return "BLOCKADE"
+			elseif roll < 0.75 then return "PIRATE_RAID"
+			else return "INSURGENCY" end
+		elseif (cand.lawlessness or 0) >= 0.30 then
+			if roll < 0.55 then return "PIRATE_RAID"
+			else return "INSURGENCY" end
+		else
+			if roll < 0.45 then return "PIRATE_RAID"
+			elseif roll < 0.75 then return "INSURGENCY"
+			elseif cand.neighborFaction then return "BLOCKADE"
+			else return "PIRATE_RAID" end
+		end
+	end
+
+	if cand.isBorder and cand.neighborFaction then
+		local pool = {
+			"BLOCKADE", "BLOCKADE", "PIRATE_RAID", "INSURGENCY",
+			"TARIFF_WAR", "OUTBREAK", "FAMINE", "MINERAL_RUSH",
+			"LABOR_STRIKE", "SUPPLY_GLUT", "ANTITRUST_PROBE", "INDUSTRIAL_DISASTER"
+		}
+		return pool[rand:Integer(1, #pool)]
+	end
+
+	if (cand.lawlessness or 0) >= 0.30 then
+		local pool = {
+			"PIRATE_RAID", "PIRATE_RAID", "INSURGENCY", "OUTBREAK",
+			"FAMINE", "MINERAL_RUSH", "LABOR_STRIKE", "SUPPLY_GLUT",
+			"ANTITRUST_PROBE", "INDUSTRIAL_DISASTER", "TARIFF_WAR"
+		}
+		return pool[rand:Integer(1, #pool)]
+	end
+
+	return ALL_CRISIS_TYPES[rand:Integer(1, #ALL_CRISIS_TYPES)]
+end
+
+local function createCrisisFromCandidate(cand, chosenType, rand)
 	local def = CRISIS_DEFINITIONS[chosenType]
-	if not def then return nil end
+	if not def or not cand or not cand.name then return nil end
 
 	local stage1 = def.stages[1]
 	local dateStr = formatCurrentDate()
+	local isFrontline = (def.category == "FRONTLINE")
+	local conflictReason = CONFLICT_REASON_MAP[chosenType] or "POLITICAL"
+
+	local opponentFaction = nil
+	if chosenType == "BLOCKADE" then
+		opponentFaction = cand.neighborFaction or "Rival Naval Task Force"
+	elseif chosenType == "PIRATE_RAID" then
+		opponentFaction = "Pirate Cartel"
+	elseif chosenType == "INSURGENCY" then
+		opponentFaction = "Separatist Insurgents"
+	end
+
+	local summary = formatSystemText(stage1.summary, cand.name)
+	local body = formatSystemText(stage1.body, cand.name)
+	if chosenType == "BLOCKADE" and opponentFaction and cand.factionName then
+		summary = summary .. string.format(" Belligerents: %s vs. %s.", cand.factionName, opponentFaction)
+		body = body .. string.format(" Strategic command identifies %s naval elements contesting %s jurisdiction.", opponentFaction, cand.factionName)
+	end
+
+	local progressRate = isFrontline and rand:Number(1.6, 3.2) or rand:Number(3.0, 6.0)
 
 	local crisis = {
-		id = "crisis_" .. tostring(math.floor(Game.time or 0)) .. "_" .. targetSys,
-		system = targetSys,
+		id = "crisis_" .. tostring(math.floor(Game.time or 0)) .. "_" .. cand.name,
+		system = cand.name,
+		systemPath = serializePath(cand.path),
+		factionName = cand.factionName,
+		opponentFaction = opponentFaction,
+		conflictReason = conflictReason,
+		isBorder = cand.isBorder == true,
 		category = def.category,
 		type = chosenType,
 		severity = 1,
 		progress = 0.0,
-		progressRate = rand:Number(6.0, 14.0), -- 6% to 14% per day
-		headline = formatSystemText(stage1.headline, string.upper(targetSys)),
-		summary = formatSystemText(stage1.summary, targetSys),
-		body = formatSystemText(stage1.body, targetSys),
+		progressRate = progressRate,
+		headline = formatSystemText(stage1.headline, string.upper(cand.name)),
+		summary = summary,
+		body = body,
 		urgent = stage1.urgent or false,
 		daysActive = 0,
 	}
 
 	table.insert(activeCrises, crisis)
+
+	if chosenType == "BLOCKADE" and cand.factionName and cand.neighborFaction
+		and not isStatelessFaction(cand.factionName) and not isStatelessFaction(cand.neighborFaction) then
+		local fr = getFactionRoles()
+		if fr and fr.RecordFactionConflict then
+			pcall(fr.RecordFactionConflict, cand.factionName, cand.neighborFaction)
+		end
+	end
 
 	-- Publish launch article in InterCast
 	InterCast.AddArticle({
@@ -553,6 +850,7 @@ local function seedEmergentCrisis(preferredSystem)
 		category = crisis.category,
 		headline = crisis.headline,
 		system = crisis.system,
+		systemPath = cand.path,
 		date = dateStr,
 		bureau = string.format("InterCast %s Bureau", crisis.system),
 		summary = crisis.summary,
@@ -562,6 +860,201 @@ local function seedEmergentCrisis(preferredSystem)
 	})
 
 	return crisis
+end
+
+local function buildUsedSystemsMap()
+	local used = {}
+	for _, c in ipairs(activeCrises) do
+		if c.system then
+			used[string.lower(c.system)] = true
+		end
+	end
+	return used
+end
+
+local function seedEmergentCrisis(preferredSystem, opts)
+	opts = opts or {}
+	local usedSystems = buildUsedSystemsMap()
+	local seed = math.floor(Game.time or 98765) + (#activeCrises * 31) + (opts.seedSalt or 0)
+	local rand = Rand.New(seed)
+
+	-- Mode 1: Targeted faction seeding (e.g. enlisted faction or current system faction)
+	if opts.factionName and not isStatelessFaction(opts.factionName) then
+		local entries = resolveFactionSystems(opts.factionName)
+		local eligible = {}
+		local borderEligible = {}
+		for _, e in ipairs(entries) do
+			if not usedSystems[string.lower(e.name)] then
+				table.insert(eligible, e)
+				if e.isBorder then
+					table.insert(borderEligible, e)
+				end
+			end
+		end
+		if #eligible == 0 then return nil end
+		local pool = (opts.preferFrontline and #borderEligible > 0) and borderEligible or eligible
+		local cand = pool[rand:Integer(1, #pool)]
+		local chosenType = opts.forcedType or chooseCrisisTypeForCandidate(cand, rand, opts.preferFrontline)
+		return createCrisisFromCandidate(cand, chosenType, rand)
+	end
+
+	-- Mode 2: Galaxy-wide seeding across populated factions (bounded lazy cache warm-up)
+	local candidates = {}
+	if Game.GetFactions then
+		local okF, rawFactions = pcall(Game.GetFactions)
+		if okF and rawFactions and #rawFactions > 0 then
+			local allNames = {}
+			for _, f in ipairs(rawFactions) do
+				if f and f.name and not isStatelessFaction(f.name) and f.hasHomeworld then
+					table.insert(allNames, f.name)
+				end
+			end
+
+			-- Always keep current system's faction warmed if applicable
+			if Game.system and Game.system.faction and Game.system.faction.name then
+				resolveFactionSystems(Game.system.faction.name)
+			end
+
+			-- Lazily resolve up to 2 uncached random factions per call so CPU stays tiny
+			if #allNames > 0 then
+				local resolvedNew = 0
+				for _ = 1, math.min(6, #allNames) do
+					if resolvedNew >= 2 then break end
+					local pickName = allNames[rand:Integer(1, #allNames)]
+					if factionSystemCache[pickName] == nil then
+						resolveFactionSystems(pickName)
+						resolvedNew = resolvedNew + 1
+					end
+				end
+			end
+
+			-- Count active crises per faction to spread conflicts around the galaxy
+			local factionCrisisCount = {}
+			for _, c in ipairs(activeCrises) do
+				if c.factionName then
+					factionCrisisCount[c.factionName] = (factionCrisisCount[c.factionName] or 0) + 1
+				end
+			end
+
+			local lowLoadCandidates = {}
+			for fname, entries in pairs(factionSystemCache) do
+				local cnt = factionCrisisCount[fname] or 0
+				for _, e in ipairs(entries) do
+					if not usedSystems[string.lower(e.name)] then
+						if preferredSystem and string.lower(e.name) == string.lower(preferredSystem) then
+							local chosenType = opts.forcedType or chooseCrisisTypeForCandidate(e, rand, opts.preferFrontline)
+							return createCrisisFromCandidate(e, chosenType, rand)
+						end
+						table.insert(candidates, e)
+						if cnt < 2 then
+							table.insert(lowLoadCandidates, e)
+						end
+					end
+				end
+			end
+
+			if #lowLoadCandidates > 0 then
+				candidates = lowLoadCandidates
+			end
+		end
+	end
+
+	if #candidates > 0 then
+		local cand = candidates[rand:Integer(1, #candidates)]
+		local chosenType = opts.forcedType or chooseCrisisTypeForCandidate(cand, rand, opts.preferFrontline)
+		return createCrisisFromCandidate(cand, chosenType, rand)
+	end
+
+	-- Fallback to REGIONAL_SYSTEMS if galaxy factions unavailable
+	local eligible = {}
+	for _, sys in ipairs(REGIONAL_SYSTEMS) do
+		if not usedSystems[string.lower(sys)] then
+			table.insert(eligible, sys)
+		end
+	end
+	if #eligible == 0 then return nil end
+
+	local targetSys = preferredSystem or eligible[rand:Integer(1, #eligible)]
+	local chosenType = opts.forcedType or ALL_CRISIS_TYPES[rand:Integer(1, #ALL_CRISIS_TYPES)]
+	local curFaction = nil
+	if Game.system and Game.system.name and string.lower(Game.system.name) == string.lower(targetSys) then
+		curFaction = Game.system.faction and Game.system.faction.name or nil
+	end
+	return createCrisisFromCandidate({
+		name = targetSys,
+		path = nil,
+		factionName = curFaction,
+		isBorder = false,
+		neighborFaction = nil,
+		lawlessness = 0.25,
+	}, chosenType, rand)
+end
+
+function MacroGalaxyEngine.EnsureEnlistedFactionPresence(factionName)
+	local targetFaction = factionName or getEnlistedFactionName()
+	if not targetFaction or isStatelessFaction(targetFaction) then
+		return 0
+	end
+
+	local entries = resolveFactionSystems(targetFaction)
+	if #entries == 0 then return 0 end
+
+	local totalCount = 0
+	local frontlineCount = 0
+	for _, c in ipairs(activeCrises) do
+		local cFaction = c.factionName
+		if cFaction == targetFaction then
+			totalCount = totalCount + 1
+			if c.category == "FRONTLINE" then
+				frontlineCount = frontlineCount + 1
+			end
+		end
+	end
+
+	local seeded = 0
+	local salt = 1
+	while frontlineCount < 1 do
+		local c = seedEmergentCrisis(nil, {
+			factionName = targetFaction,
+			preferFrontline = true,
+			seedSalt = salt,
+		})
+		if not c then break end
+		seeded = seeded + 1
+		totalCount = totalCount + 1
+		if c.category == "FRONTLINE" then
+			frontlineCount = frontlineCount + 1
+		end
+		salt = salt + 17
+		if salt > 100 then break end
+	end
+
+	local desiredMin = math.min(2, #entries)
+	while totalCount < desiredMin do
+		local c = seedEmergentCrisis(nil, {
+			factionName = targetFaction,
+			preferFrontline = false,
+			seedSalt = salt,
+		})
+		if not c then break end
+		seeded = seeded + 1
+		totalCount = totalCount + 1
+		salt = salt + 17
+		if salt > 100 then break end
+	end
+
+	return seeded
+end
+
+local function maintainGalaxyCrises(maxSeed)
+	MacroGalaxyEngine.EnsureEnlistedFactionPresence()
+	local seeded = 0
+	local limit = maxSeed or TARGET_GALAXY_CRISES
+	while #activeCrises < TARGET_GALAXY_CRISES and seeded < limit do
+		local newC = seedEmergentCrisis()
+		if not newC then break end
+		seeded = seeded + 1
+	end
 end
 
 function MacroGalaxyEngine.GetActiveCrises()
@@ -600,9 +1093,19 @@ function MacroGalaxyEngine.AdvanceMacroTick(deltaDays)
 				local nextStage = def.stages[crisis.severity]
 				if nextStage then
 					crisis.headline = formatSystemText(nextStage.headline, string.upper(crisis.system))
-					crisis.summary = formatSystemText(nextStage.summary, crisis.system)
-					crisis.body = formatSystemText(nextStage.body, crisis.system)
+					local summary = formatSystemText(nextStage.summary, crisis.system)
+					local body = formatSystemText(nextStage.body, crisis.system)
+					if crisis.type == "BLOCKADE" and crisis.opponentFaction and crisis.factionName then
+						summary = summary .. string.format(" Belligerents: %s vs. %s.", crisis.factionName, crisis.opponentFaction)
+					end
+					crisis.summary = summary
+					crisis.body = body
 					crisis.urgent = nextStage.urgent or false
+
+					local artPath = nil
+					if crisis.systemPath and crisis.systemPath.x then
+						artPath = SystemPath.New(crisis.systemPath.x, crisis.systemPath.y, crisis.systemPath.z, crisis.systemPath.i)
+					end
 
 					-- Emit InterCast update bulletin
 					InterCast.AddArticle({
@@ -610,6 +1113,7 @@ function MacroGalaxyEngine.AdvanceMacroTick(deltaDays)
 						category = crisis.category,
 						headline = crisis.headline,
 						system = crisis.system,
+						systemPath = artPath,
 						date = dateStr,
 						bureau = string.format("InterCast %s Bureau", crisis.system),
 						summary = crisis.summary,
@@ -632,11 +1136,8 @@ function MacroGalaxyEngine.AdvanceMacroTick(deltaDays)
 		table.remove(activeCrises, toRemove[i])
 	end
 
-	-- Maintain 12 to 18 active crises across the galaxy
-	while #activeCrises < 14 do
-		local newC = seedEmergentCrisis()
-		if not newC then break end
-	end
+	-- Maintain active crises across the populated galaxy & enlisted faction space
+	maintainGalaxyCrises(4)
 
 	-- Inform Economy & Stock Market of the macro tick
 	local okStock, StockExchange = pcall(require, 'modules.Economy.StockExchange')
@@ -664,9 +1165,9 @@ end
 local function checkMacroSimulation(forceAnyElapsed)
 	local curTime = Game.time or 0
 	if #activeCrises == 0 then
-		while #activeCrises < 14 do
-			if not seedEmergentCrisis() then break end
-		end
+		maintainGalaxyCrises(TARGET_GALAXY_CRISES)
+	else
+		MacroGalaxyEngine.EnsureEnlistedFactionPresence()
 	end
 	if lastSimulationTime <= 0 or curTime < lastSimulationTime then
 		lastSimulationTime = curTime
@@ -686,14 +1187,11 @@ local function onEnterSystem()
 end
 
 Event.Register("onGameStart", function()
+	clearGeoCaches()
 	if lastSimulationTime == 0 then
 		lastSimulationTime = Game.time or 0
 	end
-	if #activeCrises == 0 then
-		while #activeCrises < 14 do
-			if not seedEmergentCrisis() then break end
-		end
-	end
+	maintainGalaxyCrises(TARGET_GALAXY_CRISES)
 	if not macroTimerActive then
 		macroTimerActive = true
 		Timer:CallEvery(300, function()
@@ -704,12 +1202,19 @@ Event.Register("onGameStart", function()
 	end
 end)
 
+Event.Register("onEnlistmentChanged", function(factionName, enlisted)
+	if enlisted and factionName then
+		MacroGalaxyEngine.EnsureEnlistedFactionPresence(factionName)
+	end
+end)
+
 Event.Register("onEnterSystem", onEnterSystem)
 
 Event.Register("onGameEnd", function()
 	macroTimerActive = false
 	activeCrises = {}
 	lastSimulationTime = 0
+	clearGeoCaches()
 end)
 
 local function serialize()
@@ -726,9 +1231,6 @@ local function unserialize(data)
 	else
 		activeCrises = {}
 		lastSimulationTime = Game.time or 0
-		while #activeCrises < 14 do
-			seedEmergentCrisis()
-		end
 	end
 end
 

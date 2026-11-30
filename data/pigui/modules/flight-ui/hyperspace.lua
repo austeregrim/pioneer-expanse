@@ -272,13 +272,14 @@ local function displayHyperspace(dT)
 
 	hyperspaceRealTimer = hyperspaceRealTimer + (dT or 0.0)
 
+	local accelRate = math.max(1.0, (Game.GetTimeAccelRate and Game.GetTimeAccelRate()) or HYPERSPACE_TIME_ACCEL)
 	local remGameSec = (endTime > 0) and math.max(0.0, endTime - Game.time) or math.max(0.0, duration - progress)
-	local elapsedReal = progress / HYPERSPACE_TIME_ACCEL
-	local remReal = remGameSec / HYPERSPACE_TIME_ACCEL
+	local elapsedReal = progress / accelRate
+	local remReal = remGameSec / accelRate
 
 	-- Smoothly transition white -> black on entry and back black -> white right before exit
-	local fadeInBlack = smoothstep(0.45, 1.85, elapsedReal)
-	local fadeOutWhite = smoothstep(0.65, 0.05, remReal)
+	local fadeInBlack = smoothstep(0.35, 1.45, elapsedReal)
+	local fadeOutWhite = smoothstep(0.60, 0.05, remReal)
 	local darkness = math.max(0.0, math.min(1.0, fadeInBlack * (1.0 - fadeOutWhite)))
 
 	local bgVal = math.max(0, math.min(255, math.floor(255.0 * (1.0 - darkness) + 0.5)))

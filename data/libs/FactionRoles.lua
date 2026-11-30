@@ -580,6 +580,7 @@ function FactionRoles.Enlist(factionOrName)
 		xp = xp,
 		commendations = comm,
 		rank = rankDef.rank,
+		reprimands = 0,
 	}
 
 	recordFlightLog(
@@ -678,6 +679,7 @@ function FactionRoles.GetMilitaryInfo(factionOrName)
 		hazardBonus = rankDef.hazardBonus,
 		serviceDiscount = rankDef.serviceDiscount,
 		commendations = comm,
+		reprimands = (enl and enl.reprimands) or 0,
 		blacklisted = blacklisted,
 		rivalFaction = rivalFaction,
 		reenlistCooldownDays = cooldownDays,
@@ -739,6 +741,54 @@ function FactionRoles.AddMilitaryXP(factionOrName, xpDelta, commendationDelta, r
 	end
 
 	return promoted, newRankDef
+end
+
+function FactionRoles.RecordMilitaryInfraction(factionOrName, reason, standingPenalty)
+	local name = resolveFactionName(factionOrName) or activeEnlistment
+	if not name or activeEnlistment ~= name then
+		return false, false, "Not actively enlisted in that faction."
+	end
+
+	local rec = ensureFactionRecord(name)
+	local now = Game.time or 0
+	local enl = rec.enlisted or {
+		perpetual = true,
+		enlistedAt = now,
+		xp = 0,
+		commendations = 0,
+		rank = 1,
+		reprimands = 0,
+	}
+	rec.enlisted = enl
+	enl.reprimands = (enl.reprimands or 0) + 1
+
+	local penalty = math.abs(tonumber(standingPenalty) or 5)
+	if penalty > 0 then
+		FactionStanding.Adjust(name, -penalty, reason or "Failure to comply with mandatory military orders")
+	end
+
+	recordFlightLog(
+		"SERVICE",
+		string.format("Military Reprimand #%d (%s)", enl.reprimands, name),
+		0,
+		{
+			{ "Faction", name },
+			{ "Reprimands", string.format("%d / 3", enl.reprimands) },
+			{ "Standing Impact", string.format("-%d", penalty) },
+			{ "Reason", reason or "Mandatory order non-compliance" },
+		},
+		string.format("Disciplinary reprimand %d/3 issued by %s Naval Command.", enl.reprimands, name)
+	)
+
+	if enl.reprimands >= 3 then
+		local _, dischargeMsg = FactionRoles.ResignMilitary(true, "Repeated failure to comply with mandatory Naval Command orders")
+		return true, true, dischargeMsg
+	end
+
+	return true, false, string.format(
+		"Disciplinary reprimand %d/3 recorded by %s Naval Command (-%d standing). Reaching 3 reprimands results in dishonourable discharge.",
+		enl.reprimands, name, penalty
+	)
 end
 
 function FactionRoles.GetHazardPayMultiplier(factionOrName)
