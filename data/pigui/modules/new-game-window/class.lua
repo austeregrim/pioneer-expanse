@@ -323,8 +323,17 @@ local CAREER_ROLES = {
 	},
 }
 
+local CLASSIC_ALLEGIANCE_META = {}
+for _, a in ipairs(ALLEGIANCES) do
+	CLASSIC_ALLEGIANCE_META[a.faction] = a
+end
+
+local allAllegiances = ALLEGIANCES
+local activeAllegiances = ALLEGIANCES
+local showMinorAllegiances = false
+
 local function composeStartVariant(allegianceIdx, roleIdx)
-	local allegiance = ALLEGIANCES[allegianceIdx] or ALLEGIANCES[1]
+	local allegiance = activeAllegiances[allegianceIdx] or activeAllegiances[1] or ALLEGIANCES[1]
 	local role = CAREER_ROLES[roleIdx] or CAREER_ROLES[1]
 	local colors = {
 		role.colors[1],
@@ -398,10 +407,10 @@ local function startGame(gameParams)
 	end
 	local chosenFaction = nil
 	if startMode == "PREDEFINED" then
-		local selAllegiance = ALLEGIANCES[allegianceCombo.selected + 1]
+		local selAllegiance = activeAllegiances[allegianceCombo.selected + 1]
 		chosenFaction = selAllegiance and selAllegiance.faction or nil
 	end
-	UniverseOptions.ApplyStartingGalaxySetup(chosenFaction, gameParams.location and gameParams.location.path, LocationParam:getGalaxy())
+	UniverseOptions.ApplyStartingGalaxySetup(chosenFaction, gameParams.location and gameParams.location.path, LocationParam:getGalaxy(), Game)
 	local player = Game.player
 
 	PlayerState.SetMoney(gameParams.player.money)
@@ -512,6 +521,12 @@ local function startGame(gameParams)
 			local okTax, TaxAuthority = pcall(require, 'modules.Economy.TaxAuthority')
 			if okTax and TaxAuthority and TaxAuthority.SetInitialResidency then
 				TaxAuthority.SetInitialResidency(startStation, 42)
+			end
+		end
+		if chosenFaction and chosenFaction ~= "" and chosenFaction ~= "Independent" then
+			local okFS, FactionStanding = pcall(require, 'FactionStanding')
+			if okFS and FactionStanding and FactionStanding.Adjust then
+				FactionStanding.Adjust(chosenFaction, 10, "Starting faction charter")
 			end
 		end
 	end
@@ -688,6 +703,16 @@ NewGameWindow = ModalWindow.New("New Game", function()
 				roleCombo.selected = retRole
 				applySelectedStartProfile()
 			end
+			if startMode == "PREDEFINED" then
+				local chgMin, valMin = ui.checkbox("Show Minor Factions (nested & independent)##show_minor_allegiances", showMinorAllegiances)
+				if chgMin then
+					showMinorAllegiances = valMin
+					local prevEntry = activeAllegiances[allegianceCombo.selected + 1]
+					local prevFaction = prevEntry and prevEntry.faction or nil
+					NewGameWindow:buildProfileCombo(prevFaction)
+					applySelectedStartProfile()
+				end
+			end
 		end
 
 		ui.separator()
@@ -770,10 +795,36 @@ function NewGameWindow.restoreSaveGame(selectedSave)
 	end
 end
 
-function NewGameWindow:buildProfileCombo()
+function NewGameWindow:buildProfileCombo(preserveFactionName)
+	local filtered = {}
+	for _, a in ipairs(allAllegiances) do
+		if showMinorAllegiances or a.isMajor or a.faction == "Independent" then
+			table.insert(filtered, a)
+		end
+	end
+	if #filtered == 0 then
+		filtered = allAllegiances
+	end
+	activeAllegiances = filtered
+
 	allegianceCombo.items = {}
-	for _, a in ipairs(ALLEGIANCES) do
-		table.insert(allegianceCombo.items, a.name)
+	local nextIdx = 0
+	for i, a in ipairs(activeAllegiances) do
+		local label = a.name
+		if showMinorAllegiances and not a.isMajor and a.faction ~= "Independent" then
+			if a.parentFaction and a.parentFaction ~= "" then
+				label = "[Minor — " .. a.parentFaction .. "] " .. a.name
+			else
+				label = "[Indep.] " .. a.name
+			end
+		end
+		table.insert(allegianceCombo.items, label)
+		if preserveFactionName and a.faction == preserveFactionName then
+			nextIdx = i - 1
+		end
+	end
+	if preserveFactionName ~= nil then
+		allegianceCombo.selected = nextIdx
 	end
 
 	roleCombo.items = {}
@@ -788,6 +839,31 @@ function NewGameWindow:buildProfileCombo()
 		roleCombo.actions[#roleCombo.items] = 'DO_UNLOCK'
 	end
 end
+
+local function rebuildPreviewGalaxyAndAllegiances()
+	local prevEntry = activeAllegiances[allegianceCombo.selected + 1]
+	local prevFaction = prevEntry and prevEntry.faction or nil
+
+	UniverseOptions.Set(UniverseParam.value)
+	local previewGalaxy = LocationParam:getGalaxy()
+	UniverseOptions.ApplyStartingGalaxySetup(nil, nil, previewGalaxy, previewGalaxy)
+	if LocationParam.map and LocationParam.map.RebuildMacroGalaxy then
+		LocationParam.map:RebuildMacroGalaxy()
+	end
+
+	local built = UniverseOptions.BuildAvailableAllegiances(previewGalaxy, CLASSIC_ALLEGIANCE_META)
+	if built and #built > 0 then
+		allAllegiances = built
+	else
+		allAllegiances = ALLEGIANCES
+	end
+
+	UniverseParam.availableFactionCount = #allAllegiances
+	NewGameWindow:buildProfileCombo(prevFaction or "")
+	applySelectedStartProfile()
+end
+
+UniverseParam.onOptionsChanged = rebuildPreviewGalaxyAndAllegiances
 
 function NewGameWindow:setDebugMode(value)
 	self.debugMode = value
@@ -805,9 +881,8 @@ function NewGameWindow:open()
 		ShipParam.Type:setAllowedShips(nil, false)
 		allegianceCombo.selected = 0
 		roleCombo.selected = 0
-		UniverseParam:resetDefaults()
-		setStartVariant(composeStartVariant(1, 1))
-		updateParams()
+		UniverseParam.value = UniverseOptions.Sanitize(nil)
+		rebuildPreviewGalaxyAndAllegiances()
 	end
 	if self.debugMode then
 		roleCombo.selected = #roleCombo.items - 1

@@ -9,6 +9,7 @@ local Format = require 'Format'
 local Widgets = require 'pigui.modules.new-game-window.widgets'
 local GameParam = require 'pigui.modules.new-game-window.game-param'
 local Universe = require 'pigui.modules.new-game-window.universe'
+local UniverseOptions = require 'UniverseOptions'
 local ShipDef = require 'ShipDef'
 local Lang = require 'Lang'
 local lui = Lang.GetResource("ui-core")
@@ -97,9 +98,15 @@ function Summary:draw()
 			ui.text(Universe.getPaceLabel(scale))
 		end)
 		Widgets.alignLabel("Starting Factions", layout.shipParam, function()
-			local pct = Universe.value and Universe.value.startingFactionPct or 100
+			local cnt = Universe.value and Universe.value.startingFactionCount or 104
+			local rnd = Universe.value and Universe.value.randomizeFactions
 			local enclave = Universe.value and Universe.value.distantEnclave
-			local txt = string.format("%d%%", pct)
+			local mCnt, minCnt, indCnt = UniverseOptions.ComputeTierSplit(cnt)
+			local txt = (cnt == 1) and "1 Major Power (Sol only)"
+				or string.format("%d (%d Major, %d Minor, %d Indep.)", cnt, mCnt, minCnt, indCnt)
+			if rnd then
+				txt = txt .. " [Randomized]"
+			end
 			if enclave then
 				txt = txt .. " (+Far West Enclave)"
 			end

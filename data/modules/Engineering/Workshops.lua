@@ -194,7 +194,7 @@ local MINING_INDUSTRIES = {
 
 function Workshops.GetStationSpecializations(station)
 	if not station then return {} end
-	local profile = StationProfiles.GetProfile(station)
+	local profile = StationProfiles.Classify(station)
 	if profile and profile.purpose == StationProfiles.PURPOSES.PENAL then
 		return {}
 	end
@@ -218,19 +218,20 @@ function Workshops.GetStationSpecializations(station)
 	end
 
 	if profile then
-		if profile.purpose == StationProfiles.PURPOSES.INDUSTRIAL or profile.secondary.INDUSTRIAL then
+		local secondary = profile.secondary or {}
+		if profile.purpose == StationProfiles.PURPOSES.INDUSTRIAL or secondary.INDUSTRIAL then
 			specs.industrial = true
 		end
-		if profile.purpose == StationProfiles.PURPOSES.SCIENCE or profile.secondary.SCIENCE then
+		if profile.purpose == StationProfiles.PURPOSES.SCIENCE or secondary.SCIENCE then
 			specs.high_tech = true
 		end
 		if hasMiningInd or profile.purpose == StationProfiles.PURPOSES.INDUSTRIAL then
 			specs.mining = true
 		end
-		if profile.purpose == StationProfiles.PURPOSES.MILITARY or profile.secondary.MILITARY then
+		if profile.purpose == StationProfiles.PURPOSES.MILITARY or secondary.MILITARY then
 			specs.military = true
 		end
-		if (profile.lawlessness or 0) >= 0.45 or profile.purpose == StationProfiles.PURPOSES.FRONTIER or profile.secondary.FRONTIER then
+		if (profile.lawlessness or 0) >= 0.45 or profile.purpose == StationProfiles.PURPOSES.FRONTIER or secondary.FRONTIER then
 			specs.lawless = true
 		end
 	end

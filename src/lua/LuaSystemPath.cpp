@@ -2,12 +2,13 @@
 // Licensed under the terms of the GPL v3. See licenses/GPL-3.txt
 
 #include "Game.h"
+#include "Json.h"
 #include "LuaObject.h"
 #include "LuaUtils.h"
-#include "Json.h"
 #include "Pi.h"
 #include "galaxy/Galaxy.h"
 #include "galaxy/GalaxyCache.h"
+#include "galaxy/GalaxyGenerator.h"
 #include "galaxy/Sector.h"
 #include "galaxy/StarSystem.h"
 #include "galaxy/SystemPath.h"
@@ -54,8 +55,8 @@ void LuaObject<SystemPath>::PushToLua(const SystemPath &o)
 	o.SerializeToBlob(key_blob);
 
 	lua_pushlstring(l, key_blob, sizeof(key_blob)); // [SystemPaths key]
-	lua_pushvalue(l, -1); // [SystemPaths key key]
-	lua_rawget(l, -3); // [SystemPaths key value/nil]
+	lua_pushvalue(l, -1);							// [SystemPaths key key]
+	lua_rawget(l, -3);								// [SystemPaths key value/nil]
 	if (lua_isnil(l, -1)) {
 		// [SystemPaths key nil]
 		lua_pop(l, 1);
@@ -65,13 +66,13 @@ void LuaObject<SystemPath>::PushToLua(const SystemPath &o)
 
 		// store it in the SystemPaths cache, but keep a copy on the stack
 		lua_pushvalue(l, -1); // [SystemPaths  key  value  value]
-		lua_insert(l, -4); // [value SystemPaths key value]
-		lua_rawset(l, -3); // [value SystemPaths]
-		lua_pop(l, 1); // [value]
+		lua_insert(l, -4);	  // [value SystemPaths key value]
+		lua_rawset(l, -3);	  // [value SystemPaths]
+		lua_pop(l, 1);		  // [value]
 	} else {
 		// [SystemPaths key value]
 		lua_insert(l, -3); // [value SystemPaths key]
-		lua_pop(l, 2); // [value]
+		lua_pop(l, 2);	   // [value]
 	}
 }
 
@@ -261,8 +262,12 @@ static int l_sbodypath_distance_to(lua_State *l)
 	if (!loc2->HasValidSystem())
 		return luaL_error(l, "SystemPath:DistanceTo() argument #1 does not refer to a system");
 
-	RefCountedPtr<const Sector> sec1 = Pi::game->GetGalaxy()->GetSector(*loc1);
-	RefCountedPtr<const Sector> sec2 = Pi::game->GetGalaxy()->GetSector(*loc2);
+	RefCountedPtr<Galaxy> gal = Pi::game ? Pi::game->GetGalaxy() : GalaxyGenerator::GetCachedGalaxy();
+	if (!gal)
+		return luaL_error(l, "SystemPath:DistanceTo() requires an active galaxy");
+
+	RefCountedPtr<const Sector> sec1 = gal->GetSector(*loc1);
+	RefCountedPtr<const Sector> sec2 = gal->GetSector(*loc2);
 
 	double dist = Sector::DistanceBetween(sec1, loc1->systemIndex, sec2, loc2->systemIndex);
 
@@ -290,7 +295,11 @@ static int l_sbodypath_get_star_system(lua_State *l)
 	if (path->IsSectorPath())
 		return luaL_error(l, "SystemPath:GetStarSystem() self argument does not refer to a system");
 
-	RefCountedPtr<StarSystem> s = Pi::game->GetGalaxy()->GetStarSystem(path);
+	RefCountedPtr<Galaxy> gal = Pi::game ? Pi::game->GetGalaxy() : GalaxyGenerator::GetCachedGalaxy();
+	if (!gal)
+		return luaL_error(l, "SystemPath:GetStarSystem() requires an active galaxy");
+
+	RefCountedPtr<StarSystem> s = gal->GetStarSystem(path);
 	// LuaObject<StarSystem> shares ownership of the StarSystem,
 	// because LuaAcquirer<LuaObject<StarSystem>> uses IncRefCount and DecRefCount
 	LuaObject<StarSystem>::PushToLua(s.Get());
@@ -317,7 +326,11 @@ static int l_sbodypath_get_system_body(lua_State *l)
 		return 0;
 	}
 
-	RefCountedPtr<StarSystem> sys = Pi::game->GetGalaxy()->GetStarSystem(path);
+	RefCountedPtr<Galaxy> gal = Pi::game ? Pi::game->GetGalaxy() : GalaxyGenerator::GetCachedGalaxy();
+	if (!gal)
+		return luaL_error(l, "SystemPath:GetSystemBody() requires an active galaxy");
+
+	RefCountedPtr<StarSystem> sys = gal->GetStarSystem(path);
 	if (path->IsSystemPath()) {
 		luaL_error(l, "Path <%d,%d,%d : %d ('%s')> does not name a body", path->sectorX, path->sectorY, path->sectorZ, path->systemIndex, sys->GetName().c_str());
 		return 0;
@@ -353,16 +366,16 @@ static int l_sbodypath_is_system_path(lua_State *l)
 }
 
 /*
-* Method: ParseString
-*
-* Parse a string and try to make a SystemPath from it
-*
-* > sector_path = SystemPath.Parse()
-*
-* Return:
-*
-*   sector_path - the SystemPath that represents just the sector
-*/
+ * Method: ParseString
+ *
+ * Parse a string and try to make a SystemPath from it
+ *
+ * > sector_path = SystemPath.Parse()
+ *
+ * Return:
+ *
+ *   sector_path - the SystemPath that represents just the sector
+ */
 static int l_sbodypath_parse_string(lua_State *l)
 {
 	std::string path = LuaPull<std::string>(l, 1);

@@ -722,7 +722,8 @@ theme.icons = {
 	lights_landing = 330,
 	freelook_on = 331,
 	freelook_off = 332,
-	-- 333 - 335 : empty
+	workshop = 333,
+	-- 334 - 335 : empty
 
 	shipmarket_compare_better = 38,
 	shipmarket_compare_worse = 40,

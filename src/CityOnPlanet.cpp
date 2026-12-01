@@ -444,136 +444,142 @@ void CityOnPlanet::Generate(SpaceStation *station)
 
 	double cityRadiusSqr = m_cityRadius * m_cityRadius;
 
+	struct GridCellCand {
+		uint32_t x, y;
+		double radiusSqr;
+		double sortKey;
+	};
+	std::vector<GridCellCand> cellOrder;
+	cellOrder.reserve(static_cast<size_t>(m_citySize) * m_citySize);
+
 	for (uint32_t y = 0; y < m_citySize; y++) {
 		for (uint32_t x = 0; x < m_citySize; x++) {
-
-			// Do a basic loop over every cell in the city and determine what could be placed there
-
-			// TODO: future versions of cities should generate a random road network or place individual
-			// important buildings and place additional buildings around said features.
-			// The quality of the result relative to the generation cost would be much improved.
-
 			double radiusSqr = vector2d(
 				(cityExtents - double(x) + 0.5) * CELLSIZE,
 				(cityExtents - double(y) + 0.5) * CELLSIZE
 			).LengthSqr();
-
-			// skip cells outside the city radius
 			if (radiusSqr >= cityRadiusSqr) {
 				skippedCells++;
 				continue;
 			}
-
-			// skip already full cells
-			if (TestGridQuick(x, y)) {
-				occupiedCells++;
-				continue;
-			}
-
-			// allow the population of cells to drop off as distance from city center increases
-			// note: this should ideally sample e.g. perlin noise to generate "clusters" of city buildings
-			double radiusNorm = sqrt(radiusSqr) / m_cityRadius;
-			if (radiusNorm > abs(m_rand.Normal()) * m_cityDensity) {
-				discardedCells++;
-				continue;
-			}
-
-			// Attempt to select a building type for this grid cell
-			const BuildingType *buildingType = nullptr;
-			uint32_t typeIndex = 0;
-			for (uint32_t retry = 0; retry < 8; retry++) {
-
-				// pick a random building type
-				typeIndex = m_rand.Int32(m_cityType->buildingTypes.size());
-				buildingType = &m_cityType->buildingTypes[typeIndex];
-
-				// skip it if it won't fit here
-				// FIXME: this does not correctly handle the rotation case for non-square buildings.
-				// Need to transpose the cell size and test as well.
-				if (TestGridOccupancy(x, y, buildingType->cellSize)) {
-					buildingType = nullptr;
-					continue;
-				}
-
-				float rarity = hasAtmo ? buildingType->rarityAtmo : buildingType->rarityAirless;
-				float distribution = radiusNorm; // 0.0 .. 1.0 at edge of city
-
-				if (buildingType->buildingKind == SectorKind::Storage) {
-					// rarer in the center and more present at the edges of the city
-					rarity *= 0.5 + distribution * 0.5;
-				} else if (buildingType->buildingKind == SectorKind::Industry) {
-					// rarer in the center and more present at the edges of the city
-					rarity *= 0.3 + distribution * 0.7;
-				} else if (buildingType->buildingKind == SectorKind::Monument) {
-					// prevalent in the city center but extremely rare on the outskirts
-					rarity *= (1.0 - distribution) * 0.5;
-				} else if (buildingType->buildingKind == SectorKind::Habitat) {
-					// 1.0 at city center and 0.2 at outskirts
-					rarity *= 1.0 - distribution * 0.8;
-				} else if (buildingType->buildingKind == SectorKind::Frontier) {
-					// extremely rare at city center and 1.5 at outskirts
-					rarity *= (distribution * distribution) * 1.5;
-				}
-
-				// roll to see if the building spawns here or not
-				if (rarity < 1.0 && m_rand.Double() > rarity) {
-					rarityRolls++;
-					buildingType = nullptr;
-					continue;
-				}
-
-			}
-
-			// if we cannot find a building type, leave the cell empty and move on
-			if (buildingType == nullptr) {
-				discardedCells++;
-				continue;
-			}
-
-			SetGridOccupancy(x, y, buildingType->cellSize);
-
-			// rotate the building to face a random direction
-			const int32_t orient = m_rand.Int32(4);
-
-			// TODO: position model inside cells, add to building list
-			vector2d buildingPos = {
-				double(x) + buildingType->cellSize[0] / 2.0,
-				double(y) + buildingType->cellSize[1] / 2.0,
-			};
-
-			vector3d pos = m_gridOrigin + incX * buildingPos.x + incZ * buildingPos.y;
-			vector3d posNorm = pos.Normalized();
-			double height = m_planet->GetTerrainHeight(posNorm);
-
-			// don't place under planetary sea-level if the body has >10% water
-			// TODO: need a better way to sample both height and biome data to determine if the cell is actually water
-			// This will not properly handle elevated lakes or dry inland depressions below sea-level
-			if (m_body->GetVolatileLiquid() > 0.1 && height < m_body->GetRadius()) {
-				underwaterCells++;
-				continue;
-			}
-
-			// Compute the terrain relative height by scaling the normal of the building's ideal position
-			// This may introduce horizontal inaccuracy errors with sufficiently small planetary radii
-			pos = posNorm * height;
-
-			const CollMesh *cmesh = buildingType->model->GetCollisionMesh().Get();
-
-			// FIXME: geoms need a userdata to tell gameplay code what we actually hit.
-			// We don't want to create a separate Body for each instance of the buildings, so we
-			// scam the code by pretending we're part of the host planet.
-			Geom *geom = new Geom(cmesh->GetGeomTree(), orientcalc[orient], pos, GetPlanet());
-
-			// add it to the list of buildings to render
-			m_buildings.push_back({ vector3f(pos - stationOrigin), float(cmesh->GetRadius()), typeIndex, orient, geom });
-
+			double key = (m_maxBuildings < UINT32_MAX) ? (radiusSqr + m_rand.Double() * (CELLSIZE * CELLSIZE * 2.5)) : 0.0;
+			cellOrder.push_back({ x, y, radiusSqr, key });
 		}
+	}
+
+	if (m_maxBuildings < UINT32_MAX) {
+		std::sort(cellOrder.begin(), cellOrder.end(), [](const GridCellCand &a, const GridCellCand &b) {
+			return a.sortKey < b.sortKey;
+		});
+	}
+
+	for (const GridCellCand &cell : cellOrder) {
+		if (m_buildings.size() >= m_maxBuildings)
+			break;
+
+		const uint32_t x = cell.x;
+		const uint32_t y = cell.y;
+		const double radiusSqr = cell.radiusSqr;
+
+		// skip already full cells
+		if (TestGridQuick(x, y)) {
+			occupiedCells++;
+			continue;
+		}
+
+		// allow the population of cells to drop off as distance from city center increases
+		double radiusNorm = sqrt(radiusSqr) / m_cityRadius;
+		if (radiusNorm > abs(m_rand.Normal()) * m_cityDensity) {
+			discardedCells++;
+			continue;
+		}
+
+		// Attempt to select a building type for this grid cell
+		const BuildingType *buildingType = nullptr;
+		uint32_t typeIndex = 0;
+		for (uint32_t retry = 0; retry < 8; retry++) {
+
+			// pick a random building type
+			typeIndex = m_rand.Int32(m_cityType->buildingTypes.size());
+			buildingType = &m_cityType->buildingTypes[typeIndex];
+
+			// Asteroid outposts only place frontier/storage/industrial structures
+			if (m_isAsteroidOutpost &&
+				buildingType->buildingKind != SectorKind::Industry &&
+				buildingType->buildingKind != SectorKind::Storage &&
+				buildingType->buildingKind != SectorKind::Frontier) {
+				buildingType = nullptr;
+				continue;
+			}
+
+			// skip it if it won't fit here
+			if (TestGridOccupancy(x, y, buildingType->cellSize)) {
+				buildingType = nullptr;
+				continue;
+			}
+
+			float rarity = hasAtmo ? buildingType->rarityAtmo : buildingType->rarityAirless;
+			float distribution = radiusNorm; // 0.0 .. 1.0 at edge of city
+
+			if (buildingType->buildingKind == SectorKind::Storage) {
+				rarity *= 0.5 + distribution * 0.5;
+			} else if (buildingType->buildingKind == SectorKind::Industry) {
+				rarity *= 0.3 + distribution * 0.7;
+			} else if (buildingType->buildingKind == SectorKind::Monument) {
+				rarity *= (1.0 - distribution) * 0.5;
+			} else if (buildingType->buildingKind == SectorKind::Habitat) {
+				rarity *= 1.0 - distribution * 0.8;
+			} else if (buildingType->buildingKind == SectorKind::Frontier) {
+				rarity *= (distribution * distribution) * 1.5;
+			}
+
+			// roll to see if the building spawns here or not
+			if (rarity < 1.0 && m_rand.Double() > rarity) {
+				rarityRolls++;
+				buildingType = nullptr;
+				continue;
+			}
+
+			break;
+		}
+
+		// if we cannot find a building type, leave the cell empty and move on
+		if (buildingType == nullptr) {
+			discardedCells++;
+			continue;
+		}
+
+		SetGridOccupancy(x, y, buildingType->cellSize);
+
+		// rotate the building to face a random direction
+		const int32_t orient = m_rand.Int32(4);
+
+		vector2d buildingPos = {
+			double(x) + buildingType->cellSize[0] / 2.0,
+			double(y) + buildingType->cellSize[1] / 2.0,
+		};
+
+		vector3d pos = m_gridOrigin + incX * buildingPos.x + incZ * buildingPos.y;
+		vector3d posNorm = pos.Normalized();
+		double height = m_planet->GetTerrainHeight(posNorm);
+
+		// don't place under planetary sea-level if the body has >10% water
+		if (m_body->GetVolatileLiquid() > 0.1 && height < m_body->GetRadius()) {
+			underwaterCells++;
+			continue;
+		}
+
+		pos = posNorm * height;
+
+		const CollMesh *cmesh = buildingType->model->GetCollisionMesh().Get();
+		Geom *geom = new Geom(cmesh->GetGeomTree(), orientcalc[orient], pos, GetPlanet());
+		m_buildings.push_back({ vector3f(pos - stationOrigin), float(cmesh->GetRadius()), typeIndex, orient, geom });
 	}
 
 	_genTimer.Stop();
 
 	Log::Verbose("\tCityOnPlanet: generated {} buildings in {}ms ( {} skipped, {} discarded, {} occupied, {} underwater, {} avg rolls / building )",
-		m_buildings.size(), _genTimer.milliseconds(), skippedCells, discardedCells, occupiedCells, underwaterCells, rarityRolls / double(m_buildings.size()));
+		m_buildings.size(), _genTimer.milliseconds(), skippedCells, discardedCells, occupiedCells, underwaterCells, rarityRolls / double(std::max<size_t>(1, m_buildings.size())));
 
 	_genTimer.SoftReset();
 
@@ -597,21 +603,51 @@ void CityOnPlanet::Generate(SpaceStation *station)
 	m_gridLen = 0;
 }
 
-// Calculate the radius for this city based on the SystemBody's parameters
+// Calculate the radius for this city based on the SystemBody's size and population
 void CityOnPlanet::CalcCityRadius(const SystemBody *body)
 {
 	double population = body->GetPopulation();
 	double atmo = body->GetAtmosOxidizing();
+	const double radiusKm = body->GetRadius() / 1000.0;
 
+	uint32_t numSurfacePorts = 0;
+	for (const SystemBody *child : body->GetChildren()) {
+		if (child && child->GetType() == SystemBody::TYPE_STARPORT_SURFACE) {
+			++numSurfacePorts;
+		}
+	}
+	numSurfacePorts = std::max<uint32_t>(1, numSurfacePorts);
+	const double perPortPop = population / double(numSurfacePorts);
+	const double effPop = std::max(perPortPop, population * 0.25);
+
+	m_isAsteroidOutpost = (body->GetType() == SystemBody::TYPE_PLANET_ASTEROID) || (radiusKm < 500.0);
+	if (m_isAsteroidOutpost) {
+		m_cityRadius = 80.0 + m_rand.Double() * 60.0;
+		m_cityDensity = 0.75;
+		m_maxBuildings = 1 + m_rand.Int32(2); // 1 or 2 buildings total on asteroid moons
+		return;
+	}
+
+	const double lookupPop = (radiusKm < 5000.0) ? effPop : population;
 	for (const CityRadiusDef &radii : reverse_container(m_cityType->sizeDefs)) {
 		bool isLast = (&radii == &m_cityType->sizeDefs.front());
 
-		if (population > radii.population && !isLast)
+		if (lookupPop > radii.population && !isLast)
 			continue;
 
 		m_cityRadius = radii.baseSize + (atmo * radii.atmoSize) + (m_rand.Double() * radii.randomSize);
 		m_cityDensity = radii.density * 0.8;
 		break;
+	}
+
+	if (radiusKm < 2500.0) {
+		m_cityRadius = std::min(m_cityRadius, 300.0 + std::min(650.0, effPop * 15000.0));
+		m_maxBuildings = std::clamp<uint32_t>(static_cast<uint32_t>(6.0 + effPop * 800.0), 6, 36);
+	} else if (radiusKm < 5000.0) {
+		m_cityRadius = std::min(m_cityRadius, 600.0 + std::min(2200.0, effPop * 3000.0));
+		m_maxBuildings = std::clamp<uint32_t>(static_cast<uint32_t>(20.0 + effPop * 250.0), 20, 220);
+	} else {
+		m_maxBuildings = UINT32_MAX;
 	}
 }
 

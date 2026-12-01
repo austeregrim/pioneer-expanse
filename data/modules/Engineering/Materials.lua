@@ -129,8 +129,16 @@ Materials.LIST = {
 		uses = "FSD Range Coils, Extended FSD Charges",
 		cap = Materials.DEFAULT_CAP,
 	},
+	{
+		id = "encrypted_firmware",
+		name = "Encrypted Firmware",
+		group = "Salvage",
+		source = "Ship Wreckage (Rare)",
+		uses = "Experimental & Syndicate Mods",
+		cap = Materials.DEFAULT_CAP,
+	},
 
-	-- Passive Scans & Exploration (4)
+	-- Passive Scans & Exploration (3)
 	{
 		id = "drive_telemetry",
 		name = "Drive Telemetry",
@@ -153,14 +161,6 @@ Materials.LIST = {
 		group = "Scan",
 		source = "System Exploration",
 		uses = "FSD Range Coils, Standard FSD Charges",
-		cap = Materials.DEFAULT_CAP,
-	},
-	{
-		id = "encrypted_firmware",
-		name = "Encrypted Firmware",
-		group = "Scan",
-		source = "Security & High-Tech Scans",
-		uses = "Experimental & Syndicate Mods",
 		cap = Materials.DEFAULT_CAP,
 	},
 }
@@ -288,6 +288,15 @@ function Materials.ExtractFromWreckScoop(player, sourceTag)
 		table.insert(specs, { id = SALVAGE_IDS[idx2], qty = qty2 })
 	end
 
+	local isWantedWreck = type(sourceTag) == "string" and sourceTag:sub(1, 13) == "wreck:wanted:"
+	local firmwareChance = isWantedWreck and 0.40 or 0.20
+	if (player["scrap_reclaimer_cap"] or 0) > 0 then
+		firmwareChance = firmwareChance + 0.10
+	end
+	if Engine.rand:Number(0, 1) < firmwareChance then
+		table.insert(specs, { id = "encrypted_firmware", qty = 1 })
+	end
+
 	local label = ((player["scrap_reclaimer_cap"] or 0) > 0) and "Reclaimer Salvaged" or "Wreck Salvaged"
 	grantMaterials(player, specs, label)
 end
@@ -302,7 +311,9 @@ local function onShipExploded(ship, cause, speed)
 	if not okDist or not dist or dist > 50000 then return end
 
 	local count = Engine.rand:Integer(1, 3)
-	local tag = "wreck:" .. tostring(ship.shipId or "hull")
+	local isWanted = ship.IsWanted and ship:IsWanted()
+	local prefix = isWanted and "wreck:wanted:" or "wreck:"
+	local tag = prefix .. tostring(ship.shipId or "hull")
 	for _ = 1, count do
 		local cb = Space.SpawnCargoNear(ship_wreckage, ship, 15, 75, 600)
 		if cb and cb.SetSourceTag then
@@ -318,9 +329,6 @@ local function onScanComplete(player, scanId)
 	awardedKeys[key] = true
 
 	local specs = { { id = "navigational_data", qty = 1 } }
-	if Engine.rand:Number(0, 1) < 0.35 then
-		table.insert(specs, { id = "drive_telemetry", qty = 1 })
-	end
 	grantMaterials(player, specs, "Scan Telemetry")
 end
 
@@ -338,9 +346,6 @@ local function onShipScanned(target, scanner, scanType)
 	else
 		table.insert(specs, { id = "drive_telemetry", qty = 1 })
 	end
-	if Engine.rand:Number(0, 1) < 0.25 then
-		table.insert(specs, { id = "encrypted_firmware", qty = 1 })
-	end
 	grantMaterials(player, specs, "Passive Scan")
 end
 
@@ -351,9 +356,6 @@ local function onEnterSystem(ship)
 	awardedKeys[key] = true
 
 	local specs = { { id = "navigational_data", qty = 1 } }
-	if (Game.system.lawlessness or 0) >= 0.45 and Engine.rand:Number(0, 1) < 0.4 then
-		table.insert(specs, { id = "encrypted_firmware", qty = 1 })
-	end
 	grantMaterials(ship, specs, "System Telemetry")
 end
 

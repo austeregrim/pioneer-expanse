@@ -20,49 +20,60 @@ local UNIVERSE_PRESETS = {
 		options = UniverseOptions.Sanitize(nil),
 	},
 	{
-		id = "quiet_frontier",
-		label = "Quiet Frontier",
+		id = "sol_only",
+		label = "Sol Only (1)",
 		options = UniverseOptions.Sanitize({
-			startingFactionPct = 45,
-			territoryMode      = "OPEN_FRONTIER",
-			geopoliticsScale   = 0.60,
-			crisisIntensity    = 0.60,
-			frontierExpansion  = 1.25,
-			pirateActivity     = 0.60,
+			startingFactionCount = 1,
+			randomizeFactions    = false,
+			territoryMode        = "CONSOLIDATED",
+			geopoliticsScale     = 0.75,
 		}),
 	},
 	{
 		id = "few_superpowers",
 		label = "Few Superpowers",
 		options = UniverseOptions.Sanitize({
-			startingFactionPct = 30,
-			territoryMode      = "CONSOLIDATED",
-			geopoliticsScale   = 1.25,
-			crisisIntensity    = 1.25,
+			startingFactionCount = 20,
+			randomizeFactions    = true,
+			territoryMode        = "CONSOLIDATED",
+			geopoliticsScale     = 1.25,
+			crisisIntensity      = 1.25,
+		}),
+	},
+	{
+		id = "quiet_frontier",
+		label = "Quiet Frontier",
+		options = UniverseOptions.Sanitize({
+			startingFactionCount = 45,
+			territoryMode        = "OPEN_FRONTIER",
+			geopoliticsScale     = 0.60,
+			crisisIntensity      = 0.60,
+			frontierExpansion    = 1.25,
+			pirateActivity       = 0.60,
 		}),
 	},
 	{
 		id = "total_war",
 		label = "Total War",
 		options = UniverseOptions.Sanitize({
-			startingFactionPct = 100,
-			geopoliticsScale   = 2.25,
-			crisisIntensity    = 2.00,
-			splinterChance     = 0.75,
-			coreResilience     = false,
+			startingFactionCount = 104,
+			geopoliticsScale     = 2.25,
+			crisisIntensity      = 2.00,
+			splinterChance       = 0.75,
+			coreResilience       = false,
 		}),
 	},
 	{
 		id = "lawless_rim",
 		label = "Lawless Rim",
 		options = UniverseOptions.Sanitize({
-			startingFactionPct = 75,
-			territoryMode      = "OPEN_FRONTIER",
-			distantEnclave     = true,
-			pirateActivity     = 1.80,
-			policePresence     = 0.40,
-			taxScale           = 0.50,
-			wearScale          = 1.50,
+			startingFactionCount = 75,
+			territoryMode        = "OPEN_FRONTIER",
+			distantEnclave       = true,
+			pirateActivity       = 1.80,
+			policePresence       = 0.40,
+			taxScale             = 0.50,
+			wearScale            = 1.50,
 		}),
 	},
 }
@@ -89,15 +100,25 @@ function Universe.getPaceLabel(scale)
 end
 
 Universe.value = UniverseOptions.Sanitize(nil)
+Universe.availableFactionCount = nil
+Universe.onOptionsChanged = nil
 
 local layout = {}
+local pendingRebuild = false
+
+local function notifyOptionsChanged()
+	pendingRebuild = false
+	if Universe.onOptionsChanged then
+		Universe.onOptionsChanged()
+	end
+end
 
 function Universe:isValid()
 	if type(self.value) ~= "table" then return false end
 	local s = self.value.geopoliticsScale
-	local pct = self.value.startingFactionPct
+	local cnt = self.value.startingFactionCount
 	return type(s) == "number" and s == s and s >= 0.0 and s <= 3.0
-		and type(pct) == "number" and pct == pct and pct >= 15 and pct <= 130
+		and type(cnt) == "number" and cnt == cnt and cnt >= 1 and cnt <= 135
 end
 
 function Universe:fromStartVariant(_)
@@ -122,6 +143,7 @@ end
 
 function Universe:resetDefaults()
 	self.value = UniverseOptions.Sanitize(nil)
+	notifyOptionsChanged()
 end
 
 function Universe:updateLayout()
@@ -192,6 +214,7 @@ function Universe:draw()
 						self.value = UniverseOptions.Sanitize(preset.options)
 						opts = self.value
 						tierName, tierDesc = getGeoTierInfo(opts.geopoliticsScale)
+						notifyOptionsChanged()
 					end
 				end)
 			end
@@ -207,23 +230,40 @@ function Universe:draw()
 
 			drawCardHeader("GALAXY & STARTING FACTIONS", colors)
 
-			local approxFactions = math.max(11, math.floor(104 * (opts.startingFactionPct / 100.0) + 0.5))
-			local factionTip = "Controls starting faction count (15%-130% of 104 factions). Independent, Core powers, and all 11 New Game preset allegiances always remain protected."
+			local fCount = opts.startingFactionCount or 104
+			local factionTip = "Sets major starting factions from 1 (Solar Federation around Sol only) up to 135. Changes immediately regenerate the galaxy map and available Allegiance starts above."
 			ui.alignTextToFramePadding()
 			ui.text("Starting Factions:")
 			setRowTooltip(factionTip)
 			ui.sameLine(labelW)
 			ui.nextItemWidth(sliderW)
-			local newPct, pctChanged = ui.sliderInt("##starting_faction_pct", opts.startingFactionPct, 15, 130, "%d%%")
+			local newCount, countChanged = ui.sliderInt("##starting_faction_count", fCount, 1, 135, "%d")
 			setRowTooltip(factionTip)
-			if pctChanged then
-				opts.startingFactionPct = newPct
+			if countChanged then
+				opts.startingFactionCount = newCount
+				opts.startingFactionPct = math.max(1, math.min(130, math.floor((newCount / 104.0) * 100.0 + 0.5)))
+				pendingRebuild = true
+			end
+			if ui.isItemDeactivated() and pendingRebuild then
+				notifyOptionsChanged()
 			end
 			ui.sameLine()
-			ui.textColored(colors.fontDim, string.format("~%d factions (presets safe)", approxFactions))
+			local mCnt, minCnt, indCnt = UniverseOptions.ComputeTierSplit(fCount)
+			local countHint = (fCount == 1) and "1 Major Power (Sol only)"
+				or string.format("%d (%d Major, %d Minor, %d Indep.)", fCount, mCnt, minCnt, indCnt)
+			ui.textColored(colors.fontDim, countHint)
 			setRowTooltip(factionTip)
 
-			if opts.startingFactionPct < 100 then
+			local randChg, randVal = ui.checkbox("Randomize Non-Sol Factions (procedural empires around Sol boundary)##randomize_factions", opts.randomizeFactions)
+			if randChg then
+				opts.randomizeFactions = randVal
+				notifyOptionsChanged()
+			end
+			if ui.isItemHovered() then
+				ui.setTooltip("Replaces preset non-Sol factions with procedurally generated star nations around Sol's border following Pioneer naming conventions.")
+			end
+
+			if fCount < 104 or opts.randomizeFactions then
 				ui.alignTextToFramePadding()
 				ui.text("Vacated Space:")
 				ui.sameLine(labelW)
@@ -232,12 +272,14 @@ function Universe:draw()
 				ui.withStyleColors(openSel and { Button = colors.uiPrimary or colors.white, Text = colors.black } or {}, function()
 					if ui.button("Open Frontier##ter_open") then
 						opts.territoryMode = "OPEN_FRONTIER"
+						notifyOptionsChanged()
 					end
 				end)
 				ui.sameLine()
 				ui.withStyleColors(consSel and { Button = colors.uiPrimary or colors.white, Text = colors.black } or {}, function()
 					if ui.button("Consolidated##ter_cons") then
 						opts.territoryMode = "CONSOLIDATED"
+						notifyOptionsChanged()
 					end
 				end)
 				ui.sameLine()
@@ -247,6 +289,7 @@ function Universe:draw()
 			local encChg, encVal = ui.checkbox("Distant Frontier Enclave (Far West ~31,000 ly)##distant_enclave", opts.distantEnclave)
 			if encChg then
 				opts.distantEnclave = encVal
+				notifyOptionsChanged()
 			end
 			ui.withFont(Defs.subFont, function()
 				ui.textColored(colors.fontDim, "Spawns an isolated Colonia-style frontier colony in the far-west galactic arm.")
@@ -260,14 +303,27 @@ function Universe:draw()
 			local newSeed, seedChg = ui.incrementDrag("##galaxy_seed", opts.galaxySeed, 1, 0, 999999999, seedFmt, false)
 			if seedChg then
 				opts.galaxySeed = math.floor(math.max(0, newSeed) + 0.5)
+				pendingRebuild = true
+			end
+			if ui.isItemDeactivated() and pendingRebuild then
+				notifyOptionsChanged()
 			end
 			ui.sameLine()
 			if ui.button("Randomize##seed_rand") then
 				opts.galaxySeed = Defs.rand:Integer(1, 99999999)
+				notifyOptionsChanged()
 			end
 			ui.sameLine()
 			if ui.button("Default##seed_zero") then
 				opts.galaxySeed = 0
+				notifyOptionsChanged()
+			end
+
+			if Universe.availableFactionCount then
+				ui.withFont(Defs.subFont, function()
+					ui.textColored(colors.uiPrimaryLight or colors.fontDim,
+						string.format("Active galaxy preview: %d Allegiance start locations ready (select Allegiance above or inspect borders on Location tab).", Universe.availableFactionCount))
+				end)
 			end
 		end)
 

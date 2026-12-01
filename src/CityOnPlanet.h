@@ -132,6 +132,8 @@ private:
 	double m_cityRadius;
 	double m_cityDensity;
 	uint32_t m_citySize;
+	uint32_t m_maxBuildings = UINT32_MAX;
+	bool m_isAsteroidOutpost = false;
 
 	FrameId m_frame;
 	Random m_rand;

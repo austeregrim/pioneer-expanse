@@ -2070,14 +2070,27 @@ static int l_ship_is_transponder_warming_up(lua_State *l)
 static int l_ship_set_transponder(lua_State *l)
 {
 	Ship *s = LuaObject<Ship>::CheckFromLua(1);
-	s->SetTransponder(lua_toboolean(l, 2) != 0);
+	const bool on = lua_toboolean(l, 2) != 0;
+	const bool changed = (s->IsTransponderRequested() != on);
+	s->SetTransponder(on);
+	if (changed && s == Pi::player) {
+		if (SupercruiseController *sc = s->GetSupercruise()) {
+			sc->ShowStatusMessage(on ? "TRANSPONDER: INITIALIZING" : "TRANSPONDER: OFF — RUNNING DARK", 3.0f);
+		}
+	}
 	return 0;
 }
 
 static int l_ship_toggle_transponder(lua_State *l)
 {
 	Ship *s = LuaObject<Ship>::CheckFromLua(1);
-	lua_pushboolean(l, s->ToggleTransponder());
+	const bool on = s->ToggleTransponder();
+	if (s == Pi::player) {
+		if (SupercruiseController *sc = s->GetSupercruise()) {
+			sc->ShowStatusMessage(on ? "TRANSPONDER: INITIALIZING" : "TRANSPONDER: OFF — RUNNING DARK", 3.0f);
+		}
+	}
+	lua_pushboolean(l, on);
 	return 1;
 }
 

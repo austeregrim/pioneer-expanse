@@ -299,18 +299,25 @@ public:
 		faction(faction_)
 	{}
 
-	bool Hovered(const ImVec2 &p) override
+	ImRect CalcBox() const
 	{
 		ImFont *font = host.starLabelFont ? host.starLabelFont : ImGui::GetFont();
-		float fsize = float(host.fontSize);
-		ImVec2 ts1 = font->CalcTextSizeA(fsize, FLT_MAX, -1.0f, title.c_str());
-		ImVec2 ts2 = subtitle.empty() ? ImVec2(0, 0) : font->CalcTextSizeA(fsize * 0.85f, FLT_MAX, -1.0f, subtitle.c_str());
-		float boxW = std::max(ts1.x, ts2.x) + 12.0f;
-		float boxH = ts1.y + (subtitle.empty() ? 0.0f : ts2.y + 2.0f) + 6.0f;
-		ImVec2 boxMin(pos.x + radius + 6.0f, pos.y - boxH * 0.5f);
-		ImVec2 boxMax(boxMin.x + boxW, boxMin.y + boxH);
-		hoverBox = ImRect(boxMin, boxMax);
+		const float fsize = float(host.fontSize);
+		const ImVec2 ts1 = font->CalcTextSizeA(fsize, FLT_MAX, -1.0f, title.c_str());
+		const ImVec2 ts2 = subtitle.empty() ? ImVec2(0, 0) : font->CalcTextSizeA(fsize * 0.85f, FLT_MAX, -1.0f, subtitle.c_str());
+		const float boxW = std::max(ts1.x, ts2.x) + 12.0f;
+		const float boxH = ts1.y + (subtitle.empty() ? 0.0f : ts2.y + 2.0f) + 6.0f;
+		float boxX = pos.x + radius + 6.0f;
+		if (boxX + boxW > host.map.m_size.x - 6.0f) {
+			boxX = std::max(4.0f, pos.x - radius - 6.0f - boxW);
+		}
+		const float boxY = Clamp(pos.y - boxH * 0.5f, 4.0f, std::max(4.0f, host.map.m_size.y - boxH - 4.0f));
+		return ImRect(ImVec2(boxX, boxY), ImVec2(boxX + boxW, boxY + boxH));
+	}
 
+	bool Hovered(const ImVec2 &p) override
+	{
+		hoverBox = CalcBox();
 		if (indiamond(ImVec2(pos.x, pos.y), radius + 4.0f, p) || inbox(hoverBox, p)) {
 			return true;
 		}
@@ -320,13 +327,11 @@ public:
 	void Draw(ImDrawList &dl, bool hovered = false) override
 	{
 		ImFont *font = host.starLabelFont ? host.starLabelFont : ImGui::GetFont();
-		float fsize = float(host.fontSize);
-		ImVec2 ts1 = font->CalcTextSizeA(fsize, FLT_MAX, -1.0f, title.c_str());
-		ImVec2 ts2 = subtitle.empty() ? ImVec2(0, 0) : font->CalcTextSizeA(fsize * 0.85f, FLT_MAX, -1.0f, subtitle.c_str());
-		float boxW = std::max(ts1.x, ts2.x) + 12.0f;
-		float boxH = ts1.y + (subtitle.empty() ? 0.0f : ts2.y + 2.0f) + 6.0f;
-		ImVec2 boxMin(pos.x + radius + 6.0f, pos.y - boxH * 0.5f);
-		ImVec2 boxMax(boxMin.x + boxW, boxMin.y + boxH);
+		const float fsize = float(host.fontSize);
+		const ImVec2 ts1 = font->CalcTextSizeA(fsize, FLT_MAX, -1.0f, title.c_str());
+		const ImRect box = CalcBox();
+		const ImVec2 &boxMin = box.Min;
+		const ImVec2 &boxMax = box.Max;
 
 		const float x = pos.x;
 		const float y = pos.y;
@@ -858,7 +863,7 @@ void SectorMap::CreateRenderTarget()
 
 	Graphics::RenderTargetDesc rtDesc{
 		uint16_t(m_size.x), uint16_t(m_size.y),
-		Graphics::TextureFormat::TEXTURE_RGBA_8888,
+		Graphics::TextureFormat::TEXTURE_RGB_888,
 		Graphics::TextureFormat::TEXTURE_DEPTH, true
 	};
 
@@ -1045,8 +1050,12 @@ void SectorMap::PutFactionLabels(const vector3f &origin)
 {
 	PROFILE_SCOPED()
 	for (auto it = m_visibleFactions.begin(); it != m_visibleFactions.end(); ++it) {
-		if ((*it)->hasHomeworld && m_hiddenFactions.find((*it)) == m_hiddenFactions.end()) {
-			Sector::System sys = GetCached((*it)->homeworld)->m_systems[(*it)->homeworld.systemIndex];
+		const Faction *f = *it;
+		if (!f || !f->IsValid() || f->IsEliminated() || !f->hasHomeworld) continue;
+		if (m_hiddenFactions.find(f) == m_hiddenFactions.end()) {
+			RefCountedPtr<Sector> homeSec = GetCached(f->homeworld);
+			if (!homeSec || f->homeworld.systemIndex >= homeSec->m_systems.size()) continue;
+			Sector::System sys = homeSec->m_systems[f->homeworld.systemIndex];
 			const float maxCap = 7.5f + (25.0f - 7.5f) * m_visibleSphereScale;
 			const float effectiveZoom = std::min(m_zoomClamped, maxCap);
 			if ((m_pos * Sector::SIZE - sys.GetFullPosition()).Length() > (effectiveZoom / FAR_THRESHOLD) * OUTER_RADIUS) continue;
@@ -1056,8 +1065,8 @@ void SectorMap::PutFactionLabels(const vector3f &origin)
 				pos.y = m_size.y - pos.y;
 
 				std::string factionHome = sys.GetName();
-				std::string factionName = (*it)->name;
-				Color labelColor = (*it)->colour;
+				std::string factionName = f->name;
+				Color labelColor = f->colour;
 
 				m_labels.array.emplace_back(std::make_unique<FactionLabel>(m_labels, vector3f(pos), labelColor, factionHome, factionName, 15.f, sys.GetPath()));
 			}
@@ -1823,9 +1832,11 @@ const Faction *SectorMap::GetFactionAtPositionLy(const vector3f &posLy) const
 void SectorMap::RebuildMacroGalaxy()
 {
 	m_macroInitialized = false;
-	if (m_selectedFaction && m_selectedFaction->IsEliminated()) {
-		m_selectedFaction = nullptr;
-	}
+	m_visibleFactions.clear();
+	m_hiddenFactions.clear();
+	m_selectedFaction = nullptr;
+	m_labels.array.clear();
+	m_toggledFaction = true;
 	InitMacroGalaxy();
 }
 
@@ -1861,8 +1872,14 @@ void SectorMap::InitMacroGalaxy()
 		for (size_t i = 0; i < nSites; ++i) {
 			const vector3f pi = m_factionSites[i].homePosLy;
 			const float ri = m_factionSites[i].radiusLy;
+			const Faction *fa = m_factionSites[i].faction;
 
 			for (size_t j = i + 1; j < nSites; ++j) {
+				const Faction *fb = m_factionSites[j].faction;
+				if ((!fa->IsMajor() && fa->GetParentFaction() == fb->name) ||
+					(!fb->IsMajor() && fb->GetParentFaction() == fa->name)) {
+					continue;
+				}
 				const vector3f pj = m_factionSites[j].homePosLy;
 				const float rj = m_factionSites[j].radiusLy;
 				const vector3f diff = pj - pi;
@@ -1927,6 +1944,8 @@ void SectorMap::InitMacroGalaxy()
 					bool occluded = false;
 					for (size_t k = 0; k < nSites; ++k) {
 						if (k == i) continue;
+						const Faction *fk = m_factionSites[k].faction;
+						if (fac->IsMajor() && !fk->IsMajor() && fk->GetParentFaction() == fac->name) continue;
 						const float dk = (qMid - m_factionSites[k].homePosLy).Length();
 						if (dk < m_factionSites[k].radiusLy && dk < ri - 0.05f) {
 							occluded = true;
@@ -1941,17 +1960,25 @@ void SectorMap::InitMacroGalaxy()
 				}
 			};
 
+			const bool isMajor = fac->IsMajor();
+			const bool isMinor = !isMajor && !fac->GetParentFaction().empty();
+
 			// Equatorial ring (XY plane at faction homeworld Z)
 			addClippedRing3D(pi, vector3f(1.0f, 0.0f, 0.0f), vector3f(0.0f, 1.0f, 0.0f), ri, 48);
 			// Meridian ring 1 (XZ plane)
 			addClippedRing3D(pi, vector3f(1.0f, 0.0f, 0.0f), vector3f(0.0f, 0.0f, 1.0f), ri, 40);
-			// Meridian ring 2 (YZ plane)
-			addClippedRing3D(pi, vector3f(0.0f, 1.0f, 0.0f), vector3f(0.0f, 0.0f, 1.0f), ri, 40);
-			// Upper & lower latitude rings (+/- 42 degrees) for clear 3D spherical curvature
-			const float latSin = std::sin(DEG2RAD(42.0f));
-			const float latCos = std::cos(DEG2RAD(42.0f));
-			addClippedRing3D(pi + vector3f(0.0f, 0.0f, ri * latSin), vector3f(1.0f, 0.0f, 0.0f), vector3f(0.0f, 1.0f, 0.0f), ri * latCos, 36);
-			addClippedRing3D(pi - vector3f(0.0f, 0.0f, ri * latSin), vector3f(1.0f, 0.0f, 0.0f), vector3f(0.0f, 1.0f, 0.0f), ri * latCos, 36);
+			if (!isMinor) {
+				// Meridian ring 2 (YZ plane) for Major Powers & Independent States
+				addClippedRing3D(pi, vector3f(0.0f, 1.0f, 0.0f), vector3f(0.0f, 0.0f, 1.0f), ri, 40);
+			}
+			if (isMajor) {
+				// Upper & lower latitude rings (+/- 42 degrees) + crisp outer equatorial halo for Major Powers
+				const float latSin = std::sin(DEG2RAD(42.0f));
+				const float latCos = std::cos(DEG2RAD(42.0f));
+				addClippedRing3D(pi + vector3f(0.0f, 0.0f, ri * latSin), vector3f(1.0f, 0.0f, 0.0f), vector3f(0.0f, 1.0f, 0.0f), ri * latCos, 36);
+				addClippedRing3D(pi - vector3f(0.0f, 0.0f, ri * latSin), vector3f(1.0f, 0.0f, 0.0f), vector3f(0.0f, 1.0f, 0.0f), ri * latCos, 36);
+				addClippedRing3D(pi, vector3f(1.0f, 0.0f, 0.0f), vector3f(0.0f, 1.0f, 0.0f), ri * 1.025f, 48);
+			}
 		}
 	}
 
@@ -2654,9 +2681,8 @@ void SectorMap::DrawMacroGalaxy(const matrix4x4f &modelview)
 			for (const auto &sb : sortedBubbles) {
 				const FactionSite &site = *sb.site;
 				const bool isSelected = (site.faction == m_selectedFaction);
-				const bool isMajor = (site.faction->name == "Solar Federation" ||
-					site.faction->name == "Commonwealth of Independent Worlds" ||
-					site.faction->name == "Haber Corporation");
+				const bool isMajor = site.faction->IsMajor();
+				const bool isMinor = !isMajor && !site.faction->GetParentFaction().empty();
 
 				const matrix4x4f bubbleTrans = modelview * matrix4x4f::Translation(site.homePosLy) * matrix4x4f::ScaleMatrix(site.radiusLy);
 				renderer->SetTransform(bubbleTrans);
@@ -2668,9 +2694,11 @@ void SectorMap::DrawMacroGalaxy(const matrix4x4f &modelview)
 					bCol.b = Uint8(std::min(255, int(bCol.b) + 50));
 					bCol.a = Uint8(Clamp(225.0f * effBubbleAlpha, 0.0f, 255.0f));
 				} else if (isMajor) {
-					bCol.a = Uint8(Clamp(165.0f * effBubbleAlpha, 0.0f, 255.0f));
+					bCol.a = Uint8(Clamp(170.0f * effBubbleAlpha, 0.0f, 255.0f));
+				} else if (isMinor) {
+					bCol.a = Uint8(Clamp(80.0f * effBubbleAlpha, 0.0f, 255.0f));
 				} else {
-					bCol.a = Uint8(Clamp(120.0f * effBubbleAlpha, 0.0f, 255.0f));
+					bCol.a = Uint8(Clamp(115.0f * effBubbleAlpha, 0.0f, 255.0f));
 				}
 
 				m_bubbleMat->diffuse = bCol;
@@ -2679,7 +2707,7 @@ void SectorMap::DrawMacroGalaxy(const matrix4x4f &modelview)
 				// Additive rim glow pass for selected or major superpower bubbles
 				if (m_bubbleGlowMat && (isSelected || isMajor)) {
 					Color gCol = bCol;
-					gCol.a = Uint8(Clamp((isSelected ? 150.0f : 65.0f) * effBubbleAlpha, 0.0f, 255.0f));
+					gCol.a = Uint8(Clamp((isSelected ? 150.0f : 85.0f) * effBubbleAlpha, 0.0f, 255.0f));
 					m_bubbleGlowMat->diffuse = gCol;
 					m_sphere->Draw(renderer, m_bubbleGlowMat.Get());
 				}
@@ -2687,6 +2715,9 @@ void SectorMap::DrawMacroGalaxy(const matrix4x4f &modelview)
 		}
 
 		// 2) Render 3D Spherical Bubble Contours & 3D Intersection Rings
+		auto blocName = [](const Faction *f) -> const std::string & {
+			return f->GetParentFaction().empty() ? f->name : f->GetParentFaction();
+		};
 		for (const auto &edge : m_voronoiEdges) {
 			if (m_hiddenFactions.find(edge.factionA) != m_hiddenFactions.end()) continue;
 			if (edge.factionB && m_hiddenFactions.find(edge.factionB) != m_hiddenFactions.end()) continue;
@@ -2694,6 +2725,7 @@ void SectorMap::DrawMacroGalaxy(const matrix4x4f &modelview)
 			const bool isSelected = (m_selectedFaction != nullptr) &&
 				(edge.factionA == m_selectedFaction || edge.factionB == m_selectedFaction);
 			const bool isIntersection = (edge.factionB != nullptr);
+			const bool isCrossBloc = isIntersection && (blocName(edge.factionA) != blocName(edge.factionB));
 
 			Color col = edge.factionA->colour;
 			if (isIntersection && !isSelected) {
@@ -2707,8 +2739,18 @@ void SectorMap::DrawMacroGalaxy(const matrix4x4f &modelview)
 				col.g = Uint8(std::min(255, int(col.g) + 65));
 				col.b = Uint8(std::min(255, int(col.b) + 65));
 				col.a = Uint8(Clamp((isIntersection ? 255.0f : 220.0f) * effBubbleAlpha, 0.0f, 255.0f));
+			} else if (isCrossBloc) {
+				col.a = Uint8(Clamp(220.0f * effBubbleAlpha, 0.0f, 255.0f));
+			} else if (!isIntersection) {
+				float edgeAlpha = 80.0f;
+				if (edge.factionA->IsMajor()) {
+					edgeAlpha = 165.0f;
+				} else if (edge.factionA->GetParentFaction().empty()) {
+					edgeAlpha = 125.0f;
+				}
+				col.a = Uint8(Clamp(edgeAlpha * effBubbleAlpha, 0.0f, 255.0f));
 			} else {
-				col.a = Uint8(Clamp((isIntersection ? 195.0f : 125.0f) * effBubbleAlpha, 0.0f, 255.0f));
+				col.a = Uint8(Clamp(95.0f * effBubbleAlpha, 0.0f, 255.0f));
 			}
 
 			m_macroLineVerts->Add(edge.p0, col);
@@ -2719,9 +2761,7 @@ void SectorMap::DrawMacroGalaxy(const matrix4x4f &modelview)
 		for (const auto &site : m_factionSites) {
 			if (m_hiddenFactions.find(site.faction) != m_hiddenFactions.end()) continue;
 			const bool isSelected = (site.faction == m_selectedFaction);
-			const bool isMajor = (site.faction->name == "Solar Federation" ||
-				site.faction->name == "Commonwealth of Independent Worlds" ||
-				site.faction->name == "Haber Corporation");
+			const bool isMajor = site.faction->IsMajor();
 			const bool isDistantEnclave = (site.homePosLy.Length() > 1000.0f);
 			if (!isSelected && !isMajor && !isDistantEnclave && std::fabs(site.homePosLy.z) < 15.0f) continue;
 
@@ -2781,12 +2821,38 @@ void SectorMap::PutMacroLabels(const matrix4x4f &modelview)
 	auto &renderer = m_context.renderer;
 	renderer->SetTransform(modelview);
 
+	std::vector<ImRect> placedBoxes;
+	ImFont *labelFont = m_labels.starLabelFont ? m_labels.starLabelFont : ImGui::GetFont();
+	const float labelFSize = float(m_labels.fontSize);
+
+	auto estimateBox = [&](const vector3f &sp, float radius, const std::string &title, const std::string &subtitle) -> ImRect {
+		const ImVec2 ts1 = labelFont->CalcTextSizeA(labelFSize, FLT_MAX, -1.0f, title.c_str());
+		const ImVec2 ts2 = subtitle.empty() ? ImVec2(0, 0) : labelFont->CalcTextSizeA(labelFSize * 0.85f, FLT_MAX, -1.0f, subtitle.c_str());
+		const float boxW = std::max(ts1.x, ts2.x) + 12.0f;
+		const float boxH = ts1.y + (subtitle.empty() ? 0.0f : ts2.y + 2.0f) + 6.0f;
+		float boxX = sp.x + radius + 6.0f;
+		if (boxX + boxW > m_size.x - 6.0f) {
+			boxX = std::max(4.0f, sp.x - radius - 6.0f - boxW);
+		}
+		const float boxY = Clamp(sp.y - boxH * 0.5f, 4.0f, std::max(4.0f, m_size.y - boxH - 4.0f));
+		return ImRect(ImVec2(boxX - 6.0f, boxY - 6.0f), ImVec2(boxX + boxW + 6.0f, boxY + boxH + 6.0f));
+	};
+
+	auto overlapsPlaced = [&](const ImRect &cand) -> bool {
+		for (const auto &b : placedBoxes) {
+			if (cand.Overlaps(b)) return true;
+		}
+		return false;
+	};
+
 	auto addMarker = [&](const vector3f &worldPosLy, const Color &col, const std::string &title, const std::string &subtitle, float radius, const Faction *fac = nullptr) {
 		vector3d sp = Graphics::ProjectToScreen(renderer, vector3d(worldPosLy));
 		if (sp.z < 0.0 && sp.x >= -100.0 && sp.x <= m_size.x + 100.0 && sp.y >= -100.0 && sp.y <= m_size.y + 100.0) {
 			sp.y = m_size.y - sp.y;
+			const vector3f spf(sp);
+			placedBoxes.push_back(estimateBox(spf, radius, title, subtitle));
 			m_labels.array.emplace_back(std::make_unique<MacroMarkerLabel>(
-				m_labels, vector3f(sp), col, title, subtitle, radius, worldPosLy, fac));
+				m_labels, spf, col, title, subtitle, radius, worldPosLy, fac));
 		}
 	};
 
@@ -2831,26 +2897,102 @@ void SectorMap::PutMacroLabels(const matrix4x4f &modelview)
 		addMarker(site.homePosLy, fCol, f->name, distBuf, isSelected ? 9.0f : 7.5f, f);
 	}
 
-	// 4. Major Superpowers & Selected Faction Labels at Bubble/Regional Scale
+	// 4. Major Superpowers, Selected Factions, and Zoom-Scoped Core-Viewport Labels
 	if (m_zoom < 600.0f) {
+		const bool isCompactViewport = (m_size.x < 750.0f || m_size.y < 550.0f);
+		const int maxFactionLabels = isCompactViewport ? 5 : 10;
+		int placedFactionCount = 0;
+
+		auto makeSubtitle = [](const Faction *f, float radLy, bool isSelected, char *buf, size_t bufSz) {
+			const bool isMajor = f->IsMajor();
+			const bool isMinor = !isMajor && !f->GetParentFaction().empty();
+			if (isMajor) {
+				snprintf(buf, bufSz, "%s  •  %.0f ly", isSelected ? "Selected Major Power" : "Major Power", radLy);
+			} else if (isMinor) {
+				snprintf(buf, bufSz, "%s  •  %s", isSelected ? "Minor Faction" : "Minor", f->GetParentFaction().c_str());
+			} else {
+				snprintf(buf, bufSz, "%s  •  %.0f ly", isSelected ? "Independent State" : "Independent", radLy);
+			}
+		};
+
+		// Always try to place the currently selected faction first
 		for (const auto &site : m_factionSites) {
 			const Faction *f = site.faction;
-			if (m_hiddenFactions.find(f) != m_hiddenFactions.end()) continue;
-			if (site.homePosLy.Length() > 1000.0f) continue;
-
-			const bool isSelected = (f == m_selectedFaction);
-			const bool isMajor = (f->name == "Solar Federation" ||
-				f->name == "Commonwealth of Independent Worlds" ||
-				f->name == "Haber Corporation");
-
-			if (!isSelected && !isMajor) continue;
-			// Avoid overlapping YOU ARE HERE right on Sol unless specifically selected
-			if (!isSelected && (site.homePosLy - m_playerPosLy).Length() < m_zoom * 0.45f) continue;
+			if (!f || f != m_selectedFaction || m_hiddenFactions.find(f) != m_hiddenFactions.end()) continue;
+			if (site.homePosLy.Length() > 1000.0f) break;
 
 			Color fCol = f->colour;
 			fCol.a = alpha;
-			std::string sub = isSelected ? "Selected Faction Territory" : f->description_short;
-			addMarker(site.homePosLy, fCol, f->name, sub, isSelected ? 8.5f : 6.5f, f);
+			char subBuf[128];
+			makeSubtitle(f, site.radiusLy, true, subBuf, sizeof(subBuf));
+			addMarker(site.homePosLy, fCol, f->name, subBuf, 8.5f, f);
+			++placedFactionCount;
+			break;
+		}
+
+		// Gather candidate labels inside the core viewport, prioritizing center focus & tier
+		struct LabelCand {
+			const FactionSite *site;
+			vector3f sp;
+			int tierBucket;
+			float centerDist;
+		};
+		std::vector<LabelCand> candidates;
+		const vector3f focusLy = m_pos * Sector::SIZE;
+		const float halfW = std::max(1.0f, m_size.x * 0.5f);
+		const float halfH = std::max(1.0f, m_size.y * 0.5f);
+		const bool tightZoom = (m_zoom < 55.0f);
+
+		for (const auto &site : m_factionSites) {
+			const Faction *f = site.faction;
+			if (!f || f == m_selectedFaction || m_hiddenFactions.find(f) != m_hiddenFactions.end()) continue;
+			if (site.homePosLy.Length() > 1000.0f) continue;
+
+			const bool isMajor = f->IsMajor();
+			const bool isMinor = !isMajor && !f->GetParentFaction().empty();
+			const bool isIndep = !isMajor && !isMinor;
+
+			if (isIndep && m_zoom >= 95.0f) continue;
+			if (isMinor && m_zoom >= 65.0f) continue;
+			if (!isMajor && (site.homePosLy - focusLy).Length() > m_zoom * 2.4f) continue;
+			if ((site.homePosLy - m_playerPosLy).Length() < m_zoom * 0.45f) continue;
+
+			vector3d sp = Graphics::ProjectToScreen(renderer, vector3d(site.homePosLy));
+			if (sp.z >= 0.0) continue;
+			sp.y = m_size.y - sp.y;
+			if (sp.x < m_size.x * 0.08f || sp.x > m_size.x * 0.92f ||
+				sp.y < m_size.y * 0.10f || sp.y > m_size.y * 0.90f) {
+				continue;
+			}
+
+			const float nx = (float(sp.x) - halfW) / halfW;
+			const float ny = (float(sp.y) - halfH) / halfH;
+			const float centerDist = std::sqrt(nx * nx + ny * ny);
+			const int tierBucket = tightZoom ? 0 : (isMajor ? 0 : (isIndep ? 1 : 2));
+			candidates.push_back({ &site, vector3f(sp), tierBucket, centerDist });
+		}
+
+		std::sort(candidates.begin(), candidates.end(), [](const LabelCand &a, const LabelCand &b) {
+			if (a.tierBucket != b.tierBucket) return a.tierBucket < b.tierBucket;
+			return a.centerDist < b.centerDist;
+		});
+
+		for (const auto &cand : candidates) {
+			if (placedFactionCount >= maxFactionLabels) break;
+			const FactionSite &site = *cand.site;
+			const Faction *f = site.faction;
+			char subBuf[128];
+			makeSubtitle(f, site.radiusLy, false, subBuf, sizeof(subBuf));
+			const float rad = f->IsMajor() ? 6.5f : 5.5f;
+			const ImRect box = estimateBox(cand.sp, rad, f->name, subBuf);
+			if (overlapsPlaced(box)) continue;
+
+			Color fCol = f->colour;
+			fCol.a = alpha;
+			placedBoxes.push_back(box);
+			m_labels.array.emplace_back(std::make_unique<MacroMarkerLabel>(
+				m_labels, cand.sp, fCol, f->name, subBuf, rad, site.homePosLy, f));
+			++placedFactionCount;
 		}
 	}
 }

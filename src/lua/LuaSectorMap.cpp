@@ -219,6 +219,10 @@ void LuaObject<SectorMap>::RegisterClass()
 			obj->DrawEmbed();
 			return 0;
 		})
+		.AddFunction("RebuildMacroGalaxy", [](lua_State *, SectorMap *sm) {
+			sm->RebuildMacroGalaxy();
+			return 0;
+		})
 		.StopRecording();
 	LuaObjectBase::CreateClass(&metaType);
 }

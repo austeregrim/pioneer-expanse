@@ -34,8 +34,8 @@ local function drawMaterialsBank(player)
 
 	local groups = {
 		{ key = "Mining",  label = "RING & ASTEROID MINING (8)" },
-		{ key = "Salvage", label = "SHIP WRECK SALVAGE (6)" },
-		{ key = "Scan",    label = "PASSIVE SCANS & EXPLORATION (4)" },
+		{ key = "Salvage", label = "SHIP WRECK SALVAGE (7)" },
+		{ key = "Scan",    label = "PASSIVE SCANS & EXPLORATION (3)" },
 	}
 
 	for _, g in ipairs(groups) do

@@ -1005,6 +1005,8 @@ static int l_game_create_dynamic_faction(lua_State *l)
 	std::string govStr = opts.Get<std::string>("govType", "CISLIBDEM");
 	std::string milName = opts.Get<std::string>("militaryName", "");
 	std::string polName = opts.Get<std::string>("policeName", "");
+	bool isMajor = opts.Get<bool>("isMajor", false);
+	std::string parentFaction = opts.Get<std::string>("parentFaction", "");
 
 	Color col(220, 180, 90, 255);
 	lua_getfield(l, 1, "colour");
@@ -1024,13 +1026,31 @@ static int l_game_create_dynamic_faction(lua_State *l)
 	int gtVal = EnumStrings::GetValue("PolitGovType", govStr.c_str());
 	Polit::GovType gt = (gtVal >= 0) ? static_cast<Polit::GovType>(gtVal) : Polit::GOV_CISLIBDEM;
 
-	const Faction *fac = db->CreateDynamicFaction(name, hw, col, radius, gt, milName, polName);
+	const Faction *fac = db->CreateDynamicFaction(name, hw, col, radius, gt, milName, polName, isMajor, parentFaction);
 	if (!fac) {
 		lua_pushnil(l);
 		return 1;
 	}
 	gal->RefreshSystemFactions();
 	LuaObject<Faction>::PushToLua(const_cast<Faction *>(fac));
+	return 1;
+}
+
+static int l_game_set_faction_hierarchy(lua_State *l)
+{
+	std::string factionName = LuaPull<std::string>(l, 1);
+	bool isMajor = lua_toboolean(l, 2) != 0;
+	std::string parentFaction = lua_isstring(l, 3) ? LuaPull<std::string>(l, 3) : "";
+	if (!Pi::game || !Pi::game->GetGalaxy()) {
+		lua_pushboolean(l, false);
+		return 1;
+	}
+	FactionsDatabase *db = Pi::game->GetGalaxy()->GetFactions();
+	if (!db) {
+		lua_pushboolean(l, false);
+		return 1;
+	}
+	lua_pushboolean(l, db->SetFactionHierarchy(factionName, isMajor, parentFaction));
 	return 1;
 }
 
@@ -1123,6 +1143,7 @@ void LuaGame::Register()
 		{ "EliminateFaction", l_game_eliminate_faction },
 		{ "IsFactionEliminated", l_game_is_faction_eliminated },
 		{ "CreateDynamicFaction", l_game_create_dynamic_faction },
+		{ "SetFactionHierarchy", l_game_set_faction_hierarchy },
 		{ "GetOverriddenSystemsForFaction", l_game_get_overridden_systems_for_faction },
 		{ "RefreshGalaxyBorders", l_game_refresh_galaxy_borders },
 
