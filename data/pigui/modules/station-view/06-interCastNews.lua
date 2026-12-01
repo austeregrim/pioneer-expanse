@@ -41,6 +41,7 @@ local CATEGORIES = {
 	{ id = "ALL", label = "All News" },
 	{ id = "FLAGGED", label = "! Important" },
 	{ id = "FRONTLINE", label = "Frontline" },
+	{ id = "FRONTIER", label = "Frontier" },
 	{ id = "HUMANITARIAN", label = "Humanitarian" },
 	{ id = "MARKET", label = "Market Watch" },
 	{ id = "POLITICS", label = "Politics" },
@@ -49,6 +50,8 @@ local CATEGORIES = {
 local function getCategoryColor(cat)
 	if cat == "FRONTLINE" then
 		return colors.alertRed
+	elseif cat == "FRONTIER" then
+		return Color(80, 235, 165, 255)
 	elseif cat == "HUMANITARIAN" then
 		return colors.uiPrimaryLight
 	elseif cat == "MARKET" then

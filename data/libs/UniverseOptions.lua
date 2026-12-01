@@ -234,10 +234,12 @@ function UniverseOptions.ComputeTierSplit(totalCount)
 	local n = math.max(1, math.floor((totalCount or 104) + 0.5))
 	if n == 1 then
 		return 1, 0, 0
+	elseif n <= 4 then
+		return 1, n - 1, 0
 	end
-	local majorCount = math.max(1, math.min(n, math.ceil(n * 0.15)))
+	local majorCount = math.max(1, math.min(n, math.ceil(n * 0.14)))
 	local rem = n - majorCount
-	local minorCount = math.floor(rem * 0.65 + 0.5)
+	local minorCount = math.floor(rem * 0.80 + 0.5)
 	local indepCount = math.max(0, rem - minorCount)
 	return majorCount, minorCount, indepCount
 end
@@ -391,14 +393,125 @@ local function spawnProceduralFactions(api, galaxy, rand, count, existingHomewor
 	return created, changed
 end
 
+local function spawnNestedMinorInsideMajor(api, galaxy, rand, parent, existingNames, existingHomeworlds, minorHomeworlds, allMajors)
+	if not api.createDynamicFaction or not galaxy or not parent or not parent.path then
+		return nil, false
+	end
+
+	local radiusExpanded = false
+
+	local function tryFindSpot(minHabScore)
+		for _ = 1, 10 do
+			local theta = rand:Number(0.0, math.pi * 2.0)
+			local zFrac = rand:Number(-0.22, 0.22)
+			local xyScale = math.sqrt(math.max(0.05, 1.0 - zFrac * zFrac))
+			local distFrac = rand:Number(0.32, 0.88)
+			local targetDist = parent.radius * distFrac
+			local px = (parent.path.sectorX or 0) + math.floor((math.cos(theta) * xyScale * targetDist) / 8.0 + 0.5)
+			local py = (parent.path.sectorY or 0) + math.floor((math.sin(theta) * xyScale * targetDist) / 8.0 + 0.5)
+			local pz = math.max(-8, math.min(8, (parent.path.sectorZ or 0) + math.floor((zFrac * targetDist) / 8.0 + 0.5)))
+
+			local pickPath = nil
+			if minHabScore > 0 and galaxy.FindHabitableCapital then
+				local okH, hab = pcall(function() return galaxy:FindHabitableCapital(px, py, pz, 2) end)
+				if okH and hab and hab.path and (hab.score or 0) >= minHabScore then
+					pickPath = hab.path
+				end
+			end
+			if not pickPath and minHabScore == 0 then
+				local entries = tryGetSectorPaths(galaxy, px, py, pz)
+				if entries then
+					local pick = entries[rand:Integer(1, #entries)]
+					pickPath = pick and pick.path
+				end
+			end
+
+			if pickPath then
+				local dParentSq = distanceSqLy(pickPath, parent.path)
+				if dParentSq <= (parent.radius * parent.radius) and dParentSq >= (16.0 * 16.0) then
+					local tooClose = false
+					for _, mp in ipairs(allMajors) do
+						if distanceSqLy(pickPath, mp.path) < (16.0 * 16.0) then
+							tooClose = true
+							break
+						end
+					end
+					if not tooClose then
+						for _, mh in ipairs(minorHomeworlds) do
+							if distanceSqLy(pickPath, mh) < (18.0 * 18.0) then
+								tooClose = true
+								break
+							end
+						end
+					end
+					if not tooClose then
+						return pickPath
+					end
+				end
+			end
+		end
+		return nil
+	end
+
+	-- Pass 1: Look for Earth-like / Water worlds (score >= 200), then terrestrial candidates (score >= 100)
+	local pickPath = tryFindSpot(200) or tryFindSpot(100)
+
+	-- Adaptive Major Power Expansion: if no Earth-like/habitable capital is found inside parent's boundary,
+	-- safely expand the Major Power's radius (without swallowing any rival Major Power's capital) and retry.
+	if not pickPath and parent.radius < 195.0 and api.adjustFactionRadius then
+		local minOtherDist = 195.0
+		for _, mp in ipairs(allMajors) do
+			if mp.name ~= parent.name and mp.path then
+				local d = math.sqrt(distanceSqLy(parent.path, mp.path))
+				if d - 25.0 < minOtherDist then
+					minOtherDist = d - 25.0
+				end
+			end
+		end
+		local maxSafeRad = math.min(195.0, math.max(parent.radius, minOtherDist))
+		local expandBy = math.min(25.0, maxSafeRad - parent.radius)
+		if expandBy >= 4.0 then
+			local okAdj = pcall(api.adjustFactionRadius, parent.name, expandBy)
+			if okAdj then
+				parent.radius = parent.radius + expandBy
+				radiusExpanded = true
+				pickPath = tryFindSpot(200) or tryFindSpot(100)
+			end
+		end
+	end
+
+	-- Pass 2: Fallback to any valid non-overlapping system inside the Major Power boundary
+	if not pickPath then
+		pickPath = tryFindSpot(0)
+	end
+	if not pickPath then
+		return nil, radiusExpanded
+	end
+
+	local minorRad = rand:Number(15.0, 25.0)
+	local pCol = parent.color or { 0.45, 0.55, 0.90 }
+	local rr, gg, bb = hsvToRgb(rand:Number(0.02, 0.98), 0.68, 0.90)
+	local col = {
+		pCol[1] * 0.35 + rr * 0.65,
+		pCol[2] * 0.35 + gg * 0.65,
+		pCol[3] * 0.35 + bb * 0.65,
+	}
+	local createdMinor = createProceduralFaction(api, rand, existingNames, existingHomeworlds, pickPath, minorRad, false, parent.name, col)
+	if createdMinor then
+		table.insert(minorHomeworlds, createdMinor.path)
+		return createdMinor, true
+	end
+	return nil, radiusExpanded
+end
+
 local function placeTwoTierRandomizedFactions(api, galaxy, rand, targetCount, territoryMode, existingHomeworlds, existingNames, surviving)
 	if not api.createDynamicFaction or not galaxy then return false end
 
 	local majorCount, minorCount, indepCount = UniverseOptions.ComputeTierSplit(targetCount)
 	local changed = false
 
-	-- Anchor Solar Federation at Sol as the primary Major Power with balanced scale
-	local solRadius = (targetCount == 1) and 75.0 or ((territoryMode == "CONSOLIDATED") and 105.0 or 80.0)
+	-- Anchor Solar Federation at Sol as the primary Major Power with generous scale for nested Minors
+	local solRadius = (targetCount == 1) and 95.0 or ((territoryMode == "CONSOLIDATED") and 145.0 or 120.0)
 	local solCurRad = 150.0
 	for _, f in ipairs(surviving) do
 		if f.name == "Solar Federation" then
@@ -420,12 +533,13 @@ local function placeTwoTierRandomizedFactions(api, galaxy, rand, targetCount, te
 
 	-- 1. Spawn remaining Major Powers well-spaced in the horizontal galactic disc, centered on habitable worlds
 	local majorsNeeded = math.max(0, majorCount - 1)
-	local maxMajorDist = math.min(540.0, 160.0 + majorCount * 34.0)
-	local minMajorDist = 95.0
-	local maxMajorSector = math.max(12, math.ceil(maxMajorDist / 8.0))
-	local minMajorSpacingSq = 115.0 * 115.0
+	local maxMajorDist = math.min(620.0, 210.0 + majorCount * 38.0)
+	local minMajorDist = 115.0
+	local maxMajorSector = math.max(14, math.ceil(maxMajorDist / 8.0))
+	local spacing = math.max(120.0, math.min(200.0, 220.0 - majorCount * 6.0))
+	local minMajorSpacingSq = spacing * spacing
 	local attempts = 0
-	while #majorPowers < (1 + majorsNeeded) and attempts < math.max(240, majorsNeeded * 60) do
+	while #majorPowers < (1 + majorsNeeded) and attempts < math.max(260, majorsNeeded * 70) do
 		attempts = attempts + 1
 		local sx = rand:Integer(-maxMajorSector, maxMajorSector)
 		local sy = rand:Integer(-maxMajorSector, maxMajorSector)
@@ -456,8 +570,8 @@ local function placeTwoTierRandomizedFactions(api, galaxy, rand, targetCount, te
 				end
 				if not tooClose then
 					local rad = (territoryMode == "CONSOLIDATED")
-						and rand:Number(70.0, 105.0)
-						or rand:Number(60.0, 90.0)
+						and rand:Number(115.0, 155.0)
+						or rand:Number(100.0, 135.0)
 					local r, g, b = hsvToRgb(rand:Number(0.02, 0.98), 0.74, 0.94)
 					local createdMajor = createProceduralFaction(api, rand, existingNames, existingHomeworlds, pickPath, rad, true, "", { r, g, b })
 					if createdMajor then
@@ -469,111 +583,70 @@ local function placeTwoTierRandomizedFactions(api, galaxy, rand, targetCount, te
 		end
 	end
 
-	-- 2. Spawn Minor Factions nested inside / along parent Major Power borders (kept near galactic disc)
+	-- 2. Spawn Minor Factions nested inside / along parent Major Power borders (expanding Majors if needed for Earth-likes)
 	local minorHomeworlds = {}
 	local minorSpawned = 0
-	attempts = 0
-	local maxMinorAttempts = math.max(200, minorCount * 40)
-	while minorSpawned < minorCount and attempts < maxMinorAttempts do
-		attempts = attempts + 1
-		local parent = majorPowers[(minorSpawned % #majorPowers) + 1]
-		local theta = rand:Number(0.0, math.pi * 2.0)
-		local zFrac = rand:Number(-0.25, 0.25)
-		local xyScale = math.sqrt(math.max(0.05, 1.0 - zFrac * zFrac))
-		local distFrac = rand:Number(0.45, 0.88)
-		local targetDist = parent.radius * distFrac
-		local px = (parent.path.sectorX or 0) + math.floor((math.cos(theta) * xyScale * targetDist) / 8.0 + 0.5)
-		local py = (parent.path.sectorY or 0) + math.floor((math.sin(theta) * xyScale * targetDist) / 8.0 + 0.5)
-		local pz = math.max(-8, math.min(8, (parent.path.sectorZ or 0) + math.floor((zFrac * targetDist) / 8.0 + 0.5)))
-		local pickPath = nil
-		if galaxy.FindHabitableCapital then
-			local okH, hab = pcall(function() return galaxy:FindHabitableCapital(px, py, pz, 0) end)
-			if okH and hab and hab.path and (hab.score or 0) >= 100 then
-				pickPath = hab.path
-			end
-		end
-		if not pickPath then
-			local entries = tryGetSectorPaths(galaxy, px, py, pz)
-			if entries then
-				local pick = entries[rand:Integer(1, #entries)]
-				pickPath = pick and pick.path
-			end
-		end
-		if pickPath then
-			local tooClose = false
-			for _, mp in ipairs(majorPowers) do
-				if distanceSqLy(pickPath, mp.path) < (16.0 * 16.0) then
-					tooClose = true
-					break
-				end
-			end
-			if not tooClose then
-				for _, mh in ipairs(minorHomeworlds) do
-					if distanceSqLy(pickPath, mh) < (18.0 * 18.0) then
-						tooClose = true
-						break
-					end
-				end
-			end
-			if not tooClose then
-				local minorRad = rand:Number(12.0, 22.0)
-				local rr, gg, bb = hsvToRgb(rand:Number(0.02, 0.98), 0.68, 0.90)
-				local col = {
-					parent.color[1] * 0.35 + rr * 0.65,
-					parent.color[2] * 0.35 + gg * 0.65,
-					parent.color[3] * 0.35 + bb * 0.65,
-				}
-				local createdMinor = createProceduralFaction(api, rand, existingNames, existingHomeworlds, pickPath, minorRad, false, parent.name, col)
-				if createdMinor then
-					table.insert(minorHomeworlds, createdMinor.path)
-					minorSpawned = minorSpawned + 1
-					changed = true
-				end
-			end
+	for i = 1, minorCount do
+		local parent = majorPowers[((i - 1) % #majorPowers) + 1]
+		local createdMinor, didChange = spawnNestedMinorInsideMajor(
+			api, galaxy, rand, parent, existingNames, existingHomeworlds, minorHomeworlds, majorPowers
+		)
+		if didChange then changed = true end
+		if createdMinor then
+			minorSpawned = minorSpawned + 1
 		end
 	end
 
 	-- 3. Spawn Independent Factions strictly outside all Major Power spheres in the galactic disc
 	local indepSpawned = 0
 	attempts = 0
-	local maxIndepDist = maxMajorDist + 140.0
-	local maxIndepSector = math.max(12, math.ceil(maxIndepDist / 8.0))
-	while indepSpawned < indepCount and attempts < math.max(200, indepCount * 45) do
+	local maxIndepDist = maxMajorDist + 160.0
+	local maxIndepSector = math.max(14, math.ceil(maxIndepDist / 8.0))
+	while indepSpawned < indepCount and attempts < math.max(200, indepCount * 50) do
 		attempts = attempts + 1
 		local sx = rand:Integer(-maxIndepSector, maxIndepSector)
 		local sy = rand:Integer(-maxIndepSector, maxIndepSector)
 		local sz = rand:Integer(-6, 6)
 		local distLy = math.sqrt(sx * sx + sy * sy + sz * sz) * 8.0
 		if distLy >= 50.0 and distLy <= maxIndepDist then
-			local entries = tryGetSectorPaths(galaxy, sx, sy, sz)
-			if entries then
-				local pick = entries[rand:Integer(1, #entries)]
-				local pickPath = pick and pick.path
-				if pickPath then
-					local validSpot = true
-					for _, mp in ipairs(majorPowers) do
-						local clearance = mp.radius + 20.0
-						if distanceSqLy(pickPath, mp.path) < (clearance * clearance) then
+			local pickPath = nil
+			if galaxy.FindHabitableCapital then
+				local okH, hab = pcall(function() return galaxy:FindHabitableCapital(sx, sy, sz, 1) end)
+				if okH and hab and hab.path and (hab.score or 0) >= 100 then
+					pickPath = hab.path
+				end
+			end
+			if not pickPath then
+				local entries = tryGetSectorPaths(galaxy, sx, sy, sz)
+				if entries then
+					local pick = entries[rand:Integer(1, #entries)]
+					pickPath = pick and pick.path
+				end
+			end
+			if pickPath then
+				local validSpot = true
+				for _, mp in ipairs(majorPowers) do
+					local clearance = mp.radius + 24.0
+					if distanceSqLy(pickPath, mp.path) < (clearance * clearance) then
+						validSpot = false
+						break
+					end
+				end
+				if validSpot then
+					for _, hw in ipairs(existingHomeworlds) do
+						if distanceSqLy(pickPath, hw) < (18.0 * 18.0) then
 							validSpot = false
 							break
 						end
 					end
-					if validSpot then
-						for _, hw in ipairs(existingHomeworlds) do
-							if distanceSqLy(pickPath, hw) < (18.0 * 18.0) then
-								validSpot = false
-								break
-							end
-						end
-					end
-					if validSpot then
-						local indepRad = rand:Number(10.0, 20.0)
-						local r, g, b = hsvToRgb(rand:Number(0.02, 0.98), 0.65, 0.88)
-						local createdIndep = createProceduralFaction(api, rand, existingNames, existingHomeworlds, pickPath, indepRad, false, "", { r, g, b })
-						if createdIndep then
-							indepSpawned = indepSpawned + 1
-							changed = true
-						end
+				end
+				if validSpot then
+					local indepRad = rand:Number(12.0, 22.0)
+					local r, g, b = hsvToRgb(rand:Number(0.02, 0.98), 0.65, 0.88)
+					local createdIndep = createProceduralFaction(api, rand, existingNames, existingHomeworlds, pickPath, indepRad, false, "", { r, g, b })
+					if createdIndep then
+						indepSpawned = indepSpawned + 1
+						changed = true
 					end
 				end
 			end
@@ -583,13 +656,7 @@ local function placeTwoTierRandomizedFactions(api, galaxy, rand, targetCount, te
 	return changed
 end
 
-local function classifyExistingFactionsIntoTiers(api, targetCount)
-	if not api.getFactions or not api.setFactionHierarchy then return false end
-	local okF, allFacs = pcall(api.getFactions)
-	if not okF or type(allFacs) ~= "table" or #allFacs == 0 then return false end
-
-	local changed = false
-	local majorTarget = UniverseOptions.ComputeTierSplit(math.min(targetCount, #allFacs))
+local function selectMajorPowersFromList(allFacs, majorTarget)
 	local priorityScore = function(f)
 		if f.name == "Solar Federation" then return 100000
 		elseif f.name == "Commonwealth of Independent Worlds" then return 90000
@@ -633,30 +700,57 @@ local function classifyExistingFactionsIntoTiers(api, targetCount)
 		end
 	end
 
-	addMajorsWithSpacing(115.0 * 115.0)
+	addMajorsWithSpacing(135.0 * 135.0)
 	if #majors < majorTarget then
-		addMajorsWithSpacing(75.0 * 75.0)
+		addMajorsWithSpacing(85.0 * 85.0)
 	end
 	if #majors < majorTarget then
 		addMajorsWithSpacing(0.0)
 	end
+	return majors, majorSet, sorted
+end
 
-	-- Compute effective Major Power radii (expand smaller non-CIW Majors to 85-105 ly so Minor Factions nest visibly inside)
+local function classifyExistingFactionsIntoTiers(api, galaxy, rand, targetCount, territoryMode, existingHomeworlds, existingNames, chosenAllegianceName, startSystemPath)
+	if not api.getFactions or not api.setFactionHierarchy then return false end
+	local okF, allFacs = pcall(api.getFactions)
+	if not okF or type(allFacs) ~= "table" or #allFacs == 0 then return false end
+
+	local changed = false
+	local majorTarget, minorTarget, indepTarget = UniverseOptions.ComputeTierSplit(math.min(targetCount, math.max(targetCount, #allFacs)))
+	local majors, majorSet, sorted = selectMajorPowersFromList(allFacs, majorTarget)
+
+	-- Ensure Major Powers are large enough to host nested Minor Factions visibly inside their spheres
 	local majorEffRadii = {}
+	local majorEntries = {}
+	local minorsPerMajor = {}
+	local minorHomeworlds = {}
+
 	for _, m in ipairs(majors) do
 		local origRad = m.radius or 60.0
+		local minTargetRad = (territoryMode == "CONSOLIDATED") and 130.0 or 115.0
 		local effRad = origRad
-		if m.name ~= "Commonwealth of Independent Worlds" and origRad < 85.0 then
-			effRad = math.min(105.0, math.max(85.0, origRad * 1.35))
-			local delta = effRad - origRad
-			if api.adjustFactionRadius and math.abs(delta) > 0.1 then
-				pcall(api.adjustFactionRadius, m.name, delta)
-				changed = true
-			end
+		if m.name == "Commonwealth of Independent Worlds" then
+			effRad = math.max(origRad, 110.0)
+		elseif origRad < minTargetRad then
+			effRad = math.min(150.0, math.max(minTargetRad, origRad * 1.45))
+		end
+		if effRad > origRad + 0.1 and api.adjustFactionRadius then
+			pcall(api.adjustFactionRadius, m.name, effRad - origRad)
+			changed = true
 		end
 		majorEffRadii[m.name] = effRad
+		minorsPerMajor[m.name] = 0
+		local col = m.colour
+		local colRgb = col and { (col.r or 120) / 255.0, (col.g or 160) / 255.0, (col.b or 230) / 255.0 } or { 0.45, 0.65, 0.92 }
+		table.insert(majorEntries, {
+			name = m.name,
+			path = m.homeworld,
+			radius = effRad,
+			color = colRgb,
+		})
 	end
 
+	local indepFactions = {}
 	for _, f in ipairs(sorted) do
 		if majorSet[f.name] then
 			pcall(api.setFactionHierarchy, f.name, true, "")
@@ -666,7 +760,7 @@ local function classifyExistingFactionsIntoTiers(api, targetCount)
 			local bestDistSq = math.huge
 			for _, m in ipairs(majors) do
 				local mEffRad = majorEffRadii[m.name] or (m.radius or 0)
-				local mRad = mEffRad * 1.05
+				local mRad = mEffRad * 1.12
 				local dSq = distanceSqLy(f.homeworld, m.homeworld)
 				if dSq <= (mRad * mRad) and dSq < bestDistSq then
 					bestDistSq = dSq
@@ -679,14 +773,54 @@ local function classifyExistingFactionsIntoTiers(api, targetCount)
 			local curRad = f.radius or 60.0
 			local targetRad
 			if bestParent ~= "" then
-				targetRad = math.max(14.0, math.min(26.0, math.min(bestParentEffRad * 0.30, curRad * 0.28)))
+				minorsPerMajor[bestParent] = (minorsPerMajor[bestParent] or 0) + 1
+				table.insert(minorHomeworlds, f.homeworld)
+				targetRad = math.max(15.0, math.min(26.0, math.min(bestParentEffRad * 0.28, curRad * 0.30)))
 			else
-				targetRad = math.max(14.0, math.min(24.0, curRad * 0.28))
+				table.insert(indepFactions, f)
+				targetRad = math.max(14.0, math.min(24.0, curRad * 0.30))
 			end
 			local delta = targetRad - curRad
 			if api.adjustFactionRadius and math.abs(delta) > 0.1 then
 				pcall(api.adjustFactionRadius, f.name, delta)
 				changed = true
+			end
+		end
+	end
+
+	-- Backfill nested Minor Factions into any Major Power that has too few (auto-expanding Major if needed for Earth-likes)
+	if #majorEntries > 0 and minorTarget > 0 and api.createDynamicFaction and galaxy then
+		local minPerMajor = math.max(2, math.floor(minorTarget / #majorEntries))
+		local prunableIndeps = {}
+		for _, ind in ipairs(indepFactions) do
+			if not PROTECTED_FACTIONS[ind.name] and ind.name ~= chosenAllegianceName then
+				table.insert(prunableIndeps, ind)
+			end
+		end
+
+		local totalActive = #sorted
+		for _, mp in ipairs(majorEntries) do
+			local curMinors = minorsPerMajor[mp.name] or 0
+			local attempts = 0
+			while curMinors < minPerMajor and attempts < 6 do
+				attempts = attempts + 1
+				-- If at/above targetCount, retire a surplus outside Independent first to keep total count balanced
+				local createdMinor, didChange = spawnNestedMinorInsideMajor(
+					api, galaxy, rand, mp, existingNames, existingHomeworlds, minorHomeworlds, majorEntries
+				)
+				if didChange then changed = true end
+				if createdMinor then
+					curMinors = curMinors + 1
+					minorsPerMajor[mp.name] = curMinors
+					totalActive = totalActive + 1
+					if totalActive > targetCount and #prunableIndeps > 0 and api.eliminateFaction then
+						local drop = table.remove(prunableIndeps)
+						if drop and drop.name then
+							pcall(api.eliminateFaction, drop.name)
+							totalActive = totalActive - 1
+						end
+					end
+				end
 			end
 		end
 	end
@@ -766,20 +900,58 @@ function UniverseOptions.ApplyStartingGalaxySetup(chosenAllegianceName, startSys
 			changedBorders = true
 		end
 	else
-		-- 1. Prune factions when targetCount < totalCount
+		-- 1. Tier-aware pruning when targetCount < totalCount: preserve Major Powers & nested Minors first, trim excess Independents
 		if targetCount < totalCount and api.eliminateFaction and #prunable > 0 then
 			local clampedTarget = math.max(protectedCount, targetCount)
 			local toRemove = math.max(0, totalCount - clampedTarget)
 			toRemove = math.min(toRemove, #prunable)
 
-			for i = #prunable, 2, -1 do
-				local j = rand:Integer(1, i)
-				prunable[i], prunable[j] = prunable[j], prunable[i]
+			local majorGoal, minorGoal = UniverseOptions.ComputeTierSplit(clampedTarget)
+			local preMajors, preMajorSet = selectMajorPowersFromList(rawFactions, majorGoal)
+
+			local insideMinors = {}
+			local outsideIndeps = {}
+			for _, fac in ipairs(prunable) do
+				if fac and fac.name and not preMajorSet[fac.name] and fac.name ~= chosenAllegianceName then
+					local insideAny = false
+					if fac.hasHomeworld and fac.homeworld then
+						for _, m in ipairs(preMajors) do
+							local mRad = math.max(115.0, m.radius or 60.0) * 1.12
+							if distanceSqLy(fac.homeworld, m.homeworld) <= (mRad * mRad) then
+								insideAny = true
+								break
+							end
+						end
+					end
+					if insideAny then
+						table.insert(insideMinors, fac)
+					else
+						table.insert(outsideIndeps, fac)
+					end
+				end
+			end
+
+			local function shuffleList(t)
+				for i = #t, 2, -1 do
+					local j = rand:Integer(1, i)
+					t[i], t[j] = t[j], t[i]
+				end
+			end
+			shuffleList(outsideIndeps)
+			shuffleList(insideMinors)
+
+			-- Build elimination order: outside Independents first, then excess Minors if still needed
+			local elimOrder = {}
+			for _, fac in ipairs(outsideIndeps) do
+				table.insert(elimOrder, fac)
+			end
+			for _, fac in ipairs(insideMinors) do
+				table.insert(elimOrder, fac)
 			end
 
 			local eliminatedSet = {}
-			for i = 1, toRemove do
-				local fac = prunable[i]
+			for i = 1, math.min(toRemove, #elimOrder) do
+				local fac = elimOrder[i]
 				if fac and fac.name then
 					local okElim = pcall(api.eliminateFaction, fac.name)
 					if okElim then
@@ -789,9 +961,9 @@ function UniverseOptions.ApplyStartingGalaxySetup(chosenAllegianceName, startSys
 				end
 			end
 
-			for i = toRemove + 1, #prunable do
-				if prunable[i] and not eliminatedSet[prunable[i].name] then
-					table.insert(surviving, prunable[i])
+			for _, fac in ipairs(prunable) do
+				if fac and not eliminatedSet[fac.name] then
+					table.insert(surviving, fac)
 				end
 			end
 
@@ -825,7 +997,9 @@ function UniverseOptions.ApplyStartingGalaxySetup(chosenAllegianceName, startSys
 			if spawnedChanged then changedBorders = true end
 		end
 
-		if classifyExistingFactionsIntoTiers(api, targetCount) then changedBorders = true end
+		if classifyExistingFactionsIntoTiers(api, galaxy, rand, targetCount, opts.territoryMode, existingHomeworlds, existingNames, chosenAllegianceName, startSystemPath) then
+			changedBorders = true
+		end
 	end
 
 	-- 3. Distant Frontier Enclave (Colonia-style deep-space colony far west of Sol)

@@ -360,6 +360,94 @@ static int l_galaxy_reset_factions(lua_State *l)
 	return 0;
 }
 
+static void push_constructed_stations_table(lua_State *l, const std::vector<FactionsDatabase::ConstructedStationRecord> &records)
+{
+	lua_newtable(l);
+	for (size_t i = 0; i < records.size(); ++i) {
+		const auto &rec = records[i];
+		lua_pushinteger(l, int(i + 1));
+		lua_newtable(l);
+		LuaObject<SystemPath>::PushToLua(rec.systemPath);
+		lua_setfield(l, -2, "systemPath");
+		lua_pushinteger(l, rec.parentBodyIndex);
+		lua_setfield(l, -2, "parentBodyIndex");
+		lua_pushstring(l, rec.stationType.c_str());
+		lua_setfield(l, -2, "stationType");
+		lua_pushstring(l, rec.modelName.c_str());
+		lua_setfield(l, -2, "modelName");
+		lua_pushstring(l, rec.stationName.c_str());
+		lua_setfield(l, -2, "stationName");
+		lua_pushstring(l, rec.ownerFaction.c_str());
+		lua_setfield(l, -2, "ownerFaction");
+		lua_pushnumber(l, rec.createdTime);
+		lua_setfield(l, -2, "createdTime");
+		lua_settable(l, -3);
+	}
+}
+
+static int l_galaxy_register_constructed_station(lua_State *l)
+{
+	auto galaxy = LuaObject<Galaxy>::CheckFromLua(1);
+	FactionsDatabase *db = galaxy->GetFactions();
+	if (!db || !lua_istable(l, 2)) {
+		lua_pushboolean(l, false);
+		return 1;
+	}
+	LuaTable opts(l, 2);
+	FactionsDatabase::ConstructedStationRecord rec;
+	bool hasPath = false;
+	lua_getfield(l, 2, "systemPath");
+	if (const SystemPath *sp = LuaObject<SystemPath>::GetFromLua(-1)) {
+		rec.systemPath = sp->SystemOnly();
+		hasPath = rec.systemPath.HasValidSystem();
+	}
+	lua_pop(l, 1);
+	if (!hasPath) {
+		lua_pushboolean(l, false);
+		return 1;
+	}
+	rec.parentBodyIndex = static_cast<Uint32>(std::max(0, opts.Get<int>("parentBodyIndex", 0)));
+	rec.stationType = opts.Get<std::string>("stationType", "orbital");
+	rec.modelName = opts.Get<std::string>("modelName", "");
+	rec.stationName = opts.Get<std::string>("stationName", "");
+	rec.ownerFaction = opts.Get<std::string>("ownerFaction", "Independent");
+	rec.createdTime = opts.Get<double>("createdTime", 0.0);
+
+	bool ok = db->RegisterConstructedStation(rec);
+	if (ok) {
+		RefCountedPtr<Sector> sec = galaxy->GetMutableSector(rec.systemPath);
+		if (sec && rec.systemPath.systemIndex < sec->m_systems.size()) {
+			Sector::System &secSys = sec->m_systems[rec.systemPath.systemIndex];
+			if (!secSys.IsExplored()) {
+				secSys.SetExplored(StarSystem::eEXPLORED_BY_PLAYER, rec.createdTime);
+			}
+		}
+		if (!Pi::game) {
+			galaxy->EvictStarSystem(rec.systemPath);
+		}
+		galaxy->RefreshSystemFactions();
+	}
+	lua_pushboolean(l, ok);
+	return 1;
+}
+
+static int l_galaxy_get_constructed_stations(lua_State *l)
+{
+	auto galaxy = LuaObject<Galaxy>::CheckFromLua(1);
+	FactionsDatabase *db = galaxy->GetFactions();
+	if (!db) {
+		lua_newtable(l);
+		return 1;
+	}
+	if (lua_gettop(l) >= 2 && !lua_isnil(l, 2)) {
+		const SystemPath *sp = LuaObject<SystemPath>::CheckFromLua(2);
+		push_constructed_stations_table(l, sp ? db->GetConstructedStationsForSystem(*sp) : std::vector<FactionsDatabase::ConstructedStationRecord>{});
+	} else {
+		push_constructed_stations_table(l, db->GetAllConstructedStations());
+	}
+	return 1;
+}
+
 template <>
 void LuaObject<Galaxy>::RegisterClass()
 {
@@ -377,6 +465,8 @@ void LuaObject<Galaxy>::RegisterClass()
 		{ "CreateDynamicFaction", l_galaxy_create_dynamic_faction },
 		{ "SetFactionHierarchy", l_galaxy_set_faction_hierarchy },
 		{ "ResetFactions", l_galaxy_reset_factions },
+		{ "RegisterConstructedStation", l_galaxy_register_constructed_station },
+		{ "GetConstructedStations", l_galaxy_get_constructed_stations },
 		{ 0, 0 }
 	};
 

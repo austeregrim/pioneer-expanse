@@ -147,6 +147,21 @@ public:
 	void ResetDynamicState();
 	static int ScoreSystemHabitability(const StarSystem *sys, Uint32 *outBestBodyIdx = nullptr);
 
+	// Living Galaxy Expansion (Plan K1): Persistent Constructed Station Registry
+	struct ConstructedStationRecord {
+		SystemPath systemPath;
+		Uint32 parentBodyIndex = 0;
+		std::string stationType; // "orbital" or "surface"
+		std::string modelName;   // e.g. "orbital_station_outpost", or "" for default ground station
+		std::string stationName;
+		std::string ownerFaction;
+		double createdTime = 0.0;
+	};
+	bool RegisterConstructedStation(const ConstructedStationRecord &rec);
+	std::vector<ConstructedStationRecord> GetConstructedStationsForSystem(const SystemPath &path) const;
+	const std::vector<ConstructedStationRecord> &GetAllConstructedStations() const { return m_constructedStations; }
+	bool HasConstructedStations(const SystemPath &path) const;
+
 	void ToJson(Json &jsonObj) const;
 	void FromJson(const Json &jsonObj);
 
@@ -186,6 +201,7 @@ private:
 	std::unordered_map<std::string, double> m_radiusDeltas;
 	std::unordered_set<std::string> m_eliminatedFactions;
 	std::unordered_map<std::string, std::pair<bool, std::string>> m_hierarchyOverrides;
+	std::vector<ConstructedStationRecord> m_constructedStations;
 	bool m_may_assign_factions;
 	bool m_initialized = false;
 	MissingFactionsMap m_missingFactionsMap;

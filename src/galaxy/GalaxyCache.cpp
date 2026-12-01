@@ -87,6 +87,13 @@ void GalaxyObjectCache<T, CompareT>::ClearCache()
 }
 
 template <typename T, typename CompareT>
+void GalaxyObjectCache<T, CompareT>::ErasePath(const SystemPath &path)
+{
+	for (auto it = m_slaves.begin(), itEnd = m_slaves.end(); it != itEnd; ++it)
+		(*it)->Erase(path);
+}
+
+template <typename T, typename CompareT>
 void GalaxyObjectCache<T, CompareT>::OutputCacheStatistics(bool reset)
 {
 	Output("%s: misses: %llu, slave hits: %llu, master hits: %llu\n", CACHE_NAME.c_str(), m_cacheMisses, m_cacheHitsSlave, m_cacheHits);

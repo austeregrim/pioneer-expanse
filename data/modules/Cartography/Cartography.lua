@@ -431,20 +431,42 @@ function Cartography.SellSystem(sysKey)
 		local formatMoney = (okFormat and Format and Format.Money) or function(v) return tostring(v) .. " Cr" end
 		FlightLog.RecordTransaction({
 			category = "CARTOGRAPHY",
-			title = string.format("Cartographic Survey Sale: %s (+%s)", payout.systemName, formatMoney(actualPayout)),
+			title = string.format("Cartographic Survey Sale: %s (+%s)", payout.name, formatMoney(actualPayout)),
 			amount = actualPayout,
 			details = {
-				{ "Surveyed Star System", payout.systemName },
-				{ "Bodies Scanned", string.format("%d bodies", payout.bodyCount or 0) },
-				{ "Distance from Target", string.format("%.1f ly", payout.distanceLy or 0) },
+				{ "Surveyed Star System", payout.name },
+				{ "Bodies Scanned", string.format("%d bodies", payout.scannedCount or 0) },
+				{ "Distance from Target", string.format("%.1f ly", payout.distance or 0) },
 				{ "Gross Sale Proceeds", formatMoney(actualPayout) },
 			},
-			note = string.format("Transferred orbital scan data for %s to Universal Cartographics.", payout.systemName)
+			note = string.format("Transferred orbital scan data for %s to Universal Cartographics.", payout.name)
 		})
 	end
 
 	if okTax and TaxAuthority and TaxAuthority.RecordCartographyIncome then
 		TaxAuthority.RecordCartographyIncome(actualPayout, isHomeStation)
+	end
+
+	-- Plan K2: Feed high-scoring surveyed systems into the buying faction's Expansion Prospect Queue
+	local buyingFaction = Game.system and Game.system.faction and Game.system.faction.name
+	if buyingFaction and rec.systemPath then
+		local okMG, MacroGalaxyEngine = pcall(require, 'modules.MacroGalaxy.MacroGalaxyEngine')
+		if okMG and MacroGalaxyEngine and MacroGalaxyEngine.SubmitCartographyProspect then
+			local okSub, accepted, targetFaction, prospect = pcall(
+				MacroGalaxyEngine.SubmitCartographyProspect,
+				buyingFaction,
+				rec.systemPath,
+				rec.name,
+				{ playerSurveyed = true, scannedCount = payout.scannedCount, totalPay = actualPayout }
+			)
+			if okSub and accepted and targetFaction and prospect then
+				Comms.Message(
+					string.format("%s Cartographic Directorate logged %s (%s) as a Priority Expansion Prospect. Finder's Charter active.",
+						targetFaction, rec.name or "System", prospect.summary or "Frontier Site"),
+					"Universal Cartographics"
+				)
+			end
+		end
 	end
 
 	Event.Queue("onCartographyDataSold", actualPayout, { payout })

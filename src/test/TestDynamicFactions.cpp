@@ -152,4 +152,98 @@ TEST_CASE("DynamicFactions")
 		CHECK(!db2.GetFaction("Border Vassal")->IsValid());
 		CHECK(db2.GetOverriddenSystemsForFaction("Independent").empty());
 	}
+
+	SUBCASE("Constructed stations registry, elimination transfer, JSON round-trip, and reset")
+	{
+		FactionsDatabase db(nullptr, "factions");
+
+		Faction *ind = new Faction(nullptr);
+		ind->name = "Independent";
+		ind->hasHomeworld = false;
+		db.AddFaction(ind);
+
+		Faction *pioneer = new Faction(nullptr);
+		pioneer->name = "Test Pioneers";
+		pioneer->foundingDate = 3185.0;
+		pioneer->expansionRate = 1.0;
+		pioneer->hasHomeworld = true;
+		pioneer->homeworld = SystemPath(3, 4, -2, 0);
+		pioneer->govtype_weights.push_back(std::make_pair(Polit::GOV_CISLIBDEM, 100));
+		pioneer->govtype_weights_total = 100;
+		db.AddFaction(pioneer);
+
+		const SystemPath frontierSys(4, 4, -2, 1, 5);
+		FactionsDatabase::ConstructedStationRecord orbRec;
+		orbRec.systemPath = frontierSys;
+		orbRec.parentBodyIndex = 2;
+		orbRec.stationType = "orbital";
+		orbRec.modelName = "orbital_station_outpost";
+		orbRec.stationName = "Kepler Observatory";
+		orbRec.ownerFaction = "Test Pioneers";
+		orbRec.createdTime = 123456.0;
+
+		REQUIRE(db.RegisterConstructedStation(orbRec));
+		// Duplicate station name in the same system is rejected
+		CHECK(!db.RegisterConstructedStation(orbRec));
+
+		FactionsDatabase::ConstructedStationRecord surfRec;
+		surfRec.systemPath = frontierSys.SystemOnly();
+		surfRec.parentBodyIndex = 3;
+		surfRec.stationType = "surface";
+		surfRec.modelName = "";
+		surfRec.stationName = "New Haven Landing";
+		surfRec.ownerFaction = "Test Pioneers";
+		surfRec.createdTime = 234567.0;
+		REQUIRE(db.RegisterConstructedStation(surfRec));
+
+		CHECK(db.HasConstructedStations(frontierSys));
+		CHECK(db.GetConstructedStationsForSystem(frontierSys).size() == 2);
+		CHECK(db.GetAllConstructedStations().size() == 2);
+		CHECK(db.GetOverriddenSystemsForFaction("Test Pioneers").size() == 1);
+
+		Json saved = Json::object();
+		db.ToJson(saved);
+
+		// Eliminating owner transfers constructed stations to Independent
+		REQUIRE(db.EliminateFaction("Test Pioneers"));
+		auto afterElim = db.GetConstructedStationsForSystem(frontierSys);
+		REQUIRE(afterElim.size() == 2);
+		CHECK(afterElim[0].ownerFaction == "Independent");
+		CHECK(afterElim[1].ownerFaction == "Independent");
+
+		// JSON round-trip into a fresh FactionsDatabase
+		FactionsDatabase db2(nullptr, "factions");
+		Faction *ind2 = new Faction(nullptr);
+		ind2->name = "Independent";
+		ind2->hasHomeworld = false;
+		db2.AddFaction(ind2);
+
+		Faction *pioneer2 = new Faction(nullptr);
+		pioneer2->name = "Test Pioneers";
+		pioneer2->foundingDate = 3185.0;
+		pioneer2->expansionRate = 1.0;
+		pioneer2->hasHomeworld = true;
+		pioneer2->homeworld = SystemPath(3, 4, -2, 0);
+		pioneer2->govtype_weights.push_back(std::make_pair(Polit::GOV_CISLIBDEM, 100));
+		pioneer2->govtype_weights_total = 100;
+		db2.AddFaction(pioneer2);
+
+		db2.FromJson(saved);
+		CHECK(db2.HasConstructedStations(frontierSys));
+		auto restored = db2.GetConstructedStationsForSystem(frontierSys);
+		REQUIRE(restored.size() == 2);
+		CHECK(restored[0].stationName == "Kepler Observatory");
+		CHECK(restored[0].modelName == "orbital_station_outpost");
+		CHECK(restored[0].stationType == "orbital");
+		CHECK(restored[0].parentBodyIndex == 2);
+		CHECK(restored[0].ownerFaction == "Test Pioneers");
+		CHECK(restored[0].createdTime == doctest::Approx(123456.0));
+		CHECK(restored[1].stationName == "New Haven Landing");
+		CHECK(restored[1].stationType == "surface");
+		CHECK(restored[1].parentBodyIndex == 3);
+
+		db2.ResetDynamicState();
+		CHECK(!db2.HasConstructedStations(frontierSys));
+		CHECK(db2.GetAllConstructedStations().empty());
+	}
 }

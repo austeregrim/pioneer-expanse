@@ -72,6 +72,10 @@ public:
 		m_conflictSystems.clear();
 		m_toggledFaction = true;
 	}
+	void SetDrawExpansionOverlay(bool value) { m_drawExpansionOverlay = value; }
+	bool GetDrawExpansionOverlay() const { return m_drawExpansionOverlay; }
+	void ClearExpansionCorridors() { m_expansionCorridors.clear(); }
+	void AddExpansionCorridor(const SystemPath &fromPath, const SystemPath &toPath, const Color &col, float progress, bool inTransit);
 	void SetVisibleSphereScale(float scale)
 	{
 		scale = std::clamp(scale, 0.35f, 1.0f);
@@ -192,7 +196,16 @@ private:
 	bool m_drawUninhabitedLabels = false;
 	bool m_drawUnchartedOverlay = false;
 	bool m_drawConflictOverlay = false;
+	bool m_drawExpansionOverlay = true;
 	std::map<std::string, int> m_conflictSystems;
+	struct ExpansionCorridor {
+		vector3f fromLy;
+		vector3f toLy;
+		Color color;
+		float progress;
+		bool inTransit;
+	};
+	std::vector<ExpansionCorridor> m_expansionCorridors;
 	float m_visibleSphereScale = 0.75f;
 	bool m_drawVerticalLines = false;
 

@@ -19,6 +19,7 @@ local expandedArticleId = nil
 local CATEGORIES = {
 	{ id = "ALL", label = "All" },
 	{ id = "FRONTLINE", label = "Combat" },
+	{ id = "FRONTIER", label = "Frontier" },
 	{ id = "HUMANITARIAN", label = "Relief" },
 	{ id = "MARKET", label = "Market" },
 	{ id = "POLITICS", label = "Politics" },
@@ -27,6 +28,8 @@ local CATEGORIES = {
 local function getCategoryColor(cat)
 	if cat == "FRONTLINE" then
 		return Color(255, 65, 65, 255)
+	elseif cat == "FRONTIER" then
+		return Color(80, 235, 165, 255)
 	elseif cat == "HUMANITARIAN" then
 		return Color(55, 220, 255, 255)
 	elseif cat == "MARKET" then

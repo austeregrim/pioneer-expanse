@@ -729,6 +729,11 @@ bool FactionsDatabase::EliminateFaction(const std::string &factionName)
 			kv.second = "Independent";
 		}
 	}
+	for (auto &rec : m_constructedStations) {
+		if (rec.ownerFaction == f->name) {
+			rec.ownerFaction = "Independent";
+		}
+	}
 	RebuildSpatialIndex();
 	return true;
 }
@@ -822,12 +827,69 @@ bool FactionsDatabase::SetFactionHierarchy(const std::string &factionName, bool 
 	return true;
 }
 
+bool FactionsDatabase::RegisterConstructedStation(const ConstructedStationRecord &rec)
+{
+	if (!rec.systemPath.HasValidSystem() || rec.stationName.empty() || rec.ownerFaction.empty()) {
+		return false;
+	}
+	const SystemPath sysOnly = rec.systemPath.SystemOnly();
+	for (const auto &existing : m_constructedStations) {
+		if (existing.systemPath.IsSameSystem(sysOnly) && existing.stationName == rec.stationName) {
+			return false;
+		}
+	}
+
+	std::string normalizedOwner = rec.ownerFaction;
+	if (normalizedOwner != "Independent") {
+		const Faction *f = GetFaction(normalizedOwner);
+		if (!f || !f->IsValid() || f->IsEliminated()) {
+			return false;
+		}
+		normalizedOwner = f->name;
+	}
+
+	ConstructedStationRecord stored = rec;
+	stored.systemPath = sysOnly;
+	stored.stationType = (rec.stationType == "surface") ? "surface" : "orbital";
+	stored.ownerFaction = normalizedOwner;
+	m_constructedStations.push_back(std::move(stored));
+
+	SetSystemFactionOverride(sysOnly, normalizedOwner);
+	return true;
+}
+
+std::vector<FactionsDatabase::ConstructedStationRecord> FactionsDatabase::GetConstructedStationsForSystem(const SystemPath &path) const
+{
+	std::vector<ConstructedStationRecord> out;
+	if (!path.HasValidSystem()) return out;
+	const SystemPath sysOnly = path.SystemOnly();
+	for (const auto &rec : m_constructedStations) {
+		if (rec.systemPath.IsSameSystem(sysOnly)) {
+			out.push_back(rec);
+		}
+	}
+	return out;
+}
+
+bool FactionsDatabase::HasConstructedStations(const SystemPath &path) const
+{
+	if (!path.HasValidSystem()) return false;
+	const SystemPath sysOnly = path.SystemOnly();
+	for (const auto &rec : m_constructedStations) {
+		if (rec.systemPath.IsSameSystem(sysOnly)) {
+			return true;
+		}
+	}
+	return false;
+}
+
 void FactionsDatabase::ResetDynamicState()
 {
 	m_systemFactionOverrides.clear();
 	m_radiusDeltas.clear();
 	m_eliminatedFactions.clear();
 	m_hierarchyOverrides.clear();
+	m_constructedStations.clear();
 	m_homesystems.clear();
 
 	FactionList kept;
@@ -914,6 +976,22 @@ void FactionsDatabase::ToJson(Json &jsonObj) const
 	}
 	geo["system_overrides"] = ovArr;
 
+	Json csArr = Json::array();
+	for (const auto &rec : m_constructedStations) {
+		Json item = Json::object();
+		Json pathJson;
+		rec.systemPath.ToJson(pathJson);
+		item["path"] = pathJson;
+		item["parent_body_index"] = rec.parentBodyIndex;
+		item["station_type"] = rec.stationType;
+		item["model_name"] = rec.modelName;
+		item["station_name"] = rec.stationName;
+		item["owner_faction"] = rec.ownerFaction;
+		item["created_time"] = rec.createdTime;
+		csArr.push_back(item);
+	}
+	geo["constructed_stations"] = csArr;
+
 	jsonObj["dynamic_geopolitics"] = geo;
 }
 
@@ -998,6 +1076,45 @@ void FactionsDatabase::FromJson(const Json &jsonObj)
 			const bool isMajor = it.value().value("is_major", false);
 			const std::string parentFac = it.value().value("parent_faction", std::string());
 			SetFactionHierarchy(it.key(), isMajor, parentFac);
+		}
+	}
+
+	if (geo.contains("constructed_stations") && geo["constructed_stations"].is_array()) {
+		for (const Json &item : geo["constructed_stations"]) {
+			if (!item.is_object() || !item.contains("path") || !item.contains("station_name") || !item.contains("owner_faction")) continue;
+			ConstructedStationRecord rec;
+			rec.systemPath = SystemPath::FromJson(item["path"]).SystemOnly();
+			if (!rec.systemPath.HasValidSystem()) continue;
+			rec.parentBodyIndex = item.value("parent_body_index", Uint32(0));
+			rec.stationType = (item.value("station_type", std::string("orbital")) == "surface") ? "surface" : "orbital";
+			rec.modelName = item.value("model_name", std::string());
+			rec.stationName = item.value("station_name", std::string());
+			rec.ownerFaction = item.value("owner_faction", std::string("Independent"));
+			rec.createdTime = item.value("created_time", 0.0);
+			if (rec.stationName.empty() || rec.ownerFaction.empty()) continue;
+
+			bool duplicate = false;
+			for (const auto &existing : m_constructedStations) {
+				if (existing.systemPath.IsSameSystem(rec.systemPath) && existing.stationName == rec.stationName) {
+					duplicate = true;
+					break;
+				}
+			}
+			if (duplicate) continue;
+
+			if (rec.ownerFaction != "Independent") {
+				const Faction *f = GetFaction(rec.ownerFaction);
+				if (!f || !f->IsValid() || f->IsEliminated()) {
+					rec.ownerFaction = "Independent";
+				} else {
+					rec.ownerFaction = f->name;
+				}
+			}
+
+			m_constructedStations.push_back(rec);
+			if (m_systemFactionOverrides.find(rec.systemPath) == m_systemFactionOverrides.end()) {
+				SetSystemFactionOverride(rec.systemPath, rec.ownerFaction);
+			}
 		}
 	}
 

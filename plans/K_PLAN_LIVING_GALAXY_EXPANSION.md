@@ -1,7 +1,7 @@
 # Plan K: Living Galaxy Expansion, Cartography Prospecting & Station Construction
 
 **Document Version**: 1.1  
-**Status**: Design Locked (Ready for Phase K1)  
+**Status**: Completed (Phases K1–K5 Implemented)  
 **Priority Tier**: Plan K (Signature Living-Galaxy Loop — bridges Plans A, C, G, J & H)  
 **Parent Roadmap**: [`01_EXPANSE_LONG_TERM_ROADMAP.md`](./01_EXPANSE_LONG_TERM_ROADMAP.md)  
 
