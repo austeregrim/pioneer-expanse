@@ -51,8 +51,8 @@ graph TD
 ## 2. Exploration Systems: Waveform FSS & Orbital DSS
 
 ### 2.1 Discovery State Persistence (`SystemBody`) & Implemented Cartography Baseline
-* **Already Implemented**: `data/modules/Cartography/`, `data/pigui/modules/station-view/04-universalCartographics.lua`, 3-second hold-to-charge **Discovery Scanner** system ping, `ScanManager` orbital/surface telemetry scans, Cartography Survey missions, and the $10\text{ ly}$ minimum sale distance broker terminal.
-* **Remaining**: Add `uint8_t explorationState` (`0 = UNKNOWN_ORBIT`, `1 = FSS_SCANNED`, `2 = DSS_MAPPED`) and `FirstDiscoveredBy` / `FirstMappedBy` metadata in system cache / save JSON (inhabited core systems default pre-mapped) so unvisited fringe systems reveal only the primary star(s) + uncalibrated gravity-band signals on arrival.
+* **Already Implemented**: `data/modules/Cartography/`, `data/pigui/modules/station-view/04-universalCartographics.lua`, 3-second hold-to-charge **Discovery Scanner** system ping, `ScanManager` orbital/surface telemetry scans, Cartography Survey missions, the $10\text{ ly}$ minimum sale distance broker terminal, and **Plan K** integration (`MacroGalaxyEngine.SubmitCartographyProspect` + **Finder's Charter** royalties + `FRONTIER` InterCast survey credits).
+* **Remaining**: Add `uint8_t explorationState` (`0 = UNKNOWN_ORBIT`, `1 = FSS_SCANNED`, `2 = DSS_MAPPED`) and `FirstDiscoveredBy` / `FirstMappedBy` metadata in system cache / save JSON (inhabited core systems default pre-mapped) so unvisited fringe systems reveal only the primary star(s) + uncalibrated gravity-band signals on arrival. Completing FSS/DSS scans should further boost `MacroGalaxyEngine.ScoreExpansionProspect` valuation and reveal deep-space **Distant Science Outpost** candidates.
 
 ### 2.2 Full-Spectrum Waveform Scanner (`SystemScanner`, `fss-scanner.lua`)
 * Operated safely at `0%` throttle in `SUPERCRUISE`:
@@ -74,18 +74,18 @@ graph TD
 ## 3. Expanded Mission Ecosystem
 
 1. **Escort & Wing Contracts (`WingContracts.lua`)**:
-   * Hire `1–2` NPC Wingmen at station lounges (paid a percentage share or flat mission retainer, using Supercruise wing-nav-lock follow AI).
-   * Convoy defense missions through high-lawlessness systems against coordinated Supercruise pirate interdiction packs.
+   * *(Note: Builder Convoy Escorts/Sabotage/Distant Outpost Reclamation are already shipped in `data/modules/Expansion/ExpansionMissions.lua` under Plan K, and Frontline Logistics/Extraction/Recon in `FrontlineSupport` under Plan J.)*
+   * Focus `WingContracts.lua` on hiring `1–2` NPC Wingmen at station lounges (paid a percentage share or flat mission retainer, using Supercruise wing-nav-lock follow AI) and multi-hop commercial convoy protection.
 2. **Passenger Liner Operations & Crisis Evacuations (`PassengerOps.lua`)**:
    * **VIP Sightseeing**: Multi-hop itineraries visiting black holes, ringed giants, and geyser fields, with demanding passenger trait checks (*Secretive* fails on police scan, *Thrillseeker* requests hull-skim / fast docking).
-   * **Burning Starport Refugee Evacuations**: Ties directly into Pioneer's Dynamic Crisis Engine (war zones, epidemics, reactor meltdowns)—fly heat-shielded liners into damaged rotating stations filled with thermal vents/debris to evacuate civilians to Rescue Megaships before bulkhead timers expire.
+   * **Burning Starport Refugee Evacuations & Pioneer Migration**: Ties directly into `MacroGalaxyEngine`'s Dynamic Crisis Engine (war zones, epidemics, reactor meltdowns) and `FRONTIER` pioneer migration waves—fly heat-shielded liners into damaged rotating stations filled with thermal vents/debris to evacuate civilians to Rescue Megaships before bulkhead timers expire.
 3. **Covert Operations**: Ground base sabotage, orbital relay blackouts, and contraband recovery chaining Pillar 1 SRVs and Pillar 3 Datalink Hacking.
 
 ---
 
 ## 4. Two Distinct Alien Civilizations
 
-Anchored far from inhabited core bubbles (`> 300 ly` outer nebulae, ammonia worlds, and ancient megastructure anomalies) so core human commerce remains grounded and plausible until the player journeys outward:
+Anchored far from inhabited core bubbles (`> 300 ly` outer nebulae, ammonia worlds, and ancient megastructure anomalies) so core human commerce remains grounded and plausible until the player journeys outward—and tying directly into **Plan K's `80–350 ly` Distant Science Outposts** (which can serve as early-warning telemetry relays or trigger urgent `FRONTLINE`/`FRONTIER` InterCast incursion alerts):
 
 ### 4.1 Species I: The Hydrazine Swarm (Ammonia-Breathing Biomorphic Hive)
 * **Ecology & Presence**: Bio-organic chitin/metallic carapaces, caustic acid spittle projectiles (slowly corroding armor past shields), bioluminescent vein pulses, eerie harmonic whale-like chitin acoustics. Found around high-pressure ammonia gas giants in outer nebulae.
