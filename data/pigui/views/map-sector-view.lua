@@ -465,8 +465,27 @@ local function drawMacroGalacticDossier()
 			if okMG and MacroGalaxyEngine and MacroGalaxyEngine.GetFactionGeopolitics then
 				local geo = MacroGalaxyEngine.GetFactionGeopolitics(activeFaction.name)
 				if geo then
+					textIcon(icons.shield, "Geopolitical Tier")
+					local tierStr = geo.isMajor and "Major Power"
+						or (geo.parentFaction and ("Minor Faction (Parent: " .. geo.parentFaction .. ")") or "Independent State")
+					ui.text("Tier: " .. tierStr)
+
 					textIcon(icons.shield, "Geopolitical Status")
 					ui.text(string.format("Geopolitics: %s (+%d / -%d systems)", geo.status or "Stable", geo.gains or 0, geo.losses or 0))
+					if geo.treaties and #geo.treaties > 0 then
+						local trParts = {}
+						for _, tr in ipairs(geo.treaties) do
+							table.insert(trParts, string.format("%s (%dd)", tr.faction, tr.daysLeft))
+						end
+						ui.textWrapped("Active Treaties: " .. table.concat(trParts, ", "))
+					end
+					if geo.borderTensions and #geo.borderTensions > 0 then
+						local tnParts = {}
+						for _, tn in ipairs(geo.borderTensions) do
+							table.insert(tnParts, string.format("%s (%d%%)", tn.faction, tn.tension))
+						end
+						ui.textWrapped("Border Tension: " .. table.concat(tnParts, ", "))
+					end
 					if geo.truces and #geo.truces > 0 then
 						local tParts = {}
 						for _, tr in ipairs(geo.truces) do

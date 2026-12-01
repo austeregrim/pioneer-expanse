@@ -29,6 +29,7 @@ public:
 		return Create(s_defaultGenerator, s_defaultVersion);
 	}
 	static RefCountedPtr<Galaxy> CreateFromJson(const Json &jsonObj);
+	static const RefCountedPtr<Galaxy> &GetCachedGalaxy() { return s_galaxy; }
 
 	static const std::string& GetDefaultGeneratorName() { return s_defaultGenerator; }
 	static Version GetDefaultGeneratorVersion() { return s_defaultVersion; }

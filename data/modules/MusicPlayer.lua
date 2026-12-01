@@ -130,7 +130,7 @@ function MusicPlayer.playRandomSongFromCategory(category, loop, force)
 	end
 
 	if Music.IsPlaying() then
-		Music.FadeIn(song, 0.5, loop)
+		Music.FadeIn(song, 1.2, loop)
 	else
 		Music.Play(song, loop)
 	end
@@ -166,7 +166,7 @@ local playAmbient = function (force)
 	local current_song = Music.GetSongName()
 	local current_category = MusicPlayer.getCategoryForSong(current_song)
 	if current_category == "menu" then
-		Music.FadeOut(0.5)
+		Music.FadeOut(1.2)
 	end
 	if not force and Music.IsPlaying() then
 		if ONE_SHOT_CUES[current_category] then

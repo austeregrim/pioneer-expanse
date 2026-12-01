@@ -29,7 +29,7 @@ graph TD
     end
 
     subgraph NextSequence["Active Priority Sequence"]
-        S3["1. Plan J (Next Up): Military Enlistment, Non-Combat Frontline Support & Deputy Charter"]
+        S3["1. Plan K (Next Up): Living Galaxy Expansion, Cartography Prospecting & Station Building"]
     end
 
     subgraph Discussion["Design Discussion Queue (Code-First)"]
@@ -63,6 +63,7 @@ graph TD
 | **Plan I** | **[`I_PLAN_TRANSPONDER_AND_STEALTH.md`](./Completed/I_PLAN_TRANSPONDER_AND_STEALTH.md)** | Transponder on/off, dark running `<1c`, persistent locks, police witness FOV + occlusion, bounty licences, Warrant Scanner, sub-light sensors & smugglers | Plan 04 | **Completed** |
 | **Plan E** | **[`E_PLAN_GRAPHICS_AUDIO_OVERHAUL.md`](./E_PLAN_GRAPHICS_AUDIO_OVERHAUL.md)** | **Completed (M1–7)**: Enhanced Graphics toggle, Low–Extreme quality presets, PBR, terrain-occluded flares, plumes, gas giants, dual clouds, ocean waves, chemistry/weather Rayleigh/Mie, galactic skybox/starfield, dwarf planets, 20m tri-planar terrain, bump-mapped 3D `SurfaceScatter` & ring boulders, volcanic magma/plumes, 3D weather/lightning, ship lights, 4-tier chimes, situational hull/weather soundscapes, OpenAL EFX vacuum low-pass & **Aria** Cockpit AI voice. **Asset-Gated**: **M8** (3D cockpits & canopy glass). | Plan 02 | **Completed (M1–7; M8 Asset-Gated)** |
 | **Plan J** | **[`J_PLAN_MILITARY_FRONTLINE_AND_DEPUTY.md`](./Completed/J_PLAN_MILITARY_FRONTLINE_AND_DEPUTY.md)** | Military enlistment, non-combat frontline support (blockade running, supply convoys, evacuations, recon, Plan A fleet support), optional combat zones, and high-standing **Faction Deputy Charter** | Plan I & Crises | **Completed** |
+| **Plan K** | **[`K_PLAN_LIVING_GALAXY_EXPANSION.md`](./K_PLAN_LIVING_GALAXY_EXPANSION.md)** | Cartography-driven prospecting, nearest-station staging depots (~90d NPC / player-accelerated), builder convoy escorts, persistent constructed orbital/surface & distant science outposts (with rare Independent/Pirate takeovers), Minor-drives-Major border growth & Independent takeovers | Plans A, C, G, J | **Design Locked (Ready for Phase K1)** |
 | **Plan C** | **[`C_PLAN_ENGINEERING_CRAFTING.md`](./C_PLAN_ENGINEERING_CRAFTING.md)** | Flat 18-material zero-mass ledger, single-scoop mining/wreck salvage, standard `0 → 300 km/s` sub-light booster + crafting, onboard Field Fabricator & deterministic Tier 1–3 Specialized Industry Workshops | Plan 03 & Plan I | **Completed** |
 | **Plan F** | **[`F_PLAN_FLEET_MANUFACTURERS.md`](./F_PLAN_FLEET_MANUFACTURERS.md)** | **Completed**: 6 Manufacturer franchise dealerships (`corp_*.svg`) & 8 station profiles. **Queued**: Modular slot cleanup, Fixed/Gimballed/Turreted weapons, deployable hardpoints & countermeasures *(no `SYS/ENG/WEP` pips)*; **Asset-Gated**: `.gltf` fleet | Plan 02 | **Partially Done (Combat/Slots Queued)** |
 | **Plan G** | **[`G_PLAN_EXPLORATION_ALIENS.md`](./G_PLAN_EXPLORATION_ALIENS.md)** | **Completed**: Universal Cartographics, Discovery Scanner & Scan Manager. **Queued**: FSS waveform tuning, DSS orbital probes (surface POIs & ring hotspots), VIP liners & burning-station evacs; **Asset-Gated**: Alien fleets | Plan 03, C, D | **Partially Done (FSS/DSS/Evacs Queued)** |
@@ -74,11 +75,13 @@ graph TD
 
 ## 4. Confirmed Sequenced Rollout
 
-1. **Step 1 — Plan J (Military Frontline Support & Deputy Charter) (Completed)**:
-   * Implemented non-combat frontline logistics/recon/extraction, fleet support, optional combat zones, and high-standing Deputy authority on top of Plan I licences and `MacroGalaxyEngine`.
-2. **Step 2 — Design Discussions & Code-First Pillars**:
-   * **Plan C** (Design Locked: flat 18-material bank, single-scoop extraction, `0 → 300 km/s` booster + crafting, Field Fabricator & Industry Workshops); discuss and scope **Plan F** (turrets, hardpoints, countermeasures—without `SYS/ENG/WEP` pips) and **Plan G M1–M3** (FSS/DSS probes & crisis evacuations).
-3. **Step 3 — 3D-Asset & Endgame Pillars**:
+1. **Step 1 — Plan J & Plan C (Completed)**:
+   * Implemented non-combat frontline logistics/recon/extraction, fleet support, optional combat zones, high-standing Deputy authority (`Plan J`), and the 18-material engineering/crafting loop (`Plan C`).
+2. **Step 2 — Plan K: Living Galaxy Expansion (Next Up)**:
+   * Implement cartography-driven prospect queues, nearest-station staging depots, NPC + player/fleet construction logistics, builder convoy escorts, persistent constructed orbital/surface/distant science outposts, Minor-drives-Major border growth, and Independent takeovers.
+3. **Step 3 — Design Discussions & Code-First Pillars**:
+   * Discuss and scope **Plan F** (turrets, hardpoints, countermeasures—without `SYS/ENG/WEP` pips) and **Plan G M1–M3** (FSS/DSS probes & crisis evacuations).
+4. **Step 4 — 3D-Asset & Endgame Pillars**:
    * Prepare Blender/AI-assisted `.glb` assets for **Plan B** (SRVs), **Plan E M8** (3D Cockpits), **Plan D** (Megaships), **Plan G M4** (Aliens), and **Plan H** (Capital Ships & Empire Building).
 
 ---

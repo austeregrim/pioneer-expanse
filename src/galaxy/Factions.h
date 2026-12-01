@@ -13,6 +13,7 @@
 #include "galaxy/StarSystem.h"
 #include "vector3.h"
 #include <map>
+#include <memory>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -73,6 +74,8 @@ public:
 	bool IsValid() const { return idx != BAD_FACTION_IDX; };
 	bool IsEliminated() const { return m_eliminated; }
 	bool IsDynamic() const { return m_isDynamic; }
+	bool IsMajor() const { return m_isMajor; }
+	const std::string &GetParentFaction() const { return m_parentFaction; }
 	double GetRadiusDelta() const { return m_radiusDelta; }
 	Color AdjustedColour(fixed population, bool shadow) const;
 	Polit::GovType PickGovType(Random &rand) const;
@@ -91,6 +94,8 @@ private:
 	double m_radiusDelta = 0.0;
 	bool m_eliminated = false;
 	bool m_isDynamic = false;
+	bool m_isMajor = false;
+	std::string m_parentFaction;
 	bool IsCloserAndContains(double &closestFactionDist, const Sector::System *sys) const;
 };
 
@@ -134,9 +139,13 @@ public:
 	bool IsFactionEliminated(const std::string &factionName) const;
 	const Faction *CreateDynamicFaction(const std::string &name, const SystemPath &homeworld,
 		const Color &colour, double initialRadiusLy, Polit::GovType govType,
-		const std::string &militaryName, const std::string &policeName);
+		const std::string &militaryName, const std::string &policeName,
+		bool isMajor = false, const std::string &parentFaction = "");
+	bool SetFactionHierarchy(const std::string &factionName, bool isMajor, const std::string &parentFaction);
 	std::vector<SystemPath> GetOverriddenSystemsForFaction(const std::string &factionName) const;
 	void RebuildSpatialIndex();
+	void ResetDynamicState();
+	static int ScoreSystemHabitability(const StarSystem *sys, Uint32 *outBestBodyIdx = nullptr);
 
 	void ToJson(Json &jsonObj) const;
 	void FromJson(const Json &jsonObj);
@@ -176,9 +185,11 @@ private:
 	SystemFactionOverrideMap m_systemFactionOverrides;
 	std::unordered_map<std::string, double> m_radiusDeltas;
 	std::unordered_set<std::string> m_eliminatedFactions;
+	std::unordered_map<std::string, std::pair<bool, std::string>> m_hierarchyOverrides;
 	bool m_may_assign_factions;
 	bool m_initialized = false;
 	MissingFactionsMap m_missingFactionsMap;
+	std::vector<std::unique_ptr<Faction>> m_retiredDynamicFactions;
 };
 
 #endif /* _FACTIONS_H */

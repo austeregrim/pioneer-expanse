@@ -32,7 +32,7 @@ Layout.UpdateOrder = {
 	Summary.Description
 }
 
-Layout.Tabs = { Summary, Crew, Ship, Location, Universe }
+Layout.Tabs = { Universe, Summary, Crew, Ship, Location }
 
 function Layout.updateLayout(contentRegion)
 

@@ -70,9 +70,18 @@ local function displayShipLights()
 	local beaconsOn = player:GetBeaconsEnabled()
 	local forwardOn = player:GetForwardLightsEnabled()
 	local landingOn = player:GetLandingLightsEnabled()
-	local xpActive = player.GetTransponder and player:GetTransponder() or true
-	local xpWarming = player.IsTransponderWarmingUp and player:IsTransponderWarmingUp() or false
-	local xpRequested = player.GetTransponderRequested and player:GetTransponderRequested() or xpActive
+	local xpActive = true
+	if player.GetTransponder then
+		xpActive = player:GetTransponder()
+	end
+	local xpWarming = false
+	if player.IsTransponderWarmingUp then
+		xpWarming = player:IsTransponderWarmingUp()
+	end
+	local xpRequested = xpActive
+	if player.GetTransponderRequested then
+		xpRequested = player:GetTransponderRequested()
+	end
 
 	if xpActive then
 		transponderWarnActive = false

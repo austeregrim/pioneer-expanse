@@ -1544,16 +1544,20 @@ void PopulateStarSystemGenerator::PositionSettlementOnPlanet(SystemBody *sbody, 
 
 	// try to ensure that stations are far enough apart
 
-	for (size_t i = 0, iterations = 0; i < prevOrbits.size() && iterations < 128; i++, iterations++) {
-		const fixed &prev = prevOrbits[i];
-		const fixed len = (latitude - prev).Abs();
-		if (len < fixed(5, 100)) {
+	for (size_t i = 0, iterations = 0; i + 1 < prevOrbits.size() && iterations < 128; i += 2, iterations++) {
+		const fixed dLat = (latitude - prevOrbits[i]).Abs();
+		fixed dLon = (longitude - prevOrbits[i + 1]).Abs();
+		if (dLon > fixed(1, 2)) {
+			dLon = fixed(1, 1) - dLon;
+		}
+		if (dLat < fixed(5, 100) && dLon < fixed(5, 100)) {
 			longitude = r.Fixed();
 			latitude = r.NormFixed();
 			i = 0; // reset to start the checking from beginning as we're generating new values.
 		}
 	}
-	prevOrbits.push_back(latitude.ToDouble());
+	prevOrbits.push_back(latitude);
+	prevOrbits.push_back(longitude);
 
 	// store latitude and longitude to equivalent orbital parameters to
 	// be accessible easier
@@ -1720,6 +1724,19 @@ void PopulateStarSystemGenerator::PopulateStage1(SystemBody *sbody, StarSystem::
 	// well, outdoor worlds should have way more people
 	sbody->m_population = fixed(1, 10) * sbody->m_population + sbody->m_population * sbody->GetAgriculturalAsFixed();
 
+	// Scale procedural population by body size so asteroid moons & small bodies stay realistic outposts
+	if (!system->HasCustomBodies() && sbody->m_population > 0) {
+		const double radiusKm = sbody->GetRadius() / 1000.0;
+		if (sbody->GetType() == SystemBody::TYPE_PLANET_ASTEROID || radiusKm < 500.0) {
+			sbody->m_population = std::clamp(sbody->m_population * fixed(1, 200), fixed(1, 50000), fixed(5, 10000));
+		} else if (radiusKm < 2500.0) {
+			sbody->m_population = std::min(sbody->m_population * fixed(1, 8), fixed(5, 100));
+		} else if (radiusKm < 5000.0) {
+			const fixed cap = (sbody->GetLifeAsFixed() > 0) ? fixed(2, 1) : fixed(5, 10);
+			sbody->m_population = std::min(sbody->m_population, cap);
+		}
+	}
+
 	//	Output("%s: pop %.3f billion\n", name.c_str(), sbody->m_population.ToFloat());
 
 	outTotalPop += sbody->GetPopulationAsFixed();
@@ -1843,14 +1860,27 @@ void PopulateStarSystemGenerator::PopulateAddStations(SystemBody *sbody, StarSys
 		return sp;
 	};
 
-	// 1. Populated Worlds: Dense multi-shell orbital platforms & surface starports
-	if (sbody->GetPopulationAsFixed() >= fixed(1, 1000)) {
+	// 1. Populated Worlds: Dense multi-shell orbital platforms & surface starports scaled by body size
+	const double sbodyRadiusKm = sbodyRadiusM / 1000.0;
+	const bool isAsteroidBody = (sbody->GetType() == SystemBody::TYPE_PLANET_ASTEROID) || (sbodyRadiusKm < 500.0);
+	const fixed minPopThreshold = isAsteroidBody ? fixed(1, 100000) : fixed(1, 1000);
+	if (sbody->GetPopulationAsFixed() >= minPopThreshold) {
 		fixed popVal = sbody->GetPopulationAsFixed();
 		Uint32 targetOrbitals = 2;
-		if (popVal >= fixed(1, 10)) targetOrbitals = 3;
-		if (popVal >= fixed(1, 1))  targetOrbitals = 4;
-		if (popVal >= fixed(3, 1))  targetOrbitals = 5;
-		if (popVal >= fixed(6, 1))  targetOrbitals = 6;
+		if (isAsteroidBody) {
+			targetOrbitals = (popVal >= fixed(1, 10000)) ? 1 : 0;
+		} else if (sbodyRadiusKm < 2500.0) {
+			targetOrbitals = (popVal >= fixed(2, 100)) ? 2 : 1;
+		} else if (sbodyRadiusKm < 5000.0) {
+			targetOrbitals = 2;
+			if (popVal >= fixed(2, 10)) targetOrbitals = 3;
+			if (popVal >= fixed(1, 1))  targetOrbitals = 4;
+		} else {
+			if (popVal >= fixed(1, 10)) targetOrbitals = 3;
+			if (popVal >= fixed(1, 1))  targetOrbitals = 4;
+			if (popVal >= fixed(3, 1))  targetOrbitals = 5;
+			if (popVal >= fixed(6, 1))  targetOrbitals = 6;
+		}
 
 		Uint32 needOrbitals = (targetOrbitals > existingOrbitals) ? (targetOrbitals - existingOrbitals) : 0;
 		if (needOrbitals > 0 && orbMinS < orbMaxS) {
@@ -1908,12 +1938,29 @@ void PopulateStarSystemGenerator::PopulateAddStations(SystemBody *sbody, StarSys
 			}
 		}
 
-		// Surface Starports: scaled with world population
-		Uint32 targetSurfaces = 2;
-		if (popVal >= fixed(1, 10)) targetSurfaces = 3;
-		if (popVal >= fixed(1, 1))  targetSurfaces = 5;
-		if (popVal >= fixed(4, 1))  targetSurfaces = 7;
-		if (popVal >= fixed(8, 1))  targetSurfaces = 9;
+		// Surface Starports: scaled realistically by body size and world population
+		Uint32 targetSurfaces = 1;
+		if (isAsteroidBody) {
+			targetSurfaces = 1;
+		} else if (sbodyRadiusKm < 2500.0) {
+			targetSurfaces = 1;
+			if (popVal >= fixed(5, 1000)) targetSurfaces = 2;
+			if (popVal >= fixed(2, 100))  targetSurfaces = 3;
+			if (popVal >= fixed(4, 100))  targetSurfaces = 4;
+		} else if (sbodyRadiusKm < 5000.0) {
+			targetSurfaces = 2;
+			if (popVal >= fixed(5, 100)) targetSurfaces = 4;
+			if (popVal >= fixed(25, 100)) targetSurfaces = 6;
+			if (popVal >= fixed(1, 1))   targetSurfaces = 8;
+		} else {
+			targetSurfaces = 2;
+			if (popVal >= fixed(5, 100))  targetSurfaces = 4;
+			if (popVal >= fixed(25, 100)) targetSurfaces = 8;
+			if (popVal >= fixed(1, 1))    targetSurfaces = 12;
+			if (popVal >= fixed(3, 1))    targetSurfaces = 18;
+			if (popVal >= fixed(6, 1))    targetSurfaces = 24;
+			if (popVal >= fixed(10, 1))   targetSurfaces = 30;
+		}
 
 		int needSurfaces = int(targetSurfaces) - int(existingSurfaces);
 		if (needSurfaces > 0) {

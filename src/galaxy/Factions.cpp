@@ -166,6 +166,18 @@ static int l_fac_homeworld(lua_State *L)
 	Sint32 si = luaL_checkinteger(L, 5);
 	Uint32 bi = luaL_checkinteger(L, 6);
 
+	// Project factions generated on the artificial 45-degree Y == Z plane into the horizontal galactic disc
+	if (std::abs(y - z) <= 1 && std::abs(z) > 6) {
+		Uint32 h = 2166136261u;
+		for (unsigned char c : fac->name) {
+			h ^= c;
+			h *= 16777619u;
+		}
+		z = static_cast<Sint32>(h % 13) - 6; // [-6, +6] sectors (~+-48 ly) around galactic plane
+		si = -1;
+		bi = 0;
+	}
+
 	// search for home systems, first moving outward from the axes, then
 	// if that didn't work moving inward toward them
 	fac->hasHomeworld = true;
@@ -542,9 +554,23 @@ void FactionsDatabase::UnregisterCustomSystem(const CustomSystem *cs, const std:
 	}
 }
 
+static bool defaultIsMajorFaction(const Faction *faction)
+{
+	if (!faction || !faction->hasHomeworld) return false;
+	if (faction->name == "Solar Federation" ||
+		faction->name == "Commonwealth of Independent Worlds" ||
+		faction->name == "Haber Corporation") {
+		return true;
+	}
+	return faction->Radius() >= 65.0;
+}
+
 void FactionsDatabase::AddFaction(Faction *faction)
 {
 	// add the faction to the various faction data structures
+	if (!faction->m_isDynamic && !faction->m_isMajor) {
+		faction->m_isMajor = defaultIsMajorFaction(faction);
+	}
 	m_factions.push_back(faction);
 	m_factions_byName[faction->name] = faction;
 	auto it = m_missingFactionsMap.find(faction->name);
@@ -721,7 +747,8 @@ bool FactionsDatabase::IsFactionEliminated(const std::string &factionName) const
 
 const Faction *FactionsDatabase::CreateDynamicFaction(const std::string &name, const SystemPath &homeworld,
 	const Color &colour, double initialRadiusLy, Polit::GovType govType,
-	const std::string &militaryName, const std::string &policeName)
+	const std::string &militaryName, const std::string &policeName,
+	bool isMajor, const std::string &parentFaction)
 {
 	if (name.empty() || name == "Independent") return nullptr;
 	if (m_factions_byName.find(name) != m_factions_byName.end()) return nullptr;
@@ -736,8 +763,12 @@ const Faction *FactionsDatabase::CreateDynamicFaction(const std::string &name, c
 
 	Faction *fac = new Faction(m_galaxy);
 	fac->name = name;
-	fac->description_short = "Emergent frontier faction";
-	fac->description = "A breakaway sovereign coalition established during frontier civil conflict.";
+	fac->description_short = isMajor ? "Major interstellar power" : (parentFaction.empty() ? "Independent frontier state" : ("Minor faction (" + parentFaction + ")"));
+	fac->description = isMajor
+		? "An autonomous interstellar government exercising broad regional jurisdiction."
+		: (parentFaction.empty()
+			? "A sovereign frontier faction operating outside major superpower borders."
+			: ("A regional sub-faction operating within the sphere of " + parentFaction + "."));
 	fac->hasHomeworld = true;
 	fac->homeworld = hwSys;
 	fac->foundingDate = Faction::FACTION_CURRENT_YEAR - 1.0;
@@ -749,6 +780,8 @@ const Faction *FactionsDatabase::CreateDynamicFaction(const std::string &name, c
 	fac->m_isDynamic = true;
 	fac->m_eliminated = false;
 	fac->m_radiusDelta = 0.0;
+	fac->m_isMajor = isMajor;
+	fac->m_parentFaction = isMajor ? std::string() : parentFaction;
 
 	Polit::GovType pickedGov = (govType != Polit::GOV_INVALID && govType != Polit::GOV_NONE) ? govType : Polit::GOV_CISLIBDEM;
 	fac->govtype_weights.push_back(std::make_pair(pickedGov, 100));
@@ -776,6 +809,52 @@ std::vector<SystemPath> FactionsDatabase::GetOverriddenSystemsForFaction(const s
 	return out;
 }
 
+bool FactionsDatabase::SetFactionHierarchy(const std::string &factionName, bool isMajor, const std::string &parentFaction)
+{
+	auto it = m_factions_byName.find(factionName);
+	if (it == m_factions_byName.end() || !it->second) return false;
+	Faction *f = it->second;
+	if (!f->IsValid()) return false;
+
+	f->m_isMajor = isMajor;
+	f->m_parentFaction = isMajor ? std::string() : parentFaction;
+	m_hierarchyOverrides[f->name] = std::make_pair(f->m_isMajor, f->m_parentFaction);
+	return true;
+}
+
+void FactionsDatabase::ResetDynamicState()
+{
+	m_systemFactionOverrides.clear();
+	m_radiusDeltas.clear();
+	m_eliminatedFactions.clear();
+	m_hierarchyOverrides.clear();
+	m_homesystems.clear();
+
+	FactionList kept;
+	kept.reserve(m_factions.size());
+	for (Faction *f : m_factions) {
+		if (!f) continue;
+		if (f->m_isDynamic) {
+			m_factions_byName.erase(f->name);
+			f->m_eliminated = true;
+			f->idx = Faction::BAD_FACTION_IDX;
+			m_retiredDynamicFactions.emplace_back(f);
+			continue;
+		}
+		f->m_eliminated = false;
+		f->m_radiusDelta = 0.0;
+		f->m_isMajor = defaultIsMajorFaction(f);
+		f->m_parentFaction.clear();
+		f->idx = static_cast<Uint32>(kept.size());
+		if (f->hasHomeworld) {
+			m_homesystems.insert(f->homeworld.SystemOnly());
+		}
+		kept.push_back(f);
+	}
+	m_factions.swap(kept);
+	RebuildSpatialIndex();
+}
+
 void FactionsDatabase::ToJson(Json &jsonObj) const
 {
 	Json geo = Json::object();
@@ -797,9 +876,20 @@ void FactionsDatabase::ToJson(Json &jsonObj) const
 		entry["police_name"] = f->police_name;
 		entry["radius_delta"] = f->m_radiusDelta;
 		entry["eliminated"] = f->m_eliminated;
+		entry["is_major"] = f->m_isMajor;
+		entry["parent_faction"] = f->m_parentFaction;
 		dynArr.push_back(entry);
 	}
 	geo["dynamic_factions"] = dynArr;
+
+	Json hierObj = Json::object();
+	for (const auto &kv : m_hierarchyOverrides) {
+		Json hEntry = Json::object();
+		hEntry["is_major"] = kv.second.first;
+		hEntry["parent_faction"] = kv.second.second;
+		hierObj[kv.first] = hEntry;
+	}
+	geo["hierarchy_overrides"] = hierObj;
 
 	Json deltaObj = Json::object();
 	for (const auto &kv : m_radiusDeltas) {
@@ -857,8 +947,10 @@ void FactionsDatabase::FromJson(const Json &jsonObj)
 			Polit::GovType gt = (gtVal >= 0) ? static_cast<Polit::GovType>(gtVal) : Polit::GOV_CISLIBDEM;
 			const std::string milName = entry.value("military_name", std::string());
 			const std::string polName = entry.value("police_name", std::string());
+			const bool isMajor = entry.value("is_major", false);
+			const std::string parentFac = entry.value("parent_faction", std::string());
 
-			const Faction *created = CreateDynamicFaction(name, hw, col, initRad, gt, milName, polName);
+			const Faction *created = CreateDynamicFaction(name, hw, col, initRad, gt, milName, polName, isMajor, parentFac);
 			if (created) {
 				auto it = m_factions_byName.find(name);
 				if (it != m_factions_byName.end() && it->second) {
@@ -897,6 +989,15 @@ void FactionsDatabase::FromJson(const Json &jsonObj)
 			SystemPath sp = SystemPath::FromJson(item["path"]);
 			std::string fn = item["faction"].get<std::string>();
 			SetSystemFactionOverride(sp, fn);
+		}
+	}
+
+	if (geo.contains("hierarchy_overrides") && geo["hierarchy_overrides"].is_object()) {
+		for (auto it = geo["hierarchy_overrides"].begin(); it != geo["hierarchy_overrides"].end(); ++it) {
+			if (!it.value().is_object()) continue;
+			const bool isMajor = it.value().value("is_major", false);
+			const std::string parentFac = it.value().value("parent_faction", std::string());
+			SetFactionHierarchy(it.key(), isMajor, parentFac);
 		}
 	}
 
@@ -1006,71 +1107,107 @@ Polit::GovType Faction::PickGovType(Random &rand) const
 
    Used by the Lua interface, to support autogenerated factions.
 */
+static void scoreBodyHabitabilityRecursive(const SystemBody *sbody, int &bestScore, Uint32 &bestBodyIdx)
+{
+	if (!sbody) return;
+	if (sbody->GetType() == SystemBody::TYPE_PLANET_TERRESTRIAL) {
+		int score = 0;
+		const double life = sbody->GetLifeAsFixed().ToDouble();
+		const int temp = sbody->GetAverageTemp();
+		const double grav = sbody->CalcSurfaceGravity();
+		if (life > 0.0) {
+			score = 300 + static_cast<int>(life * 100.0);
+		} else if (sbody->HasAtmosphere() && sbody->GetVolatileLiquid() > 0.05 && temp >= 240 && temp <= 340 && grav <= 22.0) {
+			score = 200;
+		} else if (temp >= 200 && temp <= 370 && grav <= 25.0) {
+			score = 100;
+		}
+		if (score > bestScore) {
+			bestScore = score;
+			bestBodyIdx = sbody->GetPath().bodyIndex;
+		}
+	}
+	for (const SystemBody *child : sbody->GetChildren()) {
+		scoreBodyHabitabilityRecursive(child, bestScore, bestBodyIdx);
+	}
+}
+
+int FactionsDatabase::ScoreSystemHabitability(const StarSystem *sys, Uint32 *outBestBodyIdx)
+{
+	if (!sys) return 0;
+	int bestBodyScore = 0;
+	Uint32 bestBodyIdx = 0;
+	scoreBodyHabitabilityRecursive(sys->GetRootBody().Get(), bestBodyScore, bestBodyIdx);
+	if (outBestBodyIdx) {
+		*outBestBodyIdx = bestBodyIdx;
+	}
+	int total = bestBodyScore;
+	if (total > 0 && sys->HasSpaceStations()) {
+		total += 15;
+	}
+	return total;
+}
+
 void Faction::SetBestFitHomeworld(Sint32 x, Sint32 y, Sint32 z, Sint32 si, Uint32 bi, Sint32 axisChange)
 {
 	PROFILE_SCOPED()
-	// search for a home system until we either find one sutiable, hit one of the axes,
-	// or hit the edge of inhabited space
-	Uint32 i = 0;
-	RefCountedPtr<StarSystem> sys;
-	while (si < 0 && (abs(x) != 90 && abs(y) != 90 && abs(z) != 90) && (x != 0 && y != 0 && z != 0)) {
-
-		SystemPath path(x, y, z);
-		// search for a suitable homeworld in the current sector
-		RefCountedPtr<const Sector> sec = m_galaxy->GetSector(path);
-		Sint32 candidateSi = 0;
-		while (Uint32(candidateSi) < sec->m_systems.size()) {
-			path.systemIndex = candidateSi;
-			sys = m_galaxy->GetStarSystem(path);
-			if (sys->HasSpaceStations()) {
-				si = candidateSi;
-				std::map<SystemPath, int> stationCount;
-				for (auto station : sys->GetSpaceStations()) {
-					if (stationCount.find(station->GetParent()->GetPath()) == stationCount.end()) {
-						// new parent
-						stationCount[station->GetParent()->GetPath()] = 1;
-					} else {
-						// increment count
-						stationCount[station->GetParent()->GetPath()]++;
-					}
-				}
-				Uint32 candidateBi = 0;
-				Sint32 candidateCount = 0;
-				for (auto count : stationCount) {
-					if (candidateCount < count.second) {
-						candidateBi = count.first.bodyIndex;
-						candidateCount = count.second;
-					}
-				}
-				bi = candidateBi;
-				break;
-			}
-			candidateSi++;
-		}
-
-		// set the co-ordinates of the next sector to examine, cycling through x, y and z
-		if (si < 0 && i % 3 == 0) {
-			if (x >= 0) {
-				x = x + axisChange;
-			} else {
-				x = x - axisChange;
-			};
-		} else if (si < 0 && i % 3 == 1) {
-			if (y >= 0) {
-				y = y + axisChange;
-			} else {
-				y = y - axisChange;
-			};
-		} else if (si < 0 && i % 3 == 2) {
-			if (z >= 0) {
-				z = z + axisChange;
-			} else {
-				z = z - axisChange;
-			};
-		}
-		i++;
+	if (si >= 0 || !m_galaxy) {
+		homeworld = SystemPath(x, y, z, si, bi);
+		return;
 	}
-	homeworld = SystemPath(x, y, z, si, bi);
+
+	auto isPreferredStar = [](SystemBody::BodyType t) {
+		return t == SystemBody::TYPE_STAR_G || t == SystemBody::TYPE_STAR_K || t == SystemBody::TYPE_STAR_F;
+	};
+
+	Sint32 bestX = x, bestY = y, bestZ = z, bestSi = -1;
+	Uint32 bestBi = 0;
+	int bestScore = -1;
+
+	Sint32 curX = x, curY = y, curZ = z;
+	for (Uint32 step = 0; step < 24; ++step) {
+		SystemPath path(curX, curY, curZ);
+		RefCountedPtr<const Sector> sec = m_galaxy->GetSector(path);
+
+		// Two passes: preferred G/K/F stars first, then remaining main-sequence stars
+		for (int pass = 0; pass < 2; ++pass) {
+			for (Uint32 candidateSi = 0; candidateSi < sec->m_systems.size(); ++candidateSi) {
+				const Sector::System &secSys = sec->m_systems[candidateSi];
+				const SystemBody::BodyType starType = secSys.GetStarType(0);
+				const bool preferred = isPreferredStar(starType);
+				if ((pass == 0 && !preferred) || (pass == 1 && preferred)) continue;
+				if (starType < SystemBody::TYPE_STAR_M || starType > SystemBody::TYPE_STAR_O) continue;
+
+				path.systemIndex = candidateSi;
+				RefCountedPtr<StarSystem> sys = m_galaxy->GetStarSystem(path);
+				Uint32 candidateBi = 0;
+				const int score = FactionsDatabase::ScoreSystemHabitability(sys.Get(), &candidateBi);
+				if (score > bestScore) {
+					bestScore = score;
+					bestX = curX;
+					bestY = curY;
+					bestZ = curZ;
+					bestSi = static_cast<Sint32>(candidateSi);
+					bestBi = candidateBi;
+				}
+				if (bestScore >= 300 || (step >= 4 && bestScore >= 200)) {
+					homeworld = SystemPath(bestX, bestY, bestZ, bestSi, bestBi);
+					return;
+				}
+			}
+		}
+
+		if (step % 3 == 0) {
+			curX += (curX >= 0) ? axisChange : -axisChange;
+		} else if (step % 3 == 1) {
+			curY += (curY >= 0) ? axisChange : -axisChange;
+		} else {
+			curZ += (curZ >= 0) ? axisChange : -axisChange;
+			curZ = std::clamp(curZ, -10, 10);
+		}
+	}
+
+	homeworld = SystemPath(bestX, bestY, bestZ, bestSi, bestBi);
 }
 
 RefCountedPtr<const Sector> Faction::GetHomeSector() const

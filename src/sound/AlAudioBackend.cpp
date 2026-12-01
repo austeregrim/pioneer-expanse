@@ -517,8 +517,12 @@ void Sound::AlAudioBackend::SoundEvent::Update(float delta_t)
 	if (fade_rate != 0.f) {
 		current_gain = current_gain + fade_rate * delta_t;
 		current_pan = current_pan + pan_rate * delta_t;
-		if ((fade_rate > 0.F && current_gain >= target_gain) || (fade_rate < 0.F && current_gain < target_gain)) {
+		if ((fade_rate > 0.F && current_gain >= target_gain) || (fade_rate < 0.F && current_gain <= target_gain)) {
 			if (op & OP_STOP_AT_TARGET_VOLUME) {
+				current_gain = 0.0f;
+				fade_rate = 0.f;
+				pan_rate = 0.f;
+				CHECK_OPENAL_ERROR(alSourcef, source, AL_GAIN, 0.0f);
 				streaming_finished = true;
 				CHECK_OPENAL_ERROR(alSourceStop, source);
 				return;
@@ -528,6 +532,7 @@ void Sound::AlAudioBackend::SoundEvent::Update(float delta_t)
 			fade_rate = 0.f;
 			pan_rate = 0.f;
 		}
+		current_gain = std::max(0.0f, current_gain);
 		CHECK_OPENAL_ERROR(alSourcef, source, AL_GAIN, current_gain * volume);
 		// Panning is simulated by moving the sound source on a unit circle on the horizontal plane
 		CHECK_OPENAL_ERROR(alSource3f, source, AL_POSITION, current_pan, std::sqrt(1 - current_pan * current_pan), 0.F);
@@ -578,11 +583,18 @@ void Sound::AlAudioBackend::SoundEvent::SetTargetGain(float gain, float rate)
 void Sound::AlAudioBackend::SoundEvent::SetTargetGain(float gainL, float gainR, float rate)
 {
 	target_gain = (gainL + gainR) * 0.5f;
-	fade_rate = rate;
+	const float absRate = std::abs(rate);
+	if (absRate <= 0.f) {
+		current_gain = target_gain;
+		fade_rate = 0.f;
+		CHECK_OPENAL_ERROR(alSourcef, source, AL_GAIN, current_gain * volume);
+	} else {
+		fade_rate = (target_gain <= current_gain) ? -absRate : absRate;
+	}
 	target_pan = calculate_pan(gainL, gainR);
-	float current_pan, y, z;
-	CHECK_OPENAL_ERROR(alGetSource3f, source, AL_POSITION, &current_pan, &y, &z);
-	pan_rate = rate * (target_pan - current_pan);
+	float cur_pan, y, z;
+	CHECK_OPENAL_ERROR(alGetSource3f, source, AL_POSITION, &cur_pan, &y, &z);
+	pan_rate = (absRate > 0.f) ? (absRate * (target_pan - cur_pan)) : 0.f;
 }
 
 #endif

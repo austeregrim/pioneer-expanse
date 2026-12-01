@@ -124,5 +124,32 @@ TEST_CASE("DynamicFactions")
 		CHECK(restoredSplinter->Radius() == doctest::Approx(3.5));
 		CHECK(db2.GetOverriddenSystemsForFaction("Free Horizon Coalition").size() == 1);
 		CHECK(db2.GetOverriddenSystemsForFaction("Independent").size() == 1);
+
+		// Two-tier hierarchy persistence & reset
+		REQUIRE(db2.SetFactionHierarchy("Test Empire", true, ""));
+		REQUIRE(db2.GetFaction("Test Empire")->IsMajor());
+		const Faction *nestedMinor = db2.CreateDynamicFaction(
+			"Border Vassal",
+			SystemPath(5, 6, 5, 0),
+			Color(150, 180, 220, 255),
+			4.0,
+			Polit::GOV_CISLIBDEM,
+			"Vassal Guard",
+			"Vassal Patrol",
+			false,
+			"Test Empire"
+		);
+		REQUIRE(nestedMinor != nullptr);
+		CHECK(!nestedMinor->IsMajor());
+		CHECK(nestedMinor->GetParentFaction() == "Test Empire");
+
+		// ResetDynamicState restores static factions, clears overrides/deltas/hierarchy, and retires dynamic factions
+		db2.ResetDynamicState();
+		CHECK(!db2.IsFactionEliminated("Test Empire"));
+		CHECK(db2.GetFaction("Test Empire")->Radius() == doctest::Approx(20.0));
+		CHECK(db2.GetFaction("Test Empire")->GetParentFaction().empty());
+		CHECK(!db2.GetFaction("Free Horizon Coalition")->IsValid());
+		CHECK(!db2.GetFaction("Border Vassal")->IsValid());
+		CHECK(db2.GetOverriddenSystemsForFaction("Independent").empty());
 	}
 }

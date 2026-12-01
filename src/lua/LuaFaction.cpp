@@ -187,6 +187,25 @@ static int l_faction_attr_colour(lua_State *l)
 	return 1;
 }
 
+static int l_faction_attr_is_major(lua_State *l)
+{
+	const Faction *faction = LuaObject<Faction>::CheckFromLua(1);
+	lua_pushboolean(l, faction->IsMajor());
+	return 1;
+}
+
+static int l_faction_attr_parent_faction(lua_State *l)
+{
+	const Faction *faction = LuaObject<Faction>::CheckFromLua(1);
+	const std::string &parent = faction->GetParentFaction();
+	if (parent.empty()) {
+		lua_pushnil(l);
+	} else {
+		lua_pushlstring(l, parent.c_str(), parent.size());
+	}
+	return 1;
+}
+
 template <>
 const char *LuaObject<Faction>::s_type = "Faction";
 
@@ -207,6 +226,8 @@ void LuaObject<Faction>::RegisterClass()
 		{ "policeName", l_faction_attr_police_name },
 		{ "policeShip", l_faction_attr_police_ship },
 		{ "colour", l_faction_attr_colour },
+		{ "isMajor", l_faction_attr_is_major },
+		{ "parentFaction", l_faction_attr_parent_faction },
 		{ 0, 0 }
 	};
 

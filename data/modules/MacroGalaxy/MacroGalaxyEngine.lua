@@ -34,6 +34,8 @@ local activeCrises = {}
 local activeCampaigns = {}
 local campaignOutcomes = {}
 local truceMap = {}
+local treatyMap = {}
+local borderTension = {}
 local factionGeoStats = {}
 local collapsedFactions = {}
 local lastSimulationTime = 0
@@ -668,6 +670,95 @@ local function setTruce(facA, facB, days)
 	truceMap[key] = (Game.time or 0) + (days or 90) * SECONDS_PER_DAY
 end
 
+local function getFactionTierInfo(factionName)
+	if not factionName or factionName == "" or factionName == "Independent" then
+		return false, nil, "Independent"
+	end
+	if Game.GetFaction then
+		local okF, f = pcall(Game.GetFaction, factionName)
+		if okF and f and f.name then
+			local isMaj = (f.isMajor == true)
+			local parent = (not isMaj and f.parentFaction and f.parentFaction ~= "") and f.parentFaction or nil
+			return isMaj, parent, parent or f.name
+		end
+	end
+	return false, nil, factionName
+end
+
+local function isTreatyActive(facA, facB)
+	if not facA or not facB or facA == facB then return false end
+	local key = makeTruceKey(facA, facB)
+	local tr = treatyMap[key]
+	if not tr then return false end
+	if tr.expires and (Game.time or 0) >= tr.expires then
+		treatyMap[key] = nil
+		return false
+	end
+	return true
+end
+
+local function setTreaty(facA, facB, days, kind)
+	if not facA or not facB or facA == facB then return end
+	local key = makeTruceKey(facA, facB)
+	treatyMap[key] = {
+		expires = (Game.time or 0) + (days or 240) * SECONDS_PER_DAY,
+		kind = kind or "NON_AGGRESSION",
+	}
+end
+
+local function seedMajorPowerTreaties()
+	if not Game.GetFactions then return end
+	local okF, rawFactions = pcall(Game.GetFactions)
+	if not okF or type(rawFactions) ~= "table" then return end
+
+	local majors = {}
+	for _, f in ipairs(rawFactions) do
+		if f and f.name and f.hasHomeworld and f.homeworld and f.isMajor then
+			table.insert(majors, f)
+		end
+	end
+	if #majors < 2 then return end
+
+	local rand = Rand.New(math.floor(Game.time or 0) + 9127)
+	for i = 1, #majors do
+		for j = i + 1, #majors do
+			local a, b = majors[i], majors[j]
+			local dx = ((a.homeworld.sectorX or 0) - (b.homeworld.sectorX or 0)) * 8.0
+			local dy = ((a.homeworld.sectorY or 0) - (b.homeworld.sectorY or 0)) * 8.0
+			local dz = ((a.homeworld.sectorZ or 0) - (b.homeworld.sectorZ or 0)) * 8.0
+			local distLy = math.sqrt(dx * dx + dy * dy + dz * dz)
+			local reach = (a.radius or 50) + (b.radius or 50) + 45.0
+			local key = makeTruceKey(a.name, b.name)
+			if distLy <= reach and not treatyMap[key] and rand:Number(0, 1) < 0.70 then
+				setTreaty(a.name, b.name, rand:Integer(180, 360), "NON_AGGRESSION")
+			end
+		end
+	end
+end
+
+local function raiseBorderTension(blocA, blocB, amount, dateStr)
+	if not blocA or not blocB or blocA == blocB then return end
+	if blocA == "Independent" or blocB == "Independent" then return end
+	local key = makeTruceKey(blocA, blocB)
+	local nextVal = math.min(100, (borderTension[key] or 0) + (amount or 20))
+	borderTension[key] = nextVal
+
+	if nextVal >= 75 and isTreatyActive(blocA, blocB) then
+		treatyMap[key] = nil
+		InterCast.AddArticle({
+			id = "art_treaty_collapse_" .. key .. "_" .. tostring(math.floor(Game.time or 0)),
+			category = "FRONTLINE",
+			headline = string.format("TREATY COLLAPSE: BORDER ENCROACHMENT TRIGGERS %s vs %s MOBILIZATION", string.upper(blocA), string.upper(blocB)),
+			system = blocA,
+			date = dateStr or formatCurrentDate(),
+			bureau = "InterCast Diplomatic Desk",
+			summary = string.format("Repeated minor-faction border encroachment has shattered the standing Non-Aggression Treaty between %s and %s.", blocA, blocB),
+			body = string.format("Following sustained proxy skirmishes and territorial encroachment along their shared frontier, diplomatic envoys from %s and %s have formally dissolved their Non-Aggression Pact. Fleet commands are mobilizing along primary border corridors.", blocA, blocB),
+			urgent = true,
+		})
+	end
+end
+
 local function ensureGeoStats(factionName)
 	if not factionName then return nil end
 	local st = factionGeoStats[factionName]
@@ -777,8 +868,9 @@ local function resolveFactionSystems(factionName)
 	end
 
 	local nearbyPop = {}
+	local searchRad = faction.isMajor and 28 or 24
 	local okNear, resNear = pcall(function()
-		return homeSys:GetNearbySystems(24, function(s)
+		return homeSys:GetNearbySystems(searchRad, function(s)
 			return #s:GetStationPaths() > 0
 		end)
 	end)
@@ -888,7 +980,13 @@ local function serializePath(sysPath)
 end
 
 local function chooseCrisisTypeForCandidate(cand, rand, preferFrontline)
-	local truceBlocked = cand.isBorder and cand.neighborFaction and isTruceActive(cand.factionName, cand.neighborFaction)
+	local isMajA, _, blocA = getFactionTierInfo(cand.factionName)
+	local isMajB, _, blocB = getFactionTierInfo(cand.neighborFaction)
+	local sameBloc = cand.neighborFaction and (blocA == blocB)
+	local majorTreatyBlocked = isMajA and isMajB and cand.neighborFaction and isTreatyActive(cand.factionName, cand.neighborFaction)
+	local truceBlocked = (cand.isBorder and cand.neighborFaction and isTruceActive(cand.factionName, cand.neighborFaction))
+		or sameBloc
+		or majorTreatyBlocked
 	local piratesAllowed = (UniverseOptions.GetValue("pirateActivity") or 1.0) > 0.01
 	local function pickNonPirate(fallback)
 		return piratesAllowed and "PIRATE_RAID" or fallback
@@ -1197,6 +1295,16 @@ local function concludeCampaign(camp)
 		setTruce(camp.factionName, camp.opponentFaction, 90)
 	elseif camp.territorialWar and isExhaustion then
 		setTruce(camp.factionName, camp.opponentFaction, 90)
+	end
+	if camp.territorialWar and camp.opponentFaction and not isStatelessFaction(camp.opponentFaction) then
+		local isMajA, _, blocA = getFactionTierInfo(camp.factionName)
+		local isMajB, _, blocB = getFactionTierInfo(camp.opponentFaction)
+		if isMajA and isMajB then
+			setTreaty(camp.factionName, camp.opponentFaction, 210, "ARMISTICE")
+			borderTension[makeTruceKey(blocA, blocB)] = 0
+		elseif blocA ~= blocB then
+			raiseBorderTension(blocA, blocB, 25, formatCurrentDate())
+		end
 	end
 
 	-- Phase J3: Civil War Secession or Dynamic Splinter Faction
@@ -1751,6 +1859,32 @@ function MacroGalaxyEngine.GetFactionGeopolitics(factionName)
 		status = "Strained"
 	end
 
+	local isMaj, parentFac = getFactionTierInfo(factionName)
+	local treaties = {}
+	for key, tr in pairs(treatyMap) do
+		if tr and (not tr.expires or tr.expires > now) then
+			local a, b = key:match("^(.-)::(.-)$")
+			local days = tr.expires and math.max(1, math.ceil((tr.expires - now) / SECONDS_PER_DAY)) or 999
+			if a == factionName and b then
+				table.insert(treaties, { faction = b, daysLeft = days, kind = tr.kind or "NON_AGGRESSION" })
+			elseif b == factionName and a then
+				table.insert(treaties, { faction = a, daysLeft = days, kind = tr.kind or "NON_AGGRESSION" })
+			end
+		end
+	end
+
+	local tensions = {}
+	for key, val in pairs(borderTension) do
+		if val and val >= 25 then
+			local a, b = key:match("^(.-)::(.-)$")
+			if a == factionName and b then
+				table.insert(tensions, { faction = b, tension = val })
+			elseif b == factionName and a then
+				table.insert(tensions, { faction = a, tension = val })
+			end
+		end
+	end
+
 	return {
 		status = status,
 		systemCount = sysCount,
@@ -1758,8 +1892,11 @@ function MacroGalaxyEngine.GetFactionGeopolitics(factionName)
 		losses = st and st.losses or 0,
 		threatScore = st and st.threatScore or 0,
 		isSplinter = st and st.isSplinter or false,
-		parentFaction = st and st.parentFaction or nil,
+		isMajor = isMaj,
+		parentFaction = parentFac or (st and st.parentFaction) or nil,
 		truces = truces,
+		treaties = treaties,
+		borderTensions = tensions,
 		recentHistory = st and st.recentHistory or {},
 	}
 end
@@ -1867,11 +2004,12 @@ local function tryAdvanceFrontierExpansion(deltaDays, geoScale, pressureTbl, now
 			local p = pressureTbl[f.name]
 			local atWar = p and ((p.borderFronts or 0) > 0 or (p.civilFronts or 0) > 0)
 			local isCore = CORE_RESILIENT_FACTIONS[f.name] ~= nil
-			if not atWar and not isCore and rad > 0 and rad < 28.0 then
+			if not atWar and not isCore and not f.isMajor and rad > 0 and rad < 26.0 then
 				local hw = f.homeworld
 				local distLy = math.sqrt((hw.sectorX or 0)^2 + (hw.sectorY or 0)^2 + (hw.sectorZ or 0)^2) * 8.0
 				local isEnclave = (enclaveName ~= nil and f.name == enclaveName)
-				if isEnclave or distLy >= 30.0 then
+				local hasParent = (f.parentFaction ~= nil and f.parentFaction ~= "")
+				if isEnclave or hasParent or distLy >= 30.0 then
 					table.insert(candidates, {
 						name = f.name,
 						isEnclave = isEnclave,
@@ -2123,6 +2261,9 @@ Event.Register("onGameStart", function()
 	if lastSimulationTime == 0 then
 		lastSimulationTime = Game.time or 0
 	end
+	if next(treatyMap) == nil then
+		seedMajorPowerTreaties()
+	end
 	maintainGalaxyCrises(getTargetGalaxyCrises())
 	syncCampaignsFromCrises()
 	if not macroTimerActive then
@@ -2149,6 +2290,8 @@ Event.Register("onGameEnd", function()
 	activeCampaigns = {}
 	campaignOutcomes = {}
 	truceMap = {}
+	treatyMap = {}
+	borderTension = {}
 	factionGeoStats = {}
 	collapsedFactions = {}
 	lastSimulationTime = 0
@@ -2162,6 +2305,8 @@ local function serialize()
 		activeCampaigns = activeCampaigns,
 		campaignOutcomes = campaignOutcomes,
 		truceMap = truceMap,
+		treatyMap = treatyMap,
+		borderTension = borderTension,
 		factionGeoStats = factionGeoStats,
 		collapsedFactions = collapsedFactions,
 		lastSimulationTime = lastSimulationTime,
@@ -2175,6 +2320,8 @@ local function unserialize(data)
 		activeCampaigns = data.activeCampaigns or {}
 		campaignOutcomes = data.campaignOutcomes or {}
 		truceMap = data.truceMap or {}
+		treatyMap = data.treatyMap or {}
+		borderTension = data.borderTension or {}
 		factionGeoStats = data.factionGeoStats or {}
 		collapsedFactions = data.collapsedFactions or {}
 		lastSimulationTime = data.lastSimulationTime or (Game.time or 0)
@@ -2189,6 +2336,8 @@ local function unserialize(data)
 		activeCampaigns = {}
 		campaignOutcomes = {}
 		truceMap = {}
+		treatyMap = {}
+		borderTension = {}
 		factionGeoStats = {}
 		collapsedFactions = {}
 		lastSimulationTime = Game.time or 0

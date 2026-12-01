@@ -282,7 +282,7 @@ end
 StationView:registerView({
 	id = "workshop",
 	name = "Workshop",
-	icon = icons.equipment or icons.repairs or icons.ship,
+	icon = icons.workshop or icons.repairs or icons.ship,
 	securityMode = "signature",
 	showView = true,
 	draw = drawWorkshop,
