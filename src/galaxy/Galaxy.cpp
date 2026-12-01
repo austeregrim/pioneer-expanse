@@ -110,6 +110,19 @@ void Galaxy::RefreshSystemFactions()
 			}
 		}
 	});
+
+	for (const auto &rec : m_factions.GetAllConstructedStations()) {
+		RefCountedPtr<Sector> sec = m_sectorCache.GetIfCached(rec.systemPath);
+		if (!sec) {
+			sec = GetMutableSector(rec.systemPath);
+		}
+		if (sec && rec.systemPath.systemIndex < sec->m_systems.size()) {
+			Sector::System &s = sec->m_systems[rec.systemPath.systemIndex];
+			if (!s.IsExplored()) {
+				s.SetExplored(StarSystem::eEXPLORED_BY_PLAYER, rec.createdTime);
+			}
+		}
+	}
 }
 
 void Galaxy::Dump(FILE *file, Sint32 centerX, Sint32 centerY, Sint32 centerZ, Sint32 radius)

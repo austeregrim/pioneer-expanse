@@ -1840,6 +1840,26 @@ void SectorMap::RebuildMacroGalaxy()
 	InitMacroGalaxy();
 }
 
+void SectorMap::AddExpansionCorridor(const SystemPath &fromPath, const SystemPath &toPath, const Color &col, float progress, bool inTransit)
+{
+	if (!fromPath.HasValidSystem() || !toPath.HasValidSystem()) return;
+	auto resolveLy = [&](const SystemPath &p) -> vector3f {
+		vector3f pos = Sector::SIZE * vector3f(float(p.sectorX), float(p.sectorY), float(p.sectorZ));
+		RefCountedPtr<Sector> sec = GetCached(p);
+		if (sec && p.systemIndex < sec->m_systems.size()) {
+			pos += sec->m_systems[p.systemIndex].GetPosition();
+		}
+		return pos;
+	};
+	m_expansionCorridors.push_back({
+		resolveLy(fromPath),
+		resolveLy(toPath),
+		col,
+		std::clamp(progress, 0.0f, 1.0f),
+		inTransit
+	});
+}
+
 void SectorMap::InitMacroGalaxy()
 {
 	if (m_macroInitialized) return;
@@ -1946,6 +1966,7 @@ void SectorMap::InitMacroGalaxy()
 						if (k == i) continue;
 						const Faction *fk = m_factionSites[k].faction;
 						if (fac->IsMajor() && !fk->IsMajor() && fk->GetParentFaction() == fac->name) continue;
+						if (!fac->IsMajor() && fk->IsMajor() && fac->GetParentFaction() == fk->name) continue;
 						const float dk = (qMid - m_factionSites[k].homePosLy).Length();
 						if (dk < m_factionSites[k].radiusLy && dk < ri - 0.05f) {
 							occluded = true;
@@ -2696,7 +2717,7 @@ void SectorMap::DrawMacroGalaxy(const matrix4x4f &modelview)
 				} else if (isMajor) {
 					bCol.a = Uint8(Clamp(170.0f * effBubbleAlpha, 0.0f, 255.0f));
 				} else if (isMinor) {
-					bCol.a = Uint8(Clamp(80.0f * effBubbleAlpha, 0.0f, 255.0f));
+					bCol.a = Uint8(Clamp(118.0f * effBubbleAlpha, 0.0f, 255.0f));
 				} else {
 					bCol.a = Uint8(Clamp(115.0f * effBubbleAlpha, 0.0f, 255.0f));
 				}
@@ -2742,7 +2763,7 @@ void SectorMap::DrawMacroGalaxy(const matrix4x4f &modelview)
 			} else if (isCrossBloc) {
 				col.a = Uint8(Clamp(220.0f * effBubbleAlpha, 0.0f, 255.0f));
 			} else if (!isIntersection) {
-				float edgeAlpha = 80.0f;
+				float edgeAlpha = 125.0f;
 				if (edge.factionA->IsMajor()) {
 					edgeAlpha = 165.0f;
 				} else if (edge.factionA->GetParentFaction().empty()) {
@@ -2801,6 +2822,38 @@ void SectorMap::DrawMacroGalaxy(const matrix4x4f &modelview)
 			// Direct navigation line from Player to Selected target
 			m_macroLineVerts->Add(m_playerPosLy, playerCol);
 			m_macroLineVerts->Add(m_selectedPosLy, selCol);
+		}
+	}
+
+	// E. Plan K: Dashed Expansion Corridors (Staging Depot -> Target Prospect)
+	if (m_drawExpansionOverlay && !m_expansionCorridors.empty() && m_voronoiAlpha > 0.01f) {
+		const float corrFade = m_voronoiAlpha * Clamp(1.0f - (m_zoom - 650.0f) / 1400.0f, 0.0f, 1.0f);
+		if (corrFade > 0.02f) {
+			const float pulse = 0.75f + 0.25f * std::sin(float(SDL_GetTicks()) * 0.004f);
+			const int totalDashes = 16;
+			for (const auto &c : m_expansionCorridors) {
+				const vector3f delta = c.toLy - c.fromLy;
+				if (delta.LengthSqr() < 0.01f) continue;
+
+				for (int d = 0; d < totalDashes; ++d) {
+					const float t0 = float(d) / float(totalDashes);
+					const float t1 = (float(d) + 0.55f) / float(totalDashes);
+					const bool doneSeg = (t0 <= c.progress);
+
+					Color segCol = c.color;
+					float alphaBase = doneSeg ? 185.0f : 75.0f;
+					if (c.inTransit) {
+						alphaBase = 215.0f * pulse;
+					}
+					segCol.a = Uint8(Clamp(alphaBase * corrFade, 0.0f, 255.0f));
+					m_macroLineVerts->Add(c.fromLy + delta * t0, segCol);
+					m_macroLineVerts->Add(c.fromLy + delta * t1, segCol);
+				}
+
+				Color ringCol = c.color;
+				ringCol.a = Uint8(Clamp((c.inTransit ? 225.0f * pulse : 140.0f) * corrFade, 0.0f, 255.0f));
+				addCircleXY(c.toLy, std::max(2.0f, m_zoom * 0.06f), 16, ringCol);
+			}
 		}
 	}
 

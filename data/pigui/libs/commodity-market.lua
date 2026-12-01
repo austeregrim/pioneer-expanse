@@ -563,6 +563,23 @@ function CommodityMarketWidget:DoSell(customQty)
 	end
 
 	self.funcs.sold(self, self.selectedItem, qty)
+
+	local okMacro, MacroEngine = pcall(require, 'modules.MacroGalaxy.MacroGalaxyEngine')
+	if okMacro and MacroEngine and MacroEngine.DeliverConstructionCommodity then
+		local stTarget = (self.station and self.station.path) or (Game.system and Game.system.name)
+		local okDel, accepted, deltaPct, proj = pcall(MacroEngine.DeliverConstructionCommodity, stTarget, cName, qty, "Commander")
+		if okDel and accepted and accepted > 0 and proj then
+			local okComms, Comms = pcall(require, 'Comms')
+			if okComms and Comms and Comms.Message then
+				Comms.Message(
+					string.format("Staging Depot credited %dt %s toward %s (%s: %.1f%%).",
+						accepted, cName, proj.targetName or "Frontier", proj.status == "CONVOY_TRANSIT" and "Convoy Launched" or "Staging", proj.progress or 0),
+					proj.factionName .. " Logistics"
+				)
+			end
+		end
+	end
+
 	self.tradeAmount = 0
 	self:Refresh()
 end
@@ -617,6 +634,18 @@ function CommodityMarketWidget:TradeMenu()
 			ui.icon(cls[1], Vector2(ui.getTextLineHeight()), cls[2])
 			ui.sameLine()
 			ui.textColored(cls[2], string.format("%s (%+.1f%% avg)", cls[3], pricemod))
+		end
+
+		local okMacro, MacroEngine = pcall(require, 'modules.MacroGalaxy.MacroGalaxyEngine')
+		if okMacro and MacroEngine and MacroEngine.GetStagingProjectForStation and Game.system then
+			local proj = MacroEngine.GetStagingProjectForStation((self.station and self.station.path) or Game.system.name)
+			local mItem = proj and proj.manifest and proj.manifest[item.name]
+			if mItem and (mItem.delivered or 0) < (mItem.required or 0) then
+				local rem = (mItem.required or 0) - (mItem.delivered or 0)
+				ui.textColored(ui.theme.colors.econMajorImport,
+					string.format("STAGING DEPOT MANIFEST: %dt needed for %s (%.1f%% staged)",
+						rem, proj.targetName or "Frontier", proj.progress or 0))
+			end
 		end
 
 		local mult, cNote = getCrisisCommodityMultiplier(item.name, true)

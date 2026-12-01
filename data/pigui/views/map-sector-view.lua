@@ -64,6 +64,7 @@ local settings =
 	draw_uninhabited_labels=true,
 	draw_uncharted_overlay=false,
 	draw_conflict_overlay=false,
+	draw_expansion_overlay=true,
 	visible_sphere_scale=0.75,
 	automatic_system_selection=true
 }
@@ -76,6 +77,7 @@ local function syncConflictIntel(map)
 		FRONTLINE = 1,
 		HUMANITARIAN = 2,
 		MARKET = 3,
+		FRONTIER = 3,
 		POLITICS = 4,
 	}
 
@@ -102,6 +104,35 @@ local function syncConflictIntel(map)
 					map:SetConflictSystem(art.system, t)
 				end
 			end
+		end
+	end
+end
+
+local lastExpansionSyncRealTime = -10
+local function syncExpansionCorridors(map)
+	if not map or not map.ClearExpansionCorridors or not map.AddExpansionCorridor then return end
+	map:ClearExpansionCorridors()
+	local okMacro, MacroEngine = pcall(require, 'modules.MacroGalaxy.MacroGalaxyEngine')
+	if not okMacro or not MacroEngine or not MacroEngine.GetActiveExpansionProjects then return end
+
+	local projects = MacroEngine.GetActiveExpansionProjects()
+	for _, proj in ipairs(projects) do
+		local st = proj.stagingSystemPath
+		local tg = proj.targetPath
+		if st and tg and st.x ~= nil and tg.x ~= nil then
+			local fromSp = SystemPath.New(st.x, st.y, st.z, st.i)
+			local toSp = SystemPath.New(tg.x, tg.y, tg.z, tg.i)
+			local r, g, b = 0.35, 0.85, 1.0
+			if Game.GetFaction then
+				local okF, fac = pcall(Game.GetFaction, proj.factionName)
+				if okF and fac and fac.colour then
+					r = (fac.colour.r or 90) / 255.0
+					g = (fac.colour.g or 215) / 255.0
+					b = (fac.colour.b or 255) / 255.0
+				end
+			end
+			local prog = (proj.status == "CONVOY_TRANSIT") and 1.0 or math.max(0.0, math.min(1.0, (proj.progress or 0) / 100.0))
+			map:AddExpansionCorridor(fromSp, toSp, r, g, b, prog, proj.status == "CONVOY_TRANSIT")
 		end
 	end
 end
@@ -178,6 +209,13 @@ local onGameStart = function ()
 	sectorView:GetMap():SetDrawConflictOverlay(settings.draw_conflict_overlay or false)
 	if settings.draw_conflict_overlay then
 		syncConflictIntel(sectorView:GetMap())
+	end
+	if settings.draw_expansion_overlay == nil then
+		settings.draw_expansion_overlay = true
+	end
+	sectorView:GetMap():SetDrawExpansionOverlay(settings.draw_expansion_overlay)
+	if settings.draw_expansion_overlay then
+		syncExpansionCorridors(sectorView:GetMap())
 	end
 	sectorView:GetMap():SetVisibleSphereScale(settings.visible_sphere_scale or 0.75)
 	sectorView:GetMap():SetLabelParams("sector-map", font.size, 2.0, svColor.LABEL_HIGHLIGHT, svColor.LABEL_SHADE)
@@ -495,6 +533,21 @@ local function drawMacroGalacticDossier()
 					end
 				end
 			end
+
+			if okMG and MacroGalaxyEngine and MacroGalaxyEngine.GetExpansionProjectsForFaction then
+				local exps = MacroGalaxyEngine.GetExpansionProjectsForFaction(activeFaction.name, true)
+				if exps and #exps > 0 then
+					ui.spacing()
+					ui.textColored(Color(115, 225, 255, 255), "Active Expansion Projects:")
+					for _, proj in ipairs(exps) do
+						local tLabel = proj.isDistantOutpost and "Outpost" or (proj.tier == 3 and "Starport" or (proj.tier == 2 and "Mining" or "Outpost"))
+						local stLabel = (proj.status == "CONVOY_TRANSIT")
+							and string.format("Convoy In Transit (%.0f%%)", proj.convoyProgress or 0)
+							or string.format("Staging %.0f%%", proj.progress or 0)
+						ui.textWrapped(string.format("  • %s [%s]: %s (Depot: %s)", proj.targetName, tLabel, stLabel, proj.stagingSystemName))
+					end
+				end
+			end
 		end)
 
 		if activeFaction.description and #activeFaction.description > 0 then
@@ -663,6 +716,8 @@ local infoView = {
 				local catCol = colors.alertYellow
 				if topArt.category == "FRONTLINE" then
 					catCol = Color(255, 65, 65, 255)
+				elseif topArt.category == "FRONTIER" then
+					catCol = Color(80, 235, 165, 255)
 				elseif topArt.category == "HUMANITARIAN" then
 					catCol = Color(55, 220, 255, 255)
 				elseif topArt.category == "MARKET" then
@@ -733,6 +788,26 @@ local infoView = {
 
 			textIcon(icons.starport)
 			ui.text(lc.STARPORTS .. ": " .. system.numberOfStations)
+
+			local okMacroExp, MacroExp = pcall(require, 'modules.MacroGalaxy.MacroGalaxyEngine')
+			if okMacroExp and MacroExp and MacroExp.GetActiveExpansionProjects then
+				local sysKey = string.format("%d,%d,%d,%d", path.sectorX, path.sectorY, path.sectorZ, path.systemIndex)
+				for _, proj in ipairs(MacroExp.GetActiveExpansionProjects()) do
+					local st = proj.stagingSystemPath
+					local tg = proj.targetPath
+					local isStaging = st and string.format("%d,%d,%d,%d", st.x, st.y, st.z, st.i) == sysKey
+					local isTarget = tg and string.format("%d,%d,%d,%d", tg.x, tg.y, tg.z, tg.i) == sysKey
+					if isStaging then
+						ui.spacing()
+						ui.textColored(Color(115, 225, 255, 255), string.format("EXPANSION STAGING DEPOT (%s)", proj.factionName))
+						ui.textWrapped(string.format("Target: %s (%s) — %.1f%% %s", proj.targetName, proj.stationName, proj.progress or 0, proj.status == "CONVOY_TRANSIT" and "[Convoy Launched]" or "staged"))
+					elseif isTarget then
+						ui.spacing()
+						ui.textColored(Color(115, 225, 255, 255), string.format("EXPANSION TARGET (%s)", proj.factionName))
+						ui.textWrapped(string.format("Planned: %s (Staging at %s: %.1f%%)", proj.stationName, proj.stagingSystemName, proj.progress or 0))
+					end
+				end
+			end
 
 		end)
 
@@ -1255,6 +1330,14 @@ local optionView = {
 			ui.textColored(Color(210, 80, 255, 255), "  ◈ Purple: Political Unrest / Summit")
 		end
 
+		changed, settings.draw_expansion_overlay = ui.checkbox("Show Expansion Corridors", settings.draw_expansion_overlay ~= false)
+		if changed then
+			sectorView:GetMap():SetDrawExpansionOverlay(settings.draw_expansion_overlay)
+			if settings.draw_expansion_overlay then
+				syncExpansionCorridors(sectorView:GetMap())
+			end
+		end
+
 		ui.spacing()
 		local sphereLabels = { "Compact (56 ly)", "Medium (80 ly)", "Standard (104 ly)", "Maximum (136 ly)" }
 		local currentSphereIdx = 2
@@ -1429,6 +1512,13 @@ ui.registerHandler("SectorView", function(delta_t, refresh)
 	drawCurrentSystemName()
 
 	ui.withFont(pionillium.body, function()
+		if settings.draw_expansion_overlay ~= false then
+			local nowReal = ui.getTime and ui.getTime() or os.clock()
+			if (nowReal - lastExpansionSyncRealTime) >= 2.0 then
+				lastExpansionSyncRealTime = nowReal
+				syncExpansionCorridors(sectorView:GetMap())
+			end
+		end
 		leftSidebar:Draw()
 		rightSidebar:Draw()
 

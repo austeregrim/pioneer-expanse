@@ -111,7 +111,14 @@ end
 local function isCombatZoneHostile(ship)
 	if not ship then return false end
 	local okCZ, FrontlineCZ = pcall(require, 'modules.FrontlineSupport.FrontlineCombatZones')
-	return (okCZ and FrontlineCZ and FrontlineCZ.IsHostileTarget and FrontlineCZ.IsHostileTarget(ship)) or false
+	if okCZ and FrontlineCZ and FrontlineCZ.IsHostileTarget and FrontlineCZ.IsHostileTarget(ship) then
+		return true
+	end
+	local okExp, ExpansionMissions = pcall(require, 'modules.Expansion.ExpansionMissions')
+	if okExp and ExpansionMissions and ExpansionMissions.IsHostileTarget and ExpansionMissions.IsHostileTarget(ship) then
+		return true
+	end
+	return false
 end
 
 local onShipHit = function(ship, attacker)

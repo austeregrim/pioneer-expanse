@@ -14,7 +14,7 @@ local InterCast = {}
 
 ---@class InterCastArticle
 ---@field id string
----@field category "FRONTLINE"|"HUMANITARIAN"|"MARKET"|"POLITICS"
+---@field category "FRONTLINE"|"FRONTIER"|"HUMANITARIAN"|"MARKET"|"POLITICS"
 ---@field headline string
 ---@field system string
 ---@field systemPath any
@@ -193,6 +193,36 @@ local STORY_TEMPLATES = {
 			urgent = false,
 		},
 	},
+
+	FRONTIER = {
+		{
+			headline = "UNIVERSAL CARTOGRAPHICS EXPANDS FINDER'S CHARTER ROYALTIES FOR OUTER SURVEYS",
+			system = "Sol",
+			systemPath = SystemPath.New(0, 0, 0, 0),
+			bureau = "InterCast Frontier Cartography Desk",
+			summary = "Independent explorers selling high-value system scans can trigger faction-sponsored colony construction.",
+			body = "Regional cartographic directorates have streamlined prospecting pipelines across all major and minor powers. Commanders who chart habitable Earth-likes, ring-rich gas giants, or exotic stellar anomalies receive Finder's Charter royalties when stations are commissioned.",
+			urgent = false,
+		},
+		{
+			headline = "DEEP-RANGE SCIENCE OUTPOSTS LINKED VIA RELAY TELEMETRY NETWORK",
+			system = "Sirius",
+			systemPath = SystemPath.New(1, 0, -1, 0),
+			bureau = "InterCast Deep Range Intelligence",
+			summary = "Compact zero-G observatories hundreds of light-years beyond core borders begin transmitting survey data.",
+			body = "Major powers have begun deploying modular zero-G research platforms near neutron stars, white dwarfs, and exotic planetary systems far outside standard patrol spheres.",
+			urgent = false,
+		},
+		{
+			headline = "STAGING DEPOTS OPEN PRIORITY COMMODITY TENDERS FOR FRONTIER EXPANSION",
+			system = "Epsilon Eridani",
+			systemPath = SystemPath.New(1, -1, -1, 0),
+			bureau = "InterCast Frontier Logistics Desk",
+			summary = "Haulers and autonomous fleet captains earn +35% to +55% scarcity margins supplying active construction manifests.",
+			body = "Port quartermasters across frontier staging depots are offering elevated spot premiums for metal alloys, industrial machinery, air processors, and computers to accelerate Builder Convoy launches.",
+			urgent = false,
+		},
+	},
 }
 
 local CORP_NEWS_EVENTS = {
@@ -300,6 +330,27 @@ local SECURITY_DISPATCHES = {
 		body = "Customs officials in %s reminded visiting pilots that active transponder beacons are mandatory inside controlled starport corridors. Unregistered vessels face immediate citation and inspection.",
 		piracyDelta = 0.0, corpTicker = nil,
 	},
+	{
+		cat = "FRONTLINE", urgent = false,
+		head = "CONVOY ESCORT ADVISORY ISSUED ALONG %s FRONTIER CORRIDORS",
+		sum = "Armed corsairs probe unescorted freighter lanes between core hubs and outer colonies.",
+		body = "Regional security wings in %s have posted priority escort contracts for independent combat pilots to safeguard construction and commercial convoys.",
+		piracyDelta = 3.0, corpTicker = "COREDYN", corpInst = 0.007, corpDrift = 0.004,
+	},
+	{
+		cat = "POLITICS", urgent = false,
+		head = "BORDER PATROL SWEEPS INTERDICT SMUGGLING RINGS NEAR %s",
+		sum = "Authority cutters seize unregistered armaments and dark-running blockade runners.",
+		body = "Joint security task forces operating out of %s dismantled a covert transshipment cell, tightening enforcement across nearby jump relays.",
+		piracyDelta = -3.0, corpTicker = nil,
+	},
+	{
+		cat = "FRONTLINE", urgent = false,
+		head = "WARRANT SCANNER ENFORCEMENT EXPANDS ACROSS %s SPACEPORT APPROACHES",
+		sum = "Licensed bounty deputies authorized to execute cross-jurisdiction warrants.",
+		body = "Port authorities in %s confirmed expanded warrant-clearance reciprocity, encouraging deputized hunters to patrol high-traffic supercruise lanes.",
+		piracyDelta = -1.5, corpTicker = "COREDYN", corpInst = 0.004, corpDrift = 0.002,
+	},
 }
 
 local CIVIC_DISPATCHES = {
@@ -330,6 +381,34 @@ local CIVIC_DISPATCHES = {
 		sum = "Refinery tenders continue absorbing metallic and rocky asteroid ore deliveries.",
 		body = "Mineral brokers at %s report consistent incoming ore shipments from automated and independent mining craft operating in nearby planetary ring systems.",
 		ticker = "SIRIUS", inst = 0.006, drift = 0.004,
+	},
+	{
+		cat = "FRONTIER",
+		head = "CARTOGRAPHIC GUILD PAYS RECORD SURVEY BOUNTIES AT %s",
+		sum = "Independent explorers turn in deep-range planetary and anomaly scans.",
+		body = "Universal Cartographics desks in %s logged brisk survey submissions this cycle, feeding fresh frontier prospects into regional expansion queues.",
+		ticker = "GUTAMAYA", inst = 0.005, drift = 0.003,
+	},
+	{
+		cat = "FRONTIER",
+		head = "FRONTIER SHIPYARD ORDERS SURGE FOR LONG-RANGE HAULERS IN %s",
+		sum = "Trade fleet captains outfit bulk freighters for outer-rim staging depot runs.",
+		body = "Orbital outfitting bays at %s report strong demand for FSD boosters, cargo racks, and defensive shield emitters from independent logistics outfits.",
+		ticker = "ACHILLES", inst = 0.007, drift = 0.004,
+	},
+	{
+		cat = "HUMANITARIAN",
+		head = "COLONIAL HABITAT LAUNCHES EXPAND CIVIC BERTHS AROUND %s",
+		sum = "Prefabricated pressurized modules accommodate growing frontier workforces.",
+		body = "Station planners in %s commissioned new residential rings and hydroponic annexes to support incoming commercial crews and surveyors.",
+		ticker = "AGRICORE", inst = 0.006, drift = 0.004,
+	},
+	{
+		cat = "FRONTIER",
+		head = "DEEP-RANGE NAVIGATION BEACONS UPGRADED ACROSS %s CORRIDOR",
+		sum = "Supercruise telemetry relays improve transit safety for outer-sector pilots.",
+		body = "Engineering crews stationed in %s calibrated high-gain subspace transponders, extending reliable navigation locks along frontier trade routes.",
+		ticker = "UNITRANS", inst = 0.005, drift = 0.003,
 	},
 }
 
@@ -404,6 +483,60 @@ local function generateSeedArticles()
 	end
 end
 
+local function toSystemPath(p)
+	if not p then return nil end
+	if type(p) == "userdata" then return p end
+	if type(p) == "table" and p.x ~= nil and p.y ~= nil and p.z ~= nil and p.i ~= nil then
+		local ok, sp = pcall(SystemPath.New, p.x, p.y, p.z, p.i)
+		if ok then return sp end
+	end
+	return nil
+end
+
+local function pickDynamicSystemName(MacroEngine, rand, fallbackList)
+	if Game.GetFactions and rand:Number(0, 1) < 0.65 then
+		local okF, facs = pcall(Game.GetFactions)
+		if okF and type(facs) == "table" and #facs > 0 then
+			for _ = 1, 4 do
+				local f = facs[rand:Integer(1, #facs)]
+				if f and f.name and f.hasHomeworld and f.homeworld and not (Game.IsFactionEliminated and Game.IsFactionEliminated(f.name)) then
+					if MacroEngine and MacroEngine.GetFactionSystems then
+						local entries = MacroEngine.GetFactionSystems(f.name)
+						if entries and #entries > 0 then
+							local pick = entries[rand:Integer(1, #entries)]
+							if pick and pick.name then
+								return pick.name, pick.path
+							end
+						end
+					end
+					local okS, sys = pcall(function() return f.homeworld:SystemOnly():GetStarSystem() end)
+					if okS and sys and sys.name then
+						return sys.name, f.homeworld:SystemOnly()
+					end
+				end
+			end
+		end
+	end
+	return fallbackList[rand:Integer(1, #fallbackList)], nil
+end
+
+local function applyWireStockRipple(StockExchange, ticker, inst, drift, headline, effectsList)
+	if not ticker or not StockExchange or not StockExchange.ApplyNewsShock then return end
+	pcall(StockExchange.ApplyNewsShock, ticker, inst, drift, 18, headline)
+	local stObj = StockExchange.GetStock and StockExchange.GetStock(ticker) or nil
+	if stObj and effectsList then
+		table.insert(effectsList, {
+			ticker = stObj.ticker,
+			name = stObj.name,
+			instantPct = inst * 100.0,
+			dailyDriftPct = drift * 100.0,
+			currentPrice = stObj.price,
+			basePrice = stObj.basePrice,
+			note = string.format("Live Wire Impact (%+.2f%% instant, %+.2f%%/day)", inst * 100.0, drift * 100.0),
+		})
+	end
+end
+
 local function generateSingleWireArticle(ts, rand)
 	wireSeqCounter = wireSeqCounter + 1
 	local MacroEngine = getMacroEngine()
@@ -411,6 +544,12 @@ local function generateSingleWireArticle(ts, rand)
 	local okMacro = MacroEngine ~= nil
 	local okStock = StockExchange ~= nil
 	local crises = (MacroEngine and MacroEngine.GetActiveCrises) and MacroEngine.GetActiveCrises() or {}
+	local projects = (MacroEngine and MacroEngine.GetActiveExpansionProjects) and MacroEngine.GetActiveExpansionProjects() or {}
+	local campaigns = (MacroEngine and MacroEngine.GetActiveCampaigns) and MacroEngine.GetActiveCampaigns() or {}
+	local treaties = (MacroEngine and MacroEngine.GetActiveTreaties) and MacroEngine.GetActiveTreaties() or {}
+	local tensions = (MacroEngine and MacroEngine.GetBorderTensions) and MacroEngine.GetBorderTensions() or {}
+	local outposts = (MacroEngine and MacroEngine.GetDistantOutposts) and MacroEngine.GetDistantOutposts() or {}
+	local constructed = (Game.GetConstructedStations) and Game.GetConstructedStations() or {}
 	local systems = (okMacro and MacroEngine and MacroEngine.GetRegionalSystems) and MacroEngine.GetRegionalSystems()
 		or { "Sol", "Tau Ceti", "Alpha Centauri", "Barnard's Star", "Sirius", "Vega", "Epsilon Eridani", "Procyon" }
 
@@ -418,8 +557,214 @@ local function generateSingleWireArticle(ts, rand)
 	local timeStr = InterCast.FormatTime(ts)
 	local roll = rand:Number(0, 1)
 
-	-- 1. Corporate / Stock Market Dispatch (35%)
-	if roll < 0.35 then
+	-- 1. Live Expansion / Staging Depot / Convoy Wire (~18%)
+	if roll < 0.18 and #projects > 0 then
+		local proj = projects[rand:Integer(1, #projects)]
+		local stockEffects = {}
+		local headline, summary, body, cat, urgent
+		local sysName = proj.stagingSystemName or proj.targetName or "Frontier"
+		local sysPath = toSystemPath(proj.stagingSystemPath) or toSystemPath(proj.targetPath)
+
+		if proj.status == "CONVOY_TRANSIT" then
+			cat = "FRONTLINE"
+			urgent = true
+			headline = string.format("CONVOY TRACKING: %s CONSTRUCTOR FLEET APPROACHING %s", string.upper(proj.factionName), string.upper(proj.targetName))
+			summary = string.format("Builder Convoy from %s is %.0f%% through deployment transit to %s.", proj.stagingSystemName, proj.convoyProgress or 0, proj.targetName)
+			body = string.format("Long-range transponders confirm %s heavy constructor tugs en route from %s to %s (%s). Escort pilots and rival privateers are converging on the target corridor.",
+				proj.factionName, proj.stagingStationName, proj.targetName, proj.stationName)
+			sysName = proj.targetName
+			sysPath = toSystemPath(proj.targetPath)
+			applyWireStockRipple(StockExchange, "COREDYN", 0.011, 0.007, headline, stockEffects)
+		else
+			cat = "FRONTIER"
+			urgent = false
+			local topComm, topRem = "metal alloys", 0
+			for cname, mItem in pairs(proj.manifest or {}) do
+				local rem = math.max(0, (mItem.required or 0) - (mItem.delivered or 0))
+				if rem > topRem then
+					topRem = rem
+					topComm = cname:gsub("_", " ")
+				end
+			end
+			local variant = rand:Integer(1, 3)
+			if variant == 1 then
+				headline = string.format("STAGING DEMAND: %s PAYING PREMIUM FOR %s AT %s", string.upper(proj.factionName), string.upper(topComm), string.upper(proj.stagingSystemName))
+				summary = string.format("%s staging depot is %.0f%% complete; %dt %s urgently sought for %s.",
+					proj.stagingStationName, proj.progress or 0, topRem, topComm, proj.targetName)
+				body = string.format("Quartermasters at %s (%s) report strong scarcity premiums (+35%%–+55%%) on %s and construction hardware as %s prepares %s in %s.",
+					proj.stagingStationName, proj.stagingSystemName, topComm, proj.factionName, proj.stationName, proj.targetName)
+				applyWireStockRipple(StockExchange, "SIRIUS", 0.012, 0.008, headline, stockEffects)
+			elseif variant == 2 then
+				headline = string.format("EXPANSION PROGRESS: %s REACHES %.0f%% STAGING FOR %s", string.upper(proj.targetName), proj.progress or 0, string.upper(proj.factionName))
+				summary = string.format("Autonomous freighters and independent haulers accelerate %s assembly at %s.", proj.stationName, proj.stagingStationName)
+				body = string.format("Assembly gantries in %s continue fabricating orbital trusses for %s (%s). Regional logistics brokers note steady outbound demand from nearby industrial worlds.",
+					proj.stagingSystemName, proj.stationName, proj.targetName)
+				applyWireStockRipple(StockExchange, "UNITRANS", 0.010, 0.006, headline, stockEffects)
+			else
+				headline = string.format("FRONTIER OUTLOOK: %s CLAIMS DRAW SCRUTINY NEAR %s", string.upper(proj.factionName), string.upper(proj.targetName))
+				summary = string.format("Neighboring powers monitor %s's ongoing %s project (%s).", proj.factionName, proj.stationName, proj.targetSummary or "Frontier")
+				body = string.format("Diplomatic observers across nearby sectors are tracking %s's expansion charter toward %s, noting potential shifts in regional patrol spheres once %s comes online.",
+					proj.factionName, proj.targetName, proj.stationName)
+				applyWireStockRipple(StockExchange, "ACHILLES", 0.009, 0.005, headline, stockEffects)
+			end
+		end
+
+		return {
+			id = string.format("art_wire_%d_%d", math.floor(ts), wireSeqCounter),
+			category = cat,
+			headline = headline,
+			system = sysName,
+			systemPath = sysPath,
+			timestamp = ts,
+			date = dateStr,
+			timeStr = timeStr,
+			bureau = "InterCast Frontier Expansion Wire",
+			summary = summary,
+			body = body,
+			urgent = urgent,
+			effects = {
+				source = "Live Expansion Logistics",
+				stocks = stockEffects,
+				commodities = {
+					{
+						label = "Metal Alloys, Industrial Machinery, Mining Machinery, Computers",
+						note = string.format("STAGING DEPOT: %s (%s) active manifest", proj.stagingStationName, proj.stagingSystemName),
+					}
+				},
+			},
+		}
+
+	-- 2. Live Two-Tier Geopolitics, Campaigns, Treaties & Tensions (~14%)
+	elseif roll < 0.32 and (#campaigns > 0 or #tensions > 0 or #treaties > 0) then
+		local stockEffects = {}
+		if #campaigns > 0 and rand:Number(0, 1) < 0.50 then
+			local camp = campaigns[rand:Integer(1, #campaigns)]
+			local sysName = (camp.systems and camp.systems[1]) or camp.contestedSystem or camp.factionName
+			local headline = string.format("THEATER SITREP: %s WAR SCORE AT %.0f%% AGAINST %s",
+				string.upper(camp.factionName), camp.warScore or 50, string.upper(camp.opponentFaction or "HOSTILES"))
+			local summary = string.format("Active operations across %s (%dd elapsed); naval support and logistics contracts open.",
+				table.concat(camp.systems or { sysName }, ", "), math.floor(camp.daysActive or 0))
+			local body = string.format("Military correspondents in the %s report sustained frontline engagements around %s. Enlisted deputies and independent haulers continue influencing theater momentum.",
+				camp.name or "Frontier Theater", sysName)
+			applyWireStockRipple(StockExchange, "COREDYN", 0.012, 0.008, headline, stockEffects)
+			return {
+				id = string.format("art_wire_%d_%d", math.floor(ts), wireSeqCounter),
+				category = "FRONTLINE",
+				headline = headline,
+				system = sysName,
+				systemPath = toSystemPath(camp.contestedSystemPath),
+				timestamp = ts,
+				date = dateStr,
+				timeStr = timeStr,
+				bureau = string.format("InterCast %s Defense Desk", camp.factionName),
+				summary = summary,
+				body = body,
+				urgent = (camp.warScore or 50) <= 35 or (camp.warScore or 50) >= 65,
+				effects = { source = "Live Theater Command Wire", stocks = stockEffects, commodities = {} },
+			}
+		elseif #tensions > 0 and rand:Number(0, 1) < 0.60 then
+			local tn = tensions[rand:Integer(1, #tensions)]
+			local headline = string.format("BORDER WATCH: %s–%s TENSION MEASURES %d%%", string.upper(tn.factionA), string.upper(tn.factionB), math.floor(tn.tension or 0))
+			local summary = string.format("Rival minor-faction prospecting and patrol overlaps keep %s and %s on heightened alert.", tn.factionA, tn.factionB)
+			local body = string.format("Strategic analysts warn that continued frontier encroachment between %s and %s blocs could trigger formal border skirmishes if diplomatic talks stall.", tn.factionA, tn.factionB)
+			applyWireStockRipple(StockExchange, "COREDYN", 0.008, 0.005, headline, stockEffects)
+			return {
+				id = string.format("art_wire_%d_%d", math.floor(ts), wireSeqCounter),
+				category = "POLITICS",
+				headline = headline,
+				system = tn.factionA,
+				timestamp = ts,
+				date = dateStr,
+				timeStr = timeStr,
+				bureau = "InterCast Diplomatic Desk",
+				summary = summary,
+				body = body,
+				urgent = (tn.tension or 0) >= 65,
+				effects = { source = "Geopolitical Tension Wire", stocks = stockEffects, commodities = {} },
+			}
+		elseif #treaties > 0 then
+			local tr = treaties[rand:Integer(1, #treaties)]
+			local headline = string.format("TREATY MONITOR: %s–%s %s ACCORD HOLDS (%dD LEFT)",
+				string.upper(tr.factionA), string.upper(tr.factionB), string.upper(tr.kind or "NON-AGGRESSION"), tr.daysLeft or 0)
+			local summary = string.format("Mutual non-aggression covenant keeps core borders stable between %s and %s.", tr.factionA, tr.factionB)
+			local body = string.format("Commercial shipping continues flowing unimpeded across the %s–%s frontier under standing diplomatic guarantees, though minor-faction expansion outside treaty zones remains active.",
+				tr.factionA, tr.factionB)
+			applyWireStockRipple(StockExchange, "UNITRANS", 0.007, 0.004, headline, stockEffects)
+			return {
+				id = string.format("art_wire_%d_%d", math.floor(ts), wireSeqCounter),
+				category = "POLITICS",
+				headline = headline,
+				system = tr.factionA,
+				timestamp = ts,
+				date = dateStr,
+				timeStr = timeStr,
+				bureau = "InterCast Diplomatic Desk",
+				summary = summary,
+				body = body,
+				urgent = false,
+				effects = { source = "Treaty Compliance Wire", stocks = stockEffects, commodities = {} },
+			}
+		end
+
+	-- 3. Newly Constructed Station & Distant Outpost Wire (~8%)
+	elseif roll < 0.40 and (#constructed > 0 or #outposts > 0) then
+		local stockEffects = {}
+		if #outposts > 0 and (#constructed == 0 or rand:Number(0, 1) < 0.45) then
+			local outp = outposts[rand:Integer(1, #outposts)]
+			local headline = outp.flipped
+				and string.format("SECURITY ALERT: %s REMAINS UNDER ROGUE CONTROL IN %s", string.upper(outp.stationName), string.upper(outp.systemName))
+				or string.format("SCIENCE WIRE: %s TRANSMITS DEEP-SPACE ASSAYS FROM %s", string.upper(outp.stationName), string.upper(outp.systemName))
+			local summary = outp.flipped
+				and string.format("%s reclamation contracts remain open for independent combat pilots.", outp.ownerFaction)
+				or string.format("%s researchers report uninterrupted zero-G observations far beyond core borders.", outp.ownerFaction)
+			local body = outp.flipped
+				and string.format("Armed hostiles continue occupying %s in %s following its seizure from %s. Tactical wings are clearing the sector under Deep Range Command bounties.", outp.stationName, outp.systemName, outp.ownerFaction)
+				or string.format("Operating as an isolated %s listening post, %s in %s continues logging exotic stellar spectra and deep-space navigation telemetry.", outp.ownerFaction, outp.stationName, outp.systemName)
+			applyWireStockRipple(StockExchange, "ACHILLES", 0.008, 0.005, headline, stockEffects)
+			return {
+				id = string.format("art_wire_%d_%d", math.floor(ts), wireSeqCounter),
+				category = outp.flipped and "FRONTLINE" or "FRONTIER",
+				headline = headline,
+				system = outp.systemName,
+				systemPath = toSystemPath(outp.systemPath),
+				timestamp = ts,
+				date = dateStr,
+				timeStr = timeStr,
+				bureau = "InterCast Deep Range Intelligence",
+				summary = summary,
+				body = body,
+				urgent = outp.flipped == true,
+				effects = { source = "Deep Outpost Telemetry", stocks = stockEffects, commodities = {} },
+			}
+		else
+			local rec = constructed[rand:Integer(1, #constructed)]
+			local okSys, sys = pcall(function() return rec.systemPath:GetStarSystem() end)
+			local sName = (okSys and sys and sys.name) or "Frontier System"
+			local headline = string.format("NEW COLONY REPORT: %s EXPANDS COMMERCE IN %s", string.upper(rec.stationName), string.upper(sName))
+			local summary = string.format("%s frontier port reports growing trade volume and docking traffic.", rec.ownerFaction)
+			local body = string.format("Constructed under %s charter, %s in %s now supports active commodity markets, refueling services, and regional bulletin board tenders.",
+				rec.ownerFaction, rec.stationName, sName)
+			applyWireStockRipple(StockExchange, "AGRICORE", 0.009, 0.006, headline, stockEffects)
+			return {
+				id = string.format("art_wire_%d_%d", math.floor(ts), wireSeqCounter),
+				category = "FRONTIER",
+				headline = headline,
+				system = sName,
+				systemPath = rec.systemPath,
+				timestamp = ts,
+				date = dateStr,
+				timeStr = timeStr,
+				bureau = "InterCast Frontier Commerce Wire",
+				summary = summary,
+				body = body,
+				urgent = false,
+				effects = { source = "Frontier Settlement Wire", stocks = stockEffects, commodities = {} },
+			}
+		end
+	end
+
+	-- 4. Corporate / Stock Market Dispatch (~24%)
+	if roll < 0.64 then
 		local tmpl = CORP_NEWS_EVENTS[rand:Integer(1, #CORP_NEWS_EVENTS)]
 		local isPositive = rand:Number(0, 1) < 0.52
 		local sign = isPositive and 1 or -1
@@ -465,8 +810,8 @@ local function generateSingleWireArticle(ts, rand)
 			},
 		}
 
-	-- 2. Active Macro Crisis Follow-up Dispatch (25%)
-	elseif roll < 0.60 and #crises > 0 then
+	-- 5. Active Macro Crisis Follow-up Dispatch (~18%)
+	elseif roll < 0.82 and #crises > 0 then
 		local c = crises[rand:Integer(1, #crises)]
 		local cSysUpper = string.upper(c.system or "CORE")
 		local followHeads = {
@@ -537,6 +882,7 @@ local function generateSingleWireArticle(ts, rand)
 			category = c.category or "MARKET",
 			headline = tpl[1],
 			system = c.system,
+			systemPath = toSystemPath(c.systemPath),
 			timestamp = ts,
 			date = dateStr,
 			timeStr = timeStr,
@@ -561,9 +907,9 @@ local function generateSingleWireArticle(ts, rand)
 			},
 		}
 
-	-- 3. Security / Piracy Dispatch (20%)
-	elseif roll < 0.80 then
-		local sysName = systems[rand:Integer(1, #systems)]
+	-- 6. Security / Piracy Dispatch (~9%)
+	elseif roll < 0.91 then
+		local sysName, sysPath = pickDynamicSystemName(MacroEngine, rand, systems)
 		local sec = SECURITY_DISPATCHES[rand:Integer(1, #SECURITY_DISPATCHES)]
 		local stockEffects = {}
 		if sec.corpTicker and okStock and StockExchange and StockExchange.ApplyNewsShock then
@@ -586,6 +932,7 @@ local function generateSingleWireArticle(ts, rand)
 			category = sec.cat,
 			headline = string.format(sec.head, string.upper(sysName)),
 			system = sysName,
+			systemPath = sysPath,
 			timestamp = ts,
 			date = dateStr,
 			timeStr = timeStr,
@@ -604,9 +951,13 @@ local function generateSingleWireArticle(ts, rand)
 			},
 		}
 
-	-- 4. Civic / Trade / Infrastructure Dispatch (20%)
+	-- 7. Civic / Trade / Infrastructure Dispatch (~9%)
 	else
-		local sysName = (Game.system and rand:Number(0, 1) < 0.25) and Game.system.name or systems[rand:Integer(1, #systems)]
+		local sysName, sysPath = pickDynamicSystemName(MacroEngine, rand, systems)
+		if Game.system and rand:Number(0, 1) < 0.20 then
+			sysName = Game.system.name
+			sysPath = Game.system.path
+		end
 		local civ = CIVIC_DISPATCHES[rand:Integer(1, #CIVIC_DISPATCHES)]
 		local stockEffects = {}
 		if civ.ticker and okStock and StockExchange and StockExchange.ApplyNewsShock then
@@ -632,6 +983,7 @@ local function generateSingleWireArticle(ts, rand)
 			category = civ.cat,
 			headline = string.format(civ.head, string.upper(sysName)),
 			system = sysName,
+			systemPath = sysPath,
 			timestamp = ts,
 			date = dateStr,
 			timeStr = timeStr,
@@ -883,19 +1235,71 @@ local function onEnterSystem()
 		local sysName = Game.system.name
 		local ts = Game.time or 0
 		local dateStr = InterCast.FormatDate(ts)
+		local MacroEngine = getMacroEngine()
+		local stagingProj = (MacroEngine and MacroEngine.GetStagingProjectForStation) and MacroEngine.GetStagingProjectForStation(sysName) or nil
+		local crisis = (MacroEngine and MacroEngine.GetCrisisForSystem) and MacroEngine.GetCrisisForSystem(sysName) or nil
+		local constructedHere = (Game.GetConstructedStations and Game.system.path) and Game.GetConstructedStations(Game.system.path) or {}
+
+		local fac = Game.system.faction
+		local facName = (fac and fac.name) or "Independent"
+		local tierDesc = facName
+		if fac and fac.name and fac.name ~= "Independent" then
+			if fac.isMajor then
+				tierDesc = facName .. " (Major Power)"
+			elseif fac.parentFaction and fac.parentFaction ~= "" then
+				tierDesc = string.format("%s (%s sphere)", facName, fac.parentFaction)
+			end
+		end
+
+		local cat = "MARKET"
+		local headline = string.format("LOCAL WIRE: COMMERCE AND TRADE DISPATCH FROM %s", string.upper(sysName))
+		local summary = string.format("Station authorities in %s (%s) report steady starport traffic and active bulletin board contracts.", sysName, tierDesc)
+		local body = string.format("Vessels arriving in %s (%s) are reminded to maintain active transponders inside starport traffic corridors. Local exchanges are quoting bulk trades across industrial, agricultural, and mineral markets.", sysName, tierDesc)
+		local urgent = false
+
+		if stagingProj then
+			cat = "FRONTIER"
+			local topComm, topRem = "metal alloys", 0
+			for cname, mItem in pairs(stagingProj.manifest or {}) do
+				local rem = math.max(0, (mItem.required or 0) - (mItem.delivered or 0))
+				if rem > topRem then
+					topRem = rem
+					topComm = cname:gsub("_", " ")
+				end
+			end
+			headline = string.format("LOCAL STAGING WIRE: %s DEPOT SEEKING %s FOR %s", string.upper(sysName), string.upper(topComm), string.upper(stagingProj.targetName))
+			summary = string.format("%s staging is %.1f%% complete (%dt %s needed). Scarcity margins (+35%%–+55%%) active.",
+				stagingProj.stagingStationName, stagingProj.progress or 0, topRem, topComm)
+			body = string.format("Arriving haulers in %s can accelerate %s's %s expansion by delivering construction commodities directly to %s or accepting [EXPANSION HAUL] contracts on the bulletin board.",
+				sysName, stagingProj.factionName, stagingProj.targetName, stagingProj.stagingStationName)
+		elseif constructedHere and #constructedHere > 0 then
+			cat = "FRONTIER"
+			local cs = constructedHere[1]
+			headline = string.format("LOCAL FRONTIER WIRE: %s OPERATIONS ACTIVE IN %s", string.upper(cs.stationName), string.upper(sysName))
+			summary = string.format("Newly commissioned %s port %s welcomes incoming commercial and exploration traffic.", cs.ownerFaction, cs.stationName)
+			body = string.format("Constructed under %s charter, %s provides frontier docking, refueling, and commodity exchange access in %s.",
+				cs.ownerFaction, cs.stationName, sysName)
+		elseif crisis then
+			cat = crisis.category or "FRONTLINE"
+			urgent = crisis.urgent == true
+			headline = string.format("LOCAL %s WIRE: %s", string.upper(crisis.type or "ALERT"), string.upper(sysName))
+			summary = crisis.summary or summary
+			body = crisis.body or body
+		end
+
 		local localArticle = {
-			id = "art_local_" .. tostring(math.floor(ts)),
-			category = "MARKET",
-			headline = string.format("LOCAL WIRE: COMMERCE AND TRADE DISPATCH FROM %s", string.upper(sysName)),
+			id = "art_local_" .. tostring(math.floor(ts)) .. "_" .. tostring(wireSeqCounter),
+			category = cat,
+			headline = headline,
 			system = sysName,
 			systemPath = Game.system.path,
 			timestamp = ts,
 			date = dateStr,
 			timeStr = InterCast.FormatTime(ts),
 			bureau = string.format("InterCast %s Bureau", sysName),
-			summary = string.format("Station authorities in %s report steady starport traffic and active bulletin board commercial contracts.", sysName),
-			body = string.format("Vessels arriving in the %s system are reminded to comply with starport speed limitations within 5 km of docking bays. Starport commodity exchanges are actively quoting bulk trades across industrial, agricultural, and mineral markets.", sysName),
-			urgent = false,
+			summary = summary,
+			body = body,
+			urgent = urgent,
 		}
 		InterCast.AddArticle(localArticle)
 		InterCast.UpdateWireToTime(ts)

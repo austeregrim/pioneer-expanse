@@ -90,6 +90,25 @@ void LuaObject<SectorMap>::RegisterClass()
 			sm->ClearConflictSystems();
 			return 0;
 		})
+		.AddFunction("SetDrawExpansionOverlay", &SectorMap::SetDrawExpansionOverlay)
+		.AddFunction("GetDrawExpansionOverlay", &SectorMap::GetDrawExpansionOverlay)
+		.AddFunction("ClearExpansionCorridors", [](lua_State *, SectorMap *sm) -> int {
+			sm->ClearExpansionCorridors();
+			return 0;
+		})
+		.AddFunction("AddExpansionCorridor", [](lua_State *l, SectorMap *sm) -> int {
+			const SystemPath *fromPath = LuaObject<SystemPath>::CheckFromLua(2);
+			const SystemPath *toPath = LuaObject<SystemPath>::CheckFromLua(3);
+			Uint8 r = static_cast<Uint8>(std::clamp(luaL_optnumber(l, 4, 0.4) * 255.0, 0.0, 255.0));
+			Uint8 g = static_cast<Uint8>(std::clamp(luaL_optnumber(l, 5, 0.85) * 255.0, 0.0, 255.0));
+			Uint8 b = static_cast<Uint8>(std::clamp(luaL_optnumber(l, 6, 1.0) * 255.0, 0.0, 255.0));
+			float progress = static_cast<float>(luaL_optnumber(l, 7, 0.0));
+			bool inTransit = lua_toboolean(l, 8) != 0;
+			if (fromPath && toPath) {
+				sm->AddExpansionCorridor(*fromPath, *toPath, Color(r, g, b, 255), progress, inTransit);
+			}
+			return 0;
+		})
 		.AddFunction("SetVisibleSphereScale", &SectorMap::SetVisibleSphereScale)
 		.AddFunction("GetVisibleSphereScale", &SectorMap::GetVisibleSphereScale)
 		.AddFunction("GotoSectorPath", &SectorMap::GotoSector)

@@ -36,6 +36,7 @@ public:
 	RefCountedPtr<T> GetIfCached(const SystemPath &path) const;
 
 	void ClearCache(); // Completely clear slave caches
+	void ErasePath(const SystemPath &path);
 	bool IsEmpty() { return m_attic.empty(); }
 
 	template <typename Fn>

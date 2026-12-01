@@ -2077,6 +2077,218 @@ void PopulateStarSystemGenerator::PopulateAddStations(SystemBody *sbody, StarSys
 	system->SetTotalPop(totalPop);
 }
 
+static SystemBody *findBodyByIndexRecursive(SystemBody *sbody, Uint32 targetIdx)
+{
+	if (!sbody) return nullptr;
+	if (sbody->GetPath().bodyIndex == targetIdx) return sbody;
+	for (auto *child : sbody->GetChildren()) {
+		if (SystemBody *found = findBodyByIndexRecursive(child, targetIdx)) {
+			return found;
+		}
+	}
+	return nullptr;
+}
+
+static void collectCandidateBodiesRecursive(SystemBody *sbody, SystemBody *&bestSurface, int &bestSurfScore, SystemBody *&bestOrbital, int &bestOrbScore)
+{
+	if (!sbody) return;
+	const auto st = sbody->GetSuperType();
+	const auto t = sbody->GetType();
+	if (st == SystemBody::SUPERTYPE_ROCKY_PLANET) {
+		const bool canLand = sbody->CalcSurfaceGravity() <= MAX_SETTLEMENT_SURFACE_GRAVITY;
+		int sScore = 10;
+		if (sbody->GetLifeAsFixed() > fixed(1, 10)) sScore = 100;
+		else if (sbody->HasAtmosphere() && sbody->GetVolatileLiquid() > fixed(1, 10)) sScore = 70;
+		else if (sbody->GetAverageTemp() >= 200 && sbody->GetAverageTemp() <= 370) sScore = 40;
+		else if (t == SystemBody::TYPE_PLANET_ASTEROID) sScore = 15;
+
+		if (canLand && sScore > bestSurfScore) {
+			bestSurfScore = sScore;
+			bestSurface = sbody;
+		}
+		int oScore = sScore + (sbody->HasRings() ? 15 : 0);
+		if (oScore > bestOrbScore) {
+			bestOrbScore = oScore;
+			bestOrbital = sbody;
+		}
+	} else if (st == SystemBody::SUPERTYPE_GAS_GIANT) {
+		int oScore = sbody->HasRings() ? 55 : 25;
+		if (oScore > bestOrbScore) {
+			bestOrbScore = oScore;
+			bestOrbital = sbody;
+		}
+	} else if (st == SystemBody::SUPERTYPE_STAR) {
+		if (1 > bestOrbScore) {
+			bestOrbScore = 1;
+			bestOrbital = sbody;
+		}
+	}
+
+	for (auto *child : sbody->GetChildren()) {
+		collectCandidateBodiesRecursive(child, bestSurface, bestSurfScore, bestOrbital, bestOrbScore);
+	}
+}
+
+void PopulateStarSystemGenerator::PopulateConstructedStations(RefCountedPtr<Galaxy> galaxy, StarSystem::GeneratorAPI *system)
+{
+	if (!galaxy || !galaxy->GetFactions() || !system) return;
+	const auto records = galaxy->GetFactions()->GetConstructedStationsForSystem(system->GetPath());
+	if (records.empty()) return;
+
+	SystemBody *root = system->GetRootBody().Get();
+	if (!root) return;
+
+	SystemBody *bestSurface = nullptr;
+	SystemBody *bestOrbital = nullptr;
+	int bestSurfScore = -1;
+	int bestOrbScore = -1;
+	collectCandidateBodiesRecursive(root, bestSurface, bestSurfScore, bestOrbital, bestOrbScore);
+
+	fixed totalPop = system->GetTotalPop();
+	std::map<SystemBody *, std::vector<fixed>> surfaceOrbitsByParent;
+
+	for (const auto &rec : records) {
+		bool exists = false;
+		for (const SystemBody *st : system->GetSpaceStations()) {
+			if (st && st->GetName() == rec.stationName) {
+				exists = true;
+				break;
+			}
+		}
+		if (exists) continue;
+
+		SystemBody *targetParent = (rec.parentBodyIndex > 0) ? findBodyByIndexRecursive(root, rec.parentBodyIndex) : nullptr;
+		if (targetParent && (targetParent->GetSuperType() == SystemBody::SUPERTYPE_STARPORT || targetParent->GetType() == SystemBody::TYPE_GRAVPOINT)) {
+			targetParent = nullptr;
+		}
+
+		bool wantSurface = (rec.stationType == "surface");
+		if (wantSurface) {
+			if (!targetParent || targetParent->GetSuperType() != SystemBody::SUPERTYPE_ROCKY_PLANET || targetParent->CalcSurfaceGravity() > MAX_SETTLEMENT_SURFACE_GRAVITY) {
+				targetParent = bestSurface;
+			}
+			if (!targetParent) {
+				wantSurface = false; // No landable body in system; fall back to orbital outpost
+			}
+		}
+		if (!wantSurface && !targetParent) {
+			targetParent = bestOrbital ? bestOrbital : root;
+		}
+		if (!targetParent) continue;
+
+		Uint32 nameHash = 2166136261u;
+		for (unsigned char c : rec.stationName) {
+			nameHash ^= c;
+			nameHash *= 16777619u;
+		}
+		Uint32 _init[6] = {
+			Uint32(system->GetSeed()),
+			Uint32(system->GetPath().sectorX),
+			Uint32(system->GetPath().sectorY),
+			Uint32(system->GetPath().sectorZ),
+			nameHash,
+			rec.parentBodyIndex ^ 0x4B31504Cu
+		};
+		Random rand;
+		rand.seed(_init, 6);
+
+		if (wantSurface) {
+			SystemBody *sp = system->NewBody();
+			sp->m_type = SystemBody::TYPE_STARPORT_SURFACE;
+			sp->m_seed = rand.Int32();
+			sp->m_parent = targetParent;
+			sp->m_averageTemp = targetParent->GetAverageTemp();
+			sp->m_mass = 0;
+			sp->m_name = rec.stationName;
+			sp->m_spaceStationType = rec.modelName;
+			sp->m_orbit = Orbit();
+			PositionSettlementOnPlanet(sp, surfaceOrbitsByParent[targetParent]);
+			targetParent->m_children.insert(targetParent->m_children.begin(), sp);
+			system->AddSpaceStation(sp);
+
+			fixed stationPop = fixed(5, 100000);
+			sp->m_population = stationPop;
+			totalPop += stationPop;
+
+			if (targetParent->m_population <= 0) {
+				const double radiusKm = targetParent->GetRadius() / 1000.0;
+				fixed bodyPop = fixed(2, 1000);
+				if (targetParent->GetType() == SystemBody::TYPE_PLANET_ASTEROID || radiusKm < 500.0) {
+					bodyPop = fixed(1, 50000);
+				} else if (radiusKm < 2500.0) {
+					bodyPop = fixed(5, 10000);
+				}
+				targetParent->m_population = bodyPop;
+				totalPop += bodyPop;
+			}
+		} else {
+			fixed orbMinS, orbMaxS;
+			if (targetParent->GetSuperType() == SystemBody::SUPERTYPE_STAR) {
+				orbMinS = fixed().FromDouble(std::max((targetParent->GetRadius() * 6.0) / AU, 0.08));
+				orbMaxS = orbMinS * fixed(3, 1);
+			} else {
+				const double sbodyRadiusM = targetParent->GetRadius();
+				const double atmRadiusM = targetParent->GetAtmRadius();
+				const double safeAltM = std::max(atmRadiusM, 150000.0) + 150000.0;
+				orbMinS = fixed().FromDouble((sbodyRadiusM + safeAltM) / AU);
+				if (targetParent->HasRings()) {
+					const double ringOuterM = sbodyRadiusM * targetParent->GetRings().maxRadius.ToDouble() * 1.06;
+					orbMinS = std::max(orbMinS, fixed().FromDouble(ringOuterM / AU));
+				}
+				orbMaxS = fixed(1, 4) * fixed(CalcHillRadius(targetParent));
+				fixed innermostMoonOrbit = fixed(0);
+				for (const auto *kid : targetParent->GetChildren()) {
+					if (kid && kid->GetSuperType() != SystemBody::SUPERTYPE_STARPORT) {
+						if (innermostMoonOrbit == fixed(0) || kid->GetOrbMinAsFixed() < innermostMoonOrbit) {
+							innermostMoonOrbit = kid->GetOrbMinAsFixed();
+						}
+					}
+				}
+				if (innermostMoonOrbit > fixed(0)) {
+					orbMaxS = std::min(orbMaxS, fixed(1, 2) * innermostMoonOrbit);
+				}
+				if (orbMaxS <= orbMinS) {
+					orbMaxS = orbMinS * fixed(14, 10);
+				}
+			}
+
+			const fixed orbitDist = orbMinS + (orbMaxS - orbMinS) * fixed(3, 10);
+			SystemBody *sp = system->NewBody();
+			sp->m_type = SystemBody::TYPE_STARPORT_ORBITAL;
+			sp->m_seed = rand.Int32();
+			sp->m_parent = targetParent;
+			sp->m_rotationPeriod = fixed(1, 3600);
+			sp->m_averageTemp = targetParent->GetAverageTemp();
+			sp->m_mass = 0;
+			sp->m_name = rec.stationName;
+			sp->m_spaceStationType = rec.modelName.empty() ? "orbital_station_outpost" : rec.modelName;
+
+			sp->m_semiMajorAxis = orbitDist;
+			sp->m_eccentricity = rand.NormFixed().Abs() * fixed(1, 20);
+			sp->m_inclination = rand.NormFixed() * fixed(1, 10) * FIXED_PI;
+			sp->m_argOfPeriapsis = rand.Fixed() * FIXED_PI * 2;
+			sp->m_axialTilt = fixed();
+			sp->SetOrbitFromParameters();
+
+			targetParent->m_children.insert(targetParent->m_children.begin(), sp);
+			system->AddSpaceStation(sp);
+			sp->m_orbMin = sp->GetSemiMajorAxisAsFixed();
+			sp->m_orbMax = sp->GetSemiMajorAxisAsFixed();
+
+			fixed stationPop = fixed(1, 100000);
+			if (sp->m_spaceStationType == "orbital_station_industrial") {
+				stationPop = fixed(2, 100000);
+			} else if (sp->m_spaceStationType == "orbital_station_2-5k") {
+				stationPop = fixed(5, 100000);
+			}
+			sp->m_population = stationPop;
+			totalPop += stationPop;
+		}
+	}
+
+	system->SetTotalPop(totalPop);
+}
+
 void PopulateStarSystemGenerator::SetSysPolit(const Sector *sec, RefCountedPtr<StarSystem::GeneratorAPI> system, const fixed &human_infestedness)
 {
 	SystemPath path = system->GetPath();
@@ -2197,6 +2409,18 @@ bool PopulateStarSystemGenerator::Apply(Random &rng, RefCountedPtr<Galaxy> galax
 	// Generate contextual outposts and multi-tier orbital shells for all inhabited systems (procedural and custom)
 	if (system->GetTotalPop() > 0) {
 		PopulateAddStations(system->GetRootBody().Get(), system.Get());
+	}
+
+	const bool hadZeroPop = (system->GetTotalPop() <= 0);
+	PopulateConstructedStations(galaxy, system.Get());
+	if (hadZeroPop && system->GetTotalPop() > 0) {
+		if (maximum == 0) {
+			for (const auto &commodity : GalacticEconomy::Commodities()) {
+				system->AddTradeLevel(commodity.id, rand.Int32(-12, 12));
+			}
+		}
+		SetSysPolit(sec, system, system->GetTotalPop());
+		SetCommodityLegality(system);
 	}
 
 	if (!system->GetShortDescription().size()) {

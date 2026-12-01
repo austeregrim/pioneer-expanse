@@ -38,8 +38,15 @@ local treatyMap = {}
 local borderTension = {}
 local factionGeoStats = {}
 local collapsedFactions = {}
+local expansionProspects = {}
+local expansionProjects = {}
+local distantOutposts = {}
 local lastSimulationTime = 0
 local frontierExpansionAccum = 0
+local surveyorAccum = 0
+local diplomacyAccum = 0
+local outpostIncidentAccum = 0
+local livingEventAccum = 0
 local SECONDS_PER_DAY = 86400
 local LOTTERY_CYCLE_INTERVAL = 7 * SECONDS_PER_DAY -- 7 days per draw
 
@@ -507,18 +514,38 @@ end
 
 function MacroGalaxyEngine.GetCommodityMultiplier(systemName, commodityName, isBuy)
 	if not systemName or not commodityName then return 1.0, nil end
+	local mult = 1.0
+	local notes = {}
+
 	local crisis = MacroGalaxyEngine.GetCrisisForSystem(systemName)
-	if not crisis then return 1.0, nil end
-	local cName = string.upper(commodityName)
-	local effects = MacroGalaxyEngine.GetCommodityEffectsForCrisis(crisis)
-	for _, eff in ipairs(effects) do
-		for _, pat in ipairs(eff.patterns or {}) do
-			if cName:find(pat, 1, true) then
-				return (isBuy and eff.buyMult or eff.sellMult) or 1.0, eff.note
+	if crisis then
+		local cName = string.upper(commodityName)
+		local effects = MacroGalaxyEngine.GetCommodityEffectsForCrisis(crisis)
+		for _, eff in ipairs(effects) do
+			for _, pat in ipairs(eff.patterns or {}) do
+				if cName:find(pat, 1, true) then
+					mult = (isBuy and eff.buyMult or eff.sellMult) or 1.0
+					if eff.note then table.insert(notes, eff.note) end
+					break
+				end
 			end
 		end
 	end
-	return 1.0, nil
+
+	local lowerSys = string.lower(systemName)
+	for _, proj in ipairs(expansionProjects) do
+		if proj.status == "STAGING" and proj.stagingSystemName and string.lower(proj.stagingSystemName) == lowerSys then
+			local mItem = proj.manifest and proj.manifest[commodityName]
+			if mItem and (mItem.delivered or 0) < (mItem.required or 0) then
+				local tierMult = (proj.tier == 3 and 1.55) or (proj.tier == 2 and 1.45) or 1.35
+				mult = math.min(2.6, mult * tierMult)
+				table.insert(notes, string.format("STAGING DEPOT PRIORITY: +%d%% Construction Manifest (%s)", math.floor((tierMult - 1.0) * 100 + 0.5), proj.targetName or "Frontier"))
+				break
+			end
+		end
+	end
+
+	return mult, (#notes > 0 and table.concat(notes, " | ") or nil)
 end
 
 function MacroGalaxyEngine.GetTaxEffectForCrisis(crisis)
@@ -1997,9 +2024,16 @@ local function tryAdvanceFrontierExpansion(deltaDays, geoScale, pressureTbl, now
 	local enclave = UniverseOptions.GetDistantEnclave()
 	local enclaveName = enclave and enclave.name or nil
 
+	local hasActiveExpansion = {}
+	for _, proj in ipairs(expansionProjects) do
+		if proj.factionName then
+			hasActiveExpansion[proj.factionName] = true
+		end
+	end
+
 	local candidates = {}
 	for _, f in ipairs(rawFactions) do
-		if f and f.name and not isStatelessFaction(f.name) and f.hasHomeworld and f.homeworld then
+		if f and f.name and not isStatelessFaction(f.name) and f.hasHomeworld and f.homeworld and not hasActiveExpansion[f.name] then
 			local rad = f.radius or 0
 			local p = pressureTbl[f.name]
 			local atWar = p and ((p.borderFronts or 0) > 0 or (p.civilFronts or 0) > 0)
@@ -2025,7 +2059,6 @@ local function tryAdvanceFrontierExpansion(deltaDays, geoScale, pressureTbl, now
 		if #candidates > 0 then
 			local rand = Rand.New(math.floor(now) + math.floor(frontierExpansionAccum * 100) + 409)
 			local picked = nil
-			-- Prefer the Distant Frontier Enclave periodically if present
 			if enclaveName and rand:Number(0, 1) < 0.35 then
 				for _, c in ipairs(candidates) do
 					if c.isEnclave and c.radius < 28.0 then
@@ -2048,7 +2081,7 @@ local function tryAdvanceFrontierExpansion(deltaDays, geoScale, pressureTbl, now
 					pushGeoHistory(picked.name, "Expanded frontier claims into deep space.")
 					InterCast.AddArticle({
 						id = "art_frontier_" .. picked.name .. "_" .. tostring(math.floor(now)),
-						category = "POLITICS",
+						category = "FRONTIER",
 						headline = string.format("FRONTIER SURVEY: %s EXTENDS OUTER COLONIAL CLAIMS", string.upper(picked.name)),
 						system = picked.name,
 						date = dateStr,
@@ -2059,6 +2092,1419 @@ local function tryAdvanceFrontierExpansion(deltaDays, geoScale, pressureTbl, now
 					})
 				end
 			end
+		end
+	end
+end
+
+-- ============================================================================
+-- Plan K: Living Galaxy Expansion, Cartography Prospecting & Station Construction
+-- ============================================================================
+
+local MAX_ACTIVE_EXPANSION_PROJECTS = 12
+local MAX_DISTANT_OUTPOST_PROJECTS = 2
+
+local TIER_MANIFEST_TEMPLATES = {
+	[1] = {
+		{ commodity = "computers", required = 60 },
+		{ commodity = "metal_alloys", required = 80 },
+		{ commodity = "air_processors", required = 40 },
+		{ commodity = "plastics", required = 40 },
+	},
+	[2] = {
+		{ commodity = "metal_alloys", required = 180 },
+		{ commodity = "mining_machinery", required = 120 },
+		{ commodity = "industrial_machinery", required = 100 },
+		{ commodity = "robots", required = 60 },
+	},
+	[3] = {
+		{ commodity = "metal_alloys", required = 320 },
+		{ commodity = "industrial_machinery", required = 220 },
+		{ commodity = "air_processors", required = 160 },
+		{ commodity = "computers", required = 120 },
+		{ commodity = "plastics", required = 140 },
+		{ commodity = "water", required = 120 },
+	},
+}
+
+local EXOTIC_STAR_TYPES = {
+	STAR_WHITE_DWARF = true,
+	STAR_NEUTRON = true,
+	STAR_BLACK_HOLE = true,
+	STAR_S_BH = true,
+	STAR_IM_BH = true,
+	STAR_SM_BH = true,
+	STAR_M_WF = true,
+	STAR_B_WF = true,
+	STAR_O_WF = true,
+	STAR_M_HYPER_GIANT = true,
+	STAR_K_HYPER_GIANT = true,
+	STAR_G_HYPER_GIANT = true,
+	STAR_F_HYPER_GIANT = true,
+	STAR_A_HYPER_GIANT = true,
+	STAR_B_HYPER_GIANT = true,
+	STAR_O_HYPER_GIANT = true,
+}
+
+local function sameSystemKey(p)
+	if not p then return nil end
+	local sx = p.sectorX or p.x
+	local sy = p.sectorY or p.y
+	local sz = p.sectorZ or p.z
+	local si = p.systemIndex or p.i
+	if sx == nil or sy == nil or sz == nil or si == nil then return nil end
+	return string.format("%d,%d,%d,%d", sx, sy, sz, si)
+end
+
+local function distanceBetweenPathsLy(pA, pB)
+	local spA = deserializePath(pA)
+	local spB = deserializePath(pB)
+	if not spA or not spB then return math.huge end
+	local okS, sA = pcall(function() return spA:GetStarSystem() end)
+	if okS and sA and sA.DistanceTo then
+		local okD, d = pcall(function() return sA:DistanceTo(spB) end)
+		if okD and type(d) == "number" then
+			return d
+		end
+	end
+	local dx = ((spA.sectorX or 0) - (spB.sectorX or 0)) * 8.0
+	local dy = ((spA.sectorY or 0) - (spB.sectorY or 0)) * 8.0
+	local dz = ((spA.sectorZ or 0) - (spB.sectorZ or 0)) * 8.0
+	return math.sqrt(dx * dx + dy * dy + dz * dz)
+end
+
+local function isSystemTargetedByProject(sysKey)
+	if not sysKey then return false end
+	for _, proj in ipairs(expansionProjects) do
+		if sameSystemKey(proj.targetPath) == sysKey then
+			return true
+		end
+	end
+	return false
+end
+
+local function factionHasActiveProject(factionName)
+	for _, proj in ipairs(expansionProjects) do
+		if proj.factionName == factionName then
+			return true
+		end
+	end
+	return false
+end
+
+local function buildStationNameForProspect(sysName, tier, category, isDistantOutpost)
+	if isDistantOutpost or category == "SCIENCE" then
+		return (sysName or "Frontier") .. " Deep Observatory"
+	elseif category == "MINING" or tier == 2 then
+		return (sysName or "Frontier") .. " Extraction Hub"
+	elseif tier == 3 then
+		return (sysName or "Frontier") .. " Colonial Port"
+	end
+	return (sysName or "Frontier") .. " Outpost"
+end
+
+function MacroGalaxyEngine.ScoreExpansionProspect(sysOrPath)
+	if not sysOrPath then return nil end
+	local sys = sysOrPath
+	if type(sysOrPath) == "userdata" and sysOrPath.GetStarSystem then
+		local okS, resS = pcall(function() return sysOrPath:GetStarSystem() end)
+		if not okS or not resS then return nil end
+		sys = resS
+	elseif type(sysOrPath) == "table" and sysOrPath.x ~= nil then
+		local sp = deserializePath(sysOrPath)
+		if not sp then return nil end
+		local okS, resS = pcall(function() return sp:GetStarSystem() end)
+		if not okS or not resS then return nil end
+		sys = resS
+	end
+
+	if not sys or not sys.path then return nil end
+	local okSt, stPaths = pcall(function() return sys:GetStationPaths() end)
+	if okSt and stPaths and #stPaths > 0 then
+		return nil
+	end
+	if Game.GetConstructedStations then
+		local okCs, csList = pcall(Game.GetConstructedStations, sys.path:SystemOnly())
+		if okCs and csList and #csList > 0 then
+			return nil
+		end
+	end
+
+	local okBodies, bodyPaths = pcall(function() return sys:GetBodyPaths() end)
+	if not okBodies or not bodyPaths or #bodyPaths == 0 then
+		return nil
+	end
+
+	local colonialScore, colonialBodyIdx, colonialLandable = 0, 0, false
+	local miningScore, miningBodyIdx = 0, 0
+	local scienceScore, scienceBodyIdx = 0, 0
+	local starCount = 0
+
+	for _, bp in ipairs(bodyPaths) do
+		local okB, sb = pcall(function() return bp:GetSystemBody() end)
+		if okB and sb then
+			local bType = sb.type or ""
+			local sType = sb.superType or ""
+			local bi = (bp.bodyIndex or 0)
+			if sType == "STAR" then
+				starCount = starCount + 1
+				if EXOTIC_STAR_TYPES[bType] then
+					if 85 > scienceScore then
+						scienceScore = 85
+						scienceBodyIdx = bi
+					end
+				end
+			elseif bType == "PLANET_TERRESTRIAL" then
+				local life = sb.life or 0
+				local water = sb.volatileLiquid or 0
+				local atmos = sb.volatileGas or 0
+				local temp = sb.averageTemp or 0
+				local grav = sb.gravity or 9.8
+				local met = sb.metallicity or 0
+				local canLand = grav <= 22.0
+
+				local cScore = 0
+				if life > 0.1 then
+					cScore = 100
+				elseif water > 0.1 and atmos > 0.05 then
+					cScore = 70
+				elseif temp >= 200 and temp <= 370 and canLand then
+					cScore = 35
+				end
+				if cScore > colonialScore then
+					colonialScore = cScore
+					colonialBodyIdx = bi
+					colonialLandable = canLand
+				end
+
+				if sb.hasRings and 30 > miningScore then
+					miningScore = 30
+					miningBodyIdx = bi
+				elseif met > 0.35 and 25 > miningScore then
+					miningScore = 25
+					miningBodyIdx = bi
+				end
+				if (temp > 650 or atmos > 2.5) and 25 > scienceScore then
+					scienceScore = 25
+					scienceBodyIdx = bi
+				end
+			elseif bType == "PLANET_GAS_GIANT" then
+				if sb.hasRings and 35 > miningScore then
+					miningScore = 35
+					miningBodyIdx = bi
+				elseif 20 > miningScore then
+					miningScore = 20
+					miningBodyIdx = bi
+				end
+			elseif bType == "PLANET_ASTEROID" then
+				local met = sb.metallicity or 0
+				if met > 0.30 and 28 > miningScore then
+					miningScore = 28
+					miningBodyIdx = bi
+				end
+			end
+		end
+	end
+
+	if starCount >= 2 then
+		scienceScore = scienceScore + 15
+	end
+
+	local bestScore = math.max(colonialScore, miningScore, scienceScore)
+	if bestScore < 25 then
+		return nil
+	end
+
+	local tier, category, bodyIdx, stType, modelName, summary
+	if colonialScore >= miningScore and colonialScore >= scienceScore then
+		tier = 3
+		category = "COLONIAL"
+		bodyIdx = colonialBodyIdx
+		if colonialLandable then
+			stType = "surface"
+			modelName = ""
+		else
+			stType = "orbital"
+			modelName = "orbital_station_2-5k"
+		end
+		summary = (colonialScore >= 90) and "Habitable Biosphere World" or "Temperate Colonial Candidate"
+	elseif miningScore >= scienceScore then
+		tier = 2
+		category = "MINING"
+		bodyIdx = miningBodyIdx
+		stType = "orbital"
+		modelName = "orbital_station_industrial"
+		summary = "High-Yield Ring / Ore Extraction Site"
+	else
+		tier = 1
+		category = "SCIENCE"
+		bodyIdx = scienceBodyIdx
+		stType = "orbital"
+		modelName = "orbital_station_outpost"
+		summary = (scienceScore >= 80) and "Exotic Stellar Anomaly" or "Frontier Scientific Survey Site"
+	end
+
+	return {
+		systemPath = serializePath(sys.path:SystemOnly()),
+		systemName = sys.name or "Unknown System",
+		score = bestScore,
+		tier = tier,
+		category = category,
+		bestBodyIndex = bodyIdx or 0,
+		stationType = stType,
+		modelName = modelName,
+		summary = summary,
+	}
+end
+
+local function findNearestFactionEntity(factionName, targetPath)
+	if not Game.GetFactions then return factionName, math.huge end
+	local okF, rawFactions = pcall(Game.GetFactions)
+	if not okF or type(rawFactions) ~= "table" then return factionName, math.huge end
+
+	local isMaj = getFactionTierInfo(factionName)
+	local bestMinor, bestMinorDist = nil, math.huge
+	local ownDist = math.huge
+
+	for _, f in ipairs(rawFactions) do
+		if f and f.name and f.hasHomeworld and f.homeworld and not isStatelessFaction(f.name) then
+			if not (Game.IsFactionEliminated and Game.IsFactionEliminated(f.name)) then
+				local d = distanceBetweenPathsLy(f.homeworld, targetPath)
+				if f.name == factionName then
+					ownDist = d
+				elseif isMaj and f.parentFaction == factionName and d < bestMinorDist then
+					bestMinorDist = d
+					bestMinor = f.name
+				end
+			end
+		end
+	end
+
+	return bestMinor, bestMinorDist, ownDist
+end
+
+local function findNearestStagingDepot(factionName, targetPath)
+	local entries = resolveFactionSystems(factionName)
+	if #entries == 0 then
+		local _, parentFac = getFactionTierInfo(factionName)
+		if parentFac then
+			entries = resolveFactionSystems(parentFac)
+		end
+	end
+	if #entries == 0 then return nil end
+
+	local bestEntry = nil
+	local bestDist = math.huge
+	for _, e in ipairs(entries) do
+		if e.path then
+			local d = distanceBetweenPathsLy(e.path, targetPath)
+			if d < bestDist then
+				bestDist = d
+				bestEntry = e
+			end
+		end
+	end
+	if not bestEntry or not bestEntry.path then return nil end
+
+	local okSys, sys = pcall(function() return bestEntry.path:GetStarSystem() end)
+	if not okSys or not sys then return nil end
+	local okSt, stPaths = pcall(function() return sys:GetStationPaths() end)
+	if not okSt or not stPaths or #stPaths == 0 then return nil end
+
+	local stPath = stPaths[1]
+	local okB, stBody = pcall(function() return stPath:GetSystemBody() end)
+	return {
+		systemName = bestEntry.name,
+		systemPath = serializePath(bestEntry.path),
+		stationPath = {
+			x = stPath.sectorX,
+			y = stPath.sectorY,
+			z = stPath.sectorZ,
+			i = stPath.systemIndex,
+			b = stPath.bodyIndex or 0,
+		},
+		stationName = (okB and stBody and stBody.name) or (bestEntry.name .. " Depot"),
+		distanceLy = bestDist,
+	}
+end
+
+function MacroGalaxyEngine.SubmitCartographyProspect(factionName, sysPath, sysName, opts)
+	opts = opts or {}
+	if not factionName or isStatelessFaction(factionName) then return false, nil, "Stateless faction" end
+	if collapsedFactions[factionName] or (Game.IsFactionEliminated and Game.IsFactionEliminated(factionName)) then
+		return false, nil, "Faction collapsed"
+	end
+
+	local sp = deserializePath(sysPath)
+	if not sp then return false, nil, "Invalid system path" end
+
+	local prospect = MacroGalaxyEngine.ScoreExpansionProspect(sp)
+	if not prospect then
+		return false, nil, "System already inhabited or low strategic value"
+	end
+
+	local sysKey = sameSystemKey(prospect.systemPath)
+	if isSystemTargetedByProject(sysKey) then
+		return false, nil, "Expansion project already active"
+	end
+
+	local isMaj = getFactionTierInfo(factionName)
+	local bestMinor, minorDist, ownDist = findNearestFactionEntity(factionName, sp)
+
+	local targetFaction = factionName
+	local isDistantOutpost = false
+	if isMaj then
+		if bestMinor and minorDist <= 45.0 then
+			targetFaction = bestMinor
+		elseif ownDist >= 80.0 and ownDist <= 350.0 and (prospect.category == "SCIENCE" or prospect.score >= 60) then
+			targetFaction = factionName
+			isDistantOutpost = true
+			prospect.tier = 1
+			prospect.category = "SCIENCE"
+			prospect.stationType = "orbital"
+			prospect.modelName = "orbital_station_outpost"
+		elseif ownDist > 65.0 then
+			return false, nil, "System outside regional expansion range"
+		end
+	else
+		if ownDist > 65.0 then
+			return false, nil, "System outside frontier expansion range"
+		end
+	end
+
+	prospect.isDistantOutpost = isDistantOutpost
+	prospect.playerSurveyed = opts.playerSurveyed == true
+	prospect.submittedAt = Game.time or 0
+
+	expansionProspects[targetFaction] = expansionProspects[targetFaction] or {}
+	local q = expansionProspects[targetFaction]
+	for _, existing in ipairs(q) do
+		if sameSystemKey(existing.systemPath) == sysKey then
+			if prospect.playerSurveyed then
+				existing.playerSurveyed = true
+			end
+			return true, targetFaction, existing
+		end
+	end
+
+	table.insert(q, prospect)
+	table.sort(q, function(a, b)
+		if (a.playerSurveyed == true) ~= (b.playerSurveyed == true) then
+			return a.playerSurveyed == true
+		end
+		return (a.score or 0) > (b.score or 0)
+	end)
+	while #q > 6 do
+		table.remove(q)
+	end
+
+	return true, targetFaction, prospect
+end
+
+local function launchExpansionProject(factionName, prospect, now, dateStr)
+	if not factionName or not prospect or not prospect.systemPath then return nil end
+	local sysKey = sameSystemKey(prospect.systemPath)
+	if not sysKey or isSystemTargetedByProject(sysKey) then return nil end
+
+	local targetSp = deserializePath(prospect.systemPath)
+	if not targetSp then return nil end
+
+	local depot = findNearestStagingDepot(factionName, targetSp)
+	if not depot then return nil end
+
+	local tier = math.max(1, math.min(3, prospect.tier or 1))
+	local template = TIER_MANIFEST_TEMPLATES[tier] or TIER_MANIFEST_TEMPLATES[1]
+	local manifest = {}
+	local totalRequired = 0
+	for _, item in ipairs(template) do
+		manifest[item.commodity] = {
+			commodity = item.commodity,
+			required = item.required,
+			delivered = 0,
+		}
+		totalRequired = totalRequired + item.required
+	end
+
+	local _, parentFac = getFactionTierInfo(factionName)
+	local stationName = buildStationNameForProspect(prospect.systemName, tier, prospect.category, prospect.isDistantOutpost)
+	local proj = {
+		id = string.format("exp_%d_%s_%s", math.floor(now), factionName:gsub("%s+", "_"), sysKey),
+		factionName = factionName,
+		parentFaction = parentFac,
+		targetName = prospect.systemName,
+		targetPath = prospect.systemPath,
+		targetSummary = prospect.summary or "Frontier Prospect",
+		parentBodyIndex = prospect.bestBodyIndex or 0,
+		tier = tier,
+		category = prospect.category or "SCIENCE",
+		stationType = prospect.stationType or "orbital",
+		modelName = prospect.modelName or "orbital_station_outpost",
+		stationName = stationName,
+		isDistantOutpost = prospect.isDistantOutpost == true,
+		playerSurveyed = prospect.playerSurveyed == true,
+		stagingSystemName = depot.systemName,
+		stagingSystemPath = depot.systemPath,
+		stagingStationPath = depot.stationPath,
+		stagingStationName = depot.stationName,
+		distanceLy = depot.distanceLy or 12.0,
+		manifest = manifest,
+		totalRequiredTons = totalRequired,
+		playerDeliveredTons = 0,
+		status = "STAGING",
+		progress = 0.0,
+		convoyProgress = 0.0,
+		convoyHealth = 100.0,
+		startedAt = now,
+	}
+
+	table.insert(expansionProjects, proj)
+
+	local tierLabel = proj.isDistantOutpost and "Distant Science Outpost"
+		or (tier == 3 and "Colonial Starport" or (tier == 2 and "Mining Hub" or "Frontier Outpost"))
+	InterCast.AddArticle({
+		id = "art_exp_start_" .. proj.id,
+		category = "FRONTIER",
+		headline = string.format("EXPANSION CHARTER: %s COMMISSIONS %s IN %s", string.upper(factionName), string.upper(tierLabel), string.upper(proj.targetName)),
+		system = proj.stagingSystemName,
+		systemPath = deserializePath(proj.stagingSystemPath),
+		date = dateStr or formatCurrentDate(),
+		bureau = "InterCast Frontier Cartography Desk",
+		summary = string.format("%s opened a %s construction staging depot at %s (%s) to settle %s.",
+			factionName, tierLabel, proj.stagingStationName, proj.stagingSystemName, proj.targetName),
+		body = string.format("Chartered surveyors have approved %s (%s) for permanent %s construction. %s logistics has designated %s in %s as the primary Construction Staging Depot, opening high-margin supply tenders for structural alloys, machinery, and life-support hardware.%s",
+			proj.targetName, proj.targetSummary, tierLabel, factionName, proj.stagingStationName, proj.stagingSystemName,
+			proj.playerSurveyed and " Independent Commander cartography data was credited with identifying the site." or ""),
+		urgent = false,
+	})
+
+	return proj
+end
+
+local function completeExpansionProject(proj, now, dateStr)
+	if not proj or not proj.targetPath then return false end
+	local targetSp = deserializePath(proj.targetPath)
+	if not targetSp then return false end
+
+	if Game.RegisterConstructedStation then
+		pcall(Game.RegisterConstructedStation, {
+			systemPath = targetSp,
+			parentBodyIndex = proj.parentBodyIndex or 0,
+			stationType = proj.stationType or "orbital",
+			modelName = proj.modelName or "",
+			stationName = proj.stationName,
+			ownerFaction = proj.factionName,
+			createdTime = now,
+		})
+	end
+
+	local borderNote = ""
+	if proj.isDistantOutpost then
+		table.insert(distantOutposts, {
+			systemName = proj.targetName,
+			systemPath = proj.targetPath,
+			stationName = proj.stationName,
+			ownerFaction = proj.factionName,
+			createdAt = now,
+			flipped = false,
+		})
+	else
+		local boost = (proj.tier == 3 and 1.15) or (proj.tier == 2 and 0.75) or 0.45
+		if Game.AdjustFactionRadius then
+			pcall(Game.AdjustFactionRadius, proj.factionName, boost)
+		end
+
+		local isMajSelf, parentFac, ownBloc = getFactionTierInfo(proj.factionName)
+		if parentFac and not isMajSelf then
+			-- Check if near a rival bloc; raise border tension or grow parent Major Power
+			local treatyBlocked = false
+			local rivalNear = nil
+			if Game.GetFactions then
+				local okF, rawFactions = pcall(Game.GetFactions)
+				if okF and type(rawFactions) == "table" then
+					for _, f in ipairs(rawFactions) do
+						if f and f.name and f.hasHomeworld and f.homeworld and not isStatelessFaction(f.name) then
+							local _, _, theirBloc = getFactionTierInfo(f.name)
+							if theirBloc ~= ownBloc and theirBloc ~= "Independent" then
+								local d = distanceBetweenPathsLy(targetSp, f.homeworld)
+								if d <= (f.radius or 25.0) + 28.0 then
+									rivalNear = theirBloc
+									if isTreatyActive(ownBloc, theirBloc) then
+										treatyBlocked = true
+									end
+									raiseBorderTension(ownBloc, theirBloc, 22, dateStr)
+									break
+								end
+							end
+						end
+					end
+				end
+			end
+
+			if rivalNear and not isTreatyActive(ownBloc, rivalNear) then
+				local tVal = borderTension[makeTruceKey(ownBloc, rivalNear)] or 0
+				if tVal >= 60 and countActiveTerritorialWars() < getMaxTerritorialWars() then
+					seedEmergentCrisis(nil, { factionName = proj.factionName, preferFrontline = true, forcedType = "BLOCKADE", seedSalt = 71 })
+					borderNote = string.format(" Frontier encroachment sparked a Border War standoff with %s!", rivalNear)
+				end
+			end
+
+			if not treatyBlocked and Game.AdjustFactionRadius then
+				pcall(Game.AdjustFactionRadius, parentFac, boost * 0.45)
+				invalidateFactionCache(parentFac)
+			end
+		end
+	end
+
+	if Game.RefreshGalaxyBorders then
+		pcall(Game.RefreshGalaxyBorders)
+	end
+	invalidateFactionCache(proj.factionName)
+
+	local st = ensureGeoStats(proj.factionName)
+	if st then
+		st.gains = st.gains + 1
+	end
+	pushGeoHistory(proj.factionName, string.format("Constructed %s in %s.", proj.stationName, proj.targetName))
+
+	-- Finder's Charter Royalty Payout
+	local charterNote = ""
+	if proj.playerSurveyed then
+		local royalty = (proj.tier == 3 and 75000) or (proj.tier == 2 and 35000) or 15000
+		local okPS, PlayerState = pcall(require, 'PlayerState')
+		if okPS and PlayerState and PlayerState.AddMoney then
+			PlayerState.AddMoney(royalty)
+		end
+		local okFS, FactionStanding = pcall(require, 'FactionStanding')
+		if okFS and FactionStanding and FactionStanding.Adjust then
+			pcall(FactionStanding.Adjust, proj.factionName, 10)
+		end
+		local okFL, FlightLog = pcall(require, 'modules.FlightLog.FlightLog')
+		if okFL and FlightLog and FlightLog.RecordTransaction then
+			FlightLog.RecordTransaction({
+				category = "CARTOGRAPHY",
+				title = string.format("Finder's Charter Royalty: %s (+%s)", proj.targetName, Format.Money(royalty, false)),
+				amount = royalty,
+				details = {
+					{ "Commissioned Station", proj.stationName },
+					{ "System", proj.targetName },
+					{ "Sponsor Faction", proj.factionName },
+					{ "Charter Bonus", Format.Money(royalty, false) },
+				},
+				note = string.format("Finder's Charter royalty paid for charting %s.", proj.targetName)
+			})
+		end
+		local okComms, Comms = pcall(require, 'Comms')
+		if okComms and Comms and Comms.ImportantMessage then
+			Comms.ImportantMessage(
+				string.format("Finder's Charter Royalty: +%s credited for %s (%s).", Format.Money(royalty, false), proj.stationName, proj.targetName),
+				proj.factionName .. " Cartographic Directorate"
+			)
+		end
+		charterNote = " First-surveyor Finder's Charter credits awarded to independent Commander."
+	end
+
+	InterCast.AddArticle({
+		id = "art_exp_done_" .. proj.id .. "_" .. tostring(math.floor(now)),
+		category = "FRONTIER",
+		headline = string.format("NEW STATION COMMISSIONED: %s OPENS IN %s", string.upper(proj.stationName), string.upper(proj.targetName)),
+		system = proj.targetName,
+		systemPath = targetSp,
+		date = dateStr or formatCurrentDate(),
+		bureau = "InterCast Galactic Expansion Desk",
+		summary = string.format("%s successfully deployed %s in %s.%s%s",
+			proj.factionName, proj.stationName, proj.targetName, borderNote, charterNote),
+		body = string.format("Following the arrival of the %s Builder Convoy from %s, %s is now operational in %s (%s). Docking berths, navigation beacons, and frontier commodity exchanges are live.%s%s",
+			proj.factionName, proj.stagingSystemName, proj.stationName, proj.targetName, proj.targetSummary, borderNote, charterNote),
+		urgent = (borderNote ~= ""),
+	})
+
+	return true
+end
+
+local function tryRunBackgroundSurveyors(deltaDays, frontPace, now, dateStr)
+	if frontPace <= 0.001 then return end
+	if #expansionProjects >= MAX_ACTIVE_EXPANSION_PROJECTS then return end
+
+	surveyorAccum = surveyorAccum + deltaDays * math.max(0.25, frontPace)
+	if surveyorAccum < 10.0 and #expansionProjects >= 2 then return end
+	if surveyorAccum >= 10.0 then
+		surveyorAccum = surveyorAccum - 10.0
+	end
+
+	if not Game.GetFactions then return end
+	local okF, rawFactions = pcall(Game.GetFactions)
+	if not okF or type(rawFactions) ~= "table" or #rawFactions == 0 then return end
+
+	local rand = Rand.New(math.floor(now) + #expansionProjects * 73 + 503)
+
+	-- First prioritize factions with queued player-sold Cartography prospects
+	for fname, q in pairs(expansionProspects) do
+		if #q > 0 and not factionHasActiveProject(fname) and not collapsedFactions[fname] then
+			if not (Game.IsFactionEliminated and Game.IsFactionEliminated(fname)) then
+				local prospect = table.remove(q, 1)
+				if prospect and not isSystemTargetedByProject(sameSystemKey(prospect.systemPath)) then
+					local proj = launchExpansionProject(fname, prospect, now, dateStr)
+					if proj then return end
+				end
+			end
+		end
+	end
+
+	-- Otherwise pick a random eligible Minor Faction (or Major Power for a Distant Science Outpost)
+	local minors = {}
+	local majors = {}
+	for _, f in ipairs(rawFactions) do
+		if f and f.name and not isStatelessFaction(f.name) and f.hasHomeworld and f.homeworld
+			and not collapsedFactions[f.name] and not factionHasActiveProject(f.name) then
+			if not (Game.IsFactionEliminated and Game.IsFactionEliminated(f.name)) then
+				if f.isMajor then
+					table.insert(majors, f)
+				elseif f.parentFaction and f.parentFaction ~= "" then
+					table.insert(minors, f)
+				end
+			end
+		end
+	end
+
+	local distantCount = 0
+	for _, proj in ipairs(expansionProjects) do
+		if proj.isDistantOutpost then distantCount = distantCount + 1 end
+	end
+
+	if #minors > 0 and (distantCount >= MAX_DISTANT_OUTPOST_PROJECTS or #majors == 0 or rand:Number(0, 1) < 0.80) then
+		local picked = minors[rand:Integer(1, #minors)]
+		local entries = resolveFactionSystems(picked.name)
+		local anchorPath = (#entries > 0 and entries[rand:Integer(1, #entries)].path) or picked.homeworld:SystemOnly()
+		local okAnchor, anchorSys = pcall(function() return anchorPath:GetStarSystem() end)
+		if okAnchor and anchorSys then
+			local okNear, nearUninhabited = pcall(function()
+				return anchorSys:GetNearbySystems(28, function(s)
+					return #s:GetStationPaths() == 0
+				end)
+			end)
+			if okNear and nearUninhabited and #nearUninhabited > 0 then
+				local bestProspect = nil
+				local checks = math.min(10, #nearUninhabited)
+				for i = 1, checks do
+					local idx = rand:Integer(1, #nearUninhabited)
+					local candSys = nearUninhabited[idx]
+					if candSys and not isSystemTargetedByProject(sameSystemKey(candSys.path)) then
+						local sc = MacroGalaxyEngine.ScoreExpansionProspect(candSys)
+						if sc and (not bestProspect or sc.score > bestProspect.score) then
+							bestProspect = sc
+						end
+					end
+				end
+				if bestProspect then
+					launchExpansionProject(picked.name, bestProspect, now, dateStr)
+					return
+				end
+			end
+		end
+	end
+
+	-- Distant Science Outpost seeding (80–320 ly beyond Major Power borders)
+	if #majors > 0 and distantCount < MAX_DISTANT_OUTPOST_PROJECTS and Game.GetSector then
+		local pickedMaj = majors[rand:Integer(1, #majors)]
+		local hw = pickedMaj.homeworld
+		local ang = rand:Number(0, math.pi * 2)
+		local distSec = rand:Integer(14, 34) -- ~112 to 272 ly
+		local sx = math.floor((hw.sectorX or 0) + math.cos(ang) * distSec)
+		local sy = math.floor((hw.sectorY or 0) + math.sin(ang) * distSec)
+		local sz = math.max(-6, math.min(6, (hw.sectorZ or 0) + rand:Integer(-2, 2)))
+		local okSec, sec = pcall(function() return Game.GetSector(SystemPath.New(sx, sy, sz)) end)
+		if okSec and sec and sec.m_systems and #sec.m_systems > 0 then
+			local bestDistant = nil
+			for i = 1, math.min(6, #sec.m_systems) do
+				local sysIdx = rand:Integer(0, #sec.m_systems - 1)
+				local sp = SystemPath.New(sx, sy, sz, sysIdx)
+				if not isSystemTargetedByProject(sameSystemKey(sp)) then
+					local sc = MacroGalaxyEngine.ScoreExpansionProspect(sp)
+					if sc and sc.score >= 30 and (not bestDistant or sc.score > bestDistant.score) then
+						bestDistant = sc
+					end
+				end
+			end
+			if bestDistant then
+				bestDistant.isDistantOutpost = true
+				bestDistant.tier = 1
+				bestDistant.category = "SCIENCE"
+				bestDistant.stationType = "orbital"
+				bestDistant.modelName = "orbital_station_outpost"
+				launchExpansionProject(pickedMaj.name, bestDistant, now, dateStr)
+			end
+		end
+	end
+end
+
+local function emitStagingHalfwayMilestone(proj, now, dateStr)
+	if not proj or proj.milestone50Sent or (proj.progress or 0) < 50.0 or (proj.progress or 0) >= 100.0 then
+		return
+	end
+	proj.milestone50Sent = true
+	local topItem, topRem = nil, 0
+	for cname, mItem in pairs(proj.manifest or {}) do
+		local rem = math.max(0, (mItem.required or 0) - (mItem.delivered or 0))
+		if rem > topRem then
+			topRem = rem
+			topItem = cname
+		end
+	end
+	local needNote = topItem and string.format(" Top manifest shortfall: %dt %s.", topRem, topItem:gsub("_", " ")) or ""
+	InterCast.AddArticle({
+		id = "art_exp_50_" .. proj.id,
+		category = "FRONTIER",
+		headline = string.format("STAGING AT 50%%: %s DEPOT SEEKING FINAL FREIGHT FOR %s", string.upper(proj.stagingSystemName), string.upper(proj.targetName)),
+		system = proj.stagingSystemName,
+		systemPath = deserializePath(proj.stagingSystemPath),
+		date = dateStr or formatCurrentDate(),
+		bureau = "InterCast Frontier Logistics Desk",
+		summary = string.format("%s construction staging at %s reached 50%% completion.%s",
+			proj.targetName, proj.stagingStationName, needNote),
+		body = string.format("Half of the prefabricated hull trusses and habitat modules for %s (%s) have cleared assembly at %s. Independent haulers and fleet captains are offered +35%%–+55%% scarcity margins on remaining manifest deliveries.%s",
+			proj.stationName, proj.targetName, proj.stagingStationName, needNote),
+		urgent = false,
+	})
+end
+
+local function tickExpansionProjects(deltaDays, frontPace, now, dateStr)
+	if frontPace <= 0.001 then frontPace = 0.25 end
+	local toRemove = {}
+
+	for idx, proj in ipairs(expansionProjects) do
+		if proj.status == "STAGING" then
+			local stepPct = deltaDays * 1.11 * frontPace -- ~90 days NPC baseline
+			proj.progress = math.min(100.0, (proj.progress or 0.0) + stepPct)
+
+			-- Advance NPC trickle across manifest items proportionally
+			local targetRatio = proj.progress / 100.0
+			for _, mItem in pairs(proj.manifest or {}) do
+				local npcFloor = math.floor((mItem.required or 0) * targetRatio)
+				if (mItem.delivered or 0) < npcFloor then
+					mItem.delivered = npcFloor
+				end
+			end
+
+			if proj.progress >= 50.0 and proj.progress < 100.0 then
+				emitStagingHalfwayMilestone(proj, now, dateStr)
+			end
+
+			if proj.progress >= 50.0 and proj.progress < 100.0 then
+		emitStagingHalfwayMilestone(proj, now, formatCurrentDate())
+	end
+
+	if proj.progress >= 100.0 then
+				proj.status = "CONVOY_TRANSIT"
+				proj.convoyProgress = 0.0
+				proj.convoyHealth = 100.0
+				InterCast.AddArticle({
+					id = "art_convoy_launch_" .. proj.id .. "_" .. tostring(math.floor(now)),
+					category = "FRONTLINE",
+					headline = string.format("BUILDER CONVOY DISPATCHED: %s -> %s", string.upper(proj.stagingSystemName), string.upper(proj.targetName)),
+					system = proj.stagingSystemName,
+					systemPath = deserializePath(proj.stagingSystemPath),
+					date = dateStr or formatCurrentDate(),
+					bureau = "InterCast Frontier Logistics Desk",
+					summary = string.format("%s Builder Convoy departed %s bound for %s. Escort & privateer window active.",
+						proj.factionName, proj.stagingStationName, proj.targetName),
+					body = string.format("Staging manifests at %s are complete. Heavy constructor freighters carrying prefabricated orbital modules have cleared departure lanes for %s. Security advisories warn of corsair and rival raider activity along the corridor.",
+						proj.stagingStationName, proj.targetName),
+					urgent = false,
+				})
+			end
+		elseif proj.status == "CONVOY_TRANSIT" then
+			proj.convoyProgress = math.min(100.0, (proj.convoyProgress or 0.0) + deltaDays * 25.0)
+			if proj.convoyProgress >= 100.0 then
+				-- Deterministic OOS convoy transit resolution
+				local pirateMult = UniverseOptions.GetValue("pirateActivity") or 1.0
+				local risk = math.min(0.30, 0.10 * pirateMult)
+				local rand = Rand.New(math.floor(now) + idx * 131 + string.len(proj.targetName or "X") * 17)
+				if pirateMult > 0.01 and rand:Number(0, 1) < risk then
+					proj.status = "STAGING"
+					proj.progress = 65.0
+					proj.convoyProgress = 0.0
+					InterCast.AddArticle({
+						id = "art_convoy_raid_" .. proj.id .. "_" .. tostring(math.floor(now)),
+						category = "FRONTLINE",
+						headline = string.format("BUILDER CONVOY RAIDED: %s EXPANSION STALLED", string.upper(proj.targetName)),
+						system = proj.stagingSystemName,
+						systemPath = deserializePath(proj.stagingSystemPath),
+						date = dateStr or formatCurrentDate(),
+						bureau = "InterCast Frontier Security Desk",
+						summary = string.format("Hostile raiders intercepted the %s Builder Convoy en route to %s, forcing reconstruction at %s (65%%).",
+							proj.factionName, proj.targetName, proj.stagingStationName),
+						body = string.format("Armed corsairs ambushed the unescorted %s constructor flotilla near %s, destroying structural trusses and forcing surviving tugs back to %s for emergency restaging.",
+							proj.factionName, proj.targetName, proj.stagingStationName),
+						urgent = true,
+					})
+				else
+					completeExpansionProject(proj, now, dateStr)
+					table.insert(toRemove, idx)
+				end
+			end
+		end
+	end
+
+	for i = #toRemove, 1, -1 do
+		table.remove(expansionProjects, toRemove[i])
+	end
+end
+
+local function tryAdvanceIndependentDiplomacy(deltaDays, geoScale, now, dateStr)
+	if geoScale <= 0.001 then return end
+	diplomacyAccum = diplomacyAccum + deltaDays * geoScale
+	if diplomacyAccum < 40.0 then return end
+	diplomacyAccum = diplomacyAccum - 40.0
+
+	if not Game.GetFactions or not Game.SetFactionHierarchy then return end
+	local okF, rawFactions = pcall(Game.GetFactions)
+	if not okF or type(rawFactions) ~= "table" then return end
+
+	local majors = {}
+	local indeps = {}
+	for _, f in ipairs(rawFactions) do
+		if f and f.name and f.hasHomeworld and f.homeworld and not isStatelessFaction(f.name)
+			and not (Game.IsFactionEliminated and Game.IsFactionEliminated(f.name)) then
+			if f.isMajor then
+				table.insert(majors, f)
+			elseif not f.parentFaction or f.parentFaction == "" then
+				table.insert(indeps, f)
+			end
+		end
+	end
+	if #majors == 0 or #indeps == 0 then return end
+
+	local rand = Rand.New(math.floor(now) + 8819)
+	local pickedIndep = indeps[rand:Integer(1, #indeps)]
+	local bestMaj, bestDist = nil, math.huge
+	for _, m in ipairs(majors) do
+		local d = distanceBetweenPathsLy(pickedIndep.homeworld, m.homeworld)
+		if d <= (m.radius or 50.0) + 45.0 and d < bestDist and not isTruceActive(pickedIndep.name, m.name) then
+			bestDist = d
+			bestMaj = m
+		end
+	end
+	if not bestMaj then return end
+
+	if rand:Number(0, 1) < 0.55 then
+		-- Peaceful Incorporation Charter
+		local okH = pcall(Game.SetFactionHierarchy, pickedIndep.name, false, bestMaj.name)
+		if okH then
+			if Game.RefreshGalaxyBorders then pcall(Game.RefreshGalaxyBorders) end
+			invalidateFactionCache(pickedIndep.name)
+			invalidateFactionCache(bestMaj.name)
+			pushGeoHistory(pickedIndep.name, string.format("Signed incorporation charter with %s.", bestMaj.name))
+			pushGeoHistory(bestMaj.name, string.format("Incorporated %s as a federated minor faction.", pickedIndep.name))
+			InterCast.AddArticle({
+				id = "art_incorp_" .. pickedIndep.name .. "_" .. tostring(math.floor(now)),
+				category = "POLITICS",
+				headline = string.format("INCORPORATION CHARTER: %s JOINS %s SPHERE", string.upper(pickedIndep.name), string.upper(bestMaj.name)),
+				system = bestMaj.name,
+				date = dateStr or formatCurrentDate(),
+				bureau = "InterCast Diplomatic Desk",
+				summary = string.format("%s has peacefully ratified a frontier protectorate treaty with %s.", pickedIndep.name, bestMaj.name),
+				body = string.format("Trade envoys from %s and %s signed a mutual defense and customs integration charter, bringing %s under %s's regional umbrella.",
+					bestMaj.name, pickedIndep.name, pickedIndep.name, bestMaj.name),
+				urgent = false,
+			})
+		end
+	else
+		-- Hostile Annexation Attempt -> Blockade Crisis
+		local targetCand = findContestedTargetForFaction(pickedIndep.name, false)
+		if targetCand and not MacroGalaxyEngine.GetCrisisForSystem(targetCand.name) then
+			targetCand.neighborFaction = bestMaj.name
+			targetCand.isBorder = true
+			createCrisisFromCandidate(targetCand, "BLOCKADE", rand)
+		end
+	end
+end
+
+local function tryAdvanceDistantOutpostIncidents(deltaDays, geoScale, now, dateStr)
+	if geoScale <= 0.001 or #distantOutposts == 0 then return end
+	outpostIncidentAccum = outpostIncidentAccum + deltaDays
+	if outpostIncidentAccum < 60.0 then return end
+	outpostIncidentAccum = outpostIncidentAccum - 60.0
+
+	-- At most one active unrecovered incident at a time
+	for _, outp in ipairs(distantOutposts) do
+		if outp.flipped then return end
+	end
+
+	local rand = Rand.New(math.floor(now) + 4471)
+	for _, outp in ipairs(distantOutposts) do
+		if not outp.flipped and rand:Number(0, 1) < 0.025 then
+			local sp = deserializePath(outp.systemPath)
+			if sp and Game.SetSystemFaction then
+				pcall(Game.SetSystemFaction, sp, "Independent")
+				if Game.RefreshGalaxyBorders then pcall(Game.RefreshGalaxyBorders) end
+				outp.flipped = true
+				outp.incidentType = (rand:Number(0, 1) < 0.5) and "MUTINY" or "SYNDICATE_RAID"
+				local cType = (outp.incidentType == "MUTINY") and "INSURGENCY" or "PIRATE_RAID"
+				createCrisisFromCandidate({
+					name = outp.systemName,
+					path = sp,
+					factionName = outp.ownerFaction,
+					isBorder = false,
+					neighborFaction = nil,
+					lawlessness = 0.65,
+				}, cType, rand)
+				InterCast.AddArticle({
+					id = "art_outpost_flip_" .. outp.systemName .. "_" .. tostring(math.floor(now)),
+					category = "FRONTLINE",
+					headline = string.format("DEEP SPACE CRISIS: %s LOSES CONTACT WITH %s", string.upper(outp.ownerFaction), string.upper(outp.stationName)),
+					system = outp.systemName,
+					systemPath = sp,
+					date = dateStr or formatCurrentDate(),
+					bureau = "InterCast Deep Range Intelligence",
+					summary = string.format("Isolated science outpost %s in %s has fallen to %s; reclamation bounties authorized.",
+						outp.stationName, outp.systemName, outp.incidentType == "MUTINY" and "garrison mutiny" or "syndicate raiders"),
+					body = string.format("Long-range telemetry from %s (%s) ceased following an armed takeover. %s authorities have revoked clearance and posted reclamation contracts for independent tactical wings.",
+						outp.stationName, outp.systemName, outp.ownerFaction),
+					urgent = true,
+				})
+				break
+			end
+		end
+	end
+end
+
+function MacroGalaxyEngine.GetActiveExpansionProjects()
+	return expansionProjects
+end
+
+function MacroGalaxyEngine.GetExpansionProjectsForFaction(factionName, includeChildMinors)
+	local out = {}
+	if not factionName then return out end
+	for _, proj in ipairs(expansionProjects) do
+		if proj.factionName == factionName or (includeChildMinors and proj.parentFaction == factionName) then
+			table.insert(out, proj)
+		end
+	end
+	return out
+end
+
+function MacroGalaxyEngine.GetStagingProjectForStation(stationPathOrSysName)
+	if not stationPathOrSysName then return nil end
+	local sKey = (type(stationPathOrSysName) == "userdata" and sameSystemKey(stationPathOrSysName))
+		or (type(stationPathOrSysName) == "table" and sameSystemKey(stationPathOrSysName))
+		or nil
+	local lowerName = (type(stationPathOrSysName) == "string") and string.lower(stationPathOrSysName) or nil
+
+	for _, proj in ipairs(expansionProjects) do
+		if proj.status == "STAGING" then
+			if sKey and sameSystemKey(proj.stagingSystemPath) == sKey then
+				return proj
+			elseif lowerName and proj.stagingSystemName and string.lower(proj.stagingSystemName) == lowerName then
+				return proj
+			end
+		end
+	end
+	return nil
+end
+
+function MacroGalaxyEngine.GetExpansionProjectById(id)
+	if not id then return nil end
+	for _, proj in ipairs(expansionProjects) do
+		if proj.id == id then return proj end
+	end
+	return nil
+end
+
+function MacroGalaxyEngine.GetDistantOutposts()
+	return distantOutposts
+end
+
+function MacroGalaxyEngine.DeliverConstructionCommodity(stationPathOrSysName, commodityName, tons, sourceLabel)
+	if not stationPathOrSysName or not commodityName or not tons or tons <= 0 then
+		return 0, 0, nil
+	end
+	local proj = MacroGalaxyEngine.GetStagingProjectForStation(stationPathOrSysName)
+	if not proj or proj.status ~= "STAGING" or not proj.manifest then
+		return 0, 0, nil
+	end
+	local mItem = proj.manifest[commodityName]
+	if not mItem then
+		return 0, 0, nil
+	end
+	local needed = math.max(0, (mItem.required or 0) - (mItem.delivered or 0))
+	if needed <= 0 then
+		return 0, 0, nil
+	end
+
+	local accepted = math.min(tons, needed)
+	mItem.delivered = (mItem.delivered or 0) + accepted
+	proj.playerDeliveredTons = (proj.playerDeliveredTons or 0) + accepted
+
+	local totalReq = math.max(1, proj.totalRequiredTons or 200)
+	local deltaPct = (accepted / totalReq) * 85.0
+	proj.progress = math.min(100.0, (proj.progress or 0.0) + deltaPct)
+
+	if proj.progress >= 50.0 and proj.progress < 100.0 then
+		emitStagingHalfwayMilestone(proj, now, formatCurrentDate())
+	end
+
+	if proj.progress >= 100.0 then
+		proj.status = "CONVOY_TRANSIT"
+		proj.convoyProgress = 0.0
+		proj.convoyHealth = 100.0
+		InterCast.AddArticle({
+			id = "art_convoy_launch_" .. proj.id .. "_" .. tostring(math.floor(Game.time or 0)),
+			category = "FRONTLINE",
+			headline = string.format("BUILDER CONVOY DISPATCHED: %s -> %s", string.upper(proj.stagingSystemName), string.upper(proj.targetName)),
+			system = proj.stagingSystemName,
+			systemPath = deserializePath(proj.stagingSystemPath),
+			date = formatCurrentDate(),
+			bureau = "InterCast Frontier Logistics Desk",
+			summary = string.format("Accelerated deliveries by %s completed staging at %s; Builder Convoy departing for %s.",
+				sourceLabel or "independent haulers", proj.stagingStationName, proj.targetName),
+			body = string.format("With final construction manifest tonnage delivered by %s, %s has cleared its heavy Builder Convoy for immediate departure to %s.",
+				sourceLabel or "independent haulers", proj.stagingStationName, proj.targetName),
+			urgent = false,
+		})
+	end
+
+	return accepted, deltaPct, proj
+end
+
+function MacroGalaxyEngine.ResolveConvoyEscort(projectId, success)
+	for idx, proj in ipairs(expansionProjects) do
+		if proj.id == projectId then
+			local now = Game.time or 0
+			local dateStr = formatCurrentDate()
+			if success then
+				completeExpansionProject(proj, now, dateStr)
+				table.remove(expansionProjects, idx)
+				return true
+			else
+				proj.status = "STAGING"
+				proj.progress = 65.0
+				proj.convoyProgress = 0.0
+				return true
+			end
+		end
+	end
+	return false
+end
+
+function MacroGalaxyEngine.ResolveConvoySabotage(projectId)
+	for idx, proj in ipairs(expansionProjects) do
+		if proj.id == projectId then
+			proj.status = "STAGING"
+			proj.progress = math.max(25.0, (proj.progress or 80.0) - 45.0)
+			proj.convoyProgress = 0.0
+			InterCast.AddArticle({
+				id = "art_convoy_sab_" .. proj.id .. "_" .. tostring(math.floor(Game.time or 0)),
+				category = "FRONTLINE",
+				headline = string.format("CONVOY SABOTAGE: %s EXPANSION TO %s DISRUPTED", string.upper(proj.factionName), string.upper(proj.targetName)),
+				system = proj.stagingSystemName,
+				systemPath = deserializePath(proj.stagingSystemPath),
+				date = formatCurrentDate(),
+				bureau = "InterCast Frontier Security Desk",
+				summary = string.format("Hostile strike disabled the %s Builder Convoy bound for %s, setting staging back to %.0f%%.",
+					proj.factionName, proj.targetName, proj.progress),
+				body = string.format("Raiders crippled the %s constructor convoy before anchor deployment in %s, forcing emergency restaging at %s.",
+					proj.factionName, proj.targetName, proj.stagingStationName),
+				urgent = true,
+			})
+			return true
+		end
+	end
+	return false
+end
+
+function MacroGalaxyEngine.ReclaimDistantOutpost(systemName, ownerFaction)
+	if not systemName then return false end
+	local lower = string.lower(systemName)
+	for _, outp in ipairs(distantOutposts) do
+		if outp.flipped and string.lower(outp.systemName or "") == lower then
+			local targetFaction = ownerFaction or outp.ownerFaction
+			local sp = deserializePath(outp.systemPath)
+			if sp and Game.SetSystemFaction and targetFaction then
+				pcall(Game.SetSystemFaction, sp, targetFaction)
+				if Game.RefreshGalaxyBorders then pcall(Game.RefreshGalaxyBorders) end
+				outp.flipped = false
+				outp.incidentType = nil
+				MacroGalaxyEngine.ContributeToCrisis(outp.systemName, 100.0)
+				InterCast.AddArticle({
+					id = "art_outpost_reclaim_" .. outp.systemName .. "_" .. tostring(math.floor(Game.time or 0)),
+					category = "FRONTLINE",
+					headline = string.format("OUTPOST RECLAIMED: %s RESTORES ORDER AT %s", string.upper(targetFaction), string.upper(outp.stationName)),
+					system = outp.systemName,
+					systemPath = sp,
+					date = formatCurrentDate(),
+					bureau = "InterCast Deep Range Intelligence",
+					summary = string.format("%s tactical contractors neutralized rogue forces at %s (%s).", targetFaction, outp.stationName, outp.systemName),
+					body = string.format("Sovereign telemetry has been restored at %s in %s following decisive reclamation operations.", outp.stationName, outp.systemName),
+					urgent = false,
+				})
+				return true
+			end
+		end
+	end
+	return false
+end
+
+function MacroGalaxyEngine.GetActiveTreaties()
+	local out = {}
+	local now = Game.time or 0
+	for key, tr in pairs(treatyMap) do
+		if tr and (not tr.expires or tr.expires > now) then
+			local a, b = key:match("^(.-)::(.-)$")
+			if a and b then
+				table.insert(out, {
+					factionA = a,
+					factionB = b,
+					kind = tr.kind or "NON_AGGRESSION",
+					daysLeft = tr.expires and math.max(1, math.ceil((tr.expires - now) / SECONDS_PER_DAY)) or 999,
+				})
+			end
+		end
+	end
+	return out
+end
+
+function MacroGalaxyEngine.GetBorderTensions()
+	local out = {}
+	for key, val in pairs(borderTension) do
+		if val and val > 0 then
+			local a, b = key:match("^(.-)::(.-)$")
+			if a and b then
+				table.insert(out, {
+					factionA = a,
+					factionB = b,
+					tension = val,
+				})
+			end
+		end
+	end
+	table.sort(out, function(x, y) return x.tension > y.tension end)
+	return out
+end
+
+local function tryRunLivingGalaxyEvents(deltaDays, geoScale, now, dateStr)
+	livingEventAccum = livingEventAccum + deltaDays
+	if livingEventAccum < 5.0 then return end
+	livingEventAccum = livingEventAccum - 5.0
+
+	if not Game.GetFactions then return end
+	local okF, rawFactions = pcall(Game.GetFactions)
+	if not okF or type(rawFactions) ~= "table" or #rawFactions == 0 then return end
+
+	local majors, minors, indeps = {}, {}, {}
+	for _, f in ipairs(rawFactions) do
+		if f and f.name and f.hasHomeworld and f.homeworld and not isStatelessFaction(f.name)
+			and not collapsedFactions[f.name] and not (Game.IsFactionEliminated and Game.IsFactionEliminated(f.name)) then
+			if f.isMajor then
+				table.insert(majors, f)
+			elseif f.parentFaction and f.parentFaction ~= "" then
+				table.insert(minors, f)
+			else
+				table.insert(indeps, f)
+			end
+		end
+	end
+
+	local rand = Rand.New(math.floor(now) + math.floor(livingEventAccum * 10) + 6197)
+	local okStock, StockExchange = pcall(require, 'modules.Economy.StockExchange')
+	local constructed = Game.GetConstructedStations and Game.GetConstructedStations() or {}
+
+	local availableTypes = {}
+	if #majors >= 2 then table.insert(availableTypes, 1) end
+	if #constructed > 0 or #expansionProjects > 0 then table.insert(availableTypes, 2) end
+	if #minors > 0 or #majors > 0 then table.insert(availableTypes, 3) end
+	if #minors > 0 then table.insert(availableTypes, 4) end
+	if #indeps > 0 then table.insert(availableTypes, 5) end
+	for _, o in ipairs(distantOutposts) do
+		if not o.flipped then
+			table.insert(availableTypes, 6)
+			break
+		end
+	end
+	if #availableTypes == 0 then return end
+
+	local pickType = availableTypes[rand:Integer(1, #availableTypes)]
+	local stamp = tostring(math.floor(now)) .. "_" .. tostring(rand:Integer(100, 999))
+
+	if pickType == 1 then
+		-- 1. Major Power Diplomatic Summit / Border Detente or Incident
+		local a = majors[rand:Integer(1, #majors)]
+		local b = majors[rand:Integer(1, #majors)]
+		if a.name == b.name and #majors >= 2 then
+			b = (majors[1].name == a.name) and majors[2] or majors[1]
+		end
+		local key = makeTruceKey(a.name, b.name)
+		local isDetente = rand:Number(0, 1) < 0.60
+		if isDetente then
+			if (borderTension[key] or 0) > 0 then
+				borderTension[key] = math.max(0, borderTension[key] - 15)
+			end
+			if isTreatyActive(a.name, b.name) then
+				setTreaty(a.name, b.name, 225, "NON_AGGRESSION")
+			end
+			if okStock and StockExchange and StockExchange.ApplyNewsShock then
+				pcall(StockExchange.ApplyNewsShock, "UNITRANS", 0.012, 0.008, 24, "Major Power Trade Summit")
+			end
+			InterCast.AddArticle({
+				id = "art_live_summit_" .. stamp,
+				category = "POLITICS",
+				headline = string.format("DIPLOMATIC DETENTE: %s AND %s RENEW TRANSIT PROTOCOLS", string.upper(a.name), string.upper(b.name)),
+				system = a.name,
+				systemPath = a.homeworld and a.homeworld:SystemOnly() or nil,
+				date = dateStr,
+				bureau = "InterCast Diplomatic Desk",
+				summary = string.format("Envoys from %s and %s concluded bilateral talks, easing frontier border tension.", a.name, b.name),
+				body = string.format("Senior delegations representing %s and %s ratified updated customs and transponder accords during a neutral relay summit, stabilizing cross-border freight corridors.", a.name, b.name),
+				urgent = false,
+			})
+		else
+			raiseBorderTension(a.name, b.name, 15, dateStr)
+			if okStock and StockExchange and StockExchange.ApplyNewsShock then
+				pcall(StockExchange.ApplyNewsShock, "COREDYN", 0.014, 0.009, 24, "Border Incident Alert")
+			end
+			InterCast.AddArticle({
+				id = "art_live_incident_" .. stamp,
+				category = "FRONTLINE",
+				headline = string.format("BORDER STANDOFF: %s AND %s DISPATCH PATROL SQUADRONS", string.upper(a.name), string.upper(b.name)),
+				system = b.name,
+				systemPath = b.homeworld and b.homeworld:SystemOnly() or nil,
+				date = dateStr,
+				bureau = "InterCast Strategic Monitor",
+				summary = string.format("Naval reconnaissance pings along the %s–%s frontier raised regional border tension (+15%%).", a.name, b.name),
+				body = string.format("Defense analysts report heightened patrol wing readiness where %s and %s spheres converge. Diplomatic channels remain open while naval pickets shadow contested jump beacons.", a.name, b.name),
+				urgent = false,
+			})
+		end
+
+	elseif pickType == 2 then
+		-- 2. Frontier Colonist Boom / Pioneer Migration
+		local targetName, targetPath, ownerName, stationName
+		if #constructed > 0 and (#expansionProjects == 0 or rand:Number(0, 1) < 0.55) then
+			local rec = constructed[rand:Integer(1, #constructed)]
+			local okSys, sys = pcall(function() return rec.systemPath:GetStarSystem() end)
+			targetName = (okSys and sys and sys.name) or "Frontier Colony"
+			targetPath = rec.systemPath
+			ownerName = rec.ownerFaction
+			stationName = rec.stationName
+		else
+			local proj = expansionProjects[rand:Integer(1, #expansionProjects)]
+			targetName = proj.stagingSystemName
+			targetPath = deserializePath(proj.stagingSystemPath)
+			ownerName = proj.factionName
+			stationName = proj.stagingStationName
+		end
+		if okStock and StockExchange and StockExchange.ApplyNewsShock then
+			pcall(StockExchange.ApplyNewsShock, "AGRICORE", 0.012, 0.008, 24, "Frontier Colonist Surge")
+		end
+		InterCast.AddArticle({
+			id = "art_live_boom_" .. stamp,
+			category = "FRONTIER",
+			headline = string.format("PIONEER MIGRATION: COLONIST CHARTERS SURGE INTO %s", string.upper(targetName)),
+			system = targetName,
+			systemPath = targetPath,
+			date = dateStr,
+			bureau = "InterCast Frontier Cartography Desk",
+			summary = string.format("Civilian transport liners and %s contractors expand habitation berths around %s.", ownerName or "Frontier", stationName or targetName),
+			body = string.format("Newly established docking infrastructure at %s in %s has drawn waves of prospectors, engineers, and homesteaders seeking frontier land grants and high-margin logistics work.", stationName or targetName, targetName),
+			urgent = false,
+		})
+
+	elseif pickType == 3 then
+		-- 3. Deep-Space Cartographic Survey Breakthrough
+		local pool = (#minors > 0) and minors or majors
+		local fac = pool[rand:Integer(1, #pool)]
+		local entries = resolveFactionSystems(fac.name)
+		local anchorPath = (#entries > 0 and entries[rand:Integer(1, #entries)].path) or fac.homeworld:SystemOnly()
+		local sysName = fac.name
+		local sp = anchorPath
+		local okA, aSys = pcall(function() return anchorPath:GetStarSystem() end)
+		if okA and aSys then
+			sysName = aSys.name or sysName
+			local okNear, nearUninhabited = pcall(function()
+				return aSys:GetNearbySystems(26, function(s) return #s:GetStationPaths() == 0 end)
+			end)
+			if okNear and nearUninhabited and #nearUninhabited > 0 then
+				local cand = nearUninhabited[rand:Integer(1, #nearUninhabited)]
+				if cand and cand.name then
+					sysName = cand.name
+					sp = cand.path:SystemOnly()
+					local sc = MacroGalaxyEngine.ScoreExpansionProspect(cand)
+					if sc and sc.score >= 45 then
+						pcall(MacroGalaxyEngine.SubmitCartographyProspect, fac.name, sp, sysName, { playerSurveyed = false })
+					end
+				end
+			end
+		end
+		InterCast.AddArticle({
+			id = "art_live_survey_" .. stamp,
+			category = "FRONTIER",
+			headline = string.format("CARTOGRAPHY WIRE: %s SCOUTS LOG PROMISING ANOMALIES IN %s", string.upper(fac.name), string.upper(sysName)),
+			system = sysName,
+			systemPath = sp,
+			date = dateStr,
+			bureau = "InterCast Exploration Digest",
+			summary = string.format("Long-range probe telemetry from %s highlights rich mineral and habitable survey targets near %s.", sysName, fac.name),
+			body = string.format("Survey vessels operating under %s charter transmitted high-resolution spectral assays from %s. Cartography guilds advise independent explorers that Universal Cartographics is paying full survey bounties for outer-sector scans.", fac.name, sysName),
+			urgent = false,
+		})
+
+	elseif pickType == 4 then
+		-- 4. Nested Minor Faction Charter & Regional Politics
+		local m = minors[rand:Integer(1, #minors)]
+		local parentName = m.parentFaction or "Federal Umbrella"
+		InterCast.AddArticle({
+			id = "art_live_minor_" .. stamp,
+			category = "POLITICS",
+			headline = string.format("REGIONAL CHARTER: %s RATIFIES %s JOINT PATROL ACCORD", string.upper(m.name), string.upper(parentName)),
+			system = m.name,
+			systemPath = m.homeworld and m.homeworld:SystemOnly() or nil,
+			date = dateStr,
+			bureau = "InterCast Regional Politics Desk",
+			summary = string.format("%s delegates renewed regional defense and frontier expansion coordination with %s.", m.name, parentName),
+			body = string.format("Addressing its regional assembly, %s leadership confirmed continued alignment with %s security standards while retaining local authority over frontier mining charters and port tariffs.", m.name, parentName),
+			urgent = false,
+		})
+
+	elseif pickType == 5 then
+		-- 5. Independent Free-Port Accord / Frontier Trade Fair
+		local ind = indeps[rand:Integer(1, #indeps)]
+		if okStock and StockExchange and StockExchange.ApplyNewsShock then
+			pcall(StockExchange.ApplyNewsShock, "HELIOS", 0.010, 0.006, 24, "Independent Free-Port Trade Fair")
+		end
+		InterCast.AddArticle({
+			id = "art_live_indep_" .. stamp,
+			category = "MARKET",
+			headline = string.format("FREE-PORT EXCHANGE: %s HOSTS TARIFF-FREE FRONTIER CONVOY FAIR", string.upper(ind.name)),
+			system = ind.name,
+			systemPath = ind.homeworld and ind.homeworld:SystemOnly() or nil,
+			date = dateStr,
+			bureau = "InterCast Frontier Commerce Wire",
+			summary = string.format("Independent merchants flock to %s ports as customs fees are waived for non-aligned haulers.", ind.name),
+			body = string.format("Operating outside Major Power tariff zones, %s starport brokers opened a regional free-trade exchange aimed at attracting independent freighters, ore miners, and long-haul fuel tankers.", ind.name),
+			urgent = false,
+		})
+
+	elseif pickType == 6 then
+		-- 6. Distant Science Outpost Breakthrough
+		local activeOutposts = {}
+		for _, o in ipairs(distantOutposts) do
+			if not o.flipped then table.insert(activeOutposts, o) end
+		end
+		if #activeOutposts > 0 then
+			local outp = activeOutposts[rand:Integer(1, #activeOutposts)]
+			if okStock and StockExchange and StockExchange.ApplyNewsShock then
+				pcall(StockExchange.ApplyNewsShock, "ACHILLES", 0.014, 0.009, 24, "Deep Outpost Telemetry Breakthrough")
+			end
+			InterCast.AddArticle({
+				id = "art_live_outpost_" .. stamp,
+				category = "FRONTIER",
+				headline = string.format("DEEP-SPACE TELEMETRY: %s PUBLISHES EXOTIC ANOMALY DATA FROM %s", string.upper(outp.ownerFaction), string.upper(outp.systemName)),
+				system = outp.systemName,
+				systemPath = deserializePath(outp.systemPath),
+				date = dateStr,
+				bureau = "InterCast Science & Telemetry Wire",
+				summary = string.format("Researchers aboard %s (%s) transmitted breakthrough deep-space sensor findings.", outp.stationName, outp.systemName),
+				body = string.format("Isolated hundreds of light-years beyond core borders, %s in %s continues returning rare astrophysical measurements for %s research institutes, boosting high-tech sensor equities.", outp.stationName, outp.systemName, outp.ownerFaction),
+				urgent = false,
+			})
 		end
 	end
 end
@@ -2185,7 +3631,13 @@ function MacroGalaxyEngine.AdvanceMacroTick(deltaDays)
 		end
 	end
 	syncCampaignsFromCrises()
+	local frontPace = UniverseOptions.GetValue("frontierExpansion") or 1.0
+	tryRunBackgroundSurveyors(deltaDays, frontPace, now, dateStr)
+	tickExpansionProjects(deltaDays, frontPace, now, dateStr)
+	tryAdvanceIndependentDiplomacy(deltaDays, geoScale, now, dateStr)
+	tryAdvanceDistantOutpostIncidents(deltaDays, geoScale, now, dateStr)
 	tryAdvanceFrontierExpansion(deltaDays, geoScale, pressureTbl, now, dateStr)
+	tryRunLivingGalaxyEvents(deltaDays, geoScale, now, dateStr)
 
 	-- Inform Economy & Stock Market of the macro tick
 	local okStock, StockExchange = pcall(require, 'modules.Economy.StockExchange')
@@ -2266,6 +3718,17 @@ Event.Register("onGameStart", function()
 	end
 	maintainGalaxyCrises(getTargetGalaxyCrises())
 	syncCampaignsFromCrises()
+	if #expansionProjects == 0 then
+		local now = Game.time or 0
+		local dateStr = formatCurrentDate()
+		local frontPace = UniverseOptions.GetValue("frontierExpansion") or 1.0
+		if frontPace > 0.001 then
+			for _ = 1, 2 do
+				tryRunBackgroundSurveyors(12.0, frontPace, now, dateStr)
+			end
+		end
+		tryRunLivingGalaxyEvents(6.0, UniverseOptions.GetValue("geopoliticsScale") or 1.0, now, dateStr)
+	end
 	if not macroTimerActive then
 		macroTimerActive = true
 		Timer:CallEvery(300, function()
@@ -2294,8 +3757,15 @@ Event.Register("onGameEnd", function()
 	borderTension = {}
 	factionGeoStats = {}
 	collapsedFactions = {}
+	expansionProspects = {}
+	expansionProjects = {}
+	distantOutposts = {}
 	lastSimulationTime = 0
 	frontierExpansionAccum = 0
+	surveyorAccum = 0
+	diplomacyAccum = 0
+	outpostIncidentAccum = 0
+	livingEventAccum = 0
 	clearGeoCaches()
 end)
 
@@ -2309,8 +3779,15 @@ local function serialize()
 		borderTension = borderTension,
 		factionGeoStats = factionGeoStats,
 		collapsedFactions = collapsedFactions,
+		expansionProspects = expansionProspects,
+		expansionProjects = expansionProjects,
+		distantOutposts = distantOutposts,
 		lastSimulationTime = lastSimulationTime,
 		frontierExpansionAccum = frontierExpansionAccum,
+		surveyorAccum = surveyorAccum,
+		diplomacyAccum = diplomacyAccum,
+		outpostIncidentAccum = outpostIncidentAccum,
+		livingEventAccum = livingEventAccum,
 	}
 end
 
@@ -2324,8 +3801,15 @@ local function unserialize(data)
 		borderTension = data.borderTension or {}
 		factionGeoStats = data.factionGeoStats or {}
 		collapsedFactions = data.collapsedFactions or {}
+		expansionProspects = data.expansionProspects or {}
+		expansionProjects = data.expansionProjects or {}
+		distantOutposts = data.distantOutposts or {}
 		lastSimulationTime = data.lastSimulationTime or (Game.time or 0)
 		frontierExpansionAccum = data.frontierExpansionAccum or 0
+		surveyorAccum = data.surveyorAccum or 0
+		diplomacyAccum = data.diplomacyAccum or 0
+		outpostIncidentAccum = data.outpostIncidentAccum or 0
+		livingEventAccum = data.livingEventAccum or 0
 		if type(data.universeOptions) == "table" and data.universeOptions.geopoliticsScale ~= nil then
 			local cur = UniverseOptions.Get()
 			cur.geopoliticsScale = data.universeOptions.geopoliticsScale
@@ -2340,8 +3824,15 @@ local function unserialize(data)
 		borderTension = {}
 		factionGeoStats = {}
 		collapsedFactions = {}
+		expansionProspects = {}
+		expansionProjects = {}
+		distantOutposts = {}
 		lastSimulationTime = Game.time or 0
 		frontierExpansionAccum = 0
+		surveyorAccum = 0
+		diplomacyAccum = 0
+		outpostIncidentAccum = 0
+		livingEventAccum = 0
 	end
 end
 

@@ -5803,6 +5803,15 @@ tickAutoTrade = function(entry, simNow, isCatchUp, silentComms)
 				end
 				PlayerFleet.AwardCaptainXP(entry, "navigation")
 				recordFleetFrontlineActivity(entry, tr.sellPath, "AUTO_TRADE", now, silentComms)
+
+				local MacroEngine = getMacroEngine()
+				if MacroEngine and MacroEngine.DeliverConstructionCommodity then
+					local okDel, accepted, _, proj = pcall(MacroEngine.DeliverConstructionCommodity, tr.sellPath, tr.commName, sellQty, "Fleet: " .. entry.shipName)
+					if okDel and accepted and accepted > 0 and proj then
+						addLog(entry.shipName, string.format("Supplied %dt %s to %s staging depot (%.1f%%).",
+							accepted, tr.commDisplay, proj.targetName or "frontier", proj.progress or 0), 0, now)
+					end
+				end
 			else
 				entry.locationPath = tr.sellPath
 				entry.locationName = tr.sellPathName
