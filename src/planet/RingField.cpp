@@ -669,7 +669,9 @@ void RingField::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, const 
 
 	const Frame *pf = Frame::GetFrame(m_planet->GetFrame());
 	const FrameId orbFrameId = pf ? pf->GetNonRotFrame() : m_planet->GetFrame();
-	const matrix3x3d spinMatrix = (pf ? pf->GetInterpOrientRelTo(orbFrameId).Transpose() : matrix3x3d::Identity) * m_axialRot;
+	const matrix3x3d spinMatrix = pf
+		? (pf->GetInterpOrientRelTo(orbFrameId).Transpose() * m_axialRot)
+		: matrix3x3d::Identity;
 
 	// In TerrainBody::Render, -camPos * m_planetRadius is camera position in planet rotating frame (meters).
 	const vector3d camInRotMeters = (-camPos) * m_planetRadius;
@@ -742,6 +744,7 @@ void RingField::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, const 
 	visibleRocks.reserve(maxVisible);
 
 	const double invPlanetRadius = 1.0 / m_planetRadius;
+	const double viewScale = viewTran.GetOrient().VectorX().Length() * invPlanetRadius;
 
 	auto gatherTier = [&](RockTier tier, double cellSize, int range,
 						  double innerInStart, double innerInEnd,
@@ -752,7 +755,7 @@ void RingField::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, const 
 
 		const int64_t cx = FloorCell(camInRing.x, cellSize);
 		const int64_t cz = FloorCell(camInRing.z, cellSize);
-		const double cellBoundR = 0.65 * cellSize + maxHalfThick + maxRockScale * 3.0;
+		const double cellBoundR = (0.65 * cellSize + maxHalfThick + maxRockScale * 3.0) * viewScale;
 		const double maxCellHorizDist = outerMax + 0.65 * cellSize;
 		const double maxCellHorizDistSq = maxCellHorizDist * maxCellHorizDist;
 		const double outerMaxSq = outerMax * outerMax;
@@ -815,10 +818,11 @@ void RingField::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, const 
 					continue;
 
 				const vector3d posView = viewTran * ((spinMatrix * baseInst.pos) * invPlanetRadius);
-				if (posView.z > scaledSize * 2.5)
+				const double scaledViewSize = scaledSize * viewScale;
+				if (posView.z > scaledViewSize * 2.5)
 					continue;
 				const double forwardDist = std::max(1.0, -posView.z);
-				const double frustumThresh = forwardDist * 1.65 + scaledSize * 3.0;
+				const double frustumThresh = forwardDist * 1.65 + scaledViewSize * 3.0;
 				if (posView.x * posView.x + posView.y * posView.y > frustumThresh * frustumThresh)
 					continue;
 
@@ -937,7 +941,7 @@ void RingField::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, const 
 					continue;
 
 				const vector3d pViewD = viewTran * ((spinMatrix * dustPosRing) / m_planetRadius);
-				if (pViewD.z > -40.0)
+				if (pViewD.z > -40.0 * viewScale)
 					continue;
 
 				const double distFade = Clamp((camDist - 160.0) / 380.0, 0.0, 1.0) * Clamp((5200.0 - camDist) / 1400.0, 0.0, 1.0);
@@ -945,7 +949,7 @@ void RingField::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, const 
 				if (alpha <= 2)
 					continue;
 
-				const float halfSize = float(420.0 + 480.0 * NextRand01(st));
+				const float halfSize = float((420.0 + 480.0 * NextRand01(st)) * viewScale);
 				const vector3f center(float(pViewD.x), float(pViewD.y), float(pViewD.z));
 				const Color colCenter(band.baseColor.r, band.baseColor.g, band.baseColor.b, uint8_t(alpha));
 				const Color colEdge(band.baseColor.r, band.baseColor.g, band.baseColor.b, 0);

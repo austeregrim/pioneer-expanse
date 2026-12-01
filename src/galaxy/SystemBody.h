@@ -365,6 +365,8 @@ private:
 	double m_atmosRadius;
 	// tropopause height at 0.1atm, unit: meters
 	double m_tropopause;
+	// vertical compression factor when atmosphere height is capped relative to radius
+	double m_atmosHeightScale;
 };
 
 #endif // SYSTEMBODY_H
