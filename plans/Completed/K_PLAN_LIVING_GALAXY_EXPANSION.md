@@ -3,7 +3,7 @@
 **Document Version**: 1.1  
 **Status**: Completed (Phases K1–K5 Implemented)  
 **Priority Tier**: Plan K (Signature Living-Galaxy Loop — bridges Plans A, C, G, J & H)  
-**Parent Roadmap**: [`01_EXPANSE_LONG_TERM_ROADMAP.md`](./01_EXPANSE_LONG_TERM_ROADMAP.md)  
+**Parent Roadmap**: [`01_EXPANSE_LONG_TERM_ROADMAP.md`](../01_EXPANSE_LONG_TERM_ROADMAP.md)  
 
 ---
 
@@ -45,8 +45,8 @@ flowchart TD
      - **Industrial / Mining Value**: Metal-rich planets, ringed gas giants, and high-yield asteroid/ring belts.
      - **Scientific Value**: Neutron stars, black holes, exotic chemistries, or deep-space anomalies (targets for **Distant Science Outposts**).
 2. **Dual-Track Discovery & Player Agency Boundary**:
-   - **Player Cartography**: Players are **not** a faction and cannot directly pick or sponsor a faction's target systems (player-owned station building and expansion belong to **Plan H**). Instead, selling system scans in [`Cartography.lua`](../data/modules/Cartography/Cartography.lua) (`SellSystem`) feeds high-scoring systems into the buying faction's **Expansion Prospect Queue**, granting the player a **Finder's Charter** bonus payout (and InterCast first-surveyor credit) if the faction later builds there.
-   - **Background NPC Surveyors**: On simulation ticks in [`MacroGalaxyEngine.lua`](../data/modules/MacroGalaxy/MacroGalaxyEngine.lua), factions periodically discover nearby unaligned prospects on their own so the galaxy never stalls without player input.
+   - **Player Cartography**: Players are **not** a faction and cannot directly pick or sponsor a faction's target systems (player-owned station building and expansion belong to **Plan H**). Instead, selling system scans in [`Cartography.lua`](../../data/modules/Cartography/Cartography.lua) (`SellSystem`) feeds high-scoring systems into the buying faction's **Expansion Prospect Queue**, granting the player a **Finder's Charter** bonus payout (and InterCast first-surveyor credit) if the faction later builds there.
+   - **Background NPC Surveyors**: On simulation ticks in [`MacroGalaxyEngine.lua`](../../data/modules/MacroGalaxy/MacroGalaxyEngine.lua), factions periodically discover nearby unaligned prospects on their own so the galaxy never stalls without player input.
 
 ---
 
@@ -71,9 +71,9 @@ flowchart TD
 
 1. **Persistent Constructed Station Registry (C++ + Save JSON)**:
    - Extend `FactionsDatabase` with a `ConstructedStationRecord` list (`systemPath`, `parentBodyIndex`, `stationType` orbital/surface, `modelName`, `stationName`, `ownerFaction`, `createdTime`) serialized cleanly in save JSON.
-   - Hook [`PopulateStarSystemGenerator::PopulateAddStations`](../src/galaxy/StarSystemGenerator.cpp) so newly claimed uninhabited systems receive an initial frontier population, `SetSystemFactionOverride(sysPath, ownerFaction)`, and persistent orbital or surface stations at runtime (persisting across system cache evictions and reloads).
+   - Hook [`PopulateStarSystemGenerator::PopulateAddStations`](../../src/galaxy/StarSystemGenerator.cpp) so newly claimed uninhabited systems receive an initial frontier population, `SetSystemFactionOverride(sysPath, ownerFaction)`, and persistent orbital or surface stations at runtime (persisting across system cache evictions and reloads).
 2. **Compact Zero-G Orbital Outpost (`orbital_station_outpost.model`)**:
-   - Assemble a dedicated small orbital outpost `.model` using existing modular meshes (`station_hub_B.dae` + `station_docking_B.dae` + `station_B_coll.dae`, omitting the 2 km centrifuge ring from [`orbital_station_2-2k.model`](../data/models/stations/orbital_station/orbital_station_2-2k.model)) — delivering a plausible deep-space science/listening outpost with **zero new 3D art assets**.
+   - Assemble a dedicated small orbital outpost `.model` using existing modular meshes (`station_hub_B.dae` + `station_docking_B.dae` + `station_B_coll.dae`, omitting the 2 km centrifuge ring from [`orbital_station_2-2k.model`](../../data/models/stations/orbital_station/orbital_station_2-2k.model)) — delivering a plausible deep-space science/listening outpost with **zero new 3D art assets**.
 3. **Body-Scaled Surface Outposts**:
    - Newly built surface bases automatically inherit `CityOnPlanet` body-size/population scaling (1–2 buildings on asteroid moons, compact frontier clusters on moons/small planets, growing over time as colony population rises).
 4. **Distant Science & Frontier Outposts**:
@@ -114,3 +114,7 @@ flowchart TD
 - `./build/unittest` (`0` failures)
 - `luac -p` on all modified/new Lua modules
 - Save/load round-trip test verifying constructed stations and system faction overrides persist cleanly.
+
+### Post-K5 Polish & Living-Galaxy Enhancements (`v2026.12.01.1-expanse`)
+- **80/20 Two-Tier Faction Rebalance & Adaptive Major Power Expansion** (`UniverseOptions.lua`, `SectorMap.cpp`): Rebalanced faction placement so 80% of non-major factions nest inside Major Powers, added adaptive Major Power radius expansion (up to `195 ly`) when searching for Earth-like/habitable minor capitals, and improved nested Minor contour visibility.
+- **`FRONTIER` News Category & Dynamic Living-Galaxy Wire** (`MacroGalaxyEngine.lua`, `InterCast.lua`, `06-interCastNews.lua`, `intercast-ticker.lua`): Added the emerald `FRONTIER` category, 50% staging milestone bulletins, 6 periodic living-galaxy events, live-state wire stories across active bubble systems, and context-aware system arrival dispatches.

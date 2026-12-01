@@ -76,7 +76,7 @@ Introduce monumental orbital complexes (`800 m`–`2,400 m` length) placed in bu
 ### 3.2 Sub-Targetable Interactive Modules
 Each `Megaship` exposes distinct targetable sub-entities on its hull mesh:
 * **Cargo Bay Hatches**: Hacking unlocks magnetic clamps and vents `4–12` `CargoBody` canisters (`legal status = STOLEN` unless mission-sanctioned).
-* **Telemetry Uplinks / Data Points**: Scanning yields Pillar 2 Encoded Firmware + trade network price updates + cash intel vouchers.
+* **Telemetry Uplinks / Data Points**: Scanning yields **Plan C** `encrypted_firmware`, trade network price updates, and **Plan K** expansion/prospect intel (allowing covert disruption of rival Staging Depots or uncovering rogue Distant Science Outposts via InterCast dispatches).
 * **Defense Grid Relays / Power Conduits**: Compromising a relay temporarily takes regional point-defense turrets and radar domes offline (`90–120s` blackout window) to enable safe salvage or smuggling approaches.
 
 ---

@@ -29,10 +29,12 @@ Build the grand-strategy endgame tier of **Pioneer: Expanse** on top of Plan A's
 
 ### Phase H2: Modular Station Construction & Frontier Colonization
 
+* **Built on Plan K Infrastructure**:
+  * Extends Plan K's shipped `FactionsDatabase::ConstructedStationRecord` C++ registry, `PopulateConstructedStations`, `orbital_station_outpost.model`, and `MacroGalaxyEngine` staging-depot / construction-manifest pipeline from NPC faction expansion to player-owned modular stations.
 * **Construction Plots & Claim Beacons**:
   * Deployable orbital (`TYPE_STARPORT_ORBITAL`) or planetary surface (`TYPE_STARPORT_SURFACE`) construction plot claims in frontier or uninhabited systems (subject to faction permitting in core space).
 * **Construction Logistics**:
-  * Deploy a hired or player-owned **Construction Vessel** alongside a blueprint manifest specifying required structural commodities (Steel Alloys, Industrial Machinery, Fusion Reactors, Habitat Composites, Electronics).
+  * Deploy a hired or player-owned **Construction Vessel** alongside a blueprint manifest specifying required structural commodities (`metal_alloys`, `industrial_machinery`, `computers`, `air_processors`, `plastics`, `water`).
   * Autonomous freighters assigned from **Plan A** (and optional NPC haulers contracted by price) automatically ferry construction materials until each module finishes assembly.
 * **Modular Facility Expansion**:
   * Dockable Core Hub & Landing Pads (Small/Medium/Large/Capital collars)
@@ -53,13 +55,15 @@ Build the grand-strategy endgame tier of **Pioneer: Expanse** on top of Plan A's
 * **RTS-Style Map Command Layer**:
   * Extend `SystemView` and `SectorView` with a **Tactical Fleet Overlay** allowing selection and drag/group assignment of entire Fleet Task Forces (Carrier + Destroyer escorts + Fighter wings).
 * **Territorial Control & Dynamic Defense**:
-  * Constructing Administration / Defense Modules in uninhabited systems establishes player/faction outpost control, generating local traffic, bulletin board contracts, and dynamic defense scenarios against pirate syndicates, rival megacorp raids, and *Hydrazine Swarm* / *Archon Automata* incursions (**Plan G**).
+  * Constructing Administration / Defense Modules in uninhabited systems integrates with the shipped **Two-Tier Faction Hierarchy** (`Major Power` / `Minor Faction` / `Independent State`), `CreateDynamicFaction`, `SetSystemFactionOverride`, `SetFactionHierarchy`, `borderTension`, and treaties—generating local traffic, bulletin board contracts, InterCast `FRONTIER` dispatches, and dynamic defense scenarios against pirate syndicates, rival megacorp raids, and *Hydrazine Swarm* / *Archon Automata* incursions (**Plan G**).
 
 ---
 
 ## 3. Dependencies
 
 * **Plan A** (*Multi-Ship Ownership, Station Hangars & Crew Autonomy*): Required for `PlayerFleet`, NPC Captains, autonomous miners/traders, and OOS simulation.
+* **Plan K** (*Living Galaxy Expansion, Staging Depots & Outposts*): Provides `ConstructedStationRecord` persistence, `PopulateConstructedStations`, staging manifests, and two-tier border growth.
+* **Plan J / J3** (*Frontline Support & Dynamic Borders*): Provides dynamic faction sovereignty, treaties, border tension, and frontline war-score mechanics.
 * **Plan 03** (*Volumetric Planetary Rings & Mining*): Raw resource supply chain source.
 * **Plan F** (*Aerospace Manufacturers & Modular Slots*): Class 1–4 weapon mount and turret infrastructure.
 * **Plan G** (*Deep Exploration, Wing Missions & Alien Civilizations*): Endgame threat escalation and deep-space expansion targets.

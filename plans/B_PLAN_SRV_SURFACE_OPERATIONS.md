@@ -1,13 +1,13 @@
 # Technical Implementation Plan: Surface Reconnaissance Vehicles (SRV) & Planetary Surface Operations
 
 **Document Version**: 1.0  
-**Status**: Ready to Plan / Queued  
+**Status**: Asset-Gated (Needs SRV 3D Model)  
 **Priority Tier**: Pillar 1 (Priority 2 after Volumetric Rings & Terrain/Audio Foundations)  
 **Parent Roadmap**: [`01_EXPANSE_LONG_TERM_ROADMAP.md`](./01_EXPANSE_LONG_TERM_ROADMAP.md)  
 **Target Files**:
 * `src/GroundVehicle.h`, `src/GroundVehicle.cpp` *(NEW — subclass of `DynamicBody`)*
 * `src/VehicleBay.h`, `src/VehicleBay.cpp` *(NEW — SRV hangar component on `Ship`)*
-* `src/TerrainScatter.h`, `src/TerrainScatter.cpp` *(NEW — procedural surface boulders & collision hulls)*
+* `src/SurfaceScatter.h`, `src/SurfaceScatter.cpp` *(EXISTING from Plan E — extend instanced surface boulders with local Bullet collision hulls)*
 * `src/DynamicBody.h`, `src/DynamicBody.cpp` *(terrain normal contact / gravity integration)*
 * `src/TerrainBody.h`, `src/Planet.h`, `src/Planet.cpp` *(high-resolution terrain height/normal & liquid ocean surface queries)*
 * `src/Player.h`, `src/Player.cpp` *(active control handoff between `Player` ship and `GroundVehicle`)*
@@ -20,7 +20,7 @@
 
 ## 1. System Overview & Operational Lifecycle
 
-Pioneer currently supports planetary flight and surface starport docking, but once a ship touches down on an uncolonized world, the player cannot disembark or traverse the terrain physically. **Pillar 1** introduces **Surface Reconnaissance Vehicles (SRV)** equipped with multi-wheel Bullet spring-damper physics, amphibious hydrocarbon/water propulsion, orbital ship dismissal/recall automation, an acoustic-spectral wave scanner, and physical rocky terrain scatter.
+Pioneer currently supports planetary flight and surface starport docking, but once a ship touches down on an uncolonized world, the player cannot disembark or traverse the terrain physically. **Pillar 1** introduces **Surface Reconnaissance Vehicles (SRV)** equipped with multi-wheel Bullet spring-damper physics, amphibious hydrocarbon/water propulsion, orbital ship dismissal/recall automation, an acoustic-spectral wave scanner, and Bullet colliders atop Plan E's instanced `SurfaceScatter` boulders—feeding **Plan C's** 18-material `MaterialsInventory` and operating out of **Plan K's** body-scaled frontier surface outposts.
 
 ```mermaid
 graph TD

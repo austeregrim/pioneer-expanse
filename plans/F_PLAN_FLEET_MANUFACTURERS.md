@@ -60,6 +60,7 @@ Six native aerospace manufacturers operate faction- and purpose-weighted starpor
 ### 3.1 Modular Slot Architecture (`ShipType`, `EquipSet`, `Equipment/*.lua`)
 * Streamline internal bays across Core Internals, Dedicated Avionics (`Docking Computer`, `Supercruise Assist`, `FSD Interdictor`, `Discovery/Warrant Scanners`), Utility Mounts, and Flexible Internal Compartments.
 * **No Mandatory `SYS/ENG/WEP` Pip Juggling**: Pioneer does not currently implement a capacitor pip distributor, and this plan **omits** manual `SYS/ENG/WEP` pip micromanagement in favor of straightforward power-budget and thermal management.
+* **Living-Galaxy & Combat Integration**: Fixed/Gimballed/Turreted weapons and countermeasures feed directly into **Plan K** Builder Convoy Escort/Sabotage encounters (`ExpansionMissions.lua`), **Plan J** Frontline Combat Zones, **Plan C** workshop engineering upgrades, and **Plan H** Capital Ship multi-turret fire control.
 * **Weapon Hardpoints & Utility Mounts (`GunManager`)**:
   * **Fixed**: Highest DPS, immune to chaff, zero tracking offset.
   * **Gimballed**: `~20%` lower base DPS, auto-tracks target inside `±22 deg` forward cone, disrupted by Chaff launchers.
