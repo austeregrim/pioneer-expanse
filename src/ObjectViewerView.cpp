@@ -25,10 +25,15 @@
 #include "galaxy/StarSystem.h"
 #include "galaxy/SystemBody.h"
 #include "graphics/Drawables.h"
+#include "graphics/Frustum.h"
 #include "graphics/Graphics.h"
 #include "graphics/Light.h"
+#include "graphics/Material.h"
+#include "graphics/RenderState.h"
 #include "graphics/RenderTarget.h"
 #include "graphics/Renderer.h"
+#include "graphics/TextureBuilder.h"
+#include "graphics/VertexArray.h"
 #include "imgui/imgui.h"
 #include "pigui/LuaPiGui.h"
 #include "planet/WeatherSystem.h"
@@ -226,6 +231,54 @@ namespace {
 			return float(refRad * (sbody->IsBlackHole() ? 8.5 : 3.0));
 		return float(refRad * 2.2);
 	}
+
+	static vector3d GetRemoteBodyWorldPos(const SystemBody *sb, double time)
+	{
+		vector3d pos(0.0);
+		for (const SystemBody *cur = sb; cur != nullptr; cur = cur->GetParent()) {
+			if (!cur->GetParent())
+				continue;
+			const Orbit &orb = cur->GetOrbit();
+			if (orb.GetSemiMajorAxis() > 0.0 && orb.GetEccentricity() >= 0.0 && orb.GetEccentricity() < 1.0) {
+				pos += orb.OrbitalPosAtTime(time);
+			}
+		}
+		return pos;
+	}
+
+	static matrix3x3d GetRemoteBodyWorldOrient(const SystemBody *sb, double time)
+	{
+		if (!sb)
+			return matrix3x3d::Identity;
+		const SystemBody::BodySuperType st = sb->GetSuperType();
+		if (st != SystemBody::SUPERTYPE_ROCKY_PLANET && st != SystemBody::SUPERTYPE_GAS_GIANT)
+			return matrix3x3d::Identity;
+
+		matrix3x3d rot = matrix3x3d::RotateX(sb->GetAxialTilt());
+		if (sb->HasRotationPhase())
+			rot = rot * matrix3x3d::RotateY(sb->GetRotationPhaseAtStart());
+		if (sb->GetRotationPeriod() > 0.0) {
+			const double ang = std::fmod((2.0 * M_PI / sb->GetRotationPeriod()) * time, 2.0 * M_PI);
+			if (!is_zero_exact(ang))
+				rot = rot * matrix3x3d::RotateY(-ang);
+		}
+		return rot;
+	}
+
+	static double GetRemoteBodyClipRadius(const SystemBody *sb, const Body *inst)
+	{
+		if (inst)
+			return inst->GetClipRadius();
+		if (!sb)
+			return 100.0;
+		if (sb->GetSuperType() == SystemBody::SUPERTYPE_STAR) {
+			const double wf = (sb->GetType() < SystemBody::TYPE_STAR_S_BH && sb->GetType() > SystemBody::TYPE_STAR_O_HYPER_GIANT) ? 100.0 : 1.0;
+			return sb->GetRadius() * 8.0 * wf;
+		}
+		if (sb->HasRings())
+			return sb->GetRadius() * sb->GetRings().maxRadius.ToDouble();
+		return std::max(sb->GetRadius() + sb->GetAtmRadius(), sb->GetRadius() * 1.05);
+	}
 } // namespace
 
 bool ObjectViewerView::IsInspectorEnabled()
@@ -250,6 +303,7 @@ double ObjectViewerView::GetPreviewTime()
 
 ObjectViewerView::ObjectViewerView() :
 	View("ObjectViewerView"),
+	m_remoteTargetBody(nullptr),
 	m_targetBody(nullptr),
 	m_systemBody(nullptr),
 	m_isTerrainBody(false),
@@ -300,8 +354,25 @@ ObjectViewerView::~ObjectViewerView()
 
 void ObjectViewerView::ClearRemoteTarget()
 {
-	m_remoteBody.reset();
+	m_remoteTargetBody = nullptr;
+	m_remoteBodies.clear();
 	m_remoteSystem.Reset();
+}
+
+Body *ObjectViewerView::GetOrCreateRemoteBody(SystemBody *sbody)
+{
+	if (!sbody)
+		return nullptr;
+	auto it = m_remoteBodies.find(sbody);
+	if (it != m_remoteBodies.end())
+		return it->second.get();
+
+	Body *b = (sbody->GetSuperType() == SystemBody::SUPERTYPE_STAR)
+		? static_cast<Body *>(new Star(sbody))
+		: static_cast<Body *>(new Planet(sbody));
+	b->SetLabel(sbody->GetName());
+	m_remoteBodies.emplace(sbody, std::unique_ptr<Body>(b));
+	return b;
 }
 
 void ObjectViewerView::SetTargetBody(Body *body)
@@ -334,15 +405,14 @@ void ObjectViewerView::SetTargetSystemBody(RefCountedPtr<StarSystem> system, Sys
 		}
 	}
 
-	Body *b = (sbody->GetSuperType() == SystemBody::SUPERTYPE_STAR)
-		? static_cast<Body *>(new Star(sbody))
-		: static_cast<Body *>(new Planet(sbody));
-	b->SetLabel(sbody->GetName());
+	if (m_remoteSystem.Get() != system.Get()) {
+		m_remoteTargetBody = nullptr;
+		m_remoteBodies.clear();
+		m_remoteSystem = system;
+	}
 
-	m_remoteBody.reset();
-	m_remoteSystem = system;
-	m_remoteBody.reset(b);
-
+	Body *b = GetOrCreateRemoteBody(sbody);
+	m_remoteTargetBody = b;
 	m_targetBody = b;
 	m_systemBody = sbody;
 	m_isTerrainBody = true;
@@ -434,7 +504,7 @@ void ObjectViewerView::ValidateTargetBody()
 	}
 
 	if (IsRemoteMode()) {
-		m_targetBody = m_remoteBody.get();
+		m_targetBody = m_remoteTargetBody;
 		return;
 	}
 
@@ -584,6 +654,20 @@ void ObjectViewerView::Draw3D()
 			targetFrameId = Pi::game->GetSpace()->GetRootFrame();
 	}
 
+	const double activeTime = m_useCustomTime ? m_customTime : (Pi::game ? Pi::game->GetTime() : 0.0);
+	vector3d targetWorldPos(0.0);
+	matrix3x3d targetWorldOrient = matrix3x3d::Identity;
+	vector3d camWorldPos(0.0);
+	matrix3x3d camWorldOrient = matrix3x3d::Identity;
+	matrix3x3d worldToCam = matrix3x3d::Identity;
+	if (IsRemoteMode()) {
+		targetWorldPos = GetRemoteBodyWorldPos(m_systemBody, activeTime);
+		targetWorldOrient = GetRemoteBodyWorldOrient(m_systemBody, activeTime);
+		camWorldPos = targetWorldPos + targetWorldOrient * camPosBody;
+		camWorldOrient = targetWorldOrient * camOrient;
+		worldToCam = camWorldOrient.Transpose();
+	}
+
 	// Compute override directional sun light in camera space if enabled
 	vector3d sunDirCam(0.57735, 0.57735, 0.57735);
 	Color sunColor = Color::WHITE;
@@ -605,21 +689,20 @@ void ObjectViewerView::Draw3D()
 		}
 		sunDirCam = (bodyToCam * sunDirBody).NormalizedSafe();
 	} else if (IsRemoteMode()) {
-		const double activeTime = m_useCustomTime ? m_customTime : (Pi::game ? Pi::game->GetTime() : 0.0);
 		sunDirCam = vector3d(0.57735, 0.45, 0.68).Normalized();
-		const SystemBody *orbBody = m_systemBody;
-		while (orbBody && orbBody->GetParent() && orbBody->GetParent()->GetSuperType() != SystemBody::SUPERTYPE_STAR) {
-			orbBody = orbBody->GetParent();
-		}
-		if (orbBody && orbBody->GetParent() && orbBody->GetParent()->GetSuperType() == SystemBody::SUPERTYPE_STAR) {
-			const Orbit &orb = orbBody->GetOrbit();
-			if (orb.GetSemiMajorAxis() > 1.0 && orb.GetEccentricity() >= 0.0 && orb.GetEccentricity() < 1.0) {
-				const vector3d orbPos = orb.OrbitalPosAtTime(activeTime);
-				if (orbPos.LengthSqr() > 1e-6) {
-					sunDirCam = (bodyToCam * (-orbPos).Normalized()).NormalizedSafe();
-				}
+		double bestDistSq = std::numeric_limits<double>::max();
+		for (const RefCountedPtr<SystemBody> &sbRef : m_remoteSystem->GetBodies()) {
+			const SystemBody *sb = sbRef.Get();
+			if (!sb || sb->GetSuperType() != SystemBody::SUPERTYPE_STAR)
+				continue;
+			const vector3d starWorldPos = GetRemoteBodyWorldPos(sb, activeTime);
+			const vector3d rel = starWorldPos - camWorldPos;
+			const double dSq = rel.LengthSqr();
+			if (dSq > 1e-6 && dSq < bestDistSq) {
+				bestDistSq = dSq;
+				sunDirCam = (worldToCam * rel).NormalizedSafe();
+				sunColor = sb->GetStarColor();
 			}
-			sunColor = orbBody->GetParent()->GetStarColor();
 		}
 	}
 
@@ -639,21 +722,120 @@ void ObjectViewerView::Draw3D()
 	auto renderRemoteScene = [&](int rtW, int rtH) {
 		float znear = 0.0f, zfar = 0.0f;
 		m_renderer->GetNearFarRange(znear, zfar);
-		m_renderer->SetPerspectiveProjection(fovY, float(rtW) / float(std::max(1, rtH)), znear, zfar);
+		Graphics::SetFov(fovY);
+		m_renderer->SetProjection(matrix4x4f::InfinitePerspectiveMatrix(DEG2RAD(fovY), float(rtW) / float(std::max(1, rtH)), znear));
 		m_renderer->SetTransform(matrix4x4f::Identity);
 		m_renderer->ClearScreen();
 
 		if (Pi::game->GetSpace()->GetBackground()) {
 			Pi::game->GetSpace()->GetBackground()->SetIntensity(remoteBgIntensity);
-			Pi::game->GetSpace()->GetBackground()->Draw(matrix4x4d(bodyToCam));
+			Pi::game->GetSpace()->GetBackground()->Draw(matrix4x4d(worldToCam));
 			m_renderer->ClearDepthBuffer();
 		}
 
-		const Graphics::Light light(Graphics::Light::LIGHT_DIRECTIONAL, vector3f(sunDirCam) * 1.49598e11f, sunColor, sunColor);
-		m_renderer->SetLights(1, &light);
+		if (m_overrideSun) {
+			const Graphics::Light light(Graphics::Light::LIGHT_DIRECTIONAL, vector3f(sunDirCam) * 1.49598e11f, Color::WHITE, Color::WHITE);
+			m_renderer->SetLights(1, &light);
+		} else {
+			std::vector<Graphics::Light> lights;
+			lights.reserve(4);
+			for (const RefCountedPtr<SystemBody> &sbRef : m_remoteSystem->GetBodies()) {
+				if (lights.size() >= 4)
+					break;
+				const SystemBody *sb = sbRef.Get();
+				if (!sb || sb->GetSuperType() != SystemBody::SUPERTYPE_STAR)
+					continue;
+				const vector3d lpos = worldToCam * (GetRemoteBodyWorldPos(sb, activeTime) - camWorldPos);
+				const Color &col = sb->GetStarColor();
+				const Color lightCol(col[0], col[1], col[2], 0);
+				lights.emplace_back(Graphics::Light::LIGHT_DIRECTIONAL, vector3f(lpos.x, lpos.y, lpos.z), lightCol, lightCol);
+			}
+			if (lights.empty()) {
+				lights.emplace_back(Graphics::Light::LIGHT_DIRECTIONAL, vector3f(sunDirCam) * 1.49598e11f, sunColor, sunColor);
+			}
+			m_renderer->SetLights(lights.size(), lights.data());
+		}
 		m_renderer->SetSpotLights(0, nullptr);
 
-		m_targetBody->Render(m_renderer, nullptr, viewCoords, viewTransform);
+		struct RemoteRenderEntry {
+			SystemBody *sbody;
+			vector3d viewCoords;
+			matrix4x4d viewTransform;
+			double camDist;
+			double clipRad;
+		};
+
+		const Graphics::Frustum frustum(float(rtW), float(rtH), DEG2RAD(fovY), znear, zfar);
+		std::vector<RemoteRenderEntry> entries;
+		entries.reserve(m_remoteSystem->GetNumBodies());
+
+		for (const RefCountedPtr<SystemBody> &sbRef : m_remoteSystem->GetBodies()) {
+			SystemBody *sb = sbRef.Get();
+			if (!sb || !IsInspectableSystemBody(sb))
+				continue;
+
+			const vector3d bodyWorldPos = GetRemoteBodyWorldPos(sb, activeTime);
+			const matrix3x3d bodyWorldOrient = GetRemoteBodyWorldOrient(sb, activeTime);
+			const vector3d bodyViewCoords = worldToCam * (bodyWorldPos - camWorldPos);
+			const matrix4x4d bodyViewTransform = matrix4x4d(worldToCam * bodyWorldOrient);
+			const double camDist = bodyViewCoords.Length();
+
+			auto cachedIt = m_remoteBodies.find(sb);
+			const Body *existingBody = (cachedIt != m_remoteBodies.end()) ? cachedIt->second.get() : nullptr;
+			const double rad = GetRemoteBodyClipRadius(sb, existingBody);
+
+			if (sb != m_systemBody) {
+				if (sb->GetSuperType() == SystemBody::SUPERTYPE_STAR) {
+					if (bodyViewCoords.z > rad)
+						continue;
+				} else if (!frustum.TestSphereInfinite(bodyViewCoords, rad)) {
+					continue;
+				}
+			}
+
+			entries.push_back({ sb, bodyViewCoords, bodyViewTransform, camDist, rad });
+		}
+
+		std::sort(entries.begin(), entries.end(), [](const RemoteRenderEntry &a, const RemoteRenderEntry &b) {
+			return a.camDist > b.camDist;
+		});
+
+		if (!m_remoteBillboardMaterial) {
+			Graphics::MaterialDescriptor desc;
+			desc.textures = 1;
+
+			Graphics::RenderStateDesc rsd;
+			rsd.blendMode = Graphics::BLEND_ALPHA_ONE;
+			rsd.depthWrite = false;
+			rsd.primitiveType = Graphics::POINTS;
+
+			Graphics::VertexFormatDesc vfmt = Graphics::VertexFormatDesc::FromAttribSet(Graphics::ATTRIB_POSITION | Graphics::ATTRIB_NORMAL);
+			m_remoteBillboardMaterial.reset(m_renderer->CreateMaterial("billboards", desc, rsd, vfmt));
+			m_remoteBillboardMaterial->SetTexture("texture0"_hash,
+				Graphics::TextureBuilder::Billboard("textures/planet_billboard.dds").GetOrCreateTexture(m_renderer, "billboard"));
+		}
+
+		Graphics::VertexArray billboards(Graphics::ATTRIB_POSITION | Graphics::ATTRIB_NORMAL);
+		const float fovFactor = Graphics::GetFovFactor();
+
+		for (const RemoteRenderEntry &entry : entries) {
+			const float pixSize = float(rtH) * 2.0f * float(entry.clipRad) / (float(std::max(1.0, entry.camDist)) * fovFactor);
+			if (entry.sbody != m_systemBody && entry.sbody->GetSuperType() != SystemBody::SUPERTYPE_STAR && pixSize < 8.0f) {
+				const double scaleFactor = double(zfar) / std::max(1.0, entry.camDist) - 0.000001;
+				billboards.Add(vector3f(entry.viewCoords * std::min(scaleFactor, 1.0)), vector3f(0.f, 0.f, std::max(1.0f, pixSize)));
+				continue;
+			}
+
+			Body *b = GetOrCreateRemoteBody(entry.sbody);
+			if (b) {
+				b->Render(m_renderer, nullptr, entry.viewCoords, entry.viewTransform);
+			}
+		}
+
+		if (!billboards.IsEmpty()) {
+			m_renderer->SetTransform(matrix4x4f::Identity);
+			m_renderer->DrawBuffer(&billboards, m_remoteBillboardMaterial.get());
+		}
 	};
 
 	if (IsRemoteMode()) {
@@ -741,7 +923,8 @@ void ObjectViewerView::Draw3D()
 			if (IsRemoteMode()) {
 				float znear = 0.0f, zfar = 0.0f;
 				m_renderer->GetNearFarRange(znear, zfar);
-				m_renderer->SetPerspectiveProjection(fovY, float(capWinW) / float(capWinH), znear, zfar);
+				Graphics::SetFov(fovY);
+				m_renderer->SetProjection(matrix4x4f::InfinitePerspectiveMatrix(DEG2RAD(fovY), float(capWinW) / float(capWinH), znear));
 				m_renderer->SetTransform(matrix4x4f::Identity);
 			} else {
 				m_cameraContext->ApplyDrawTransforms(m_renderer);

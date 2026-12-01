@@ -9,9 +9,14 @@
 #include "galaxy/StarSystem.h"
 
 #include <memory>
+#include <unordered_map>
 
 class Body;
 class SystemBody;
+
+namespace Graphics {
+	class Material;
+}
 
 class ObjectViewerView : public View {
 public:
@@ -36,8 +41,9 @@ protected:
 
 private:
 	void ClearRemoteTarget();
+	Body *GetOrCreateRemoteBody(SystemBody *sbody);
 	void SyncWithMapSelection();
-	bool IsRemoteMode() const { return m_remoteBody != nullptr && m_remoteSystem.Valid(); }
+	bool IsRemoteMode() const { return m_remoteTargetBody != nullptr && m_remoteSystem.Valid(); }
 	void ValidateTargetBody();
 	void ReloadState();
 	void ReturnToPreviousView();
@@ -46,7 +52,9 @@ private:
 	void DrawControlsWindow();
 
 	RefCountedPtr<StarSystem> m_remoteSystem;
-	std::unique_ptr<Body> m_remoteBody;
+	std::unordered_map<const SystemBody *, std::unique_ptr<Body>> m_remoteBodies;
+	Body *m_remoteTargetBody;
+	std::unique_ptr<Graphics::Material> m_remoteBillboardMaterial;
 	Body *m_targetBody;
 	const SystemBody *m_systemBody;
 	bool m_isTerrainBody;

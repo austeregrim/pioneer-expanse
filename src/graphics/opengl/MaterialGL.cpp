@@ -89,8 +89,10 @@ namespace Graphics {
 
 			if (variantChanged) {
 				Program *p = m_shader->GetProgramForDesc(desc);
-				if (p->Loaded())
+				if (p->Loaded()) {
 					m_activeVariant = p;
+					m_descriptor.dirLights = desc.dirLights;
+				}
 			}
 
 			return m_activeVariant;

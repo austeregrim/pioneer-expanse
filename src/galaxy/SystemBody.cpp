@@ -293,7 +293,11 @@ SystemBody::SystemBody(const SystemPath &path, StarSystem *system) :
 	m_system(system),
 	m_path(path),
 	m_orbMin(0),
-	m_orbMax(0)
+	m_orbMax(0),
+	m_atmosPressure(0.0),
+	m_atmosRadius(0.0),
+	m_tropopause(0.0),
+	m_atmosHeightScale(1.0)
 {
 }
 
@@ -361,18 +365,23 @@ double SystemBody::GetAtmPressure(double altitude) const
 	const double specificHeat = GetSpecificHeat(GetSuperType());
 	const double lapseRate_L = surfaceGravity_g / specificHeat; // deg/m
 	const double surfaceTemperature_T0 = GetAverageTemp();	//K
+	const double effAlt = altitude * m_atmosHeightScale;
+	const double rawTropopause = m_tropopause * m_atmosHeightScale;
 
 	// pressure below tropopause
-	const double atmosPressure = m_atmosPressure * pow((1 - lapseRate_L * altitude / surfaceTemperature_T0),
-					(specificHeat * gasMolarMass / GAS_CONSTANT_R)); // in ATM since p0 was in ATM
-
-	if (atmosPressure > 0.1) {
-		return atmosPressure;
-	} else {
-		// above tropopause
-		const double tropopauseTemp = surfaceTemperature_T0 - lapseRate_L * m_tropopause;
-		return 0.1 * exp((-surfaceGravity_g * gasMolarMass * (altitude - m_tropopause)) / (GAS_CONSTANT_R * tropopauseTemp));
+	if (effAlt < rawTropopause) {
+		const double base = 1.0 - lapseRate_L * effAlt / surfaceTemperature_T0;
+		if (base > 0.0) {
+			const double atmosPressure = m_atmosPressure * pow(base,
+							(specificHeat * gasMolarMass / GAS_CONSTANT_R)); // in ATM since p0 was in ATM
+			if (atmosPressure > 0.1)
+				return atmosPressure;
+		}
 	}
+
+	// above tropopause
+	const double tropopauseTemp = surfaceTemperature_T0 - lapseRate_L * rawTropopause;
+	return 0.1 * exp((-surfaceGravity_g * gasMolarMass * (effAlt - rawTropopause)) / (GAS_CONSTANT_R * tropopauseTemp));
 }
 
 double SystemBody::GetAtmDensity(double altitude, double pressure) const
@@ -387,15 +396,18 @@ double SystemBody::GetAtmAverageTemp(double altitude) const
 {
 	// temperature at height
 	const double lapseRate_L = CalcSurfaceGravity() / GetSpecificHeat(GetSuperType()); // deg/m
-	if (altitude > m_tropopause) {
-		return double(GetAverageTemp()) - lapseRate_L * m_tropopause;
+	const double effAlt = altitude * m_atmosHeightScale;
+	const double rawTropopause = m_tropopause * m_atmosHeightScale;
+	if (effAlt > rawTropopause) {
+		return double(GetAverageTemp()) - lapseRate_L * rawTropopause;
 	}
 
-	return double(GetAverageTemp()) - lapseRate_L * altitude;
+	return double(GetAverageTemp()) - lapseRate_L * effAlt;
 }
 
 void SystemBody::SetAtmFromParameters()
 {
+	m_atmosHeightScale = 1.0;
 	double gasMolarMass = GetMolarMass(GetSuperType());
 	double surfaceGravity_g = CalcSurfaceGravity();
 
@@ -444,6 +456,16 @@ void SystemBody::SetAtmFromParameters()
 
 		double tropopause_temperature = surfaceTemperature_T0 - lapseRate_L * m_tropopause;
 		m_atmosRadius = log(1e-15 / 0.1) * GAS_CONSTANT_R * tropopause_temperature / (-surfaceGravity_g * GetMolarMass(GetSuperType())) + m_tropopause;
+
+		if (m_atmosRadius > 0.0 && GetSuperType() != SUPERTYPE_STAR && GetRadius() > 1.0) {
+			const double maxAtmosRatio = (GetSuperType() == SUPERTYPE_GAS_GIANT) ? 0.045 : 0.15;
+			const double maxAtmosHeight = GetRadius() * maxAtmosRatio;
+			if (m_atmosRadius > maxAtmosHeight) {
+				m_atmosHeightScale = m_atmosRadius / maxAtmosHeight;
+				m_atmosRadius = maxAtmosHeight;
+				m_tropopause /= m_atmosHeightScale;
+			}
+		}
 	}
 }
 
@@ -722,9 +744,10 @@ void SystemBody::CalcAtmosphereParams(AtmosphereParameters &params) const
 	const double M = m_type == TYPE_PLANET_GAS_GIANT ? 0.0023139903 : 0.02897f; // in kg/mol
 
 	float atmosScaleHeight = static_cast<float>(GAS_CONSTANT_R * T / (M * g));
+	const float effScaleHeight = std::max(1.0f, atmosScaleHeight / static_cast<float>(m_atmosHeightScale));
 
 	// min of 2.0 corresponds to a scale height of 1/20 of the planet's radius,
-	params.atmosInvScaleHeight = std::max(20.0f, static_cast<float>(GetRadius() / atmosScaleHeight));
+	params.atmosInvScaleHeight = std::max(20.0f, static_cast<float>(GetRadius() / effScaleHeight));
 
 	params.atmosRadius = 1.0f + static_cast<float>(m_atmosRadius) / GetRadius();
 
