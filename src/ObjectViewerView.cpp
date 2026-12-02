@@ -1392,6 +1392,10 @@ void ObjectViewerView::DrawControlsWindow()
 		if (ImGui::SliderInt("Water Quality", &waterQ, 0, 3))
 			Pi::config->SetInt("WaterQuality", waterQ);
 
+		int iceQ = Clamp(Pi::config->Int("IceQuality", 3), 0, 4);
+		if (ImGui::SliderInt("Ice Quality", &iceQ, 0, 4))
+			Pi::config->SetInt("IceQuality", iceQ);
+
 		int scatterQ = Clamp(Pi::config->Int("SurfaceScatterQuality", 3), 0, 4);
 		if (ImGui::SliderInt("Scatter Quality", &scatterQ, 0, 4))
 			Pi::config->SetInt("SurfaceScatterQuality", scatterQ);

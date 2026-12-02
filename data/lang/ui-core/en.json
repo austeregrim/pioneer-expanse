@@ -1535,6 +1535,14 @@
     "description": "",
     "message": "Hyperspace range"
   },
+  "ICE_QUALITY": {
+    "description": "Label of the ice surface quality dropdown in the video settings menu",
+    "message": "Ice Surface Quality"
+  },
+  "ICE_QUALITY_DESC": {
+    "description": "Tooltip of the ice surface quality dropdown in the video settings menu",
+    "message": "Controls reflective ice glazing, subsurface 3D fracture depth, layered reflections, and crystal glints. Lower values significantly improve FPS on icy worlds (applies immediately)."
+  },
   "ILLEGAL_COMMODITIES": {
     "description": "Commodities illegal in the current system or polity",
     "message": "Illegal Commodities"

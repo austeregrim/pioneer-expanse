@@ -598,6 +598,19 @@ static int l_engine_set_water_quality(lua_State *l)
 	return 0;
 }
 
+static int l_engine_get_ice_quality(lua_State *l)
+{
+	lua_pushinteger(l, Clamp(Pi::config->Int("IceQuality", 3), 0, 4));
+	return 1;
+}
+
+static int l_engine_set_ice_quality(lua_State *l)
+{
+	const int level = Clamp(int(luaL_checkinteger(l, 1)), 0, 4);
+	Pi::config->SetInt("IceQuality", level);
+	return 0;
+}
+
 static int l_engine_get_atmosphere_quality(lua_State *l)
 {
 	lua_pushinteger(l, Clamp(Pi::config->Int("AtmosphereQuality", 3), 0, 4));
@@ -1333,6 +1346,8 @@ void LuaEngine::Register()
 		{ "SetVolumetricRings", l_engine_set_volumetric_rings },
 		{ "GetWaterQuality", l_engine_get_water_quality },
 		{ "SetWaterQuality", l_engine_set_water_quality },
+		{ "GetIceQuality", l_engine_get_ice_quality },
+		{ "SetIceQuality", l_engine_set_ice_quality },
 		{ "GetAtmosphereQuality", l_engine_get_atmosphere_quality },
 		{ "SetAtmosphereQuality", l_engine_set_atmosphere_quality },
 		{ "GetSurfaceScatterQuality", l_engine_get_surface_scatter_quality },

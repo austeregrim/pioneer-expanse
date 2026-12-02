@@ -151,6 +151,7 @@ private:
 	RefCountedPtr<Graphics::Texture> m_texOceanChop;
 	RefCountedPtr<Graphics::Texture> m_texTerrainRegolith;
 	RefCountedPtr<Graphics::Texture> m_texTerrainCliff;
+	RefCountedPtr<Graphics::Texture> m_texTerrainIce;
 	RefCountedPtr<Graphics::Material> m_cloudMaterial;
 	RefCountedPtr<Graphics::Material> m_cloudInsideMaterial;
 	RefCountedPtr<Graphics::Material> m_cloudAboveMaterial;
