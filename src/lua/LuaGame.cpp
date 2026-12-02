@@ -116,7 +116,7 @@ static void onSaveGameStatsJobFinished(std::string_view filename, const Json &ro
 		}
 
 		int saveVersion = rootNode["version"].get<int>();
-		t.Set("compatible", saveVersion == SaveGameManager::CurrentSaveVersion());
+		t.Set("compatible", SaveGameManager::IsSaveVersionCompatible(saveVersion));
 
 	} catch (const Json::type_error &) {
 		t.Set("compatible", false);

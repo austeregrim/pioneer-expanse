@@ -15,9 +15,14 @@
 
 static const char s_saveDirName[] = "savefiles";
 
-// SAVEBUMP: increment before release after breaking saved-game compatibility
-// Last incremented: 02/2026 prior to 02-03-2026 release
-static const int s_saveVersion = 92;
+// Save format version range supported by this build.
+// Increment s_saveVersion when adding new serialized fields/structures so older builds
+// reject future saves. Keep s_minSupportedSaveVersion unchanged while older saves remain
+// backwards-compatible via default values/migrations, and raise it only when intentionally
+// dropping support for older saves.
+static const int s_minSupportedSaveVersion = 92;
+static const int s_saveVersion = 93;
+static_assert(s_minSupportedSaveVersion <= s_saveVersion, "Minimum supported save version cannot exceed current save version");
 
 // A simple job to load a savegame into a Json object
 class LoadGameToJsonJob : public Job
@@ -56,6 +61,16 @@ void SaveGameManager::Uninit()
 int SaveGameManager::CurrentSaveVersion()
 {
 	return s_saveVersion;
+}
+
+int SaveGameManager::MinSupportedSaveVersion()
+{
+	return s_minSupportedSaveVersion;
+}
+
+bool SaveGameManager::IsSaveVersionCompatible(int version)
+{
+	return version >= s_minSupportedSaveVersion && version <= s_saveVersion;
 }
 
 const std::string SaveGameManager::GetSaveGameDirectory()

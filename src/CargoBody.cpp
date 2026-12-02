@@ -45,7 +45,7 @@ CargoBody::CargoBody(const Json &jsonObj, Space *space) :
 		Init();
 		m_hitpoints = cargoBodyObj["hit_points"];
 		m_selfdestructTimer = cargoBodyObj["self_destruct_timer"];
-		m_quantity = cargoBodyObj.value("quantity", 1); // SAVEBUMP
+		m_quantity = cargoBodyObj.value("quantity", 1);
 		m_sourceTag = cargoBodyObj.value("source_tag", std::string());
 	} catch (Json::type_error &) {
 		throw SavedGameCorruptException();

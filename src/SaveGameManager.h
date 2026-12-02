@@ -18,8 +18,17 @@ public:
 	static void Init();
 	static void Uninit();
 
-	/** Return currently supported version of the save game format. */
+	/** Return the version written to newly saved game files. */
 	static int CurrentSaveVersion();
+
+	/** Return the oldest save game version supported by this build. */
+	static int MinSupportedSaveVersion();
+
+	/** Return true if a save game of the given version can be loaded by this build
+	 * (within [MinSupportedSaveVersion(), CurrentSaveVersion()], rejecting both
+	 * too-old saves and newer future saves).
+	 */
+	static bool IsSaveVersionCompatible(int version);
 
 	/** Return the savegame direcotry name.
 	 * NOTE: This should only be used for logging purposes. The game nor any
