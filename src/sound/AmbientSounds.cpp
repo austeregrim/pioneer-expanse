@@ -75,6 +75,7 @@ struct PendingThunder {
 	float volL = 0.0f;
 	float volR = 0.0f;
 	uint32_t sampleIdx = 0;
+	bool isExplosion = false;
 };
 
 static uint32_t s_lastLightningSeed = 0;
@@ -233,7 +234,10 @@ static void UpdateWeatherSounds(float v_env, bool isExterior)
 
 	if (sbody && weather.lightningActivity > 0.05 && altFade > 0.05f) {
 		const LightningFlash flash = WeatherSystem::SampleLightningFlash(sbody->GetSeed(), gameTime, weather.lightningActivity);
-		if (flash.triggeredThisWindow && flash.boltSeed != 0 && flash.boltSeed != s_lastLightningSeed) {
+		const bool isHeavy = (flash.strikeType != LightningStrikeType::STANDARD_DOWNWARD);
+		const bool readyToThunder = flash.triggeredThisWindow && flash.boltSeed != 0 &&
+			(!isHeavy || flash.strokeIntensity >= 0.20f);
+		if (readyToThunder && flash.boltSeed != s_lastLightningSeed) {
 			s_lastLightningSeed = flash.boltSeed;
 			const size_t maxQueued = (Pi::game->GetTimeAccel() > Game::TIMEACCEL_1X) ? 1u : 4u;
 			if (s_pendingThunders.size() < maxQueued) {
@@ -246,11 +250,26 @@ static void UpdateWeatherSounds(float v_env, bool isExterior)
 				const float delaySec = Clamp(flash.distanceM / 340.0f, 0.9f, 6.5f);
 				const float distAtten = Clamp(1.18f - (flash.distanceM / 5800.0f), 0.32f, 1.0f);
 				const float hullScale = isExterior ? 1.0f : 0.74f;
+				const float heavyGain = isHeavy ? 1.12f : 1.0f;
 				// Note: Sound::PlaySfx already scales by Sound::GetSfxVolume() inside the backend
-				const float baseVol = Clamp(0.95f * distAtten * Clamp(densityGain, 0.35f, 1.25f) * altFade * hullScale, 0.16f, 1.0f);
+				const float baseVol = Clamp(0.95f * heavyGain * distAtten * Clamp(densityGain, 0.35f, 1.25f) * altFade * hullScale, 0.16f, 1.0f);
 				const float volL = Clamp(baseVol * (1.0f - pan * 0.45f), 0.08f, 1.0f);
 				const float volR = Clamp(baseVol * (1.0f + pan * 0.45f), 0.08f, 1.0f);
-				s_pendingThunders.push_back({ delaySec, volL, volR, flash.boltSeed % 4u });
+				s_pendingThunders.push_back({ delaySec, volL, volR, flash.boltSeed % 4u, false });
+
+				if (isHeavy && flash.restrikeCount >= 2 && s_pendingThunders.size() < maxQueued) {
+					s_pendingThunders.push_back({ delaySec + 0.42f, Clamp(volL * 0.68f, 0.08f, 1.0f), Clamp(volR * 0.68f, 0.08f, 1.0f), (flash.boltSeed + 1u) % 4u, false });
+				}
+
+				if (isHeavy && s_pendingThunders.size() < maxQueued) {
+					const LightningPalette palette = WeatherSystem::ComputeLightningPalette(
+						sbody->GetAtmosOxidizing(), sbody->GetAtmSurfaceDensity(), sbody->GetAtmSurfacePressure(),
+						double(sbody->GetAverageTemp()), sbody->GetVolcanicity(), weather.precipType);
+					if (palette.fireballStrength >= 0.35f) {
+						const float expGain = Clamp(0.72f * palette.fireballStrength, 0.25f, 0.85f);
+						s_pendingThunders.push_back({ delaySec, Clamp(volL * expGain, 0.08f, 1.0f), Clamp(volR * expGain, 0.08f, 1.0f), 0u, true });
+					}
+				}
 			}
 		}
 	}
@@ -261,7 +280,8 @@ static void UpdateWeatherSounds(float v_env, bool isExterior)
 		for (auto it = s_pendingThunders.begin(); it != s_pendingThunders.end();) {
 			it->delaySec -= dt;
 			if (it->delaySec <= 0.0f) {
-				Sound::PlaySfx(s_thunderSamples[it->sampleIdx], it->volL, it->volR, 0);
+				const char *sampleName = it->isExplosion ? "Explosion_1" : s_thunderSamples[it->sampleIdx];
+				Sound::PlaySfx(sampleName, it->volL, it->volR, 0);
 				it = s_pendingThunders.erase(it);
 			} else {
 				++it;

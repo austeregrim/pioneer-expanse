@@ -78,6 +78,7 @@ namespace {
 		params.lapseRateKPerM = Clamp(dryLapse * moistDamping, 0.0018, 0.0085);
 		params.aglM = aglM;
 		params.axialTiltRad = sbody->GetAxialTilt();
+		params.atmosOxidizing = sbody->GetAtmosOxidizing();
 		params.seed = sbody->GetSeed();
 
 		// Resolve orbital position around parent star (walking up for moons) for true seasonal subsolar latitude
@@ -218,6 +219,7 @@ WeatherState WeatherSystem::SampleFromParams(const WeatherPlanetParams &params, 
 	}
 
 	out.hasAtmosphere = true;
+	out.atmosChemistry = ClassifyAtmosChemistry(params.atmosOxidizing);
 
 	vector3d east, north, up;
 	BuildLocalENU(posRotFrame, east, north, up);
@@ -479,26 +481,283 @@ LightningFlash WeatherSystem::SampleLightningFlash(uint32_t planetSeed, double g
 		return flash;
 
 	const double rOffset = HashToUnitDouble(baseKey + 2ULL);
-	const double triggerOffset = 0.4 + rOffset * std::max(0.1, slotPeriod - 1.6);
-	const double localT = slotPhase - triggerOffset;
+	const double heavyProb = Clamp((act - 0.40) / 0.45, 0.0, 1.0) * 0.82;
+	const bool isHeavy = HashToUnitDouble(baseKey + 6ULL) < heavyProb;
 
-	// Smooth 0.88s multi-frame envelope: soft attack, double-stroke peak flicker, and lingering plasma afterglow
-	if (localT < 0.0 || localT >= 0.88)
-		return flash;
+	if (!isHeavy) {
+		flash.strikeType = LightningStrikeType::STANDARD_DOWNWARD;
+		const double duration = 0.58;
+		const double triggerOffset = 0.4 + rOffset * std::max(0.1, slotPeriod - duration - 0.6);
+		const double localT = slotPhase - triggerOffset;
+		if (localT < 0.0 || localT >= duration)
+			return flash;
 
-	const double attack = Clamp(localT / 0.045, 0.0, 1.0);
-	const double smoothAttack = attack * attack * (3.0 - 2.0 * attack);
-	const double pulse1 = std::exp(-std::pow((localT - 0.09) / 0.075, 2.0));
-	const double pulse2 = 0.72 * std::exp(-std::pow((localT - 0.25) / 0.090, 2.0));
-	const double tailGate = 1.0 - std::pow(Clamp(localT / 0.88, 0.0, 1.0), 3.0);
-	const double afterglow = 0.48 * std::exp(-std::max(0.0, localT - 0.10) * 3.4) * tailGate;
-	const double envelope = smoothAttack * std::max(std::min(1.0, pulse1 + pulse2 * 0.85), afterglow);
-	flash.intensity = float(Clamp(envelope * (0.65 + 0.35 * act), 0.0, 1.0));
+		const double smoothAttack = Smoothstep(0.0, 0.045, localT);
+		const double pulse1 = std::exp(-std::pow((localT - 0.075) / 0.055, 2.0));
+		const double pulse2 = 0.55 * std::exp(-std::pow((localT - 0.19) / 0.065, 2.0));
+		const double tailDecay = 1.0 - Smoothstep(duration - 0.20, duration, localT);
+		const double afterglow = 0.36 * std::exp(-std::max(0.0, localT - 0.08) * 5.2) * tailDecay;
+		const double envelope = smoothAttack * tailDecay * std::max(std::min(1.0, pulse1 + pulse2 * 0.85), afterglow);
+
+		flash.leaderProgress = 1.0f;
+		flash.leaderIntensity = 0.0f;
+		flash.restrikeCount = 1;
+		flash.cloudVioletTint = 0.12f;
+		flash.strokeIntensity = float(Clamp(envelope * (0.55 + 0.38 * act), 0.0, 1.0));
+		flash.cloudFlashIntensity = float(Clamp(envelope * (0.48 + 0.38 * act), 0.0, 1.0));
+		flash.residualIntensity = float(Clamp(0.18 * afterglow * smoothAttack, 0.0, 1.0));
+		if (localT >= 0.04) {
+			const double fbT = localT - 0.04;
+			const double fbProg = Clamp(fbT / (duration - 0.04), 0.0, 1.0);
+			const double fbInt = Smoothstep(0.0, 0.04, fbT) * std::exp(-fbT * 4.2) * tailDecay * 0.62;
+			flash.fireballProgress = float(fbProg);
+			flash.fireballIntensity = float(Clamp(fbInt, 0.0, 1.0));
+		}
+		flash.intensity = float(Clamp(std::max(double(flash.strokeIntensity), double(flash.cloudFlashIntensity) * 0.85), 0.0, 1.0));
+		flash.durationSec = float(duration);
+	} else {
+		flash.strikeType = (HashToUnitDouble(baseKey + 7ULL) < 0.48)
+			? LightningStrikeType::HEAVY_UPWARD_SPRITE
+			: LightningStrikeType::HEAVY_DOWNWARD_SUPERBOLT;
+
+		const int numFlashes = (HashToUnitDouble(baseKey + 8ULL) < 0.50) ? 2 : 3;
+		const double preShockDur = 0.42 + 0.14 * HashToUnitDouble(baseKey + 9ULL);
+		const double leaderDur = 0.38 + 0.14 * HashToUnitDouble(baseKey + 10ULL);
+		const double mainStart = preShockDur + leaderDur;
+		const double restrikeGap = 0.28 + 0.07 * HashToUnitDouble(baseKey + 11ULL);
+		const double lastFlashT = mainStart + double(numFlashes - 1) * restrikeGap;
+		const double fadeDur = 0.56 + 0.14 * HashToUnitDouble(baseKey + 12ULL);
+		const double duration = lastFlashT + fadeDur;
+
+		const double triggerOffset = 0.4 + rOffset * std::max(0.1, slotPeriod - duration - 0.6);
+		const double localT = slotPhase - triggerOffset;
+		if (localT < 0.0 || localT >= duration)
+			return flash;
+
+		const double globalAttack = Smoothstep(0.0, 0.065, localT);
+		const double globalTail = 1.0 - Smoothstep(duration - 0.24, duration, localT);
+
+		// Phase 1: Internal cloud pre-shocks (violet shock -> bright white-blue shock)
+		const double pre1 = 0.65 * std::exp(-std::pow((localT - preShockDur * 0.26) / (preShockDur * 0.15), 2.0));
+		const double pre2 = 0.94 * std::exp(-std::pow((localT - preShockDur * 0.68) / (preShockDur * 0.18), 2.0));
+
+		// Phase 2: Progressive branching violet leader / sprite growth
+		const double u = Clamp((localT - preShockDur) / leaderDur, 0.0, 1.0);
+		const double leaderProg = (localT < preShockDur) ? 0.0 : (localT >= mainStart ? 1.0 : std::pow(u, 1.25));
+		double leaderInt = 0.0;
+		if (localT >= preShockDur && localT < mainStart) {
+			leaderInt = Smoothstep(0.0, 0.12, u) * (0.55 + 0.45 * u);
+		} else if (localT >= mainStart) {
+			leaderInt = std::exp(-(localT - mainStart) / 0.10) * globalTail;
+		}
+		const double cloudLeader = Smoothstep(preShockDur - 0.05, preShockDur + 0.08, localT) *
+			(1.0 - Smoothstep(mainStart, mainStart + 0.18, localT)) * (0.60 + 0.28 * leaderProg);
+
+		// Phase 3 & 4: Major return stroke + 2 or 3 restrikes
+		const double s0 = 1.00 * std::exp(-std::pow((localT - (mainStart + 0.035)) / 0.082, 2.0));
+		const double s1 = 0.88 * std::exp(-std::pow((localT - (mainStart + restrikeGap)) / 0.058, 2.0));
+		const double s2 = (numFlashes >= 3)
+			? (0.74 * std::exp(-std::pow((localT - (mainStart + 2.0 * restrikeGap)) / 0.052, 2.0)))
+			: 0.0;
+		const double strokeGate = Smoothstep(mainStart - 0.025, mainStart + 0.012, localT) * globalTail;
+		const double strokeInt = Clamp(std::max({ s0, s1, s2 }) * strokeGate, 0.0, 1.0);
+
+		// Residual superheated plasma filament (between restrikes & cooling fadeout)
+		const double postMain = Smoothstep(mainStart, mainStart + 0.04, localT);
+		const double residualInt = Clamp(0.46 * std::exp(-std::max(0.0, localT - lastFlashT) * 3.6) * postMain * globalTail, 0.0, 0.55);
+
+		// Combined cloud glow & violet tint
+		const double cloudBase = std::max({ pre1, pre2, cloudLeader, 0.16 * (1.0 - Smoothstep(mainStart, mainStart + 0.25, localT)) });
+		const double cloudStroke = Clamp(strokeInt * 1.05 + residualInt * 0.42, 0.0, 1.0);
+		const double cloudInt = Clamp(std::max(cloudBase, cloudStroke) * globalAttack * globalTail, 0.0, 1.0);
+
+		const double violetPre = (pre1 > 0.01) ? (pre1 / (pre1 + pre2 + 0.05)) * 0.90 : 0.0;
+		const double violetLead = 0.78 * Smoothstep(preShockDur - 0.05, preShockDur + 0.05, localT) *
+			(1.0 - Smoothstep(mainStart - 0.02, mainStart + 0.14, localT));
+		const double violetStroke = ((flash.strikeType == LightningStrikeType::HEAVY_UPWARD_SPRITE) ? 0.35 : 0.18) * strokeInt;
+		const double violetTint = Clamp(std::max({ violetPre, violetLead, violetStroke }), 0.0, 1.0);
+
+		const double rawInt = std::max({ cloudInt * 0.92, strokeInt, leaderInt * 0.35, residualInt * 0.28 });
+
+		flash.leaderProgress = float(leaderProg);
+		flash.leaderIntensity = float(Clamp(leaderInt, 0.0, 1.0));
+		flash.strokeIntensity = float(strokeInt);
+		flash.residualIntensity = float(residualInt);
+		if (localT >= mainStart) {
+			const double fbT = localT - mainStart;
+			const double fbDur = std::max(0.45, std::min(duration - mainStart, 1.05));
+			const double fbProg = Clamp(fbT / fbDur, 0.0, 1.0);
+			const double fbInt = Smoothstep(0.0, 0.055, fbT) * (std::exp(-fbT * 2.15) + 0.28 * strokeInt) * globalTail;
+			flash.fireballProgress = float(fbProg);
+			flash.fireballIntensity = float(Clamp(fbInt, 0.0, 1.0));
+		}
+		flash.cloudFlashIntensity = float(cloudInt);
+		flash.cloudVioletTint = float(violetTint);
+		flash.intensity = float(Clamp(rawInt * (0.72 + 0.28 * act), 0.0, 1.0));
+		flash.durationSec = float(duration);
+		flash.restrikeCount = uint8_t(numFlashes);
+	}
+
 	flash.distanceM = float(950.0 + 3550.0 * HashToUnitDouble(baseKey + 3ULL));
 	flash.azimuthRad = float(HashToUnitDouble(baseKey + 4ULL) * 2.0 * M_PI);
 	flash.boltSeed = static_cast<uint32_t>(SplitMix64(baseKey + 5ULL)) | 1u;
 	flash.triggeredThisWindow = true;
 	return flash;
+}
+
+AtmosChemistry WeatherSystem::ClassifyAtmosChemistry(double atmosOxidizing)
+{
+	if (atmosOxidizing > 0.95)
+		return AtmosChemistry::O2_N2;
+	if (atmosOxidizing > 0.70)
+		return AtmosChemistry::CO2;
+	if (atmosOxidizing > 0.65)
+		return AtmosChemistry::CO;
+	if (atmosOxidizing > 0.55)
+		return AtmosChemistry::CH4_METHANE;
+	if (atmosOxidizing > 0.30)
+		return AtmosChemistry::H2;
+	if (atmosOxidizing > 0.20)
+		return AtmosChemistry::HE;
+	if (atmosOxidizing > 0.15)
+		return AtmosChemistry::AR;
+	if (atmosOxidizing > 0.10)
+		return AtmosChemistry::SO2_SULFUR;
+	return AtmosChemistry::N2;
+}
+
+LightningPalette WeatherSystem::ComputeLightningPalette(double atmosOxidizing, double surfaceDensityKgM3,
+	double surfacePressureAtm, double averageTempK, double volcanicity, PrecipitationType precipType)
+{
+	LightningPalette p;
+	const AtmosChemistry chem = ClassifyAtmosChemistry(atmosOxidizing);
+
+	switch (chem) {
+	case AtmosChemistry::O2_N2:
+		p.boltCoreRgb = vector3f(245.0f, 250.0f, 255.0f);
+		p.boltMidRgb = vector3f(135.0f, 192.0f, 255.0f);
+		p.boltOuterRgb = vector3f(72.0f, 112.0f, 230.0f);
+		p.leaderCoreRgb = vector3f(230.0f, 194.0f, 255.0f);
+		p.leaderMidRgb = vector3f(160.0f, 88.0f, 255.0f);
+		p.leaderOuterRgb = vector3f(106.0f, 38.0f, 255.0f);
+		p.cloudMainRgb = vector3f(0.76f, 0.88f, 1.00f);
+		p.cloudPreRgb = vector3f(0.74f, 0.46f, 1.00f);
+		break;
+	case AtmosChemistry::CO2:
+		// Golden-peach / warm amber-white bolts + rose-magenta CO2+ leaders
+		p.boltCoreRgb = vector3f(255.0f, 244.0f, 224.0f);
+		p.boltMidRgb = vector3f(255.0f, 188.0f, 112.0f);
+		p.boltOuterRgb = vector3f(235.0f, 118.0f, 64.0f);
+		p.leaderCoreRgb = vector3f(255.0f, 205.0f, 230.0f);
+		p.leaderMidRgb = vector3f(235.0f, 108.0f, 170.0f);
+		p.leaderOuterRgb = vector3f(185.0f, 48.0f, 130.0f);
+		p.cloudMainRgb = vector3f(1.00f, 0.78f, 0.56f);
+		p.cloudPreRgb = vector3f(0.95f, 0.52f, 0.76f);
+		break;
+	case AtmosChemistry::CO:
+		// Icy turquoise-cyan bolts + cerulean-violet leaders
+		p.boltCoreRgb = vector3f(230.0f, 255.0f, 255.0f);
+		p.boltMidRgb = vector3f(92.0f, 232.0f, 245.0f);
+		p.boltOuterRgb = vector3f(42.0f, 160.0f, 225.0f);
+		p.leaderCoreRgb = vector3f(200.0f, 230.0f, 255.0f);
+		p.leaderMidRgb = vector3f(95.0f, 155.0f, 255.0f);
+		p.leaderOuterRgb = vector3f(72.0f, 82.0f, 235.0f);
+		p.cloudMainRgb = vector3f(0.48f, 0.92f, 1.00f);
+		p.cloudPreRgb = vector3f(0.52f, 0.68f, 1.00f);
+		break;
+	case AtmosChemistry::CH4_METHANE: {
+		// C2 Swan-band emerald-teal/cyan bolts + turquoise-violet leaders
+		p.boltCoreRgb = vector3f(225.0f, 255.0f, 246.0f);
+		p.boltMidRgb = vector3f(68.0f, 242.0f, 198.0f);
+		p.boltOuterRgb = vector3f(24.0f, 180.0f, 145.0f);
+		p.leaderCoreRgb = vector3f(192.0f, 248.0f, 255.0f);
+		p.leaderMidRgb = vector3f(88.0f, 210.0f, 230.0f);
+		p.leaderOuterRgb = vector3f(82.0f, 110.0f, 235.0f);
+		p.cloudMainRgb = vector3f(0.38f, 0.96f, 0.80f);
+		p.cloudPreRgb = vector3f(0.45f, 0.72f, 1.00f);
+
+		const double denseFactor = Smoothstep(0.65, 2.2, std::max(surfaceDensityKgM3, surfacePressureAtm));
+		const double warmBoost = 0.65 + 0.35 * Smoothstep(110.0, 260.0, averageTempK) +
+			0.25 * Smoothstep(0.15, 0.65, volcanicity);
+		p.fireballStrength = float(Clamp(denseFactor * warmBoost, 0.0, 1.0));
+		break;
+	}
+	case AtmosChemistry::H2:
+		// Balmer-series electric magenta / hot pink-rose
+		p.boltCoreRgb = vector3f(255.0f, 228.0f, 248.0f);
+		p.boltMidRgb = vector3f(255.0f, 96.0f, 198.0f);
+		p.boltOuterRgb = vector3f(215.0f, 38.0f, 165.0f);
+		p.leaderCoreRgb = vector3f(255.0f, 198.0f, 245.0f);
+		p.leaderMidRgb = vector3f(240.0f, 75.0f, 215.0f);
+		p.leaderOuterRgb = vector3f(165.0f, 30.0f, 200.0f);
+		p.cloudMainRgb = vector3f(1.00f, 0.48f, 0.84f);
+		p.cloudPreRgb = vector3f(0.86f, 0.34f, 0.96f);
+		break;
+	case AtmosChemistry::HE:
+		// Warm champagne-gold / peach-amber
+		p.boltCoreRgb = vector3f(255.0f, 248.0f, 228.0f);
+		p.boltMidRgb = vector3f(255.0f, 208.0f, 128.0f);
+		p.boltOuterRgb = vector3f(235.0f, 152.0f, 68.0f);
+		p.leaderCoreRgb = vector3f(255.0f, 225.0f, 185.0f);
+		p.leaderMidRgb = vector3f(245.0f, 165.0f, 95.0f);
+		p.leaderOuterRgb = vector3f(210.0f, 105.0f, 52.0f);
+		p.cloudMainRgb = vector3f(1.00f, 0.85f, 0.58f);
+		p.cloudPreRgb = vector3f(0.96f, 0.68f, 0.44f);
+		break;
+	case AtmosChemistry::AR:
+		// Vivid royal lavender-violet
+		p.boltCoreRgb = vector3f(242.0f, 232.0f, 255.0f);
+		p.boltMidRgb = vector3f(178.0f, 125.0f, 255.0f);
+		p.boltOuterRgb = vector3f(122.0f, 62.0f, 245.0f);
+		p.leaderCoreRgb = vector3f(235.0f, 205.0f, 255.0f);
+		p.leaderMidRgb = vector3f(168.0f, 88.0f, 255.0f);
+		p.leaderOuterRgb = vector3f(115.0f, 42.0f, 235.0f);
+		p.cloudMainRgb = vector3f(0.76f, 0.56f, 1.00f);
+		p.cloudPreRgb = vector3f(0.68f, 0.42f, 1.00f);
+		break;
+	case AtmosChemistry::SO2_SULFUR:
+		// Electric chartreuse / sulfur-gold
+		p.boltCoreRgb = vector3f(248.0f, 255.0f, 220.0f);
+		p.boltMidRgb = vector3f(212.0f, 245.0f, 68.0f);
+		p.boltOuterRgb = vector3f(165.0f, 205.0f, 28.0f);
+		p.leaderCoreRgb = vector3f(235.0f, 255.0f, 185.0f);
+		p.leaderMidRgb = vector3f(175.0f, 235.0f, 58.0f);
+		p.leaderOuterRgb = vector3f(115.0f, 185.0f, 34.0f);
+		p.cloudMainRgb = vector3f(0.86f, 0.98f, 0.38f);
+		p.cloudPreRgb = vector3f(0.72f, 0.92f, 0.32f);
+		break;
+	case AtmosChemistry::N2:
+	default:
+		// Deep sapphire-blue + intense ultraviolet-indigo sprites
+		p.boltCoreRgb = vector3f(232.0f, 242.0f, 255.0f);
+		p.boltMidRgb = vector3f(92.0f, 148.0f, 255.0f);
+		p.boltOuterRgb = vector3f(45.0f, 78.0f, 235.0f);
+		p.leaderCoreRgb = vector3f(212.0f, 185.0f, 255.0f);
+		p.leaderMidRgb = vector3f(128.0f, 68.0f, 255.0f);
+		p.leaderOuterRgb = vector3f(82.0f, 28.0f, 235.0f);
+		p.cloudMainRgb = vector3f(0.54f, 0.74f, 1.00f);
+		p.cloudPreRgb = vector3f(0.58f, 0.36f, 1.00f);
+		break;
+	}
+
+	auto lerpVec = [](const vector3f &a, const vector3f &b, float t) {
+		return a * (1.0f - t) + b * t;
+	};
+
+	if (precipType == PrecipitationType::ASH || volcanicity >= 0.45) {
+		const float ashW = float(Clamp(volcanicity * 0.55, 0.25, 0.48));
+		p.boltOuterRgb = lerpVec(p.boltOuterRgb, vector3f(245.0f, 92.0f, 32.0f), ashW);
+		p.boltMidRgb = lerpVec(p.boltMidRgb, vector3f(255.0f, 155.0f, 82.0f), ashW * 0.65f);
+		p.cloudMainRgb = lerpVec(p.cloudMainRgb, vector3f(1.00f, 0.48f, 0.22f), ashW);
+		p.cloudPreRgb = lerpVec(p.cloudPreRgb, vector3f(0.95f, 0.36f, 0.18f), ashW * 0.75f);
+	} else if (precipType == PrecipitationType::DUST) {
+		const float dustW = 0.38f;
+		p.boltOuterRgb = lerpVec(p.boltOuterRgb, vector3f(235.0f, 148.0f, 62.0f), dustW);
+		p.boltMidRgb = lerpVec(p.boltMidRgb, vector3f(255.0f, 198.0f, 125.0f), dustW * 0.60f);
+		p.cloudMainRgb = lerpVec(p.cloudMainRgb, vector3f(0.96f, 0.66f, 0.36f), dustW);
+	}
+
+	return p;
 }
 
 float WeatherSystem::ComputeTerrainRayVisibility(

@@ -15,9 +15,9 @@ void main(void)
 {
 	if (enhancedGraphics < 0.5) {
 #ifdef USE_SPRITE_ATLAS
-		frag_color = texture(texture0, (gl_PointCoord * coordDownScale) + uv);
+		frag_color = texture(texture0, (gl_PointCoord * coordDownScale) + uv) * material.diffuse;
 #else
-		frag_color = texture(texture0, gl_PointCoord);
+		frag_color = texture(texture0, gl_PointCoord) * material.diffuse;
 #endif
 		return;
 	}
@@ -49,5 +49,5 @@ void main(void)
 	vec3 hotCenter = vec3(1.0, 0.98, 0.94) * exp(-dist * 10.5) * 0.34 * max(max(tint.r, tint.g), tint.b);
 
 	float alpha = clamp(max(texCore.a, (halo + spikeH + spikeV) * 0.78), 0.0, 1.0);
-	frag_color = vec4(coreBoost + glare + hotCenter, alpha);
+	frag_color = vec4(coreBoost + glare + hotCenter, alpha) * material.diffuse;
 }

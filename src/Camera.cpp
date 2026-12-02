@@ -453,29 +453,34 @@ void Camera::Draw(const Body *excludeBody)
 
 	Graphics::VertexArray billboards(Graphics::ATTRIB_POSITION | Graphics::ATTRIB_NORMAL);
 
+	for (const BodyAttrs &attrs : m_sortedBodies) {
+		if (attrs.body == excludeBody)
+			continue;
+		if (attrs.billboard) {
+			billboards.Add(attrs.billboardPos, vector3f(0.f, 0.f, attrs.billboardSize));
+		}
+	}
+
+	if (!billboards.IsEmpty()) {
+		const float billAtten = m_inAtmosphere ? Clamp(0.15f + 0.85f * bgIntensity, 0.15f, 1.0f) : 1.0f;
+		const uint8_t bc = uint8_t(Clamp(billAtten * 255.0f, 0.0f, 255.0f));
+		m_billboardMaterial->diffuse = Color(bc, bc, bc, 255);
+		Graphics::Renderer::MatrixTicket mt(m_renderer, matrix4x4f::Identity);
+		m_renderer->DrawBuffer(&billboards, m_billboardMaterial.get());
+	}
+
 	for (std::list<BodyAttrs>::iterator i = m_sortedBodies.begin(); i != m_sortedBodies.end(); ++i) {
 		BodyAttrs *attrs = &(*i);
 
 		// explicitly exclude a single body if specified (eg player)
-		if (attrs->body == excludeBody)
+		if (attrs->body == excludeBody || attrs->billboard)
 			continue;
-
-		// draw something!
-		if (attrs->billboard) {
-			billboards.Add(attrs->billboardPos, vector3f(0.f, 0.f, attrs->billboardSize));
-			continue;
-		}
 
 		PrepareLighting(attrs->body, attrs->calcAtmosphereLighting, attrs->calcInteriorLighting);
 		attrs->body->Render(m_renderer, this, attrs->viewCoords, attrs->viewTransform);
 	}
 
 	RestoreLighting();
-
-	if (!billboards.IsEmpty()) {
-		Graphics::Renderer::MatrixTicket mt(m_renderer, matrix4x4f::Identity);
-		m_renderer->DrawBuffer(&billboards, m_billboardMaterial.get());
-	}
 
 	if (!m_scenicMode) {
 		float illuminationFactor = 1.f;

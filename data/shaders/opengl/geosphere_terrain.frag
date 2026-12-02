@@ -22,6 +22,7 @@ uniform vec4 WaterParams;
 uniform float enhancedGraphics;
 uniform float uTime;
 uniform vec4 CloudWeather;
+uniform vec3 LightningColor;
 
 in float dist;
 
@@ -665,7 +666,8 @@ void main(void)
 				max(trueSkyRefl, vec3(0.004, 0.006, 0.010)),
 				max(overcastCloudRefl, vec3(0.003, 0.004, 0.007)),
 				clamp(cloudShade * (0.82 + 0.14 * stormShade), 0.0, 0.95));
-			waterSkyRefl += vec3(0.55, 0.72, 1.0) * lightningPulse * 0.22;
+			vec3 lCol = (dot(LightningColor, LightningColor) > 0.001) ? LightningColor : vec3(0.76, 0.88, 1.0);
+			waterSkyRefl += lCol * 0.78 * lightningPulse * 0.22;
 
 			float oceanBodyLit = pow(smoothstep(-0.005, 0.42, maxSunElev), 1.85) * (1.0 - cloudShade * (0.62 + 0.18 * stormShade));
 			float skyLum = dot(waterSkyRefl, vec3(0.2126, 0.7152, 0.0722));
@@ -673,7 +675,7 @@ void main(void)
 			oceanFinal = mix(oceanBase, waterSkyRefl, clamp(waterFresnel * 0.94, 0.03, 0.96));
 			vec3 foamCol = vec3(0.88, 0.93, 0.97) * clamp(oceanBodyLit * 0.92 + skyLum * 0.32 + 0.006, 0.006, 1.0);
 			oceanFinal = mix(oceanFinal, foamCol, surfFoam * 0.82);
-			oceanFinal += vec3(0.58, 0.74, 1.0) * lightningPulse * (0.04 + 0.22 * waterFresnel + 0.10 * surfFoam);
+			oceanFinal += lCol * 0.80 * lightningPulse * (0.04 + 0.22 * waterFresnel + 0.10 * surfFoam);
 		}
 	}
 

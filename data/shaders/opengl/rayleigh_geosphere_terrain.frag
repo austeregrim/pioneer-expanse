@@ -41,6 +41,7 @@ uniform vec4 WaterParams;
 uniform float enhancedGraphics;
 uniform float uTime;
 uniform vec4 CloudWeather;
+uniform vec3 LightningColor;
 
 #define detailScaleHi (PatchDetailFrequency * 4.0)
 #define detailScaleLo (PatchDetailFrequency * 0.5)
@@ -524,7 +525,8 @@ void main(void)
 #endif
 		float landCloudAtten = 1.0 - cloudShade * (0.52 + 0.24 * stormShade);
 		landColor *= landCloudAtten;
-		landColor += vec3(0.18, 0.24, 0.34) * lightningPulse * (0.04 + 0.08 * clamp(dot(landNorm, radialUp), 0.0, 1.0));
+		vec3 lCol = (dot(LightningColor, LightningColor) > 0.001) ? LightningColor : vec3(0.76, 0.88, 1.0);
+		landColor += lCol * 0.30 * lightningPulse * (0.04 + 0.08 * clamp(dot(landNorm, radialUp), 0.0, 1.0));
 
 		// Deep ocean color + true reflected sky-dome colors via Rayleigh+Mie LUT along reflect(eyenorm, surfNorm)
 		vec3 oceanColor = vec3(0.0);
@@ -576,7 +578,7 @@ void main(void)
 				mix(vec3(0.055, 0.068, 0.088), vec3(0.024, 0.030, 0.042), stormShade) * cloudReflLit,
 				nightSkyFloor * 0.65);
 			finalSkyRefl = mix(finalSkyRefl, overcastCloudRefl, clamp(cloudShade * (0.82 + 0.14 * stormShade), 0.0, 0.95));
-			finalSkyRefl += vec3(0.55, 0.72, 1.0) * lightningPulse * 0.22;
+			finalSkyRefl += lCol * 0.78 * lightningPulse * 0.22;
 
 			vec3 deepOcean = mix(vec3(0.006, 0.036, 0.110), vec3(0.003, 0.018, 0.042), clamp(cloudShade * 0.72 + stormShade * 0.28, 0.0, 1.0));
 			vec3 crestOcean = mix(vec3(0.018, 0.095, 0.175), vec3(0.009, 0.038, 0.065), clamp(cloudShade * 0.72 + stormShade * 0.28, 0.0, 1.0));
@@ -588,7 +590,7 @@ void main(void)
 			vec3 foamLit = oceanBodyLight * overcastAtten * 0.95 + finalSkyRefl * 0.30 + vec3(0.0012);
 			vec3 foamBase = vec3(0.86, 0.91, 0.95) * foamLit;
 			oceanColor = mix(oceanColor, foamBase, surfFoam * 0.82);
-			oceanColor += vec3(0.58, 0.74, 1.0) * lightningPulse * (0.04 + 0.22 * waterFresnel + 0.10 * surfFoam);
+			oceanColor += lCol * 0.80 * lightningPulse * (0.04 + 0.22 * waterFresnel + 0.10 * surfFoam);
 		}
 
 		// Soft wet-sand transition along the organically perturbed shoreline
