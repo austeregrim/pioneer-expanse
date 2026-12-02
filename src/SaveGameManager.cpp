@@ -21,7 +21,7 @@ static const char s_saveDirName[] = "savefiles";
 // backwards-compatible via default values/migrations, and raise it only when intentionally
 // dropping support for older saves.
 static const int s_minSupportedSaveVersion = 92;
-static const int s_saveVersion = 93;
+static const int s_saveVersion = 94;
 static_assert(s_minSupportedSaveVersion <= s_saveVersion, "Minimum supported save version cannot exceed current save version");
 
 // A simple job to load a savegame into a Json object

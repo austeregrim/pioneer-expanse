@@ -6887,6 +6887,15 @@ Serializer:Register("PlayerFleet", function()
 	}
 end, function(data)
 	loaded_data = normalizeFleetState(data)
+	local okMig, SlotMigration = pcall(require, 'SlotMigration')
+	if okMig and SlotMigration and SlotMigration.MigrateStoredList then
+		for _, entry in ipairs(loaded_data.ships or {}) do
+			if entry.slotSchemaVersion ~= SlotMigration.SCHEMA_VERSION and entry.shipId and type(entry.equipment) == "table" then
+				entry.equipment = SlotMigration.MigrateStoredList(entry.shipId, entry.equipment, "slotId")
+				entry.slotSchemaVersion = SlotMigration.SCHEMA_VERSION
+			end
+		end
+	end
 	fleetState = loaded_data
 end)
 

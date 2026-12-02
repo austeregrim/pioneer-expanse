@@ -45,6 +45,7 @@ public:
 
 	void SetTuning(float longerMult, float quickerMult);
 	bool TriggerBoostCell();
+	void ClearHeat() { m_heat = 0.0f; m_overheated = false; }
 	void Reset();
 	void Update(float timeStep);
 

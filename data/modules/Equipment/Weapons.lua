@@ -16,7 +16,7 @@ local MissileType = EquipTypes.MissileType
 Equipment.Register("laser.pulsecannon_1mw", LaserType.New {
 	l10n_key="PULSECANNON_1MW",
 	price=600, purchasable=true, tech_level=3,
-	mass=2, volume=1.5, capabilities = {},
+	mass=2, volume=1.5, power_draw=1.0, default_priority=3, mount_mode=0, gimbal_cone=0, capabilities = {},
 	slot = { type="weapon.energy.pulsecannon", size=1, hardpoint=true },
 	laser_stats = {
 		lifespan=8, speed=1000, damage=1000, rechargeTime=0.25, length=30,
@@ -28,7 +28,7 @@ Equipment.Register("laser.pulsecannon_1mw", LaserType.New {
 Equipment.Register("laser.pulsecannon_dual_1mw", LaserType.New {
 	l10n_key="PULSECANNON_DUAL_1MW",
 	price=1100, purchasable=true, tech_level=3,
-	mass=4, volume=2, capabilities = {},
+	mass=4, volume=2, power_draw=1.6, default_priority=3, mount_mode=0, gimbal_cone=0, capabilities = {},
 	slot = { type="weapon.energy.pulsecannon", size=2, hardpoint=true },
 	laser_stats = {
 		lifespan=8, speed=1000, damage=1000, rechargeTime=0.25, length=30,
@@ -40,7 +40,7 @@ Equipment.Register("laser.pulsecannon_dual_1mw", LaserType.New {
 Equipment.Register("laser.pulsecannon_2mw", LaserType.New {
 	l10n_key="PULSECANNON_2MW",
 	price=1000, purchasable=true, tech_level=5,
-	mass=3, volume=2.5, capabilities = {},
+	mass=3, volume=2.5, power_draw=1.6, default_priority=3, mount_mode=0, gimbal_cone=0, capabilities = {},
 	slot = { type="weapon.energy.pulsecannon", size=2, hardpoint=true },
 	laser_stats = {
 		lifespan=8, speed=1000, damage=2000, rechargeTime=0.25, length=30,
@@ -52,7 +52,7 @@ Equipment.Register("laser.pulsecannon_2mw", LaserType.New {
 Equipment.Register("laser.pulsecannon_rapid_2mw", LaserType.New {
 	l10n_key="PULSECANNON_RAPID_2MW",
 	price=1800, purchasable=true, tech_level=5,
-	mass=7, volume=7, capabilities={},
+	mass=7, volume=7, power_draw=2.6, default_priority=3, mount_mode=0, gimbal_cone=0, capabilities={},
 	slot = { type="weapon.energy.pulsecannon", size=3, hardpoint=true },
 	laser_stats = {
 		lifespan=8, speed=1000, damage=2000, rechargeTime=0.13, length=30,
@@ -64,7 +64,7 @@ Equipment.Register("laser.pulsecannon_rapid_2mw", LaserType.New {
 Equipment.Register("laser.pulsecannon_4mw", LaserType.New {
 	l10n_key="PULSECANNON_4MW",
 	price=2200, purchasable=true, tech_level=6,
-	mass=10, volume=10, capabilities={},
+	mass=10, volume=10, power_draw=2.8, default_priority=3, mount_mode=0, gimbal_cone=0, capabilities={},
 	slot = { type="weapon.energy.pulsecannon", size=3, hardpoint=true },
 	laser_stats = {
 		lifespan=8, speed=1000, damage=4000, rechargeTime=0.25, length=30,
@@ -76,7 +76,7 @@ Equipment.Register("laser.pulsecannon_4mw", LaserType.New {
 Equipment.Register("laser.pulsecannon_10mw", LaserType.New {
 	l10n_key="PULSECANNON_10MW",
 	price=4900, purchasable=true, tech_level=7,
-	mass=30, volume=30, capabilities={},
+	mass=30, volume=30, power_draw=4.5, default_priority=3, mount_mode=0, gimbal_cone=0, capabilities={},
 	slot = { type="weapon.energy.pulsecannon", size=4, hardpoint=true },
 	laser_stats = {
 		lifespan=8, speed=1000, damage=10000, rechargeTime=0.25, length=30,
@@ -89,7 +89,7 @@ Equipment.Register("laser.pulsecannon_10mw", LaserType.New {
 Equipment.Register("laser.pulsecannon_20mw", LaserType.New {
 	l10n_key="PULSECANNON_20MW",
 	price=12000, purchasable=true, tech_level="MILITARY",
-	mass=55, volume=55, capabilities={},
+	mass=55, volume=55, power_draw=6.8, default_priority=3, mount_mode=0, gimbal_cone=0, capabilities={},
 	slot = { type="weapon.energy.pulsecannon", size=4, hardpoint=true },
 	laser_stats = {
 		lifespan=8, speed=1000, damage=20000, rechargeTime=0.25, length=30,
@@ -105,7 +105,7 @@ Equipment.Register("laser.pulsecannon_20mw", LaserType.New {
 Equipment.Register("laser.beamlaser_1mw", LaserType.New {
 	l10n_key="BEAMLASER_1MW",
 	price=2400, purchasable=true, tech_level=4,
-	mass=3, volume=3, capabilities={},
+	mass=3, volume=3, power_draw=1.3, default_priority=3, mount_mode=0, gimbal_cone=0, capabilities={},
 	slot = { type="weapon.energy.laser", size=1, hardpoint=true },
 	laser_stats = {
 		lifespan=8, speed=1000, damage=1500, rechargeTime=0.25, length=10000,
@@ -118,7 +118,7 @@ Equipment.Register("laser.beamlaser_1mw", LaserType.New {
 Equipment.Register("laser.beamlaser_dual_1mw", LaserType.New {
 	l10n_key="BEAMLASER_DUAL_1MW",
 	price=4800, purchasable=true, tech_level=5,
-	mass=6, volume=6, capabilities={},
+	mass=6, volume=6, power_draw=2.0, default_priority=3, mount_mode=0, gimbal_cone=0, capabilities={},
 	slot = { type="weapon.energy.laser", size=2, hardpoint=true },
 	laser_stats = {
 		lifespan=8, speed=1000, damage=1500, rechargeTime=0.5, length=10000,
@@ -131,11 +131,168 @@ Equipment.Register("laser.beamlaser_dual_1mw", LaserType.New {
 Equipment.Register("laser.beamlaser_2mw", LaserType.New {
 	l10n_key="BEAMLASER_RAPID_2MW",
 	price=5600, purchasable=true, tech_level=6,
-	mass=7, volume=7, capabilities={},
+	mass=7, volume=7, power_draw=2.2, default_priority=3, mount_mode=0, gimbal_cone=0, capabilities={},
 	slot = { type="weapon.energy.laser", size=2, hardpoint=true },
 	laser_stats = {
 		lifespan=8, speed=1000, damage=3000, rechargeTime=0.13, length=20000,
 		width=1, beam=1, dual=0, mining=0, rgba_r = 255, rgba_g = 192, rgba_b = 192, rgba_a = 255,
+		heatrate=0.02, coolrate=0.01
+	},
+	icon_name="equip_beamlaser"
+})
+
+--===============================================
+-- Gimballed Weapons (~20% lower DPS, ±22 deg cone)
+--===============================================
+
+Equipment.Register("laser.pulsecannon_1mw_gimbal", LaserType.New {
+	l10n_key="PULSECANNON_1MW_GIMBAL",
+	price=950, purchasable=true, tech_level=3,
+	mass=2.2, volume=1.5, power_draw=1.1, default_priority=3, mount_mode=1, gimbal_cone=22, capabilities={},
+	slot = { type="weapon.energy.pulsecannon", size=1, hardpoint=true },
+	laser_stats = {
+		lifespan=8, speed=1000, damage=800, rechargeTime=0.25, length=30,
+		width=5, beam=0, dual=0, mining=0, rgba_r = 255, rgba_g = 80, rgba_b = 60, rgba_a = 255
+	},
+	icon_name="equip_pulsecannon"
+})
+
+Equipment.Register("laser.pulsecannon_2mw_gimbal", LaserType.New {
+	l10n_key="PULSECANNON_2MW_GIMBAL",
+	price=1650, purchasable=true, tech_level=5,
+	mass=3.4, volume=2.5, power_draw=1.8, default_priority=3, mount_mode=1, gimbal_cone=22, capabilities={},
+	slot = { type="weapon.energy.pulsecannon", size=2, hardpoint=true },
+	laser_stats = {
+		lifespan=8, speed=1000, damage=1600, rechargeTime=0.25, length=30,
+		width=5, beam=0, dual=0, mining=0, rgba_r = 255, rgba_g = 140, rgba_b = 60, rgba_a = 255
+	},
+	icon_name="equip_pulsecannon"
+})
+
+Equipment.Register("laser.pulsecannon_4mw_gimbal", LaserType.New {
+	l10n_key="PULSECANNON_4MW_GIMBAL",
+	price=3600, purchasable=true, tech_level=6,
+	mass=11, volume=10, power_draw=3.0, default_priority=3, mount_mode=1, gimbal_cone=22, capabilities={},
+	slot = { type="weapon.energy.pulsecannon", size=3, hardpoint=true },
+	laser_stats = {
+		lifespan=8, speed=1000, damage=3200, rechargeTime=0.25, length=30,
+		width=5, beam=0, dual=0, mining=0, rgba_r = 255, rgba_g = 255, rgba_b = 80, rgba_a = 255
+	},
+	icon_name="equip_pulsecannon"
+})
+
+Equipment.Register("laser.pulsecannon_10mw_gimbal", LaserType.New {
+	l10n_key="PULSECANNON_10MW_GIMBAL",
+	price=7800, purchasable=true, tech_level=7,
+	mass=32, volume=30, power_draw=4.8, default_priority=3, mount_mode=1, gimbal_cone=22, capabilities={},
+	slot = { type="weapon.energy.pulsecannon", size=4, hardpoint=true },
+	laser_stats = {
+		lifespan=8, speed=1000, damage=8000, rechargeTime=0.25, length=30,
+		width=5, beam=0, dual=0, mining=0, rgba_r = 80, rgba_g = 255, rgba_b = 80, rgba_a = 255
+	},
+	icon_name="equip_pulsecannon"
+})
+
+Equipment.Register("laser.beamlaser_1mw_gimbal", LaserType.New {
+	l10n_key="BEAMLASER_1MW_GIMBAL",
+	price=3600, purchasable=true, tech_level=4,
+	mass=3.3, volume=3, power_draw=1.4, default_priority=3, mount_mode=1, gimbal_cone=22, capabilities={},
+	slot = { type="weapon.energy.laser", size=1, hardpoint=true },
+	laser_stats = {
+		lifespan=8, speed=1000, damage=1200, rechargeTime=0.25, length=10000,
+		width=1, beam=1, dual=0, mining=0, rgba_r = 255, rgba_g = 80, rgba_b = 140, rgba_a = 255,
+		heatrate=0.02, coolrate=0.01
+	},
+	icon_name="equip_beamlaser"
+})
+
+Equipment.Register("laser.beamlaser_2mw_gimbal", LaserType.New {
+	l10n_key="BEAMLASER_2MW_GIMBAL",
+	price=8200, purchasable=true, tech_level=6,
+	mass=7.5, volume=7, power_draw=2.4, default_priority=3, mount_mode=1, gimbal_cone=22, capabilities={},
+	slot = { type="weapon.energy.laser", size=2, hardpoint=true },
+	laser_stats = {
+		lifespan=8, speed=1000, damage=2400, rechargeTime=0.13, length=20000,
+		width=1, beam=1, dual=0, mining=0, rgba_r = 255, rgba_g = 192, rgba_b = 192, rgba_a = 255,
+		heatrate=0.02, coolrate=0.01
+	},
+	icon_name="equip_beamlaser"
+})
+
+Equipment.Register("laser.beamlaser_4mw_gimbal", LaserType.New {
+	l10n_key="BEAMLASER_4MW_GIMBAL",
+	price=18500, purchasable=true, tech_level=7,
+	mass=14, volume=14, power_draw=3.6, default_priority=3, mount_mode=1, gimbal_cone=22, capabilities={},
+	slot = { type="weapon.energy.laser", size=3, hardpoint=true },
+	laser_stats = {
+		lifespan=8, speed=1000, damage=4200, rechargeTime=0.13, length=24000,
+		width=1.5, beam=1, dual=0, mining=0, rgba_r = 255, rgba_g = 210, rgba_b = 210, rgba_a = 255,
+		heatrate=0.025, coolrate=0.012
+	},
+	icon_name="equip_beamlaser"
+})
+
+--===============================================
+-- Turreted Weapons (~40% lower DPS, 360 deg hemisphere)
+--===============================================
+
+Equipment.Register("laser.pulsecannon_1mw_turret", LaserType.New {
+	l10n_key="PULSECANNON_1MW_TURRET",
+	price=1600, purchasable=true, tech_level=4,
+	mass=2.6, volume=2, power_draw=1.2, default_priority=3, mount_mode=2, gimbal_cone=180, capabilities={},
+	slot = { type="weapon.turret.energy.pulsecannon", size=1, hardpoint=true },
+	laser_stats = {
+		lifespan=8, speed=1000, damage=600, rechargeTime=0.25, length=30,
+		width=5, beam=0, dual=0, mining=0, rgba_r = 255, rgba_g = 110, rgba_b = 60, rgba_a = 255
+	},
+	icon_name="equip_pulsecannon"
+})
+
+Equipment.Register("laser.pulsecannon_2mw_turret", LaserType.New {
+	l10n_key="PULSECANNON_2MW_TURRET",
+	price=3200, purchasable=true, tech_level=5,
+	mass=4.0, volume=3, power_draw=1.9, default_priority=3, mount_mode=2, gimbal_cone=180, capabilities={},
+	slot = { type="weapon.turret.energy.pulsecannon", size=2, hardpoint=true },
+	laser_stats = {
+		lifespan=8, speed=1000, damage=1200, rechargeTime=0.25, length=30,
+		width=5, beam=0, dual=0, mining=0, rgba_r = 255, rgba_g = 160, rgba_b = 60, rgba_a = 255
+	},
+	icon_name="equip_pulsecannon"
+})
+
+Equipment.Register("laser.pulsecannon_4mw_turret", LaserType.New {
+	l10n_key="PULSECANNON_4MW_TURRET",
+	price=6800, purchasable=true, tech_level=6,
+	mass=12, volume=11, power_draw=3.2, default_priority=3, mount_mode=2, gimbal_cone=180, capabilities={},
+	slot = { type="weapon.turret.energy.pulsecannon", size=3, hardpoint=true },
+	laser_stats = {
+		lifespan=8, speed=1000, damage=2400, rechargeTime=0.25, length=30,
+		width=5, beam=0, dual=0, mining=0, rgba_r = 255, rgba_g = 255, rgba_b = 110, rgba_a = 255
+	},
+	icon_name="equip_pulsecannon"
+})
+
+Equipment.Register("laser.beamlaser_1mw_turret", LaserType.New {
+	l10n_key="BEAMLASER_1MW_TURRET",
+	price=5400, purchasable=true, tech_level=5,
+	mass=3.8, volume=3.5, power_draw=1.5, default_priority=3, mount_mode=2, gimbal_cone=180, capabilities={},
+	slot = { type="weapon.turret.energy.laser", size=1, hardpoint=true },
+	laser_stats = {
+		lifespan=8, speed=1000, damage=900, rechargeTime=0.25, length=10000,
+		width=1, beam=1, dual=0, mining=0, rgba_r = 255, rgba_g = 110, rgba_b = 160, rgba_a = 255,
+		heatrate=0.02, coolrate=0.01
+	},
+	icon_name="equip_beamlaser"
+})
+
+Equipment.Register("laser.beamlaser_2mw_turret", LaserType.New {
+	l10n_key="BEAMLASER_2MW_TURRET",
+	price=11800, purchasable=true, tech_level=6,
+	mass=8.2, volume=7.5, power_draw=2.5, default_priority=3, mount_mode=2, gimbal_cone=180, capabilities={},
+	slot = { type="weapon.turret.energy.laser", size=2, hardpoint=true },
+	laser_stats = {
+		lifespan=8, speed=1000, damage=1800, rechargeTime=0.13, length=20000,
+		width=1, beam=1, dual=0, mining=0, rgba_r = 255, rgba_g = 200, rgba_b = 200, rgba_a = 255,
 		heatrate=0.02, coolrate=0.01
 	},
 	icon_name="equip_beamlaser"
@@ -149,7 +306,7 @@ Equipment.Register("laser.beamlaser_2mw", LaserType.New {
 Equipment.Register("laser.small_plasma_accelerator", LaserType.New {
 	l10n_key="SMALL_PLASMA_ACCEL",
 	price=120000, purchasable=true, tech_level=10,
-	mass=22, volume=22, capabilities={},
+	mass=22, volume=22, power_draw=4.5, default_priority=3, mount_mode=0, gimbal_cone=0, capabilities={},
 	slot = { type="weapon.energy.plasma_acc", size=3, hardpoint=true },
 	laser_stats = {
 		lifespan=8, speed=1000, damage=50000, rechargeTime=0.3, length=42,
@@ -162,7 +319,7 @@ Equipment.Register("laser.small_plasma_accelerator", LaserType.New {
 Equipment.Register("laser.large_plasma_accelerator", LaserType.New {
 	l10n_key="LARGE_PLASMA_ACCEL",
 	price=390000, purchasable=true, tech_level=12,
-	mass=50, volume=50, capabilities={},
+	mass=50, volume=50, power_draw=7.0, default_priority=3, mount_mode=0, gimbal_cone=0, capabilities={},
 	slot = { type="weapon.energy.plasma_acc", size=4, hardpoint=true },
 	laser_stats = {
 		lifespan=8, speed=1000, damage=100000, rechargeTime=0.3, length=42,
@@ -178,7 +335,7 @@ Equipment.Register("laser.large_plasma_accelerator", LaserType.New {
 Equipment.Register("laser.miningcannon_5mw", LaserType.New {
 	l10n_key="MININGCANNON_5MW",
 	price=3700, purchasable=true, tech_level=5,
-	mass=6, volume=6, capabilities={},
+	mass=6, volume=6, power_draw=1.8, default_priority=3, mount_mode=0, gimbal_cone=0, capabilities={},
 	slot = { type="weapon.mining", size=2, hardpoint=true },
 	laser_stats = {
 		lifespan=8, speed=1000, damage=5000, rechargeTime=1.5, length=30,
@@ -190,7 +347,7 @@ Equipment.Register("laser.miningcannon_5mw", LaserType.New {
 Equipment.Register("laser.miningcannon_17mw", LaserType.New {
 	l10n_key="MININGCANNON_17MW",
 	price=10600, purchasable=true, tech_level=8,
-	mass=10, volume=10, capabilities={},
+	mass=10, volume=10, power_draw=3.2, default_priority=3, mount_mode=0, gimbal_cone=0, capabilities={},
 	slot = { type="weapon.mining", size=4, hardpoint=true },
 	laser_stats = {
 		lifespan=8, speed=1000, damage=17000, rechargeTime=2, length=30,

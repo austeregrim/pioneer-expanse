@@ -16,19 +16,68 @@
 	"atmospheric_pressure_limit": 4.8,
 	"capacity": 75,
 	"cargo": 78,
-
 	"equipment_slots": {
-		"cabin_s1_1": {
-			"type": "cabin",
-			"size": 1
+		"reactor": {
+			"type": "reactor",
+			"size": 2,
+			"required": true,
+			"default": "reactor.default_s2"
 		},
-		"cabin_s1_2": {
-			"type": "cabin",
-			"size": 1
+		"internal_1": {
+			"type": "internal",
+			"size": 2,
+			"size_min": 1
 		},
-		"cabin_s2_1": {
-			"type": "cabin",
-			"size": 2
+		"internal_2": {
+			"type": "internal",
+			"size": 2,
+			"size_min": 1
+		},
+		"internal_3": {
+			"type": "internal",
+			"size": 1,
+			"size_min": 1
+		},
+		"internal_4": {
+			"type": "internal",
+			"size": 1,
+			"size_min": 1
+		},
+		"computer_1": {
+			"type": "computer",
+			"size": 2,
+			"size_min": 1
+		},
+		"computer_2": {
+			"type": "computer",
+			"size": 1,
+			"size_min": 1
+		},
+		"computer_3": {
+			"type": "computer",
+			"size": 1,
+			"size_min": 1
+		},
+		"utility_s1_1": {
+			"type": "utility",
+			"size": 1,
+			"tag": "tag_utility_s1_1",
+			"hardpoint": true,
+			"size_min": 1
+		},
+		"utility_s1_2": {
+			"type": "utility",
+			"size": 1,
+			"tag": "tag_utility_s1_2",
+			"hardpoint": true,
+			"size_min": 1
+		},
+		"utility_s2_1": {
+			"type": "utility",
+			"size": 2,
+			"size_min": 1,
+			"tag": "tag_utility_s2_1",
+			"hardpoint": true
 		},
 		"weapon_s2_1": {
 			"type": "weapon",
@@ -37,7 +86,10 @@
 			"i18n_key": "HARDPOINT_WEAPON_FRONT",
 			"tag": "tag_weapon_s2_1",
 			"hardpoint": true,
-			"gimbal": [5,5]
+			"gimbal": [
+				5,
+				5
+			]
 		},
 		"weapon_s1_left": {
 			"type": "weapon",
@@ -45,7 +97,11 @@
 			"i18n_key": "HARDPOINT_WEAPON_LEFT",
 			"tag": "tag_weapon_s1_left",
 			"hardpoint": true,
-			"gimbal": [1,1]
+			"gimbal": [
+				1,
+				1
+			],
+			"size_min": 1
 		},
 		"weapon_s1_right": {
 			"type": "weapon",
@@ -53,7 +109,11 @@
 			"i18n_key": "HARDPOINT_WEAPON_RIGHT",
 			"tag": "tag_weapon_s1_right",
 			"hardpoint": true,
-			"gimbal": [1,1]
+			"gimbal": [
+				1,
+				1
+			],
+			"size_min": 1
 		},
 		"missile_rack_s2_left": {
 			"type": "pylon.rack",
@@ -70,43 +130,6 @@
 			"tag": "tag_missile_rack_s2_right",
 			"hardpoint": true,
 			"default": "missile_rack.221"
-		},
-		"utility_s2_1": {
-			"type": "utility",
-			"size": 2,
-			"size_min": 1,
-			"tag": "tag_utility_s2_1",
-			"hardpoint": true
-		},
-		"utility_s1_1": {
-			"type": "utility",
-			"size": 1,
-			"tag": "tag_utility_s1_1",
-			"hardpoint": true
-		},
-		"utility_s1_2": {
-			"type": "utility",
-			"size": 1,
-			"tag": "tag_utility_s1_2",
-			"hardpoint": true
-		},
-		"shield_s2": {
-			"type": "shield",
-			"size": 2,
-			"size_min": 1
-		},
-		"computer_2": {
-			"type": "computer",
-			"size": 1
-		},
-		"computer_3": {
-			"type": "computer",
-			"size": 1
-		},
-		"computer": {
-			"type": "computer",
-			"size": 2,
-			"size_min": 1
 		},
 		"fuel_scoop_s1_left": {
 			"type": "fuel_scoop",
@@ -142,13 +165,16 @@
 			"count": 12
 		}
 	},
-
-	"roles": ["pirate","merchant","mercenary","courier"],
+	"roles": [
+		"pirate",
+		"merchant",
+		"mercenary",
+		"courier"
+	],
 	"effective_exhaust_velocity": 15700000,
 	"thruster_fuel_use": -1.0,
 	"fuel_tank_mass": 116,
 	"hyperdrive_class": 2,
-
 	"forward_thrust": 9440000,
 	"forward_acceleration_cap": 31.392,
 	"reverse_thrust": 5700000,
@@ -161,17 +187,13 @@
 	"left_acceleration_cap": 19.62,
 	"right_thrust": 2080000,
 	"right_acceleration_cap": 19.62,
-
 	"angular_thrust": 56321789,
-
 	"front_cross_section": 78.002,
 	"side_cross_section": 142.002,
 	"top_cross_section": 223.002,
-
 	"front_drag_coeff": 0.4,
 	"side_drag_coeff": 0.8,
 	"top_drag_coeff": 0.9,
-
 	"lift_coeff": 0.3,
 	"aero_stability": 1.4
 }

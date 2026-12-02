@@ -38,14 +38,12 @@ local EquipmentWidget = utils.class("UI.EquipmentWidget", Module)
 
 -- Equipment item grouping by underlying slot kinds
 EquipmentWidget.Sections = {
-	{ name = le.PROPULSION, types = { "engine", "thruster", "hyperdrive" } },
+	{ name = le.CORE_INTERNALS or "Core Internals", types = { "reactor", "thruster", "hyperdrive", "sensor.radar", "hull", "structure" } },
+	{ name = le.DEDICATED_AVIONICS or "Dedicated Avionics", types = { "computer", "sensor.discovery_scanner" } },
 	{ name = le.WEAPONS, type = "weapon" },
 	{ name = le.MISSILES, types = { "pylon", "missile_bay", "missile" } },
-	{ name = le.SHIELDS, type = "shield" },
-	{ name = le.SENSORS, type = "sensor", },
-	{ name = le.COMPUTER_MODULES, type = "computer", },
-	{ name = le.HABITAT, types = { "cabin" } },
-	{ name = le.HULL_MOUNTS, types = { "hull", "utility", "fuel_scoop", "structure" } },
+	{ name = le.UTILITY_MOUNTS or "Utility Mounts", types = { "utility", "fuel_scoop" } },
+	{ name = le.FLEXIBLE_INTERNALS or "Internal Compartments", types = { "internal", "shield", "cabin" } },
 }
 
 --
@@ -483,6 +481,20 @@ equipmentInfoTab = {
 	name = l.EQUIPMENT,
 	---@param self UI.EquipmentWidget
 	draw = function(self)
+		local okPB, PowerBudget = pcall(require, 'PowerBudget')
+		if okPB and PowerBudget and PowerBudget.Compute and self.ship then
+			local pb = PowerBudget.Compute(self.ship, self.ship.AreHardpointsDeployed and self.ship:AreHardpointsDeployed() or false, self.ship.shipId)
+			local cap = math.max(0.1, pb.capacityMW)
+			local col = pb.deployedOverload and colors.alertRed or (pb.retractedOverload and colors.alertRed or colors.uiPrimaryLight)
+			ui.withFont(pionillium.details, function()
+				ui.textColored(col, string.format("Reactor: %.1f MW  |  Retracted: %.1f MW (%.0f%%)  |  Deployed: %.1f MW (%.0f%%)",
+					pb.capacityMW, pb.retractedDrawMW, (pb.retractedDrawMW / cap) * 100, pb.deployedDrawMW, (pb.deployedDrawMW / cap) * 100))
+				if pb.deployedOverload then
+					ui.textColored(colors.alertYellow, "Priority shedding active when hardpoints deploy (P4 -> P3 -> P2).")
+				end
+			end)
+			ui.separator()
+		end
 		ui.withFont(pionillium.body, function()
 			for _, section in ipairs(self.sectionList) do
 				self:drawSlotGroup(section)

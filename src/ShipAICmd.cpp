@@ -375,6 +375,9 @@ AICmdKill::~AICmdKill()
 	m_guns->SetAllGroupsFiring(false);
 	if (m_dBody && m_dBody->IsType(ObjectType::SHIP)) {
 		Ship *ship = static_cast<Ship *>(m_dBody);
+		if (!ship->IsType(ObjectType::PLAYER)) {
+			ship->SetHardpointsDeployed(false);
+		}
 		if (SupercruiseController *sc = ship->GetSupercruise()) {
 			if (sc->GetLockedShip() == m_target && !sc->IsInterdictingPeer(m_target))
 				sc->ClearSupercruiseLock();
@@ -467,6 +470,8 @@ bool AICmdKill::TimeStepUpdate()
 		if (!m_prop->IsDisabled()) {
 			if (SupercruiseController *sc = ship->GetSupercruise()) {
 				if (!sc->IsFsdOffline() && sc->GetCooldown() <= 0.0f) {
+					if (ship->AreHardpointsDeployed())
+						ship->SetHardpointsDeployed(false);
 					const SupercruiseController::Status st = sc->GetStatus();
 					if (st == SupercruiseController::SC_READY)
 						sc->StartCharge();
@@ -482,6 +487,15 @@ bool AICmdKill::TimeStepUpdate()
 					}
 				}
 			}
+		}
+	}
+
+	if (!ship->IsType(ObjectType::PLAYER) && ship->GetFlightState() == Ship::FLYING) {
+		if (!ship->AreHardpointsDeployed())
+			ship->SetHardpointsDeployed(true);
+		if (ship->GetChaffAmmo() > 0 && ship->GetChaffCooldown() <= 0.0f &&
+			(ship->GetPercentShields() < 80.0f || ship->GetAlertState() == Ship::ALERT_SHIP_FIRING)) {
+			ship->DeployChaff();
 		}
 	}
 

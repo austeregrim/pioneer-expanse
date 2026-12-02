@@ -155,6 +155,11 @@ REGISTER_INPUT_BINDING(PlayerShipController)
 	input->AddActionBinding("BindCycleSubsystemsPrev", weaponsGroup, Action({ SDLK_LEFTBRACKET }));
 	input->AddActionBinding("BindPrimaryFire", weaponsGroup, Action({ SDLK_SPACE }));
 	input->AddActionBinding("BindSecondaryFire", weaponsGroup, Action({ SDLK_m }));
+	input->AddActionBinding("BindToggleHardpoints", weaponsGroup, Action({ SDLK_QUOTE }, { SDLK_u, SDLK_LSHIFT }));
+	input->AddActionBinding("BindDeployChaff", weaponsGroup, Action({ SDLK_c, SDLK_LSHIFT }));
+	input->AddActionBinding("BindDeployHeatSink", weaponsGroup, Action({ SDLK_v, SDLK_LSHIFT }));
+	input->AddActionBinding("BindTriggerECM", weaponsGroup, Action({ SDLK_e, SDLK_LSHIFT }));
+	input->AddActionBinding("BindCycleTurretMode", weaponsGroup, Action({ SDLK_r, SDLK_LSHIFT }));
 
 	auto flightGroup = controlsPage->GetBindingGroup("ShipOrient");
 	input->AddAxisBinding("BindAxisPitch", flightGroup, Axis({}, { SDLK_k }, { SDLK_i }));
@@ -262,6 +267,80 @@ PlayerShipController::PlayerShipController() :
 
 	m_toggleLandingGear = InputBindings.toggleLandingGear->onPressed.connect(
 		sigc::mem_fun(this, &PlayerShipController::OnToggleLandingGear));
+
+	m_toggleHardpoints = InputBindings.toggleHardpoints->onPressed.connect(
+		[this]() {
+			if (!m_ship || this->AreControlsLocked()) return;
+			const bool deployed = m_ship->ToggleHardpoints();
+			if (SupercruiseController *sc = m_ship->GetSupercruise()) {
+				sc->ShowStatusMessage(deployed ? "HARDPOINTS DEPLOYED" : "HARDPOINTS RETRACTED", 2.5f);
+			}
+		});
+
+	m_deployChaff = InputBindings.deployChaff->onPressed.connect(
+		[this]() {
+			if (!m_ship || this->AreControlsLocked()) return;
+			const int res = m_ship->DeployChaff();
+			if (SupercruiseController *sc = m_ship->GetSupercruise()) {
+				if (res == Ship::CM_OK) {
+					char buf[64];
+					snprintf(buf, sizeof(buf), "CHAFF DEPLOYED (%d/%d)", m_ship->GetChaffAmmo(), m_ship->GetChaffAmmoMax());
+					sc->ShowStatusMessage(buf, 2.5f);
+				} else if (res == Ship::CM_NO_AMMO) {
+					sc->ShowStatusMessage("CHAFF LAUNCHER EMPTY", 2.5f);
+				} else if (res == Ship::CM_UNPOWERED) {
+					sc->ShowStatusMessage("CHAFF UNPOWERED", 2.5f);
+				} else if (res == Ship::CM_RECHARGING) {
+					sc->ShowStatusMessage("CHAFF RELOADING", 1.8f);
+				}
+			}
+		});
+
+	m_deployHeatSink = InputBindings.deployHeatSink->onPressed.connect(
+		[this]() {
+			if (!m_ship || this->AreControlsLocked()) return;
+			const int res = m_ship->DeployHeatSink();
+			if (SupercruiseController *sc = m_ship->GetSupercruise()) {
+				if (res == Ship::CM_OK) {
+					char buf[64];
+					snprintf(buf, sizeof(buf), "HEAT SINK EJECTED (%d/%d)", m_ship->GetHeatSinkAmmo(), m_ship->GetHeatSinkAmmoMax());
+					sc->ShowStatusMessage(buf, 2.5f);
+				} else if (res == Ship::CM_NO_AMMO) {
+					sc->ShowStatusMessage("HEAT SINK LAUNCHER EMPTY", 2.5f);
+				} else if (res == Ship::CM_UNPOWERED) {
+					sc->ShowStatusMessage("HEAT SINK UNPOWERED", 2.5f);
+				} else if (res == Ship::CM_RECHARGING) {
+					sc->ShowStatusMessage("HEAT SINK RELOADING", 1.8f);
+				}
+			}
+		});
+
+	m_triggerECM = InputBindings.triggerECM->onPressed.connect(
+		[this]() {
+			if (!m_ship || this->AreControlsLocked()) return;
+			const Ship::ECMResult res = m_ship->UseECM();
+			if (SupercruiseController *sc = m_ship->GetSupercruise()) {
+				if (res == Ship::ECM_ACTIVATED) {
+					sc->ShowStatusMessage("ECM PULSE DISCHARGED", 2.5f);
+				} else if (res == Ship::ECM_RECHARGING) {
+					sc->ShowStatusMessage(m_ship->IsEcmPowerOffline() ? "ECM UNPOWERED" : "ECM RECHARGING", 2.0f);
+				}
+			}
+		});
+
+	m_cycleTurretMode = InputBindings.cycleTurretMode->onPressed.connect(
+		[this]() {
+			if (!m_ship || this->AreControlsLocked()) return;
+			GunManager *gm = m_ship->GetComponent<GunManager>();
+			if (!gm) return;
+			const uint8_t mode = gm->CycleTurretMode();
+			static const char *MODE_NAMES[] = { "TARGET ONLY", "FIRE AT WILL", "FORWARD ONLY", "HOLD FIRE" };
+			if (SupercruiseController *sc = m_ship->GetSupercruise()) {
+				char buf[64];
+				snprintf(buf, sizeof(buf), "TURRETS: %s", MODE_NAMES[Clamp(int(mode), 0, 3)]);
+				sc->ShowStatusMessage(buf, 2.5f);
+			}
+		});
 }
 
 void PlayerShipController::InputBinding::RegisterBindings()
@@ -276,6 +355,11 @@ void PlayerShipController::InputBinding::RegisterBindings()
 	cycleSubsystemsPrev = AddAction("BindCycleSubsystemsPrev");
 	primaryFire = AddAction("BindPrimaryFire");
 	secondaryFire = AddAction("BindSecondaryFire");
+	toggleHardpoints = AddAction("BindToggleHardpoints");
+	deployChaff = AddAction("BindDeployChaff");
+	deployHeatSink = AddAction("BindDeployHeatSink");
+	triggerECM = AddAction("BindTriggerECM");
+	cycleTurretMode = AddAction("BindCycleTurretMode");
 
 	pitch = AddAxis("BindAxisPitch");
 	yaw = AddAxis("BindAxisYaw");
@@ -498,8 +582,9 @@ void PlayerShipController::FlightAssist(const float timeStep, TotalDesiredAction
 		Util::ChangeCruiseSpeedConstrained(*this, InputBindings.speedControl->GetValue() * std::max(std::abs(m_cruiseSpeed) * 0.05, 1.0));
 	}
 
+	const bool boosterActive = m_ship->GetSublightBooster() && m_ship->GetSublightBooster()->IsActive();
 	// apply speed limiter to cruise speed
-	if (m_speedLimiterActive && fabs(m_cruiseSpeed) > m_speedLimit) {
+	if (m_speedLimiterActive && !boosterActive && fabs(m_cruiseSpeed) > m_speedLimit) {
 		m_cruiseSpeed = m_speedLimit * Util::sign(m_cruiseSpeed);
 	}
 
@@ -710,6 +795,9 @@ void PlayerShipController::StaticUpdate(const float timeStep)
 		case CONTROL_FIXSPEED:
 			PollControls(timeStep, mouseMotion, act);
 			if (m_ship->GetSublightBooster() && m_ship->GetSublightBooster()->IsActive()) {
+				if (GetCruiseDirection() == CRUISE_UP) {
+					SetCruiseDirection(CRUISE_FWD);
+				}
 				Util::SetCruiseSpeedFromActualVelocity(*this);
 			}
 			FlightAssist(timeStep, act);
@@ -938,6 +1026,12 @@ void PlayerShipController::PollControls(const float timeStep, int *mouseMotion, 
 
 	if (gunManager &&
 		(InputBindings.primaryFire->IsActive() || (Pi::input->MouseButtonState(SDL_BUTTON_LEFT) && Pi::input->MouseButtonState(SDL_BUTTON_RIGHT)))) {
+		if (m_ship->GetFlightState() == Ship::FLYING && !m_ship->AreHardpointsDeployed()) {
+			m_ship->SetHardpointsDeployed(true);
+			if (SupercruiseController *sc = m_ship->GetSupercruise()) {
+				sc->ShowStatusMessage("HARDPOINTS DEPLOYING", 2.0f);
+			}
+		}
 		gunManager->SetGroupFiring(Pi::game->GetWorldView()->GetActiveWeapon(), true);
 	}
 
@@ -1084,6 +1178,9 @@ void PlayerShipController::FireMissile()
 	}
 	if (!Pi::player->GetCombatTarget())
 		return;
+	if (m_ship->GetFlightState() == Ship::FLYING && !m_ship->AreHardpointsDeployed()) {
+		m_ship->SetHardpointsDeployed(true);
+	}
 	LuaObject<Ship>::CallMethod(Pi::player, "FireMissileAt", "any", static_cast<Ship *>(Pi::player->GetCombatTarget()));
 }
 

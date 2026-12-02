@@ -11,6 +11,54 @@ local ShieldType = EquipTypes.ShieldType
 local ThrusterType = EquipTypes.ThrusterType
 local CargoScoopType = EquipTypes.CargoScoopType
 local CargoHoldType = EquipTypes.CargoHoldType
+local ReactorType = EquipTypes.ReactorType
+
+--===============================================
+-- Reactors (Core Internals)
+--===============================================
+
+local reactor_specs = {
+	{ size = 1, mw = 8.0,  base_mass = 2.0,  base_price = 1800,  tl = 1 },
+	{ size = 2, mw = 14.0, base_mass = 4.5,  base_price = 4800,  tl = 2 },
+	{ size = 3, mw = 22.0, base_mass = 10.0, base_price = 12500, tl = 3 },
+	{ size = 4, mw = 34.0, base_mass = 22.0, base_price = 32000, tl = 5 },
+	{ size = 5, mw = 50.0, base_mass = 48.0, base_price = 82000, tl = 7 },
+}
+
+for _, r in ipairs(reactor_specs) do
+	Equipment.Register(string.format("reactor.default_s%d", r.size), ReactorType.New {
+		l10n_key = "REACTOR_DEFAULT",
+		price = r.base_price, purchasable = true, tech_level = r.tl,
+		slot = { type = "reactor", size = r.size },
+		mass = 0, volume = 0, power_draw = 0, default_priority = 1,
+		capabilities = { reactor_power = r.mw, reactor_thermal_mult = 1.0 },
+		icon_name = "equip_ecm_basic"
+	})
+	Equipment.Register(string.format("reactor.improved_s%d", r.size), ReactorType.New {
+		l10n_key = "REACTOR_IMPROVED",
+		price = math.floor(r.base_price * 2.4), purchasable = true, tech_level = math.min(10, r.tl + 2),
+		slot = { type = "reactor", size = r.size },
+		mass = r.base_mass * 0.25, volume = 0, power_draw = 0, default_priority = 1,
+		capabilities = { reactor_power = math.floor(r.mw * 1.2 * 10 + 0.5) / 10, reactor_thermal_mult = 1.0 },
+		icon_name = "equip_ecm_basic"
+	})
+	Equipment.Register(string.format("reactor.overcharged_s%d", r.size), ReactorType.New {
+		l10n_key = "REACTOR_OVERCHARGED",
+		price = math.floor(r.base_price * 4.5), purchasable = true, tech_level = math.min(10, r.tl + 3),
+		slot = { type = "reactor", size = r.size },
+		mass = r.base_mass * 0.45, volume = 0, power_draw = 0, default_priority = 1,
+		capabilities = { reactor_power = math.floor(r.mw * 1.4 * 10 + 0.5) / 10, reactor_thermal_mult = 1.15 },
+		icon_name = "equip_ecm_advanced"
+	})
+	Equipment.Register(string.format("reactor.low_emission_s%d", r.size), ReactorType.New {
+		l10n_key = "REACTOR_LOW_EMISSION",
+		price = math.floor(r.base_price * 3.2), purchasable = true, tech_level = math.min(10, r.tl + 2),
+		slot = { type = "reactor", size = r.size },
+		mass = r.base_mass * 0.35, volume = 0, power_draw = 0, default_priority = 1,
+		capabilities = { reactor_power = math.floor(r.mw * 1.1 * 10 + 0.5) / 10, reactor_thermal_mult = 0.80 },
+		icon_name = "equip_ecm_basic"
+	})
+end
 
 --===============================================
 -- Computer Modules
@@ -20,7 +68,7 @@ Equipment.Register("misc.autopilot", EquipType.New {
 	l10n_key="AUTOPILOT",
 	price=1400, purchasable=true, tech_level=1,
 	slot = { type="computer.autopilot", size=1 },
-	mass=0.2, volume=0, capabilities = { set_speed=1, autopilot=1 },
+	mass=0.2, volume=0, power_draw=0.2, default_priority=2, capabilities = { set_speed=1, autopilot=1 },
 	icon_name="equip_autopilot"
 })
 
@@ -28,7 +76,7 @@ Equipment.Register("misc.autopilot_mk2", EquipType.New {
 	l10n_key="AUTOPILOT_MK2",
 	price=4800, purchasable=true, tech_level=4,
 	slot = { type="computer.autopilot", size=1 },
-	mass=0.3, volume=0, capabilities = { set_speed=1, autopilot=2, supercruise_assist=1 },
+	mass=0.3, volume=0, power_draw=0.3, default_priority=2, capabilities = { set_speed=1, autopilot=2, supercruise_assist=1 },
 	icon_name="equip_autopilot"
 })
 
@@ -36,7 +84,7 @@ Equipment.Register("misc.autopilot_mk3", EquipType.New {
 	l10n_key="AUTOPILOT_MK3",
 	price=14500, purchasable=true, tech_level=6,
 	slot = { type="computer.autopilot", size=1 },
-	mass=0.4, volume=0, capabilities = { set_speed=1, autopilot=3, supercruise_assist=2 },
+	mass=0.4, volume=0, power_draw=0.4, default_priority=2, capabilities = { set_speed=1, autopilot=3, supercruise_assist=2 },
 	icon_name="equip_autopilot"
 })
 
@@ -44,7 +92,7 @@ Equipment.Register("misc.autopilot_mk4", EquipType.New {
 	l10n_key="AUTOPILOT_MK4",
 	price=38000, purchasable=true, tech_level=8,
 	slot = { type="computer.autopilot", size=1 },
-	mass=0.5, volume=0, capabilities = { set_speed=1, autopilot=4, supercruise_assist=3 },
+	mass=0.5, volume=0, power_draw=0.5, default_priority=2, capabilities = { set_speed=1, autopilot=4, supercruise_assist=3 },
 	icon_name="equip_autopilot"
 })
 
@@ -52,39 +100,39 @@ Equipment.Register("misc.trade_computer", EquipType.New {
 	l10n_key="TRADE_COMPUTER",
 	price=400, purchasable=true, tech_level=9,
 	slot={ type="computer", size=1 },
-	mass=0.2, volume=0, capabilities={ trade_computer=1 },
+	mass=0.2, volume=0, power_draw=0.1, default_priority=3, capabilities={ trade_computer=1 },
 	icon_name="equip_trade_computer"
 })
 
 Equipment.Register("misc.fsd_interdictor_1", EquipType.New {
 	l10n_key="FSD_INTERDICTOR_1",
 	price=6500, purchasable=true, tech_level=2,
-	slot={ type="computer.interdictor", size=1 },
-	mass=1.2, volume=0, capabilities={ fsd_interdictor=1 },
+	slot={ type="computer.fsd.interdictor", size=1 },
+	mass=1.2, volume=0, power_draw=0.5, default_priority=4, capabilities={ fsd_interdictor=1 },
 	icon_name="equip_radar"
 })
 
 Equipment.Register("misc.fsd_interdictor_2", EquipType.New {
 	l10n_key="FSD_INTERDICTOR_2",
 	price=18500, purchasable=true, tech_level=7,
-	slot={ type="computer.interdictor", size=1 },
-	mass=1.6, volume=0, capabilities={ fsd_interdictor=2 },
+	slot={ type="computer.fsd.interdictor", size=1 },
+	mass=1.6, volume=0, power_draw=0.7, default_priority=4, capabilities={ fsd_interdictor=2 },
 	icon_name="equip_radar"
 })
 
 Equipment.Register("misc.fsd_interdictor_3", EquipType.New {
 	l10n_key="FSD_INTERDICTOR_3",
 	price=45000, purchasable=true, tech_level=9,
-	slot={ type="computer.interdictor", size=1 },
-	mass=2.0, volume=0, capabilities={ fsd_interdictor=3 },
+	slot={ type="computer.fsd.interdictor", size=1 },
+	mass=2.0, volume=0, power_draw=0.9, default_priority=4, capabilities={ fsd_interdictor=3 },
 	icon_name="equip_radar"
 })
 
 Equipment.Register("misc.interdiction_nullifier", EquipType.New {
 	l10n_key="INTERDICTION_NULLIFIER",
 	price=14500, purchasable=true, tech_level=3,
-	slot={ type="computer.countermeasure", size=1 },
-	mass=0.8, volume=0, capabilities={ interdiction_nullifier=1 },
+	slot={ type="computer.fsd.nullifier", size=1 },
+	mass=0.8, volume=0, power_draw=0.4, default_priority=2, capabilities={ interdiction_nullifier=1 },
 	icon_name="equip_shield_generator"
 })
 
@@ -92,7 +140,7 @@ Equipment.Register("misc.subsystem_targeting_computer", EquipType.New {
 	l10n_key="SUBSYSTEM_TARGETING_COMPUTER",
 	price=8500, purchasable=true, tech_level=6,
 	slot={ type="computer", size=1 },
-	mass=0.4, volume=0, capabilities={ subsystem_targeting=1 },
+	mass=0.4, volume=0, power_draw=0.3, default_priority=2, capabilities={ subsystem_targeting=1 },
 	icon_name="equip_scanner"
 })
 
@@ -100,7 +148,7 @@ Equipment.Register("misc.scrap_reclaimer_1", EquipType.New {
 	l10n_key="SCRAP_RECLAIMER_1",
 	price=8500, purchasable=true, tech_level=3,
 	slot={ type="computer", size=1 },
-	mass=1.5, volume=0, capabilities={ scrap_reclaimer=1 },
+	mass=1.5, volume=0, power_draw=0.3, default_priority=3, capabilities={ scrap_reclaimer=1 },
 	icon_name="equip_trade_computer"
 })
 
@@ -112,7 +160,7 @@ Equipment.Register("sensor.radar", SensorType.New {
 	l10n_key="RADAR",
 	price=680, purchasable=true, tech_level=3,
 	slot = { type="sensor.radar", size=1 },
-	mass=1.0, volume=0, capabilities = { radar=1 },
+	mass=1.0, volume=0, power_draw=0.3, default_priority=1, capabilities = { radar=1 },
 	icon_name="equip_radar"
 })
 
@@ -120,7 +168,7 @@ Equipment.Register("sensor.sublight_array_1", SensorType.New {
 	l10n_key="SUBLIGHT_SENSOR_ARRAY_1",
 	price=4500, purchasable=true, tech_level=4,
 	slot = { type="sensor.radar", size=1 },
-	mass=1.4, volume=0, capabilities = { radar=1, sublight_sensor=1 },
+	mass=1.4, volume=0, power_draw=0.4, default_priority=1, capabilities = { radar=1, sublight_sensor=1 },
 	icon_name="equip_radar"
 })
 
@@ -128,7 +176,7 @@ Equipment.Register("sensor.sublight_array_2", SensorType.New {
 	l10n_key="SUBLIGHT_SENSOR_ARRAY_2",
 	price=14000, purchasable=true, tech_level=7,
 	slot = { type="sensor.radar", size=1 },
-	mass=2.0, volume=0, capabilities = { radar=2, sublight_sensor=2 },
+	mass=2.0, volume=0, power_draw=0.6, default_priority=1, capabilities = { radar=2, sublight_sensor=2 },
 	icon_name="equip_radar"
 })
 
@@ -136,7 +184,7 @@ Equipment.Register("sensor.sublight_array_3", SensorType.New {
 	l10n_key="SUBLIGHT_SENSOR_ARRAY_3",
 	price=36000, purchasable=true, tech_level=9,
 	slot = { type="sensor.radar", size=1 },
-	mass=2.8, volume=0, capabilities = { radar=3, sublight_sensor=3 },
+	mass=2.8, volume=0, power_draw=0.8, default_priority=1, capabilities = { radar=3, sublight_sensor=3 },
 	icon_name="equip_radar"
 })
 
@@ -144,7 +192,7 @@ Equipment.Register("sensor.discovery_scanner", SensorType.New {
 	l10n_key="DISCOVERY_SCANNER",
 	price=2500, purchasable=true, tech_level=2,
 	slot = { type="sensor.discovery_scanner", size=1 },
-	mass=0.5, volume=0, capabilities = { discovery_scanner=1 },
+	mass=0.5, volume=0, power_draw=0.2, default_priority=3, capabilities = { discovery_scanner=1 },
 	icon_name="equip_radar"
 })
 
@@ -156,7 +204,7 @@ Equipment.Register("shield.basic_s1", ShieldType.New {
 	l10n_key="SHIELD_GENERATOR",
 	price=2500, purchasable=true, tech_level=5,
 	slot = { type="shield", size=1 },
-	mass=1, volume=2, capabilities = { shield=1 },
+	mass=1, volume=2, power_draw=1.2, default_priority=2, capabilities = { shield=1 },
 	icon_name="equip_shield_generator"
 })
 
@@ -164,7 +212,7 @@ Equipment.Register("shield.basic_s2", ShieldType.New {
 	l10n_key="SHIELD_GENERATOR",
 	price=5500, purchasable=true, tech_level=7,
 	slot = { type="shield", size=2 },
-	mass=2.8, volume=5, capabilities = { shield=2 },
+	mass=2.8, volume=5, power_draw=2.0, default_priority=2, capabilities = { shield=2 },
 	icon_name="equip_shield_generator"
 })
 
@@ -172,7 +220,7 @@ Equipment.Register("shield.basic_s3", ShieldType.New {
 	l10n_key="SHIELD_GENERATOR",
 	price=11500, purchasable=true, tech_level=8,
 	slot = { type="shield", size=3 },
-	mass=7, volume=12.5, capabilities = { shield=3 },
+	mass=7, volume=12.5, power_draw=3.2, default_priority=2, capabilities = { shield=3 },
 	icon_name="equip_shield_generator"
 })
 
@@ -180,7 +228,7 @@ Equipment.Register("shield.basic_s4", ShieldType.New {
 	l10n_key="SHIELD_GENERATOR",
 	price=23500, purchasable=true, tech_level=9,
 	slot = { type="shield", size=4 },
-	mass=17.9, volume=32, capabilities = { shield=4 },
+	mass=17.9, volume=32, power_draw=4.8, default_priority=2, capabilities = { shield=4 },
 	icon_name="equip_shield_generator"
 })
 
@@ -188,7 +236,7 @@ Equipment.Register("shield.basic_s5", ShieldType.New {
 	l10n_key="SHIELD_GENERATOR",
 	price=58500, purchasable=true, tech_level=10,
 	slot = { type="shield", size=5 },
-	mass=43.7, volume=78, capabilities = { shield=5 },
+	mass=43.7, volume=78, power_draw=7.0, default_priority=2, capabilities = { shield=5 },
 	icon_name="equip_shield_generator"
 })
 
@@ -353,6 +401,7 @@ Equipment.Register("thruster.default_s1", ThrusterType.New {
 	l10n_key="THRUSTERS_DEFAULT", slots="thruster",
 	price=120, purchasable=true, tech_level=2,
 	slot = { type="thruster", size=1 },
+	power_draw=1.2, default_priority=1,
 	mass=0, volume=0, capabilities={ thruster_power=0 },
 	icon_name="equip_thrusters_basic"
 })
@@ -361,6 +410,7 @@ Equipment.Register("thruster.improved_s1", ThrusterType.New {
 	l10n_key="THRUSTERS_IMPROVED", slots="thruster",
 	price=250, purchasable=true, tech_level=5,
 	slot = { type="thruster", size=1 },
+	power_draw=1.2, default_priority=1,
 	mass=0.1, volume=0.05, capabilities={ thruster_power=1 },
 	icon_name="equip_thrusters_basic"
 })
@@ -369,6 +419,7 @@ Equipment.Register("thruster.optimised_s1", ThrusterType.New {
 	l10n_key="THRUSTERS_OPTIMISED", slots="thruster",
 	price=560, purchasable=true, tech_level=8,
 	slot = { type="thruster", size=1 },
+	power_draw=1.2, default_priority=1,
 	mass=0.05, volume=0.03, capabilities={ thruster_power=2 },
 	icon_name="equip_thrusters_medium"
 })
@@ -377,6 +428,7 @@ Equipment.Register("thruster.naval_s1", ThrusterType.New {
 	l10n_key="THRUSTERS_NAVAL", slots="thruster",
 	price=1400, purchasable=true, tech_level="MILITARY",
 	slot = { type="thruster", size=1 },
+	power_draw=1.2, default_priority=1,
 	mass=0.1, volume=0.1, capabilities={ thruster_power=3 },
 	icon_name="equip_thrusters_best"
 })
@@ -386,6 +438,7 @@ Equipment.Register("thruster.default_s2", ThrusterType.New {
 	l10n_key="THRUSTERS_DEFAULT", slots="thruster",
 	price=220, purchasable=true, tech_level=2,
 	slot = { type="thruster", size=2 },
+	power_draw=1.8, default_priority=1,
 	mass=0, volume=0, capabilities={ thruster_power=0 },
 	icon_name="equip_thrusters_basic"
 })
@@ -394,6 +447,7 @@ Equipment.Register("thruster.improved_s2", ThrusterType.New {
 	l10n_key="THRUSTERS_IMPROVED", slots="thruster",
 	price=460, purchasable=true, tech_level=5,
 	slot = { type="thruster", size=2 },
+	power_draw=1.8, default_priority=1,
 	mass=0.24, volume=0.12, capabilities={ thruster_power=1 },
 	icon_name="equip_thrusters_basic"
 })
@@ -402,6 +456,7 @@ Equipment.Register("thruster.optimised_s2", ThrusterType.New {
 	l10n_key="THRUSTERS_OPTIMISED", slots="thruster",
 	price=1025, purchasable=true, tech_level=8,
 	slot = { type="thruster", size=2 },
+	power_draw=1.8, default_priority=1,
 	mass=0.12, volume=0.1, capabilities={ thruster_power=2 },
 	icon_name="equip_thrusters_medium"
 })
@@ -410,6 +465,7 @@ Equipment.Register("thruster.naval_s2", ThrusterType.New {
 	l10n_key="THRUSTERS_NAVAL", slots="thruster",
 	price=2565, purchasable=true, tech_level="MILITARY",
 	slot = { type="thruster", size=2 },
+	power_draw=1.8, default_priority=1,
 	mass=0.24, volume=0.24, capabilities={ thruster_power=3 },
 	icon_name="equip_thrusters_best"
 })
@@ -419,6 +475,7 @@ Equipment.Register("thruster.default_s3", ThrusterType.New {
 	l10n_key="THRUSTERS_DEFAULT", slots="thruster",
 	price=420, purchasable=true, tech_level=2,
 	slot = { type="thruster", size=3 },
+	power_draw=2.6, default_priority=1,
 	mass=0, volume=0, capabilities={ thruster_power=0 },
 	icon_name="equip_thrusters_basic"
 })
@@ -427,6 +484,7 @@ Equipment.Register("thruster.improved_s3", ThrusterType.New {
 	l10n_key="THRUSTERS_IMPROVED", slots="thruster",
 	price=880, purchasable=true, tech_level=5,
 	slot = { type="thruster", size=3 },
+	power_draw=2.6, default_priority=1,
 	mass=0.46, volume=0.23, capabilities={ thruster_power=1 },
 	icon_name="equip_thrusters_basic"
 })
@@ -435,6 +493,7 @@ Equipment.Register("thruster.optimised_s3", ThrusterType.New {
 	l10n_key="THRUSTERS_OPTIMISED", slots="thruster",
 	price=1950, purchasable=true, tech_level=8,
 	slot = { type="thruster", size=3 },
+	power_draw=2.6, default_priority=1,
 	mass=0.23, volume=0.2, capabilities={ thruster_power=2 },
 	icon_name="equip_thrusters_medium"
 })
@@ -443,6 +502,7 @@ Equipment.Register("thruster.naval_s3", ThrusterType.New {
 	l10n_key="THRUSTERS_NAVAL", slots="thruster",
 	price=4970, purchasable=true, tech_level="MILITARY",
 	slot = { type="thruster", size=3 },
+	power_draw=2.6, default_priority=1,
 	mass=0.46, volume=0.46, capabilities={ thruster_power=3 },
 	icon_name="equip_thrusters_best"
 })
@@ -452,6 +512,7 @@ Equipment.Register("thruster.default_s4", ThrusterType.New {
 	l10n_key="THRUSTERS_DEFAULT", slots="thruster",
 	price=880, purchasable=true, tech_level=2,
 	slot = { type="thruster", size=4 },
+	power_draw=3.6, default_priority=1,
 	mass=0, volume=0, capabilities={ thruster_power=0 },
 	icon_name="equip_thrusters_basic"
 })
@@ -460,6 +521,7 @@ Equipment.Register("thruster.improved_s4", ThrusterType.New {
 	l10n_key="THRUSTERS_IMPROVED", slots="thruster",
 	price=1850, purchasable=true, tech_level=5,
 	slot = { type="thruster", size=4 },
+	power_draw=3.6, default_priority=1,
 	mass=0.96, volume=0.48, capabilities={ thruster_power=1 },
 	icon_name="equip_thrusters_basic"
 })
@@ -468,6 +530,7 @@ Equipment.Register("thruster.optimised_s4", ThrusterType.New {
 	l10n_key="THRUSTERS_OPTIMISED", slots="thruster",
 	price=4096, purchasable=true, tech_level=8,
 	slot = { type="thruster", size=4 },
+	power_draw=3.6, default_priority=1,
 	mass=0.48, volume=0.42, capabilities={ thruster_power=2 },
 	icon_name="equip_thrusters_medium"
 })
@@ -476,6 +539,7 @@ Equipment.Register("thruster.naval_s4", ThrusterType.New {
 	l10n_key="THRUSTERS_NAVAL", slots="thruster",
 	price=10240, purchasable=true, tech_level="MILITARY",
 	slot = { type="thruster", size=4 },
+	power_draw=3.6, default_priority=1,
 	mass=0.96, volume=0.96, capabilities={ thruster_power=3 },
 	icon_name="equip_thrusters_best"
 })
@@ -485,6 +549,7 @@ Equipment.Register("thruster.default_s5", ThrusterType.New {
 	l10n_key="THRUSTERS_DEFAULT", slots="thruster",
 	price=1950, purchasable=true, tech_level=2,
 	slot = { type="thruster", size=5 },
+	power_draw=5.0, default_priority=1,
 	mass=0, volume=0, capabilities={ thruster_power=0 },
 	icon_name="equip_thrusters_basic"
 })
@@ -493,6 +558,7 @@ Equipment.Register("thruster.improved_s5", ThrusterType.New {
 	l10n_key="THRUSTERS_IMPROVED", slots="thruster",
 	price=4090, purchasable=true, tech_level=5,
 	slot = { type="thruster", size=5 },
+	power_draw=5.0, default_priority=1,
 	mass=2.1, volume=1.05, capabilities={ thruster_power=1 },
 	icon_name="equip_thrusters_basic"
 })
@@ -501,6 +567,7 @@ Equipment.Register("thruster.optimised_s5", ThrusterType.New {
 	l10n_key="THRUSTERS_OPTIMISED", slots="thruster",
 	price=9050, purchasable=true, tech_level=8,
 	slot = { type="thruster", size=5 },
+	power_draw=5.0, default_priority=1,
 	mass=1.05, volume=0.9, capabilities={ thruster_power=2 },
 	icon_name="equip_thrusters_medium"
 })
@@ -509,6 +576,7 @@ Equipment.Register("thruster.naval_s5", ThrusterType.New {
 	l10n_key="THRUSTERS_NAVAL", slots="thruster",
 	price=22620, purchasable=true, tech_level="MILITARY",
 	slot = { type="thruster", size=5 },
+	power_draw=5.0, default_priority=1,
 	mass=2.1, volume=2.1, capabilities={ thruster_power=3 },
 	icon_name="equip_thrusters_best"
 })
@@ -521,7 +589,7 @@ Equipment.Register("misc.fuel_scoop_s1", EquipType.New {
 	l10n_key="FUEL_SCOOP",
 	price=3500, purchasable=true, tech_level=4,
 	slot = { type="fuel_scoop", size=1, hardpoint=true },
-	mass=6, volume=4, capabilities={ fuel_scoop=2 },
+	mass=6, volume=4, power_draw=0.5, default_priority=4, capabilities={ fuel_scoop=2 },
 	icon_name="equip_fuel_scoop"
 })
 
@@ -529,7 +597,7 @@ Equipment.Register("misc.fuel_scoop_s2", EquipType.New {
 	l10n_key="FUEL_SCOOP",
 	price=6500, purchasable=true, tech_level=5,
 	slot = { type="fuel_scoop", size=2, hardpoint=true },
-	mass=8, volume=7, capabilities={ fuel_scoop=3 },
+	mass=8, volume=7, power_draw=0.7, default_priority=4, capabilities={ fuel_scoop=3 },
 	icon_name="equip_fuel_scoop"
 })
 
@@ -537,7 +605,7 @@ Equipment.Register("misc.fuel_scoop_s3", EquipType.New {
 	l10n_key="FUEL_SCOOP",
 	price=9500, purchasable=true, tech_level=7,
 	slot = { type="fuel_scoop", size=3, hardpoint=true },
-	mass=14, volume=10, capabilities={ fuel_scoop=5 },
+	mass=14, volume=10, power_draw=1.0, default_priority=4, capabilities={ fuel_scoop=5 },
 	icon_name="equip_fuel_scoop"
 })
 
@@ -545,7 +613,7 @@ Equipment.Register("misc.fuel_scoop_s4", EquipType.New {
 	l10n_key="FUEL_SCOOP",
 	price=14500, purchasable=true, tech_level=9,
 	slot = { type="fuel_scoop", size=4, hardpoint=true },
-	mass=22, volume=16, capabilities={ fuel_scoop=7 },
+	mass=22, volume=16, power_draw=1.3, default_priority=4, capabilities={ fuel_scoop=7 },
 	icon_name="equip_fuel_scoop"
 })
 
@@ -553,14 +621,15 @@ Equipment.Register("misc.fuel_scoop_s5", EquipType.New {
 	l10n_key="FUEL_SCOOP",
 	price=21500, purchasable=true, tech_level=12,
 	slot = { type="fuel_scoop", size=5, hardpoint=true },
-	mass=30, volume=22, capabilities={ fuel_scoop=9 },
+	mass=30, volume=22, power_draw=1.7, default_priority=4, capabilities={ fuel_scoop=9 },
 	icon_name="equip_fuel_scoop"
 })
 
 Equipment.Register("misc.cargo_scoop", CargoScoopType.New {
 	l10n_key="CARGO_SCOOP",
 	price=2900, purchasable=true, tech_level=5,
-	mass=2, volume=4, capabilities={ cargo_scoop=1 },
+	slot = { type="internal.scoop", size=1 },
+	mass=2, volume=4, power_draw=0.3, default_priority=4, capabilities={ cargo_scoop=1 },
 	icon_name="equip_cargo_scoop"
 })
 
@@ -615,7 +684,7 @@ Equipment.Register("misc.cabin_s5", CabinType.New {
 Equipment.Register("misc.cabin_hold_s1", CargoHoldType.New {
 	l10n_key="AUXILIARY_CARGO_RACK",
 	price=750, purchasable=true, tech_level=1,
-	slot = { type="cabin.passenger.basic", size=1 },
+	slot = { type="cabin.cargo", size=1 },
 	mass=0.5, volume=0, capabilities={ cargo=8 },
 	icon_name="equip_cabin_empty"
 })
@@ -623,7 +692,7 @@ Equipment.Register("misc.cabin_hold_s1", CargoHoldType.New {
 Equipment.Register("misc.cabin_hold_s2", CargoHoldType.New {
 	l10n_key="AUXILIARY_CARGO_RACK",
 	price=1970, purchasable=true, tech_level=1,
-	slot = { type="cabin.passenger.basic", size=2 },
+	slot = { type="cabin.cargo", size=2 },
 	mass=1.5, volume=0, capabilities={ cargo=24 },
 	icon_name="equip_cabin_empty"
 })
@@ -631,7 +700,7 @@ Equipment.Register("misc.cabin_hold_s2", CargoHoldType.New {
 Equipment.Register("misc.cabin_hold_s3", CargoHoldType.New {
 	l10n_key="AUXILIARY_CARGO_RACK",
 	price=3640, purchasable=true, tech_level=1,
-	slot = { type="cabin.passenger.basic", size=3 },
+	slot = { type="cabin.cargo", size=3 },
 	mass=4, volume=0, capabilities={ cargo=72 },
 	icon_name="equip_cabin_empty"
 })
@@ -639,7 +708,7 @@ Equipment.Register("misc.cabin_hold_s3", CargoHoldType.New {
 Equipment.Register("misc.cabin_hold_s4", CargoHoldType.New {
 	l10n_key="AUXILIARY_CARGO_RACK",
 	price=7530, purchasable=true, tech_level=1,
-	slot = { type="cabin.passenger.basic", size=4 },
+	slot = { type="cabin.cargo", size=4 },
 	mass=10, volume=0, capabilities={ cargo=210 },
 	icon_name="equip_cabin_empty"
 })
@@ -647,7 +716,7 @@ Equipment.Register("misc.cabin_hold_s4", CargoHoldType.New {
 Equipment.Register("misc.cabin_hold_s5", CargoHoldType.New {
 	l10n_key="AUXILIARY_CARGO_RACK",
 	price=19530, purchasable=true, tech_level=1,
-	slot = { type="cabin.passenger.basic", size=5 },
+	slot = { type="cabin.cargo", size=5 },
 	mass=25, volume=0, capabilities={ cargo=640 },
 	icon_name="equip_cabin_empty"
 })
@@ -659,7 +728,7 @@ Equipment.Register("misc.cabin_hold_s5", CargoHoldType.New {
 Equipment.Register("misc.cabin_smuggler_hold_s1", CargoHoldType.New {
 	l10n_key="CONCEALED_CARGO_RACK",
 	price=1620, purchasable=true, tech_level=4, lawlessness=0.5,
-	slot = { type="cabin.passenger.basic", size=1 },
+	slot = { type="cabin.cargo.smuggler", size=1 },
 	mass=0.8, volume=0, capabilities={ cargo=6, cargo_shield=6 },
 	icon_name="equip_cabin_empty"
 })
@@ -667,7 +736,7 @@ Equipment.Register("misc.cabin_smuggler_hold_s1", CargoHoldType.New {
 Equipment.Register("misc.cabin_smuggler_hold_s2", CargoHoldType.New {
 	l10n_key="CONCEALED_CARGO_RACK",
 	price=4260, purchasable=true, tech_level=4, lawlessness=0.5,
-	slot = { type="cabin.passenger.basic", size=2 },
+	slot = { type="cabin.cargo.smuggler", size=2 },
 	mass=2, volume=0, capabilities={ cargo=20, cargo_shield=20 },
 	icon_name="equip_cabin_empty"
 })
@@ -675,29 +744,32 @@ Equipment.Register("misc.cabin_smuggler_hold_s2", CargoHoldType.New {
 Equipment.Register("misc.cabin_smuggler_hold_s3", CargoHoldType.New {
 	l10n_key="CONCEALED_CARGO_RACK",
 	price=7880, purchasable=true, tech_level=4, lawlessness=0.5,
-	slot = { type="cabin.passenger.basic", size=3 },
+	slot = { type="cabin.cargo.smuggler", size=3 },
 	mass=6, volume=0, capabilities={ cargo=60, cargo_shield=60 },
 	icon_name="equip_cabin_empty"
 })
 
 --===============================================
--- Slot-less equipment
+-- Internal Support Modules
 --===============================================
 
 Equipment.Register("misc.laser_cooling_booster", EquipType.New {
 	l10n_key="LASER_COOLING_BOOSTER",
 	price=380, purchasable=true, tech_level=8,
-	mass=1, volume=2, capabilities={ laser_cooler=2 },
+	slot = { type="internal.cooling", size=1 },
+	mass=1, volume=2, power_draw=0.4, default_priority=3, capabilities={ laser_cooler=2 },
 })
 
 Equipment.Register("misc.shield_energy_booster", EquipType.New {
 	l10n_key="SHIELD_ENERGY_BOOSTER",
 	price=10000, purchasable=true, tech_level=11,
-	mass=5, volume=8, capabilities={ shield_energy_booster=1 },
+	slot = { type="internal.shield_booster", size=1 },
+	mass=5, volume=8, power_draw=1.0, default_priority=2, capabilities={ shield_energy_booster=1 },
 })
 
 Equipment.Register("misc.cargo_life_support", EquipType.New {
 	l10n_key="CARGO_LIFE_SUPPORT",
 	price=700, purchasable=true, tech_level=2,
-	mass=1, volume=2, capabilities={ cargo_life_support=1 },
+	slot = { type="internal.life_support", size=1 },
+	mass=1, volume=2, power_draw=0.2, default_priority=3, capabilities={ cargo_life_support=1 },
 })

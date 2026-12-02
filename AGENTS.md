@@ -17,7 +17,8 @@ The implementation plans and long-term roadmap are maintained in the [`plans/`](
 * [`plans/Completed/J_PLAN_MILITARY_FRONTLINE_AND_DEPUTY.md`](./plans/Completed/J_PLAN_MILITARY_FRONTLINE_AND_DEPUTY.md): Military enlistment, non-combat frontline support, fleet support, optional combat zones, and Faction Deputy Charter (**Completed**).
 * [`plans/Completed/K_PLAN_LIVING_GALAXY_EXPANSION.md`](./plans/Completed/K_PLAN_LIVING_GALAXY_EXPANSION.md): Living Galaxy Expansion — persistent `ConstructedStationRecord` outposts/starports, Cartography prospecting, Staging Depots, Builder Convoys, 80/20 two-tier adaptive borders, Distant Science Outposts, Expansion Corridors, and `FRONTIER` InterCast news/events (**Completed**).
 * [`plans/C_PLAN_ENGINEERING_CRAFTING.md`](./plans/C_PLAN_ENGINEERING_CRAFTING.md): 18-material zero-mass engineering ledger, single-scoop mining/salvage, sub-light booster, Field Fabricator, and Tier 1–3 Industry Workshops (**Completed**).
-* `plans/F`, `G`, `B`, `D`, `H`: Manufacturers/Combat (`F` — dealerships done, turrets/slots queued without `SYS/ENG/WEP` pips), Exploration/Aliens (`G` — Cartography/Discovery Scanner/Plan K prospecting done, FSS/DSS/Evacs queued), SRVs (`B`), Infiltration (`D`), and Capital Ships/Player Station Building (`H`).
+* `plans/F_PLAN_FLEET_MANUFACTURERS.md` (`F` — **M1–M3 Completed**: dealerships, modular slots across all 27 ships, Reactor MW Power Budget, Fixed/Gimballed/Turreted weapons, hardpoints, countermeasures & save migration; M4 `.gltf` fleet asset-gated).
+* `plans/G`, `B`, `D`, `H`: Exploration/Aliens (`G` — Cartography/Discovery Scanner/Plan K prospecting done, FSS/DSS/Evacs queued), SRVs (`B`), Infiltration (`D`), and Capital Ships/Player Station Building (`H`).
 
 Always consult these plans when implementing features across any phase:
 * **Phase 1: Dev Environment & Native Build** — Completed.

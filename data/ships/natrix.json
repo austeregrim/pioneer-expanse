@@ -16,87 +16,27 @@
 	"atmospheric_pressure_limit": 3.3,
 	"capacity": 135,
 	"cargo": 124,
-
 	"equipment_slots": {
-		"cabin_s2_1": {
-			"type": "cabin",
-			"size": 2
-		},
-		"cabin_s2_2": {
-			"type": "cabin",
-			"size": 2
-		},
-		"utility_s2_2": {
-			"type": "utility",
-			"size": 2,
-			"size_min": 1,
-			"tag": "tag_utility_s2_2",
-			"hardpoint": true
-		},
-		"utility_s2_3": {
-			"type": "utility",
-			"size": 2,
-			"size_min": 1,
-			"tag": "tag_utility_s2_3",
-			"hardpoint": true
-		},
-		"utility_s3_1": {
-			"type": "utility",
+		"reactor": {
+			"type": "reactor",
 			"size": 3,
-			"size_min": 2,
-			"tag": "tag_utility_s3_1",
-			"hardpoint": true
+			"required": true,
+			"default": "reactor.default_s3"
 		},
-		"turret_s1_top": {
-			"type": "turret",
-			"size": 1,
-			"i18n_key": "HARDPOINT_TURRET_TOP",
-			"tag": "tag_turret_s1_top",
-			"hardpoint": true
+		"internal_1": {
+			"type": "internal",
+			"size": 3,
+			"size_min": 1
 		},
-		"turret_s1_bottom": {
-			"type": "turret",
-			"size": 1,
-			"i18n_key": "HARDPOINT_TURRET_BOTTOM",
-			"tag": "tag_turret_s1_bottom",
-			"hardpoint": true
-		},
-		"weapon_s2_1": {
-			"type": "weapon",
+		"internal_2": {
+			"type": "internal",
 			"size": 2,
-			"size_min": 1,
-			"i18n_key": "HARDPOINT_WEAPON_FRONT",
-			"tag": "tag_weapon_s2_1",
-			"hardpoint": true,
-			"gimbal": [5,5]
+			"size_min": 1
 		},
-		"weapon_s2_2": {
-			"type": "weapon",
+		"internal_3": {
+			"type": "internal",
 			"size": 2,
-			"size_min": 1,
-			"i18n_key": "HARDPOINT_WEAPON_FRONT",
-			"tag": "tag_weapon_s2_2",
-			"hardpoint": true,
-			"gimbal": [5,5]
-		},
-		"shield_s3": {
-			"type": "shield",
-			"size": 3,
-			"size_min": 2
-		},
-		"missile_bay_s3_left": {
-			"type": "missile_bay.opli_internal",
-			"size": 3,
-			"i18n_key": "HARDPOINT_MISSILE_BAY",
-			"tag": "tag_missile_bay_s3_left",
-			"hardpoint": true
-		},
-		"missile_bay_s3_right": {
-			"type": "missile_bay.opli_internal",
-			"size": 3,
-			"i18n_key": "HARDPOINT_MISSILE_BAY",
-			"tag": "tag_missile_bay_s3_right",
-			"hardpoint": true
+			"size_min": 1
 		},
 		"computer_1": {
 			"type": "computer",
@@ -117,6 +57,91 @@
 			"type": "computer",
 			"size": 1,
 			"size_min": 1
+		},
+		"utility_s2_2": {
+			"type": "utility",
+			"size": 2,
+			"size_min": 1,
+			"tag": "tag_utility_s2_2",
+			"hardpoint": true
+		},
+		"utility_s2_3": {
+			"type": "utility",
+			"size": 2,
+			"size_min": 1,
+			"tag": "tag_utility_s2_3",
+			"hardpoint": true
+		},
+		"utility_s3_1": {
+			"type": "utility",
+			"size": 3,
+			"size_min": 1,
+			"tag": "tag_utility_s3_1",
+			"hardpoint": true
+		},
+		"turret_s1_top": {
+			"type": "weapon.turret",
+			"size": 1,
+			"i18n_key": "HARDPOINT_TURRET_TOP",
+			"tag": "tag_turret_s1_top",
+			"hardpoint": true,
+			"size_min": 1,
+			"gimbal": [
+				180,
+				85
+			],
+			"turret_mount": true
+		},
+		"turret_s1_bottom": {
+			"type": "weapon.turret",
+			"size": 1,
+			"i18n_key": "HARDPOINT_TURRET_BOTTOM",
+			"tag": "tag_turret_s1_bottom",
+			"hardpoint": true,
+			"size_min": 1,
+			"gimbal": [
+				180,
+				85
+			],
+			"turret_mount": true
+		},
+		"weapon_s2_1": {
+			"type": "weapon",
+			"size": 2,
+			"size_min": 1,
+			"i18n_key": "HARDPOINT_WEAPON_FRONT",
+			"tag": "tag_weapon_s2_1",
+			"hardpoint": true,
+			"gimbal": [
+				5,
+				5
+			]
+		},
+		"weapon_s2_2": {
+			"type": "weapon",
+			"size": 2,
+			"size_min": 1,
+			"i18n_key": "HARDPOINT_WEAPON_FRONT",
+			"tag": "tag_weapon_s2_2",
+			"hardpoint": true,
+			"gimbal": [
+				5,
+				5
+			]
+		},
+		"missile_bay_s3_left": {
+			"type": "missile_bay.opli_internal",
+			"size": 3,
+			"i18n_key": "HARDPOINT_MISSILE_BAY",
+			"tag": "tag_missile_bay_s3_left",
+			"hardpoint": true
+		},
+		"missile_bay_s3_right": {
+			"type": "missile_bay.opli_internal",
+			"size": 3,
+			"i18n_key": "HARDPOINT_MISSILE_BAY",
+			"tag": "tag_missile_bay_s3_right",
+			"hardpoint": true
 		},
 		"fuel_scoop_s1_left": {
 			"type": "fuel_scoop",
@@ -152,13 +177,16 @@
 			"count": 12
 		}
 	},
-
-	"roles": ["pirate","merchant","mercenary","courier"],
+	"roles": [
+		"pirate",
+		"merchant",
+		"mercenary",
+		"courier"
+	],
 	"effective_exhaust_velocity": 14700000,
 	"thruster_fuel_use": -1.0,
 	"fuel_tank_mass": 200,
 	"hyperdrive_class": 3,
-
 	"forward_thrust": 10200000,
 	"forward_acceleration_cap": 24.525,
 	"reverse_thrust": 9000000,
@@ -171,17 +199,13 @@
 	"left_acceleration_cap": 14.715,
 	"right_thrust": 1450000,
 	"right_acceleration_cap": 14.715,
-
 	"angular_thrust": 16859987.87,
-
 	"front_cross_section": 37.002,
 	"side_cross_section": 95.002,
 	"top_cross_section": 290.002,
-
 	"front_drag_coeff": 0.45,
 	"side_drag_coeff": 0.78,
 	"top_drag_coeff": 0.98,
-
 	"lift_coeff": 0.1,
 	"aero_stability": 0.45
 }

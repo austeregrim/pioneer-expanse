@@ -1,8 +1,8 @@
 # Technical Implementation Plan: Aerospace Manufacturers, Modular Slots & Combat Systems
 
-**Document Version**: 1.1  
-**Status**: Partially Implemented (6 Manufacturer Dealerships & Station Profiles Completed; Mechanical Refactor Queued for Design Discussion)  
-**Priority Tier**: Pillar 5 (Combat/Outfitting Refactor Queued; `.gltf` Fleet Asset-Gated)  
+**Document Version**: 1.2  
+**Status**: Milestones 1–3 Completed (Modular Slots, Power Budget, Fixed/Gimballed/Turreted Weapons, Hardpoints, Countermeasures, All 27 Ships, New Game & Save Migration Shipped; M4 `.gltf` Fleet Asset-Gated)  
+**Priority Tier**: Pillar 5 (M1–M3 Completed; `.gltf` Fleet Asset-Gated)  
 **Parent Roadmap**: [`01_EXPANSE_LONG_TERM_ROADMAP.md`](./01_EXPANSE_LONG_TERM_ROADMAP.md)  
 **Target Files**:
 * `src/ship/ShipType.h`, `src/ship/ShipType.cpp` *(manufacturer ID, core slot class definitions, hardpoint mount constraints)*
@@ -84,13 +84,13 @@ Six native aerospace manufacturers operate faction- and purpose-weighted starpor
 
 ## 5. Implementation Milestones
 
-### Milestone 1: Modular Slot & Power-Budget Cleanup (`EquipSet`, `ShipType`, `Equipment/*.lua`) *(Queued)*
-* [ ] Streamline internal bays across Core Internals, Dedicated Avionics, Utility Mounts, and Flexible Compartments without introducing mandatory `SYS/ENG/WEP` capacitor pip micromanagement.
-* [ ] Add clean power-budget priority shedding (`< 100%` reactor MW capacity) if desired during design discussion.
+### Milestone 1: Modular Slot & Power-Budget Cleanup (`EquipSet`, `ShipType`, `Equipment/*.lua`) *(Completed)*
+* [x] Streamlined internal bays across Core Internals (`reactor`, `thruster`, `hyperdrive`, `sensor.radar`, `hull`, `structure`), Dedicated Avionics (`avionics_autopilot`, `avionics_fsd`, `sensor_discovery`), Weapon/Turret Hardpoints, Utility Mounts, and Flexible Internal Compartments (`internal_1..N`) across all 27 flyable ships without introducing `SYS/ENG/WEP` capacitor pip micromanagement.
+* [x] Added Reactor MW power-budget & Priority 1–4 automatic shedding (`PowerBudget.lua`) + lossless v1→v2 save migration (`SlotMigration.lua`) across live ships, `PlayerFleet`, `Insurance`, and New Game menus.
 
-### Milestone 2: Fixed / Gimballed / Turreted Weapons & Utilities (`GunManager`) *(Queued)*
-* [ ] Add gimbal cone auto-aim (`±22 deg`), chaff dispersion noise, and hemisphere turret tracking in `GunManager.cpp` + hardpoint deployment state (`hardpointsDeployed` blocks FSD charge until retracted).
-* [ ] Implement *Chaff Launcher*, *Heat Sink Launcher*, *Point Defense* (shoots incoming missiles), and *ECM* utility active abilities.
+### Milestone 2: Fixed / Gimballed / Turreted Weapons & Utilities (`GunManager`) *(Completed)*
+* [x] Added Fixed, Gimballed (`±22 deg` cone, chaff/ECM dispersion), and Turreted (`360 deg` hemisphere + hull occlusion + Target-Only / Fire-At-Will / Forward-Only / Hold-Fire AI modes) in `GunManager.cpp` + hardpoint deployment state (`AreHardpointsDeployed()`, blocks FSD/hyperjump until retracted).
+* [x] Implemented *Chaff Launcher*, *Heat Sink Launcher*, *Point Defense Turret* (intercepts incoming missiles), and enhanced *ECM* utility active abilities + HUD/keybindings.
 
 ### Milestone 3: Manufacturer Lore, Shipyard Dealerships & SVG Logos *(Completed)*
 * [x] Implemented 6 aerospace franchise dealerships (*OPLI*, *Kaluri*, *Mandarava-Csepel*, *ALBR*, *Haber*, *Auronox*), independent used brokers, 8 station profiles, and corporate SVG crests (`data/icons/logos/corp_*.svg`).

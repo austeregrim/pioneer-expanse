@@ -99,7 +99,11 @@ local function checkConfig(config)
 	end
 
 	if utils.count(findMatchingSlots(config, "thruster")) == 0 then
-		warn("Ship {id} has no thruster slots. This may break in the future.")
+		warn("Ship {id} has no thruster slots. This may break in the future." % config)
+	end
+
+	if utils.count(findMatchingSlots(config, "reactor")) == 0 then
+		error("Ship {id} has no reactor slot." % config)
 	end
 
 	if utils.count(findMatchingSlots(config, "hull")) == 0 then

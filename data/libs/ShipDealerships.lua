@@ -388,22 +388,53 @@ local function getAftermarketPoolForSlot(slot, archetype, hullPercent)
 		if sz <= 5 then
 			add(string.format("hyperspace.hyperdrive_%d_b", sz))
 		end
+	elseif st:match("^reactor") then
+		add("reactor.improved_s" .. sz)
+		if archetype == "MILITARY" or archetype == "INTERCEPTOR" then
+			add("reactor.overcharged_s" .. sz)
+		else
+			add("reactor.low_emission_s" .. sz)
+		end
 	elseif st:match("^shield") then
 		for s = sz, smin, -1 do
 			add("shield.basic_s" .. s)
 		end
+	elseif st:match("^internal") then
+		for s = sz, smin, -1 do
+			add("shield.basic_s" .. s)
+			if archetype == "SMUGGLER" then
+				add("misc.cabin_smuggler_hold_s" .. math.min(s, 3))
+			elseif archetype == "PASSENGER" then
+				add("misc.cabin_s" .. s)
+			else
+				add("misc.cabin_hold_s" .. s)
+			end
+		end
+		if archetype == "MINER" or archetype == "FREIGHT" then
+			add("misc.cargo_scoop")
+		end
+		if archetype == "MILITARY" or archetype == "INTERCEPTOR" then
+			add("misc.laser_cooling_booster")
+		end
 	elseif st:match("^weapon%.mining") then
 		add("laser.miningcannon_17mw")
 		add("laser.miningcannon_5mw")
+	elseif st:match("^weapon%.turret") then
+		if sz >= 3 then add("laser.pulsecannon_4mw_turret") end
+		if sz >= 2 then add("laser.beamlaser_2mw_turret"); add("laser.pulsecannon_2mw_turret") end
+		add("laser.beamlaser_1mw_turret")
+		add("laser.pulsecannon_1mw_turret")
 	elseif st:match("^weapon") then
 		if archetype == "MINER" then
 			add("laser.miningcannon_5mw")
 			add("laser.miningcannon_17mw")
 		end
-		if sz >= 4 then add("laser.pulsecannon_10mw") end
-		if sz >= 3 then add("laser.pulsecannon_4mw"); add("laser.pulsecannon_rapid_2mw") end
-		if sz >= 2 then add("laser.beamlaser_2mw"); add("laser.beamlaser_dual_1mw"); add("laser.pulsecannon_2mw"); add("laser.pulsecannon_dual_1mw") end
+		if sz >= 4 then add("laser.pulsecannon_10mw"); add("laser.pulsecannon_10mw_gimbal") end
+		if sz >= 3 then add("laser.pulsecannon_4mw"); add("laser.pulsecannon_4mw_gimbal"); add("laser.pulsecannon_rapid_2mw") end
+		if sz >= 2 then add("laser.beamlaser_2mw_gimbal"); add("laser.beamlaser_2mw"); add("laser.pulsecannon_2mw_gimbal"); add("laser.pulsecannon_2mw"); add("laser.pulsecannon_dual_1mw") end
+		add("laser.beamlaser_1mw_gimbal")
 		add("laser.beamlaser_1mw")
+		add("laser.pulsecannon_1mw_gimbal")
 		add("laser.pulsecannon_1mw")
 	elseif st:match("^computer") then
 		if archetype == "SMUGGLER" or archetype == "INTERCEPTOR" then
@@ -438,11 +469,15 @@ local function getAftermarketPoolForSlot(slot, archetype, hullPercent)
 			add("misc.planetscanner")
 			add("misc.planetscanner_good")
 		elseif archetype == "INTERCEPTOR" or archetype == "SMUGGLER" then
+			add("misc.chaff_launcher")
 			add("misc.ecm_basic")
 			add("misc.target_scanner")
 			add("misc.warrant_scanner")
 			add("misc.scan_detector")
 		else
+			add("misc.chaff_launcher")
+			add("misc.heatsink_launcher")
+			add("misc.point_defense")
 			add("misc.planetscanner")
 			add("misc.target_scanner")
 			add("misc.ecm_basic")
@@ -503,7 +538,7 @@ local function buildUsedShipEquipment(def, config, profile, hullPercent, rand)
 	for _, slotId in ipairs(slotIds) do
 		local slot = config.slots[slotId]
 		local st = slot.type or ""
-		if not st:match("^pylon") and not st:match("^missile_bay") and not st:match("^turret") and not st:match("^vehicle_bay") then
+		if not st:match("^pylon") and not st:match("^missile_bay") and not st:match("^vehicle_bay") then
 			table.insert(upgradeTargets, slot)
 		end
 	end
