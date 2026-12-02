@@ -98,6 +98,7 @@ GeoPatch::GeoPatch(const RefCountedPtr<GeoPatchContext> &ctx_, GeoSphere *gs,
 
 	const double planetRad = m_geosphere->GetSystemBody()->GetRadius();
 	constexpr double kTriTilePeriod = 4096.0;
+	constexpr double kMacroTilePeriod = 131072.0;
 	auto wrapMod = [](double v, double period) {
 		const double r = fmod(v, period);
 		return r < 0.0 ? r + period : r;
@@ -106,6 +107,10 @@ GeoPatch::GeoPatch(const RefCountedPtr<GeoPatchContext> &ctx_, GeoSphere *gs,
 		float(wrapMod(m_clipCentroid.x * planetRad, kTriTilePeriod)),
 		float(wrapMod(m_clipCentroid.y * planetRad, kTriTilePeriod)),
 		float(wrapMod(m_clipCentroid.z * planetRad, kTriTilePeriod)));
+	m_macroOffset = vector3f(
+		float(wrapMod(m_clipCentroid.x * planetRad, kMacroTilePeriod)),
+		float(wrapMod(m_clipCentroid.y * planetRad, kMacroTilePeriod)),
+		float(wrapMod(m_clipCentroid.z * planetRad, kMacroTilePeriod)));
 
 #if USE_SUB_CENTROID_CLIPPING
 	for (size_t i = 0; i < NUM_HORIZON_POINTS; i++) {
@@ -352,6 +357,7 @@ void GeoPatch::RenderImmediate(Graphics::Renderer *renderer, const vector3d &cam
 
 		m_geosphere->GetSurfaceMaterial()->SetPushConstant("PatchDetailFrequency"_hash, m_detailFreq);
 		m_geosphere->GetSurfaceMaterial()->SetPushConstant("PatchTileOffset"_hash, m_tileOffset);
+		m_geosphere->GetSurfaceMaterial()->SetPushConstant("PatchMacroOffset"_hash, m_macroOffset);
 		renderer->DrawMesh(m_patchVBOData->m_patchMesh.get(), m_geosphere->GetSurfaceMaterial().Get());
 
 #if DEBUG_CENTROIDS

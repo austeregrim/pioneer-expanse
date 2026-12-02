@@ -33,6 +33,7 @@
 #include "utils.h"
 #include "vcacheopt/vcacheopt.h"
 #include <algorithm>
+#include <cstring>
 #include <deque>
 
 RefCountedPtr<GeoPatchContext> GeoSphere::s_patchContext;
@@ -654,6 +655,28 @@ void GeoSphere::Render(Graphics::Renderer *renderer, const matrix4x4d &modelView
 		m_surfaceMaterial->SetPushConstant(s_cloudWeatherHash, vector3f(localOvercast, stormVal, surfWeight), lightningAmb);
 		static const size_t s_lightningColorHash = "LightningColor"_hash;
 		m_surfaceMaterial->SetPushConstant(s_lightningColorHash, liveFlashCol);
+
+		const double icyness = sbody ? Clamp(sbody->GetVolatileIces(), 0.0, 1.0) : 0.0;
+		const double avgTemp = sbody ? double(sbody->GetAverageTemp()) : 288.0;
+		const char *colorName = m_terrain ? m_terrain->GetColorFractalName() : "";
+		const bool isStarOrBH = !sbody || sbody->IsBlackHole() ||
+			sbody->GetSuperType() == SystemBody::SUPERTYPE_STAR ||
+			sbody->GetType() == SystemBody::TYPE_BROWN_DWARF;
+		const bool isIceFractal = !isStarOrBH && (std::strcmp(colorName, "Ice") == 0);
+		const bool isIcyDwarf = !isStarOrBH && (std::strcmp(colorName, "DwarfPlanet") == 0) && (icyness > 0.45);
+		const float iceSupport = (isIceFractal || isIcyDwarf)
+			? 1.0f
+			: (isStarOrBH ? 0.0f : float(Clamp(icyness / 0.03, 0.0, 1.0) * Clamp((350.0 - avgTemp) / 40.0, 0.0, 1.0)));
+		const float iceWorldBias = (isIceFractal || isIcyDwarf)
+			? float(Clamp(0.65 + 0.35 * icyness, 0.65, 1.0))
+			: float(Clamp((icyness - 0.45) / 0.50, 0.0, 1.0) * Clamp((265.0 - avgTemp) / 45.0, 0.0, 1.0));
+		const float coldFactor = float(Clamp((273.15 - avgTemp) / 150.0, 0.0, 1.0));
+		const float snowBias = Clamp(
+			0.26f + 0.24f * coldFactor + 0.12f * float(Clamp(atmo / 0.85, 0.0, 1.0)) + 0.06f * (1.0f - iceWorldBias),
+			0.24f, 0.68f);
+		const float iceQuality = float(Clamp(Pi::config->Int("IceQuality", 3), 0, 4));
+		static const size_t s_iceParamsHash = "IceParams"_hash;
+		m_surfaceMaterial->SetPushConstant(s_iceParamsHash, vector3f(iceSupport, iceWorldBias, snowBias), iceQuality);
 	}
 
 	renderer->SetTransform(matrix4x4f(modelView));
@@ -920,12 +943,14 @@ void GeoSphere::SetUpMaterials()
 		m_texOceanChop.Reset(Graphics::TextureBuilder("textures/ocean_waves_chop.png", Graphics::LINEAR_REPEAT, true, false, true, false, true).GetOrCreateTexture(Pi::renderer, "ocean"));
 		m_texTerrainRegolith.Reset(Graphics::TextureBuilder("textures/terrain_regolith.png", Graphics::LINEAR_REPEAT, true, false, true, false, true).GetOrCreateTexture(Pi::renderer, "terrain"));
 		m_texTerrainCliff.Reset(Graphics::TextureBuilder("textures/terrain_cliff.png", Graphics::LINEAR_REPEAT, true, false, true, false, true).GetOrCreateTexture(Pi::renderer, "terrain"));
+		m_texTerrainIce.Reset(Graphics::TextureBuilder("textures/terrain_ice.png", Graphics::LINEAR_REPEAT, true, false, true, false, true).GetOrCreateTexture(Pi::renderer, "terrain"));
 		m_surfaceMaterial->SetTexture("texture0"_hash, m_texHi.Get());
 		m_surfaceMaterial->SetTexture("texture1"_hash, m_texLo.Get());
 		m_surfaceMaterial->SetTexture("oceanTexA"_hash, m_texOceanSwell.Get());
 		m_surfaceMaterial->SetTexture("oceanTexB"_hash, m_texOceanChop.Get());
 		m_surfaceMaterial->SetTexture("terrainRegolithTex"_hash, m_texTerrainRegolith.Get());
 		m_surfaceMaterial->SetTexture("terrainCliffTex"_hash, m_texTerrainCliff.Get());
+		m_surfaceMaterial->SetTexture("terrainIceTex"_hash, m_texTerrainIce.Get());
 	}
 
 	CreateAtmosphereMaterial();

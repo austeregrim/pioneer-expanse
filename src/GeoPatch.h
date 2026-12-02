@@ -157,6 +157,7 @@ private:
 	double m_clipRadius;
 	float m_detailFreq = 1.0f;
 	vector3f m_tileOffset = vector3f(0.0f);
+	vector3f m_macroOffset = vector3f(0.0f);
 	const GeoPatchID m_PatchID;
 	Job::Handle m_job;
 	Sint32 m_depth;

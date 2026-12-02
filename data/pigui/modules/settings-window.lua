@@ -189,6 +189,11 @@ local function showVideoOptions()
 	local waterLabels = { lui.LOW, lui.MEDIUM, lui.HIGH, lui.VERY_HIGH }
 	local selectedWater = math.max(0, math.min(3, Engine.GetWaterQuality()))
 
+	-- Ice Surface Quality
+	local iceLevels = { 0, 1, 2, 3, 4 }
+	local iceLabels = { lui.OFF, lui.LOW, lui.MEDIUM, lui.HIGH, lui.EXTREME or "Extreme" }
+	local selectedIce = math.max(0, math.min(4, Engine.GetIceQuality()))
+
 	-- Atmosphere & Cloud Quality
 	local atmoLevels = { 0, 1, 2, 3, 4 }
 	local atmoLabels = { lui.OFF, lui.LOW, lui.MEDIUM, lui.HIGH, lui.EXTREME or "Extreme" }
@@ -229,11 +234,11 @@ local function showVideoOptions()
 
 	-- Overall Graphics Quality Preset (Low -> Extreme, or Custom)
 	local graphicsPresets = {
-		{ enhanced = true, scatter = 1, atmo = 1, water = 0, rings = 1, scatterQ = 1, scatterA = 0, wx = 1, detail = "LOW",       city = "LOW",       aniso = 2  },
-		{ enhanced = true, scatter = 2, atmo = 2, water = 1, rings = 2, scatterQ = 2, scatterA = 1, wx = 2, detail = "MEDIUM",    city = "MEDIUM",    aniso = 4  },
-		{ enhanced = true, scatter = 2, atmo = 3, water = 2, rings = 3, scatterQ = 3, scatterA = 2, wx = 3, detail = "HIGH",      city = "HIGH",      aniso = 8  },
-		{ enhanced = true, scatter = 2, atmo = 3, water = 3, rings = 3, scatterQ = 3, scatterA = 3, wx = 3, detail = "VERY_HIGH", city = "VERY_HIGH", aniso = 16 },
-		{ enhanced = true, scatter = 2, atmo = 4, water = 3, rings = 4, scatterQ = 4, scatterA = 4, wx = 4, detail = "VERY_HIGH", city = "VERY_HIGH", aniso = 16 },
+		{ enhanced = true, scatter = 1, atmo = 1, water = 0, ice = 1, rings = 1, scatterQ = 1, scatterA = 0, wx = 1, detail = "LOW",       city = "LOW",       aniso = 2  },
+		{ enhanced = true, scatter = 2, atmo = 2, water = 1, ice = 2, rings = 2, scatterQ = 2, scatterA = 1, wx = 2, detail = "MEDIUM",    city = "MEDIUM",    aniso = 4  },
+		{ enhanced = true, scatter = 2, atmo = 3, water = 2, ice = 3, rings = 3, scatterQ = 3, scatterA = 2, wx = 3, detail = "HIGH",      city = "HIGH",      aniso = 8  },
+		{ enhanced = true, scatter = 2, atmo = 3, water = 3, ice = 3, rings = 3, scatterQ = 3, scatterA = 3, wx = 3, detail = "VERY_HIGH", city = "VERY_HIGH", aniso = 16 },
+		{ enhanced = true, scatter = 2, atmo = 4, water = 3, ice = 4, rings = 4, scatterQ = 4, scatterA = 4, wx = 4, detail = "VERY_HIGH", city = "VERY_HIGH", aniso = 16 },
 	}
 	local presetLabels = {
 		lui.LOW,
@@ -249,6 +254,7 @@ local function showVideoOptions()
 			and realisticScattering == p.scatter
 			and selectedAtmo == p.atmo
 			and selectedWater == p.water
+			and selectedIce == p.ice
 			and selectedRing == p.rings
 			and selectedScatterQ == p.scatterQ
 			and selectedScatterA == p.scatterA
@@ -305,6 +311,7 @@ local function showVideoOptions()
 		Engine.SetRealisticScattering(p.scatter)
 		Engine.SetAtmosphereQuality(p.atmo)
 		Engine.SetWaterQuality(p.water)
+		Engine.SetIceQuality(p.ice)
 		Engine.SetVolumetricRings(p.rings)
 		Engine.SetSurfaceScatterQuality(p.scatterQ)
 		Engine.SetSurfaceScatterAmount(p.scatterA)
@@ -348,6 +355,11 @@ local function showVideoOptions()
 	c,selectedWater = combo(lui.WATER_QUALITY or "Water Surface Quality", selectedWater, waterLabels, lui.WATER_QUALITY_DESC or "Controls ocean wave layers, whitecap foam, and close-up ripple detail. Lower values significantly improve planetary surface FPS (applies immediately).")
 	if c then
 		Engine.SetWaterQuality(waterLevels[selectedWater+1])
+	end
+
+	c,selectedIce = combo(lui.ICE_QUALITY or "Ice Surface Quality", selectedIce, iceLabels, lui.ICE_QUALITY_DESC or "Controls reflective ice glazing, subsurface 3D fracture depth, layered reflections, and crystal glints. Lower values significantly improve FPS on icy worlds (applies immediately).")
+	if c then
+		Engine.SetIceQuality(iceLevels[selectedIce+1])
 	end
 
 	c,selectedScatterQ = combo(lui.SURFACE_SCATTER_QUALITY or "Surface Scatter Quality", selectedScatterQ, scatterQLabels, lui.SURFACE_SCATTER_QUALITY_DESC or "Controls 3D surface boulder mesh detail, rock bump mapping, and draw distance (applies immediately).")

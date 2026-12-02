@@ -66,6 +66,131 @@ def periodic_voronoi(size: int, num_cells: int, rng: np.random.Generator,
     return f1, edge
 
 
+def periodic_straight_voronoi(size: int, num_cells: int, rng: np.random.Generator,
+                              micro_warp_x: np.ndarray, micro_warp_y: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Return seamless toroidal (F1, F2 - F1, cell_id) with near-zero warp for crisp straight-edged ice slabs."""
+    pts = rng.uniform(0.0, 1.0, size=(num_cells, 2))
+    coords = np.linspace(0.0, 1.0, size, endpoint=False)
+    gx, gy = np.meshgrid(coords, coords, indexing="xy")
+    gx_w = np.mod(gx + micro_warp_x, 1.0)
+    gy_w = np.mod(gy + micro_warp_y, 1.0)
+
+    d1 = np.full((size, size), 10.0, dtype=np.float64)
+    d2 = np.full((size, size), 10.0, dtype=np.float64)
+    cell_id = np.zeros((size, size), dtype=np.int32)
+
+    for idx, (px, py) in enumerate(pts):
+        dx = np.abs(gx_w - px)
+        dx = np.minimum(dx, 1.0 - dx)
+        dy = np.abs(gy_w - py)
+        dy = np.minimum(dy, 1.0 - dy)
+        dist = np.sqrt(dx * dx + dy * dy)
+        mask1 = dist < d1
+        d2 = np.where(mask1, d1, np.minimum(d2, dist))
+        cell_id = np.where(mask1, idx, cell_id)
+        d1 = np.where(mask1, dist, d1)
+
+    scale = np.sqrt(num_cells)
+    f1 = np.clip(d1 * scale * 1.35, 0.0, 1.0)
+    edge = np.clip((d2 - d1) * scale * 1.55, 0.0, 1.0)
+    return f1, edge, cell_id
+
+
+def periodic_straight_lines(size: int, num_lines: int, rng: np.random.Generator,
+                            micro_warp: np.ndarray, width: float) -> np.ndarray:
+    """Draw seamless toroidal straight stress fractures using coprime integer slopes."""
+    slopes = [(1, 0), (0, 1), (1, 1), (1, -1), (2, 1), (1, 2), (2, -1), (1, -2), (3, 1), (1, -3), (3, -2), (2, 3)]
+    coords = np.linspace(0.0, 1.0, size, endpoint=False)
+    gx, gy = np.meshgrid(coords, coords, indexing="xy")
+    out = np.zeros((size, size), dtype=np.float64)
+    for _ in range(num_lines):
+        dx, dy = slopes[int(rng.integers(0, len(slopes)))]
+        off = float(rng.uniform(0.0, 1.0))
+        norm = np.hypot(dx, dy)
+        phase = np.mod(dx * gx + dy * gy + off + micro_warp * norm, 1.0)
+        d = np.abs(phase - 0.5) / norm
+        line = np.exp(-((d / width) ** 1.75))
+        out = np.maximum(out, line)
+    return out
+
+
+def periodic_warped_voronoi(size: int, num_cells: int, rng: np.random.Generator,
+                            warp_x: np.ndarray, warp_y: np.ndarray,
+                            y_squash: float = 1.0) -> tuple[np.ndarray, np.ndarray]:
+    """Return domain-warped seamless toroidal (F1, F2 - F1) fields for organic ice fractures."""
+    pts = rng.uniform(0.0, 1.0, size=(num_cells, 2))
+    coords = np.linspace(0.0, 1.0, size, endpoint=False)
+    gx, gy = np.meshgrid(coords, coords, indexing="xy")
+    gx_w = np.mod(gx + warp_x, 1.0)
+    gy_w = np.mod(gy + warp_y, 1.0)
+
+    d1 = np.full((size, size), 10.0, dtype=np.float64)
+    d2 = np.full((size, size), 10.0, dtype=np.float64)
+
+    for px, py in pts:
+        dx = np.abs(gx_w - px)
+        dx = np.minimum(dx, 1.0 - dx)
+        dy = np.abs(gy_w - py)
+        dy = np.minimum(dy, 1.0 - dy) * y_squash
+        dist = np.sqrt(dx * dx + dy * dy)
+        mask1 = dist < d1
+        d2 = np.where(mask1, d1, np.minimum(d2, dist))
+        d1 = np.where(mask1, dist, d1)
+
+    scale = np.sqrt(num_cells)
+    f1 = np.clip(d1 * scale * 1.35, 0.0, 1.0)
+    edge = np.clip((d2 - d1) * scale * 1.55, 0.0, 1.0)
+    return f1, edge
+
+
+def periodic_straight_voronoi(size: int, num_cells: int, rng: np.random.Generator,
+                              micro_warp_x: np.ndarray, micro_warp_y: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Return seamless toroidal (F1, F2 - F1, cell_id) with near-zero warp for crisp straight-edged ice slabs."""
+    pts = rng.uniform(0.0, 1.0, size=(num_cells, 2))
+    coords = np.linspace(0.0, 1.0, size, endpoint=False)
+    gx, gy = np.meshgrid(coords, coords, indexing="xy")
+    gx_w = np.mod(gx + micro_warp_x, 1.0)
+    gy_w = np.mod(gy + micro_warp_y, 1.0)
+
+    d1 = np.full((size, size), 10.0, dtype=np.float64)
+    d2 = np.full((size, size), 10.0, dtype=np.float64)
+    cell_id = np.zeros((size, size), dtype=np.int32)
+
+    for idx, (px, py) in enumerate(pts):
+        dx = np.abs(gx_w - px)
+        dx = np.minimum(dx, 1.0 - dx)
+        dy = np.abs(gy_w - py)
+        dy = np.minimum(dy, 1.0 - dy)
+        dist = np.sqrt(dx * dx + dy * dy)
+        mask1 = dist < d1
+        d2 = np.where(mask1, d1, np.minimum(d2, dist))
+        cell_id = np.where(mask1, idx, cell_id)
+        d1 = np.where(mask1, dist, d1)
+
+    scale = np.sqrt(num_cells)
+    f1 = np.clip(d1 * scale * 1.35, 0.0, 1.0)
+    edge = np.clip((d2 - d1) * scale * 1.55, 0.0, 1.0)
+    return f1, edge, cell_id
+
+
+def periodic_straight_lines(size: int, num_lines: int, rng: np.random.Generator,
+                            micro_warp: np.ndarray, width: float) -> np.ndarray:
+    """Draw seamless toroidal straight stress fractures using coprime integer slopes."""
+    slopes = [(1, 0), (0, 1), (1, 1), (1, -1), (2, 1), (1, 2), (2, -1), (1, -2), (3, 1), (1, -3), (3, -2), (2, 3)]
+    coords = np.linspace(0.0, 1.0, size, endpoint=False)
+    gx, gy = np.meshgrid(coords, coords, indexing="xy")
+    out = np.zeros((size, size), dtype=np.float64)
+    for _ in range(num_lines):
+        dx, dy = slopes[int(rng.integers(0, len(slopes)))]
+        off = float(rng.uniform(0.0, 1.0))
+        norm = np.hypot(dx, dy)
+        phase = np.mod(dx * gx + dy * gy + off + micro_warp * norm, 1.0)
+        d = np.abs(phase - 0.5) / norm
+        line = np.exp(-((d / width) ** 1.75))
+        out = np.maximum(out, line)
+    return out
+
+
 def height_to_normal_xy(height: np.ndarray, strength: float) -> tuple[np.ndarray, np.ndarray]:
     """Compute seamless tangent-space normal X, Y encoded in [0, 255]."""
     dx = (np.roll(height, -1, axis=1) - np.roll(height, 1, axis=1)) * 0.5 * strength
@@ -163,18 +288,93 @@ def build_cliff(size: int = 1024) -> Image.Image:
     return Image.fromarray(np.stack([r, g, b, a], axis=-1), mode="RGBA")
 
 
+def build_ice(size: int = 1024) -> Image.Image:
+    """Synthesize seamless 1024x1024 RGBA glass-smooth ice slabs, smooth crack SDF & swirling internal frost clouds."""
+    rng = np.random.default_rng(2026120204)
+
+    mw_x = periodic_fbm(size, [(4, 0.55), (11, 0.35), (26, 0.10)], rng) * 0.0038
+    mw_y = periodic_fbm(size, [(4, 0.55), (11, 0.35), (26, 0.10)], rng) * 0.0038
+
+    _, edge_lg, cid_lg = periodic_straight_voronoi(size, 9, rng, mw_x, mw_y)
+    _, edge_med, cid_med = periodic_straight_voronoi(size, 24, rng, mw_x * 0.80, mw_y * 0.80)
+
+    # Smooth crack Signed Distance Field (SDF): 0.0 on crack centerline, 1.0 far from crack.
+    # A wide SDF ramp eliminates mipmap/ray-march aliasing and zebra-striping.
+    d_lg = np.clip(edge_lg / 0.14, 0.0, 1.0)
+    d_med = np.clip((edge_med / 0.14) * 1.25 + 0.04, 0.0, 1.0)
+    crack_sdf = np.minimum(d_lg, d_med)
+    b = np.clip(np.round(crack_sdf * 255.0), 0, 255).astype(np.uint8)
+
+    # Glass-smooth mirror slab interiors with crisp localized fracture-lip V-grooves
+    lip = np.exp(-((edge_lg / 0.009) ** 1.7)) + 0.45 * np.exp(-((edge_med / 0.011) ** 1.8))
+    glaze = periodic_fbm(size, [(2, 0.40), (4, 0.20)], rng) * 0.10
+    ice_height = glaze - 0.36 * lip
+    ice_height = (ice_height - np.mean(ice_height)) / (np.std(ice_height) + 1e-8)
+
+    dx_h = (np.roll(ice_height, -1, axis=1) - np.roll(ice_height, 1, axis=1)) * 0.5 * 0.24
+    dy_h = (np.roll(ice_height, -1, axis=0) - np.roll(ice_height, 1, axis=0)) * 0.5 * 0.24
+
+    tilt_lg_x = rng.uniform(-0.018, 0.018, size=9)
+    tilt_lg_y = rng.uniform(-0.018, 0.018, size=9)
+    tilt_med_x = rng.uniform(-0.009, 0.009, size=24)
+    tilt_med_y = rng.uniform(-0.009, 0.009, size=24)
+    slab_tx = tilt_lg_x[cid_lg] + tilt_med_x[cid_med]
+    slab_ty = tilt_lg_y[cid_lg] + tilt_med_y[cid_med]
+    for _ in range(2):
+        slab_tx = (slab_tx + np.roll(slab_tx, 1, 0) + np.roll(slab_tx, -1, 0) + np.roll(slab_tx, 1, 1) + np.roll(slab_tx, -1, 1)) * 0.2
+        slab_ty = (slab_ty + np.roll(slab_ty, 1, 0) + np.roll(slab_ty, -1, 0) + np.roll(slab_ty, 1, 1) + np.roll(slab_ty, -1, 1)) * 0.2
+
+    nx = -dx_h + slab_tx
+    ny = -dy_h + slab_ty
+    nz = np.ones_like(ice_height)
+    inv_len = 1.0 / np.sqrt(nx * nx + ny * ny + nz * nz)
+    nx *= inv_len
+    ny *= inv_len
+    r = np.clip(np.round((nx * 0.5 + 0.5) * 255.0), 0, 255).astype(np.uint8)
+    g = np.clip(np.round((ny * 0.5 + 0.5) * 255.0), 0, 255).astype(np.uint8)
+
+    # Swirling domain-warped internal frost clouds + primary/secondary crack frost haloing
+    cw_x = periodic_fbm(size, [(3, 0.55), (7, 0.35)], rng) * (0.06 * size)
+    cw_y = periodic_fbm(size, [(3, 0.55), (7, 0.35)], rng) * (0.06 * size)
+    base_clouds = periodic_fbm(size, [(2, 0.48), (5, 0.36), (11, 0.24), (24, 0.14)], rng, aniso_y=1.0)
+    gx_i, gy_i = np.meshgrid(np.arange(size, dtype=np.float64), np.arange(size, dtype=np.float64), indexing="xy")
+    sx = np.mod(gx_i + cw_x, size)
+    sy = np.mod(gy_i + cw_y, size)
+    ix0 = np.floor(sx).astype(np.int32) % size
+    iy0 = np.floor(sy).astype(np.int32) % size
+    ix1 = (ix0 + 1) % size
+    iy1 = (iy0 + 1) % size
+    fx = sx - np.floor(sx)
+    fy = sy - np.floor(sy)
+    warped_clouds = (
+        base_clouds[iy0, ix0] * (1.0 - fx) * (1.0 - fy)
+        + base_clouds[iy0, ix1] * fx * (1.0 - fy)
+        + base_clouds[iy1, ix0] * (1.0 - fx) * fy
+        + base_clouds[iy1, ix1] * fx * fy
+    )
+    warped_clouds = (warped_clouds - np.mean(warped_clouds)) / (np.std(warped_clouds) + 1e-8)
+    cloud_field = 0.5 + 0.34 * np.tanh(warped_clouds * 1.15)
+
+    frost_halo = np.exp(-((edge_lg / 0.022) ** 1.5)) + 0.45 * np.exp(-((edge_med / 0.024) ** 1.6))
+    bubble_noise = rng.uniform(0.0, 1.0, size=(size, size))
+    bubble_pockets = np.clip(cloud_field * 0.75 + frost_halo * 0.55, 0.0, 1.0)
+    bubbles = (bubble_noise > (0.988 - 0.032 * bubble_pockets)).astype(np.float64) * (0.35 + 0.65 * bubble_pockets)
+
+    internal_a = np.clip(cloud_field * 0.82 + 0.28 * frost_halo + bubbles * 0.40, 0.0, 1.0)
+    internal_a += (115.0 / 255.0) - np.mean(internal_a)
+    a = np.clip(np.round(internal_a * 255.0), 8, 248).astype(np.uint8)
+
+    return Image.fromarray(np.stack([r, g, b, a], axis=-1), mode="RGBA")
+
+
 def main() -> None:
     tex_dir = Path(__file__).resolve().parent.parent / "data" / "textures"
     tex_dir.mkdir(parents=True, exist_ok=True)
 
-    reg_path = tex_dir / "terrain_regolith.png"
-    cliff_path = tex_dir / "terrain_cliff.png"
-
-    reg = build_regolith(1024)
-    cliff = build_cliff(1024)
-    reg.save(reg_path, optimize=True)
-    cliff.save(cliff_path, optimize=True)
-    print(f"Wrote {reg_path} and {cliff_path} (1024x1024 RGBA)")
+    ice_path = tex_dir / "terrain_ice.png"
+    ice = build_ice(1024)
+    ice.save(ice_path, optimize=True)
+    print(f"Wrote {ice_path} (1024x1024 RGBA)")
 
 
 if __name__ == "__main__":
