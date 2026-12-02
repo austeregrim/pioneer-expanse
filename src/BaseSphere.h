@@ -45,6 +45,9 @@ public:
 	const SystemBody *GetSystemBody() const { return m_sbody; }
 	Terrain *GetTerrain() const { return m_terrain.Get(); }
 
+	void SetDeferClouds(bool defer) { m_deferClouds = defer; }
+	virtual void RenderDeferredClouds(Graphics::Renderer *renderer) {}
+
 	RefCountedPtr<Graphics::Material> GetSurfaceMaterial() const { return m_surfaceMaterial; }
 
 protected:
@@ -54,6 +57,7 @@ protected:
 	void SetMaterialParameters(const matrix4x4d &t, const float r, const std::vector<Camera::Shadow> &s, const AtmosphereParameters &ap);
 
 	const SystemBody *m_sbody;
+	bool m_deferClouds = false;
 
 	// all variables for GetHeight(), GetColor()
 	RefCountedPtr<Terrain> m_terrain;

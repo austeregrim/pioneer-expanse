@@ -9,6 +9,7 @@
 #include "BaseSphere.h"
 #include "Camera.h"
 #include "core/Log.h"
+#include "planet/WeatherSystem.h"
 #include "vector3.h"
 
 #include <deque>
@@ -34,6 +35,7 @@ public:
 
 	void Update() override;
 	void Render(Graphics::Renderer *renderer, const matrix4x4d &modelView, vector3d campos, const float radius, const std::vector<Camera::Shadow> &shadows) override;
+	void RenderDeferredClouds(Graphics::Renderer *renderer) override;
 
 	double GetTerrainHeight(const vector3d &p) const final
 	{
@@ -120,8 +122,28 @@ private:
 
 	static RefCountedPtr<GeoPatchContext> s_patchContext;
 
+	struct DeferredCloudState {
+		bool valid = false;
+		matrix4x4d trans = matrix4x4d::Identity;
+		double planetRadM = 1000000.0;
+		double atmTopM = 15000.0;
+		double camLenD = 1.0;
+		vector3d camDir = vector3d(0.0, 1.0, 0.0);
+		double camAltM = 0.0;
+		double atmo = 0.0;
+		float coverage = 0.0f;
+		float nearSurfaceWeight = 0.0f;
+		float cloudFlashLevel = 0.0f;
+		vector3f liveFlashCol = vector3f(1.0f);
+		WeatherState weather{};
+		LightningFlash flash{};
+	};
+
 	void SetUpMaterials() override;
 	void CreateAtmosphereMaterial();
+	void RenderClouds(Graphics::Renderer *renderer, const DeferredCloudState &state);
+
+	DeferredCloudState m_deferredCloudState;
 
 	RefCountedPtr<Graphics::Texture> m_texHi;
 	RefCountedPtr<Graphics::Texture> m_texLo;
