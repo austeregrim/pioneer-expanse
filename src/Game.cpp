@@ -160,8 +160,10 @@ Game::Game(const Json &jsonObj) :
 	try {
 		int version = jsonObj["version"];
 		Output("savefile version: %d\n", version);
-		if (version != SaveGameManager::CurrentSaveVersion()) {
-			Output("can't load savefile, expected version: %d\n", SaveGameManager::CurrentSaveVersion());
+		if (!SaveGameManager::IsSaveVersionCompatible(version)) {
+			Output("can't load savefile, supported versions: %d-%d\n",
+				SaveGameManager::MinSupportedSaveVersion(),
+				SaveGameManager::CurrentSaveVersion());
 			throw SavedGameWrongVersionException();
 		}
 	} catch (Json::type_error &) {
