@@ -131,11 +131,20 @@ void TerrainBody::Render(Graphics::Renderer *renderer, const Camera *camera, con
 
 	ftran.Scale(rad, rad, rad);
 
+	const bool deferCloudsAfterRings = m_sbody->HasRings() &&
+		(campos.Length() < m_sbody->GetRings().minRadius.ToDouble() * 0.98);
+	m_baseSphere->SetDeferClouds(deferCloudsAfterRings);
+
 	// translation not applied until patch render to fix jitter
 	m_baseSphere->Render(renderer, ftran, -campos, rad, shadows);
 
 	ftran.Translate(campos.x, campos.y, campos.z);
 	SubRender(renderer, ftran, campos);
+
+	if (deferCloudsAfterRings) {
+		m_baseSphere->RenderDeferredClouds(renderer);
+		m_baseSphere->SetDeferClouds(false);
+	}
 
 	//clear depth buffer, shrunken objects should not interact with foreground
 	if (shrink)

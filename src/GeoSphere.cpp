@@ -479,6 +479,7 @@ void GeoSphere::ProcessQuadSplitRequests()
 void GeoSphere::Render(Graphics::Renderer *renderer, const matrix4x4d &modelView, vector3d campos, const float radius, const std::vector<Camera::Shadow> &shadows)
 {
 	PROFILE_SCOPED()
+	m_deferredCloudState.valid = false;
 	// store this for later usage in the update method.
 	m_tempCampos = campos;
 	m_hasTempCampos = true;
@@ -694,111 +695,26 @@ void GeoSphere::Render(Graphics::Renderer *renderer, const matrix4x4d &modelView
 	const int atmoQuality = Pi::config ? Clamp(Pi::config->Int("AtmosphereQuality", 3), 0, 4) : 3;
 	if (renderer->IsEnhancedGraphicsEnabled() && atmoQuality > 0 && m_cloudMaterial.Valid() && m_cloudInsideMaterial.Valid() && m_cloudAboveMaterial.Valid() && m_cloudAboveInsideMaterial.Valid() && hasWeatherAtmo) {
 		if (coverage > 0.05f && m_atmos) {
-			const double maxTerrainM = m_terrain ? (m_terrain->GetMaxHeight() * planetRadM) : 0.0;
+			DeferredCloudState st;
+			st.valid = true;
+			st.trans = trans;
+			st.planetRadM = planetRadM;
+			st.atmTopM = atmTopM;
+			st.camLenD = camLenD;
+			st.camDir = camDir;
+			st.camAltM = camAltM;
+			st.atmo = atmo;
+			st.coverage = coverage;
+			st.nearSurfaceWeight = nearSurfaceWeight;
+			st.cloudFlashLevel = cloudFlashLevel;
+			st.liveFlashCol = liveFlashCol;
+			st.weather = weather;
+			st.flash = flash;
 
-			const double terrainClearLow = maxTerrainM * 1.10 + 1800.0;
-			const double globalLowM = std::max(std::clamp(planetRadM * 0.00052, 2200.0, 5000.0), terrainClearLow);
-			const double weatherLowM = (weather.hasAtmosphere && weather.lowerCloudAltM > 100.0)
-				? std::max(std::clamp(weather.lowerCloudAltM, 1600.0, std::max(5500.0, atmTopM * 0.50)), terrainClearLow)
-				: globalLowM;
-			const double lowerAltM = globalLowM * (1.0 - double(nearSurfaceWeight)) + weatherLowM * double(nearSurfaceWeight);
-
-			const double globalHighM = std::max(std::clamp(planetRadM * 0.00142, 7400.0, 12800.0), lowerAltM + 3200.0);
-			const double weatherHighM = (weather.hasAtmosphere && weather.upperCloudAltM > 100.0)
-				? std::max(std::clamp(weather.upperCloudAltM, lowerAltM + 3200.0, std::max(9500.0, atmTopM * 0.72)), lowerAltM + 3200.0)
-				: globalHighM;
-			const double upperAltM = globalHighM * (1.0 - double(nearSurfaceWeight)) + weatherHighM * double(nearSurfaceWeight);
-
-			vector3d east, north, up;
-			WeatherSystem::BuildLocalENU(camDir, east, north, up);
-			const vector3d strikePos = camDir * (planetRadM + lowerAltM) +
-				(east * std::cos(double(flash.azimuthRad)) + north * std::sin(double(flash.azimuthRad))) * double(flash.distanceM);
-			const vector3f strikeDirObj = vector3f(strikePos.NormalizedSafe());
-
-			const float seed = float(sbody->GetSeed() & 0xFFFFu) * 0.001f;
-			const float camAlt = float(camLenD);
-			const Color4f aCol = m_atmosphereParameters.atmosCol.ToColor4f();
-			const double viewRadD = std::max(vector3d(trans[0], trans[1], trans[2]).Length(), 1.0);
-			const vector3f sphereCenter = vector3f((trans * vector3d(0.0)) / viewRadD);
-			const matrix4x4f &projMat = renderer->GetProjection();
-			const float projC = projMat[10];
-			const float projD = projMat[14];
-
-			static const size_t s_cloudParamsName = "cloudParams"_hash;
-			static const size_t s_cloudTintName = "cloudTint"_hash;
-			static const size_t s_weatherParamsName = "weatherParams"_hash;
-			static const size_t s_cloudScaleName = "cloudScale"_hash;
-			static const size_t s_cloudGeomName = "cloudGeom"_hash;
-			static const size_t s_cloudCenterName = "cloudCenter"_hash;
-			static const size_t s_layerParamsName = "layerParams"_hash;
-			static const size_t s_flashCellName = "flashCell"_hash;
-			static const size_t s_flashColorName = "flashColor"_hash;
-			static const size_t s_camDirObjName = "camDirObj"_hash;
-			static const size_t s_cloudQualityName = "cloudQuality"_hash;
-
-			const float stormIntensity = (weather.hasAtmosphere ? float(weather.stormIntensity) : 0.0f) * nearSurfaceWeight;
-			const double atmoDrive = Clamp(std::pow(std::max(atmo, 0.005), 0.65), 0.04, 1.65);
-			const double radiusRatio = Clamp(planetRadM / 6371000.0, 0.25, 10.0);
-			const float windDriftScale = float(Clamp(atmoDrive / radiusRatio, 0.015, 2.2));
-			const float dustFactor = ((weather.hasAtmosphere && weather.precipType == PrecipitationType::DUST) ? float(weather.precipIntensity) : 0.0f) * nearSurfaceWeight;
-			const float planetRadKm = float(planetRadM * 0.001);
-			const float camAltKm = float(camAltM * 0.001);
-			const float atmoDense = float(Clamp(atmo / 2.5, 0.0, 1.0));
-			const float camLocalWeight = weather.hasAtmosphere ? nearSurfaceWeight : 0.0f;
-			const float lowerLocalCover = weather.hasAtmosphere ? float(weather.lowerCloudCover) : coverage;
-			const float upperLocalCover = weather.hasAtmosphere ? float(weather.upperCloudCover) : (coverage * 0.55f);
-			const float upperGlobalCover = Clamp(coverage * 0.58f + 0.14f, 0.18f, 0.68f);
-			const vector3f camDirF = vector3f(camDir.NormalizedSafe());
-			float znear = 0.0f, zfar = 0.0f;
-			renderer->GetNearFarRange(znear, zfar);
-			const double safeNearMargin = std::max(0.015, (double(znear) / planetRadM) * 4.0);
-
-			auto drawCloudLayer = [&](double layerAltM, float layerType, float globalCov, float localCov, float windMult, float opacityScale, float seedOff, float flashScale) {
-				const double cloudRadD = 1.0 + (layerAltM / planetRadM);
-				const double rDiffD = (cloudRadD - camLenD) * (cloudRadD + camLenD);
-				const double boundRadD = std::max(double(m_atmosphereParameters.atmosRadius) * 1.02, cloudRadD * 1.025);
-				const float cloudRad = float(cloudRadD);
-				const float cloudAltKm = float(layerAltM * 0.001);
-
-				const double halfThickBaseM = (layerType < 0.5f)
-					? (550.0 + 600.0 * double(stormIntensity))
-					: (350.0 + 300.0 * double(stormIntensity));
-				const double halfThickM = std::min(halfThickBaseM, layerAltM * 0.45);
-				const double layerBotM = layerAltM - halfThickM;
-				const bool isInsideBound = (camLenD < boundRadD + safeNearMargin);
-				const bool isAboveOrInside = (camAltM >= layerBotM);
-				Graphics::Material *cloudMat = isAboveOrInside
-					? (isInsideBound ? m_cloudAboveInsideMaterial.Get() : m_cloudAboveMaterial.Get())
-					: (isInsideBound ? m_cloudInsideMaterial.Get() : m_cloudMaterial.Get());
-				cloudMat->SetPushConstant(s_cloudParamsName, vector3f(globalCov, seed + seedOff, camAlt), cloudRad);
-				cloudMat->SetPushConstant(s_cloudTintName, vector3f(
-					Clamp(0.78f + 0.22f * aCol.r, 0.0f, 1.0f),
-					Clamp(0.82f + 0.18f * aCol.g, 0.0f, 1.0f),
-					Clamp(0.88f + 0.12f * aCol.b, 0.0f, 1.0f)), 0.94f);
-				cloudMat->SetPushConstant(s_weatherParamsName, vector3f(stormIntensity, windDriftScale * windMult, flash.cloudVioletTint), dustFactor);
-				cloudMat->SetPushConstant(s_cloudScaleName, vector3f(planetRadKm, cloudAltKm, camAltKm), atmoDense);
-				cloudMat->SetPushConstant(s_cloudGeomName, vector3f(float(rDiffD), float(viewRadD), projC), projD);
-				cloudMat->SetPushConstant(s_cloudCenterName, sphereCenter);
-				cloudMat->SetPushConstant(s_layerParamsName, vector3f(layerType, localCov, camLocalWeight), opacityScale);
-				cloudMat->SetPushConstant(s_flashCellName, strikeDirObj, cloudFlashLevel * flashScale);
-				cloudMat->SetPushConstant(s_flashColorName, liveFlashCol);
-				cloudMat->SetPushConstant(s_camDirObjName, camDirF);
-				cloudMat->SetPushConstant(s_cloudQualityName, float(atmoQuality));
-
-				renderer->SetTransform(matrix4x4f(trans * matrix4x4d::ScaleMatrix(boundRadD)));
-				m_atmos->Draw(renderer, cloudMat);
-			};
-
-			const float upperFlashScale = (flash.strikeType == LightningStrikeType::HEAVY_UPWARD_SPRITE) ? 0.68f : 0.35f;
-			// Render single lower deck on Low/Medium (<= 2) and dual altitude layers on High/Extreme (>= 3)
-			if (atmoQuality <= 2) {
-				drawCloudLayer(lowerAltM, 0.0f, coverage, lowerLocalCover, 1.0f, 0.98f, 0.0f, 1.0f);
-			} else if (camAltM < lowerAltM) {
-				drawCloudLayer(upperAltM, 1.0f, upperGlobalCover, upperLocalCover, 1.55f, 0.62f, 13.7f, upperFlashScale);
-				drawCloudLayer(lowerAltM, 0.0f, coverage, lowerLocalCover, 1.0f, 0.98f, 0.0f, 1.0f);
+			if (m_deferClouds) {
+				m_deferredCloudState = st;
 			} else {
-				drawCloudLayer(lowerAltM, 0.0f, coverage, lowerLocalCover, 1.0f, 0.98f, 0.0f, 1.0f);
-				drawCloudLayer(upperAltM, 1.0f, upperGlobalCover, upperLocalCover, 1.55f, 0.62f, 13.7f, upperFlashScale);
+				RenderClouds(renderer, st);
 			}
 		}
 	}
@@ -806,6 +722,143 @@ void GeoSphere::Render(Graphics::Renderer *renderer, const matrix4x4d &modelView
 	renderer->SetAmbientColor(oldAmbient);
 
 	renderer->GetStats().AddToStatCount(Graphics::Stats::STAT_PLANETS, 1);
+}
+
+void GeoSphere::RenderDeferredClouds(Graphics::Renderer *renderer)
+{
+	if (!m_deferredCloudState.valid)
+		return;
+	RenderClouds(renderer, m_deferredCloudState);
+	m_deferredCloudState.valid = false;
+}
+
+void GeoSphere::RenderClouds(Graphics::Renderer *renderer, const DeferredCloudState &st)
+{
+	const SystemBody *sbody = GetSystemBody();
+	const int atmoQuality = Pi::config ? Clamp(Pi::config->Int("AtmosphereQuality", 3), 0, 4) : 3;
+	if (!renderer->IsEnhancedGraphicsEnabled() || atmoQuality <= 0 || !m_cloudMaterial.Valid() || !m_cloudInsideMaterial.Valid() || !m_cloudAboveMaterial.Valid() || !m_cloudAboveInsideMaterial.Valid() || !m_atmos || st.coverage <= 0.05f)
+		return;
+
+	const matrix4x4d &trans = st.trans;
+	const double planetRadM = st.planetRadM;
+	const double atmTopM = st.atmTopM;
+	const double camLenD = st.camLenD;
+	const vector3d &camDir = st.camDir;
+	const double camAltM = st.camAltM;
+	const double atmo = st.atmo;
+	const float coverage = st.coverage;
+	const float nearSurfaceWeight = st.nearSurfaceWeight;
+	const float cloudFlashLevel = st.cloudFlashLevel;
+	const vector3f &liveFlashCol = st.liveFlashCol;
+	const WeatherState &weather = st.weather;
+	const LightningFlash &flash = st.flash;
+
+	const double maxTerrainM = m_terrain ? (m_terrain->GetMaxHeight() * planetRadM) : 0.0;
+
+	const double terrainClearLow = maxTerrainM * 1.10 + 1800.0;
+	const double globalLowM = std::max(std::clamp(planetRadM * 0.00052, 2200.0, 5000.0), terrainClearLow);
+	const double weatherLowM = (weather.hasAtmosphere && weather.lowerCloudAltM > 100.0)
+		? std::max(std::clamp(weather.lowerCloudAltM, 1600.0, std::max(5500.0, atmTopM * 0.50)), terrainClearLow)
+		: globalLowM;
+	const double lowerAltM = globalLowM * (1.0 - double(nearSurfaceWeight)) + weatherLowM * double(nearSurfaceWeight);
+
+	const double globalHighM = std::max(std::clamp(planetRadM * 0.00142, 7400.0, 12800.0), lowerAltM + 3200.0);
+	const double weatherHighM = (weather.hasAtmosphere && weather.upperCloudAltM > 100.0)
+		? std::max(std::clamp(weather.upperCloudAltM, lowerAltM + 3200.0, std::max(9500.0, atmTopM * 0.72)), lowerAltM + 3200.0)
+		: globalHighM;
+	const double upperAltM = globalHighM * (1.0 - double(nearSurfaceWeight)) + weatherHighM * double(nearSurfaceWeight);
+
+	vector3d east, north, up;
+	WeatherSystem::BuildLocalENU(camDir, east, north, up);
+	const vector3d strikePos = camDir * (planetRadM + lowerAltM) +
+		(east * std::cos(double(flash.azimuthRad)) + north * std::sin(double(flash.azimuthRad))) * double(flash.distanceM);
+	const vector3f strikeDirObj = vector3f(strikePos.NormalizedSafe());
+
+	const float seed = float((sbody ? sbody->GetSeed() : 0u) & 0xFFFFu) * 0.001f;
+	const float camAlt = float(camLenD);
+	const Color4f aCol = m_atmosphereParameters.atmosCol.ToColor4f();
+	const double viewRadD = std::max(vector3d(trans[0], trans[1], trans[2]).Length(), 1.0);
+	const vector3f sphereCenter = vector3f((trans * vector3d(0.0)) / viewRadD);
+	const matrix4x4f &projMat = renderer->GetProjection();
+	const float projC = projMat[10];
+	const float projD = projMat[14];
+
+	static const size_t s_cloudParamsName = "cloudParams"_hash;
+	static const size_t s_cloudTintName = "cloudTint"_hash;
+	static const size_t s_weatherParamsName = "weatherParams"_hash;
+	static const size_t s_cloudScaleName = "cloudScale"_hash;
+	static const size_t s_cloudGeomName = "cloudGeom"_hash;
+	static const size_t s_cloudCenterName = "cloudCenter"_hash;
+	static const size_t s_layerParamsName = "layerParams"_hash;
+	static const size_t s_flashCellName = "flashCell"_hash;
+	static const size_t s_flashColorName = "flashColor"_hash;
+	static const size_t s_camDirObjName = "camDirObj"_hash;
+	static const size_t s_cloudQualityName = "cloudQuality"_hash;
+
+	const float stormIntensity = (weather.hasAtmosphere ? float(weather.stormIntensity) : 0.0f) * nearSurfaceWeight;
+	const double atmoDrive = Clamp(std::pow(std::max(atmo, 0.005), 0.65), 0.04, 1.65);
+	const double radiusRatio = Clamp(planetRadM / 6371000.0, 0.25, 10.0);
+	const float windDriftScale = float(Clamp(atmoDrive / radiusRatio, 0.015, 2.2));
+	const float dustFactor = ((weather.hasAtmosphere && weather.precipType == PrecipitationType::DUST) ? float(weather.precipIntensity) : 0.0f) * nearSurfaceWeight;
+	const float planetRadKm = float(planetRadM * 0.001);
+	const float camAltKm = float(camAltM * 0.001);
+	const float atmoDense = float(Clamp(atmo / 2.5, 0.0, 1.0));
+	const float camLocalWeight = weather.hasAtmosphere ? nearSurfaceWeight : 0.0f;
+	const float lowerLocalCover = weather.hasAtmosphere ? float(weather.lowerCloudCover) : coverage;
+	const float upperLocalCover = weather.hasAtmosphere ? float(weather.upperCloudCover) : (coverage * 0.55f);
+	const float upperGlobalCover = Clamp(coverage * 0.58f + 0.14f, 0.18f, 0.68f);
+	const vector3f camDirF = vector3f(camDir.NormalizedSafe());
+	float znear = 0.0f, zfar = 0.0f;
+	renderer->GetNearFarRange(znear, zfar);
+	const double safeNearMargin = std::max(0.015, (double(znear) / planetRadM) * 4.0);
+
+	auto drawCloudLayer = [&](double layerAltM, float layerType, float globalCov, float localCov, float windMult, float opacityScale, float seedOff, float flashScale) {
+		const double cloudRadD = 1.0 + (layerAltM / planetRadM);
+		const double rDiffD = (cloudRadD - camLenD) * (cloudRadD + camLenD);
+		const double boundRadD = std::max(double(m_atmosphereParameters.atmosRadius) * 1.02, cloudRadD * 1.025);
+		const float cloudRad = float(cloudRadD);
+		const float cloudAltKm = float(layerAltM * 0.001);
+
+		const double halfThickBaseM = (layerType < 0.5f)
+			? (550.0 + 600.0 * double(stormIntensity))
+			: (350.0 + 300.0 * double(stormIntensity));
+		const double halfThickM = std::min(halfThickBaseM, layerAltM * 0.45);
+		const double layerBotM = layerAltM - halfThickM;
+		const bool isInsideBound = (camLenD < boundRadD + safeNearMargin);
+		const bool isAboveOrInside = (camAltM >= layerBotM);
+		Graphics::Material *cloudMat = isAboveOrInside
+			? (isInsideBound ? m_cloudAboveInsideMaterial.Get() : m_cloudAboveMaterial.Get())
+			: (isInsideBound ? m_cloudInsideMaterial.Get() : m_cloudMaterial.Get());
+		cloudMat->SetPushConstant(s_cloudParamsName, vector3f(globalCov, seed + seedOff, camAlt), cloudRad);
+		cloudMat->SetPushConstant(s_cloudTintName, vector3f(
+			Clamp(0.78f + 0.22f * aCol.r, 0.0f, 1.0f),
+			Clamp(0.82f + 0.18f * aCol.g, 0.0f, 1.0f),
+			Clamp(0.88f + 0.12f * aCol.b, 0.0f, 1.0f)), 0.94f);
+		cloudMat->SetPushConstant(s_weatherParamsName, vector3f(stormIntensity, windDriftScale * windMult, flash.cloudVioletTint), dustFactor);
+		cloudMat->SetPushConstant(s_cloudScaleName, vector3f(planetRadKm, cloudAltKm, camAltKm), atmoDense);
+		cloudMat->SetPushConstant(s_cloudGeomName, vector3f(float(rDiffD), float(viewRadD), projC), projD);
+		cloudMat->SetPushConstant(s_cloudCenterName, sphereCenter);
+		cloudMat->SetPushConstant(s_layerParamsName, vector3f(layerType, localCov, camLocalWeight), opacityScale);
+		cloudMat->SetPushConstant(s_flashCellName, strikeDirObj, cloudFlashLevel * flashScale);
+		cloudMat->SetPushConstant(s_flashColorName, liveFlashCol);
+		cloudMat->SetPushConstant(s_camDirObjName, camDirF);
+		cloudMat->SetPushConstant(s_cloudQualityName, float(atmoQuality));
+
+		renderer->SetTransform(matrix4x4f(trans * matrix4x4d::ScaleMatrix(boundRadD)));
+		m_atmos->Draw(renderer, cloudMat);
+	};
+
+	const float upperFlashScale = (flash.strikeType == LightningStrikeType::HEAVY_UPWARD_SPRITE) ? 0.68f : 0.35f;
+	// Render single lower deck on Low/Medium (<= 2) and dual altitude layers on High/Extreme (>= 3)
+	if (atmoQuality <= 2) {
+		drawCloudLayer(lowerAltM, 0.0f, coverage, lowerLocalCover, 1.0f, 0.98f, 0.0f, 1.0f);
+	} else if (camAltM < lowerAltM) {
+		drawCloudLayer(upperAltM, 1.0f, upperGlobalCover, upperLocalCover, 1.55f, 0.62f, 13.7f, upperFlashScale);
+		drawCloudLayer(lowerAltM, 0.0f, coverage, lowerLocalCover, 1.0f, 0.98f, 0.0f, 1.0f);
+	} else {
+		drawCloudLayer(lowerAltM, 0.0f, coverage, lowerLocalCover, 1.0f, 0.98f, 0.0f, 1.0f);
+		drawCloudLayer(upperAltM, 1.0f, upperGlobalCover, upperLocalCover, 1.55f, 0.62f, 13.7f, upperFlashScale);
+	}
 }
 
 void GeoSphere::SetUpMaterials()
