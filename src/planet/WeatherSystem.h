@@ -49,6 +49,18 @@ enum class SeasonPhase : uint8_t {
 	WINTER
 };
 
+enum class AtmosChemistry : uint8_t {
+	O2_N2 = 0,
+	CO2,
+	CO,
+	CH4_METHANE,
+	H2,
+	HE,
+	AR,
+	SO2_SULFUR,
+	N2
+};
+
 struct WeatherPlanetParams {
 	bool hasAtmosphere = false;
 	double planetRadius = 6371000.0;
@@ -68,6 +80,7 @@ struct WeatherPlanetParams {
 	double axialTiltRad = 0.0;
 	double seasonSubsolarLatRad = 0.0; // Latitude of subsolar point [-pi/2..pi/2]
 	double seasonSolarTrend = 0.0;     // + toward northern summer, - toward northern winter
+	double atmosOxidizing = 0.98;      // 0.0=reducing, 1.0=oxidising (SystemBody::GetAtmosOxidizing)
 	uint32_t seed = 0;
 };
 
@@ -102,14 +115,44 @@ struct WeatherState {
 	WeatherCondition condition = WeatherCondition::CLEAR;
 	ClimateZone climateZone = ClimateZone::TEMPERATE;
 	SeasonPhase season = SeasonPhase::NONE;
+	AtmosChemistry atmosChemistry = AtmosChemistry::O2_N2;
+};
+
+enum class LightningStrikeType : uint8_t {
+	STANDARD_DOWNWARD = 0,
+	HEAVY_DOWNWARD_SUPERBOLT,
+	HEAVY_UPWARD_SPRITE
 };
 
 struct LightningFlash {
 	float intensity = 0.0f;
+	float cloudFlashIntensity = 0.0f; // Internal cloud-deck illumination [0..1]
+	float cloudVioletTint = 0.0f;     // [0..1] 0=blue-white, 1=violet-lavender pre-shock / sprite ionization
+	float leaderProgress = 0.0f;      // [0..1] non-decreasing during leader/sprite growth
+	float leaderIntensity = 0.0f;     // [0..1] branching violet leader/sprite filaments
+	float strokeIntensity = 0.0f;     // [0..1] major return stroke & restrikes through main trunk
+	float residualIntensity = 0.0f;   // [0..1] thin glowing plasma filament between restrikes & fadeout
+	float fireballIntensity = 0.0f;   // [0..1] localized hydrocarbon fireball explosion intensity (dense CH4)
+	float fireballProgress = 0.0f;    // [0..1] expansion progress of fireball
+	float durationSec = 0.0f;
 	float distanceM = 2500.0f;
 	float azimuthRad = 0.0f;
 	uint32_t boltSeed = 0;
+	uint8_t restrikeCount = 1;
+	LightningStrikeType strikeType = LightningStrikeType::STANDARD_DOWNWARD;
 	bool triggeredThisWindow = false;
+};
+
+struct LightningPalette {
+	vector3f boltCoreRgb = vector3f(240.0f, 248.0f, 255.0f);
+	vector3f boltMidRgb = vector3f(128.0f, 186.0f, 255.0f);
+	vector3f boltOuterRgb = vector3f(72.0f, 112.0f, 225.0f);
+	vector3f leaderCoreRgb = vector3f(228.0f, 192.0f, 255.0f);
+	vector3f leaderMidRgb = vector3f(158.0f, 88.0f, 255.0f);
+	vector3f leaderOuterRgb = vector3f(105.0f, 38.0f, 255.0f);
+	vector3f cloudMainRgb = vector3f(0.76f, 0.88f, 1.00f);
+	vector3f cloudPreRgb = vector3f(0.74f, 0.46f, 1.00f);
+	float fireballStrength = 0.0f; // [0..1] >0 for dense methane atmospheres
 };
 
 class WeatherSystem {
@@ -120,6 +163,9 @@ public:
 	static WeatherState SampleFromParams(const WeatherPlanetParams &params, const vector3d &posRotFrame, double gameTime);
 
 	static LightningFlash SampleLightningFlash(uint32_t planetSeed, double gameTime, double lightningActivity);
+	static AtmosChemistry ClassifyAtmosChemistry(double atmosOxidizing);
+	static LightningPalette ComputeLightningPalette(double atmosOxidizing, double surfaceDensityKgM3,
+		double surfacePressureAtm, double averageTempK, double volcanicity, PrecipitationType precipType);
 
 	static void BuildLocalENU(const vector3d &posRotFrame, vector3d &outEast, vector3d &outNorth, vector3d &outUp);
 

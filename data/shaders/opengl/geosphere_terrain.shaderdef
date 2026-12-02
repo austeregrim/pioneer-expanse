@@ -22,6 +22,7 @@ PushConstant vec4 WaterParams
 PushConstant float enhancedGraphics
 PushConstant float uTime
 PushConstant vec4 CloudWeather
+PushConstant vec3 LightningColor
 
 Vertex "geosphere_terrain.vert"
 Fragment "geosphere_terrain.frag"

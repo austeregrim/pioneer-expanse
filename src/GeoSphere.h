@@ -131,6 +131,8 @@ private:
 	RefCountedPtr<Graphics::Texture> m_texTerrainCliff;
 	RefCountedPtr<Graphics::Material> m_cloudMaterial;
 	RefCountedPtr<Graphics::Material> m_cloudInsideMaterial;
+	RefCountedPtr<Graphics::Material> m_cloudAboveMaterial;
+	RefCountedPtr<Graphics::Material> m_cloudAboveInsideMaterial;
 
 	enum EGSInitialisationStage {
 		eBuildFirstPatches = 0,

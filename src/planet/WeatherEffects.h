@@ -17,6 +17,8 @@ namespace Graphics {
 } // namespace Graphics
 
 class Ship;
+struct LightningFlash;
+struct LightningPalette;
 
 class WeatherEffects {
 public:
@@ -37,7 +39,8 @@ private:
 
 	void InitMaterials(Graphics::Renderer *r);
 	void BuildLightningBolt(const vector3d &east, const vector3d &north, const vector3d &up,
-		double aglMeters, double cloudBaseMeters, float distanceM, float azimuthRad, uint32_t boltSeed, float intensity);
+		double altitudeMeters, double aglMeters, double cloudBaseMeters, double upperCloudMeters,
+		double lowerCloudCover, const LightningFlash &flash, const LightningPalette &palette);
 
 	Ship *m_ship;
 	std::vector<vector3f> m_particles;

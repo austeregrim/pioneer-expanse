@@ -847,9 +847,14 @@ void WorldView::DrawStarLensFlare()
 			const Planet *planet = static_cast<const Planet *>(camParent->GetBody());
 			const vector3d camInRot = -(camParent->GetInterpOrientRelTo(camFrameId).Transpose() * camParent->GetInterpPositionRelTo(camFrameId));
 			const WeatherState weather = planet->GetWeatherState(camInRot, m_game->GetTime());
-			if (weather.hasAtmosphere && weather.altitudeM < weather.lowerCloudAltM + 1500.0) {
-				const float cloudOcc = Clamp(float(weather.lowerCloudCover * 0.85 + weather.upperCloudCover * 0.25), 0.0f, 1.0f);
-				atmoAtten = 0.72f * (1.0f - 0.80f * cloudOcc);
+			const SystemBody *psb = planet->GetSystemBody();
+			const double maxTerrainM = psb ? std::max(0.0, planet->GetMaxFeatureRadius() - psb->GetRadius()) : 0.0;
+			const double effLowerCloudAltM = std::max(weather.lowerCloudAltM, maxTerrainM * 1.10 + 1800.0);
+			if (weather.hasAtmosphere && weather.altitudeM < effLowerCloudAltM + 1500.0) {
+				const float cloudOcc = Clamp(float(weather.lowerCloudCover * 0.90 + weather.upperCloudCover * 0.25), 0.0f, 1.0f);
+				// Solid overcast fully extinguishes direct star lens flare & glare spikes
+				const float overcastCut = Clamp(1.0f - (cloudOcc - 0.15f) / 0.68f, 0.0f, 1.0f);
+				atmoAtten = 0.72f * overcastCut * overcastCut;
 			}
 		}
 	}

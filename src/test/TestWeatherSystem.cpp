@@ -242,6 +242,215 @@ TEST_CASE("WeatherSystem")
 		CHECK(double(maxRunSamples) * 0.03 >= 0.50);
 	}
 
+	SUBCASE("Light storms stay fast while heavy storms produce multi-stage upward and downward discharges")
+	{
+		// Light storm (act = 0.25): 100% STANDARD_DOWNWARD, fast, no slow leader phase
+		int lightCount = 0;
+		for (int i = 0; i < 6000; ++i) {
+			const double t = double(i) * 0.05;
+			const LightningFlash f = WeatherSystem::SampleLightningFlash(54321u, t, 0.25);
+			if (f.triggeredThisWindow) {
+				++lightCount;
+				CHECK(f.strikeType == LightningStrikeType::STANDARD_DOWNWARD);
+				CHECK(f.durationSec < 0.85f);
+				CHECK(f.leaderIntensity == 0.0f);
+				CHECK(f.restrikeCount == 1);
+			}
+		}
+		CHECK(lightCount > 0);
+
+		// Heavy storm (act = 0.90): produces both HEAVY_UPWARD_SPRITE and HEAVY_DOWNWARD_SUPERBOLT
+		bool sawUpward = false;
+		bool sawHeavyDown = false;
+		double heavyStartT = -1.0;
+		double heavyDur = 0.0;
+		uint32_t heavySeed = 0;
+
+		for (int i = 0; i < 12000; ++i) {
+			const double t = double(i) * 0.03;
+			const LightningFlash f = WeatherSystem::SampleLightningFlash(77777u, t, 0.90);
+			if (f.triggeredThisWindow) {
+				if (f.strikeType == LightningStrikeType::HEAVY_UPWARD_SPRITE) {
+					sawUpward = true;
+					CHECK(f.durationSec >= 1.5f);
+					CHECK(f.durationSec <= 2.8f);
+					CHECK(f.restrikeCount >= 2);
+					CHECK(f.restrikeCount <= 3);
+					if (heavyStartT < 0.0) {
+						heavyStartT = t;
+						heavyDur = double(f.durationSec);
+						heavySeed = f.boltSeed;
+					}
+				} else if (f.strikeType == LightningStrikeType::HEAVY_DOWNWARD_SUPERBOLT) {
+					sawHeavyDown = true;
+					CHECK(f.durationSec >= 1.5f);
+					CHECK(f.durationSec <= 2.8f);
+					CHECK(f.restrikeCount >= 2);
+					CHECK(f.restrikeCount <= 3);
+					if (heavyStartT < 0.0) {
+						heavyStartT = t;
+						heavyDur = double(f.durationSec);
+						heavySeed = f.boltSeed;
+					}
+				}
+			}
+		}
+		CHECK(sawUpward);
+		CHECK(sawHeavyDown);
+		REQUIRE(heavyStartT >= 0.0);
+
+		// Trace ordered lifecycle of a heavy strike at 0.02 s steps
+		bool sawPreShock = false;
+		bool sawLeaderGrowth = false;
+		bool sawStrokePeak = false;
+		bool sawMidLeader = false;
+		float prevLeaderProg = 0.0f;
+		int strokePeaks = 0;
+		float prevStroke = 0.0f;
+		float prevPrevStroke = 0.0f;
+		bool sawResidualDip = false;
+		float lastIntensity = 1.0f;
+
+		const int steps = int(std::ceil((heavyDur + 0.1) / 0.02));
+		for (int s = 0; s <= steps; ++s) {
+			const double t = heavyStartT + double(s) * 0.02;
+			const LightningFlash f = WeatherSystem::SampleLightningFlash(77777u, t, 0.90);
+			if (!f.triggeredThisWindow || f.boltSeed != heavySeed)
+				continue;
+
+			// Determinism check
+			const LightningFlash f2 = WeatherSystem::SampleLightningFlash(77777u, t, 0.90);
+			CHECK(f.intensity == f2.intensity);
+			CHECK(f.leaderProgress == f2.leaderProgress);
+			CHECK(f.strokeIntensity == f2.strokeIntensity);
+
+			CHECK(f.leaderProgress >= prevLeaderProg - 1e-5f);
+			prevLeaderProg = f.leaderProgress;
+
+			if (f.cloudFlashIntensity > 0.1f && f.leaderProgress == 0.0f && f.strokeIntensity == 0.0f) {
+				sawPreShock = true;
+			}
+			if (f.leaderProgress > 0.05f && f.leaderProgress < 0.95f) {
+				sawMidLeader = true;
+				if (f.leaderIntensity > 0.2f && f.strokeIntensity < 0.05f)
+					sawLeaderGrowth = true;
+			}
+			if (f.strokeIntensity >= 0.85f && f.leaderProgress >= 0.99f) {
+				sawStrokePeak = true;
+			}
+			if (s >= 2 && prevStroke > 0.55f && prevStroke >= prevPrevStroke && prevStroke > f.strokeIntensity) {
+				++strokePeaks;
+			}
+			if (strokePeaks >= 1 && f.strokeIntensity < 0.25f && f.residualIntensity > 0.10f) {
+				sawResidualDip = true;
+			}
+
+			prevPrevStroke = prevStroke;
+			prevStroke = f.strokeIntensity;
+			lastIntensity = f.intensity;
+		}
+		CHECK(sawPreShock);
+		CHECK(sawMidLeader);
+		CHECK(sawLeaderGrowth);
+		CHECK(sawStrokePeak);
+		CHECK(strokePeaks >= 2);
+		CHECK(sawResidualDip);
+		CHECK(lastIntensity < 0.25f);
+	}
+
+	SUBCASE("Atmospheric chemistry drives lightning palettes and heavy methane fireballs")
+	{
+		CHECK(WeatherSystem::ClassifyAtmosChemistry(0.98) == AtmosChemistry::O2_N2);
+		CHECK(WeatherSystem::ClassifyAtmosChemistry(0.80) == AtmosChemistry::CO2);
+		CHECK(WeatherSystem::ClassifyAtmosChemistry(0.68) == AtmosChemistry::CO);
+		CHECK(WeatherSystem::ClassifyAtmosChemistry(0.60) == AtmosChemistry::CH4_METHANE);
+		CHECK(WeatherSystem::ClassifyAtmosChemistry(0.42) == AtmosChemistry::H2);
+		CHECK(WeatherSystem::ClassifyAtmosChemistry(0.25) == AtmosChemistry::HE);
+		CHECK(WeatherSystem::ClassifyAtmosChemistry(0.18) == AtmosChemistry::AR);
+		CHECK(WeatherSystem::ClassifyAtmosChemistry(0.12) == AtmosChemistry::SO2_SULFUR);
+		CHECK(WeatherSystem::ClassifyAtmosChemistry(0.05) == AtmosChemistry::N2);
+
+		const LightningPalette o2 = WeatherSystem::ComputeLightningPalette(0.98, 1.2, 1.0, 288.0, 0.05, PrecipitationType::RAIN);
+		const LightningPalette co2 = WeatherSystem::ComputeLightningPalette(0.80, 1.5, 1.5, 320.0, 0.05, PrecipitationType::NONE);
+		const LightningPalette co = WeatherSystem::ComputeLightningPalette(0.68, 1.2, 1.0, 240.0, 0.05, PrecipitationType::NONE);
+		const LightningPalette ch4Thin = WeatherSystem::ComputeLightningPalette(0.60, 0.3, 0.3, 180.0, 0.05, PrecipitationType::NONE);
+		const LightningPalette ch4Heavy = WeatherSystem::ComputeLightningPalette(0.60, 1.8, 2.0, 220.0, 0.10, PrecipitationType::RAIN);
+		const LightningPalette h2 = WeatherSystem::ComputeLightningPalette(0.42, 1.0, 1.0, 200.0, 0.05, PrecipitationType::NONE);
+		const LightningPalette he = WeatherSystem::ComputeLightningPalette(0.25, 1.0, 1.0, 200.0, 0.05, PrecipitationType::NONE);
+		const LightningPalette ar = WeatherSystem::ComputeLightningPalette(0.18, 1.0, 1.0, 200.0, 0.05, PrecipitationType::NONE);
+		const LightningPalette so2 = WeatherSystem::ComputeLightningPalette(0.12, 1.0, 1.0, 310.0, 0.20, PrecipitationType::NONE);
+		const LightningPalette n2 = WeatherSystem::ComputeLightningPalette(0.05, 1.2, 1.0, 150.0, 0.05, PrecipitationType::NONE);
+
+		// Distinct spectral signatures per atmospheric chemistry
+		CHECK(h2.boltMidRgb.x > h2.boltMidRgb.y);
+		CHECK(h2.boltMidRgb.z > h2.boltMidRgb.y);
+		CHECK(ch4Heavy.boltMidRgb.y > ch4Heavy.boltMidRgb.x);
+		CHECK(ch4Heavy.boltMidRgb.z > ch4Heavy.boltMidRgb.x);
+		CHECK(so2.boltMidRgb.x > so2.boltMidRgb.z);
+		CHECK(so2.boltMidRgb.y > so2.boltMidRgb.z);
+		CHECK(co2.boltMidRgb.x > co2.boltMidRgb.y);
+		CHECK(co2.boltMidRgb.y > co2.boltMidRgb.z);
+		CHECK(co.boltMidRgb.z > co.boltMidRgb.x);
+		CHECK(he.boltMidRgb.x > he.boltMidRgb.z);
+		CHECK(ar.boltMidRgb.z > ar.boltMidRgb.y);
+		CHECK(n2.boltMidRgb.z > n2.boltMidRgb.x);
+
+		// Fireballs gated strictly to dense methane
+		CHECK(o2.fireballStrength == 0.0f);
+		CHECK(co2.fireballStrength == 0.0f);
+		CHECK(h2.fireballStrength == 0.0f);
+		CHECK(so2.fireballStrength == 0.0f);
+		CHECK(ch4Thin.fireballStrength == 0.0f);
+		CHECK(ch4Heavy.fireballStrength >= 0.40f);
+
+		// Volcanic ash and dust warm-shift the outer halo & cloud flash
+		const LightningPalette ash = WeatherSystem::ComputeLightningPalette(0.98, 1.2, 1.0, 300.0, 0.85, PrecipitationType::ASH);
+		const LightningPalette dust = WeatherSystem::ComputeLightningPalette(0.80, 1.0, 1.0, 290.0, 0.05, PrecipitationType::DUST);
+		CHECK(ash.boltOuterRgb.x > o2.boltOuterRgb.x);
+		CHECK(dust.cloudMainRgb.x >= co2.cloudMainRgb.x * 0.9f);
+
+		// Verify heavy strike fireball phase timing: 0 during pre-shock/leader, peaks > 0.6 after return stroke
+		double heavyStartT = -1.0;
+		double heavyDur = 0.0;
+		uint32_t heavySeed = 0;
+		for (int i = 0; i < 12000; ++i) {
+			const double t = double(i) * 0.03;
+			const LightningFlash f = WeatherSystem::SampleLightningFlash(77777u, t, 0.90);
+			if (f.triggeredThisWindow && f.strikeType != LightningStrikeType::STANDARD_DOWNWARD) {
+				heavyStartT = t;
+				heavyDur = double(f.durationSec);
+				heavySeed = f.boltSeed;
+				break;
+			}
+		}
+		REQUIRE(heavyStartT >= 0.0);
+
+		bool sawZeroBeforeStroke = false;
+		bool sawPeakAfterStroke = false;
+		float prevFbProg = 0.0f;
+		float lastFbInt = 1.0f;
+		const int steps = int(std::ceil((heavyDur + 0.1) / 0.02));
+		for (int s = 0; s <= steps; ++s) {
+			const double t = heavyStartT + double(s) * 0.02;
+			const LightningFlash f = WeatherSystem::SampleLightningFlash(77777u, t, 0.90);
+			if (!f.triggeredThisWindow || f.boltSeed != heavySeed)
+				continue;
+			if (f.leaderProgress < 0.99f) {
+				CHECK(f.fireballIntensity == 0.0f);
+				sawZeroBeforeStroke = true;
+			} else {
+				CHECK(f.fireballProgress >= prevFbProg - 1e-5f);
+				prevFbProg = f.fireballProgress;
+				if (f.fireballIntensity > 0.60f)
+					sawPeakAfterStroke = true;
+			}
+			lastFbInt = f.fireballIntensity;
+		}
+		CHECK(sawZeroBeforeStroke);
+		CHECK(sawPeakAfterStroke);
+		CHECK(lastFbInt < 0.20f);
+	}
+
 	SUBCASE("Multi-altitude dynamic cloud decks respond to storms and aridity")
 	{
 		WeatherPlanetParams wetWorld = MakeEarthLikeParams(800.0, 0.90, 1.12);

@@ -823,6 +823,20 @@ void ObjectViewerView::Draw3D()
 			if (entry.sbody != m_systemBody && entry.sbody->GetSuperType() != SystemBody::SUPERTYPE_STAR && pixSize < 8.0f) {
 				const double scaleFactor = double(zfar) / std::max(1.0, entry.camDist) - 0.000001;
 				billboards.Add(vector3f(entry.viewCoords * std::min(scaleFactor, 1.0)), vector3f(0.f, 0.f, std::max(1.0f, pixSize)));
+			}
+		}
+
+		if (!billboards.IsEmpty()) {
+			const float billAtten = (remoteBgIntensity < 0.99f) ? Clamp(0.15f + 0.85f * remoteBgIntensity, 0.15f, 1.0f) : 1.0f;
+			const uint8_t bc = uint8_t(Clamp(billAtten * 255.0f, 0.0f, 255.0f));
+			m_remoteBillboardMaterial->diffuse = Color(bc, bc, bc, 255);
+			m_renderer->SetTransform(matrix4x4f::Identity);
+			m_renderer->DrawBuffer(&billboards, m_remoteBillboardMaterial.get());
+		}
+
+		for (const RemoteRenderEntry &entry : entries) {
+			const float pixSize = float(rtH) * 2.0f * float(entry.clipRad) / (float(std::max(1.0, entry.camDist)) * fovFactor);
+			if (entry.sbody != m_systemBody && entry.sbody->GetSuperType() != SystemBody::SUPERTYPE_STAR && pixSize < 8.0f) {
 				continue;
 			}
 
@@ -830,11 +844,6 @@ void ObjectViewerView::Draw3D()
 			if (b) {
 				b->Render(m_renderer, nullptr, entry.viewCoords, entry.viewTransform);
 			}
-		}
-
-		if (!billboards.IsEmpty()) {
-			m_renderer->SetTransform(matrix4x4f::Identity);
-			m_renderer->DrawBuffer(&billboards, m_remoteBillboardMaterial.get());
 		}
 	};
 
