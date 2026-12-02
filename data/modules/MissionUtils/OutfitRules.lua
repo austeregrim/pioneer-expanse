@@ -124,12 +124,15 @@ OutfitRules.DefaultAutopilot = {
 }
 
 OutfitRules.DefaultShieldBooster = {
+	slot = "internal",
+	filter = "internal.shield_booster",
 	equip = "misc.shield_energy_booster",
 	limit = 1
 }
 
 OutfitRules.DefaultLaserCooling = {
-	slot = nil,
+	slot = "internal",
+	filter = "internal.cooling",
 	equip = "misc.laser_cooling_booster",
 	limit = 1
 }

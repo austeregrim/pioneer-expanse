@@ -786,6 +786,13 @@ local function unserialize(data)
 		if not activeClaim.deductibleRate then
 			activeClaim.deductibleRate = 5
 		end
+		if activeClaim.slotSchemaVersion ~= 2 and activeClaim.hullId and type(activeClaim.equipment) == "table" then
+			local okMig, SlotMigration = pcall(require, 'SlotMigration')
+			if okMig and SlotMigration and SlotMigration.MigrateStoredList then
+				activeClaim.equipment = SlotMigration.MigrateStoredList(activeClaim.hullId, activeClaim.equipment, "slot")
+				activeClaim.slotSchemaVersion = SlotMigration.SCHEMA_VERSION
+			end
+		end
 	end
 	if data and data.incarcerationRecord then
 		incarcerationRecord = data.incarcerationRecord

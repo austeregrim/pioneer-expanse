@@ -27,13 +27,13 @@ local format_integrity = function(v)
 	return string.format("%d%%", math.floor(val * 100 + 0.5))
 end
 local format_mass = function(v) return ui.Format.Mass(v * 1000, 1) end
-local format_power = function(v) return string.format("%.1f KW", v) end
+local format_power = function(v) return string.format("%.2f MW", v or 0) end
 local format_multiplier = function(v) return string.format("%.1fx", v) end
 
 ---@return EquipType.UI.Stats[]
 function EquipType:GetDetailedStats()
 	local equipHealth = rawget(self, "integrity") or 1
-	local powerDraw = 0
+	local powerDraw = tonumber(self.power_draw) or 0
 
 	-- If this is a hyperdrive the mass should not include the fuel tank, because fuel reservoir
 	-- size is listed separately later, but the mass property includes stored fuel already, so
@@ -59,7 +59,7 @@ function EquipType:GetItemCardStats()
 	return {
 		{ icons.square, ui.Format.Volume(self.volume) },
 		{ icons.hull, format_mass(self.mass) },
-		{ icons.ecm, format_power(0) },
+		{ icons.ecm, format_power(self.power_draw or 0) },
 		{ icons.repairs, format_integrity(rawget(self, "integrity") or 1) }
 	}
 end
@@ -76,6 +76,16 @@ function LaserType:GetDetailedStats()
 	local out = self:Super().GetDetailedStats(self)
 
 	return table.append(out, {
+		{
+			le.STAT_MOUNT_TYPE or "Mount Type",
+			icons.forward,
+			self.mount_mode or 0,
+			function(v)
+				if v == 2 then return "Turreted (360°)"
+				elseif v == 1 then return "Gimballed (±22°)"
+				else return "Fixed" end
+			end
+		},
 		{
 			le.SHOTS_PER_MINUTE,
 			icons.comms, -- PLACEHOLDER
@@ -268,4 +278,26 @@ function ShieldType:GetDetailedStats()
 		-- HACK: 10 is the value of TONS_HULL_PER_SHIELD in Ship.cpp
 		{ le.STAT_SHIELD, icons.equip_shield_generator, self.capabilities.shield * 10, format_mass }
 	})
+end
+
+--==============================================================================
+
+---@class Equipment.ReactorType
+local ReactorType = EquipTypes.ReactorType
+
+function ReactorType:GetDetailedStats()
+	local stats = self:Super().GetDetailedStats(self)
+	local cap = (self.capabilities and self.capabilities.reactor_power) or 0
+	return table.append(stats, {
+		{ le.STAT_REACTOR_OUTPUT or "Reactor Output", icons.ecm, cap, format_power }
+	})
+end
+
+function ReactorType:GetItemCardStats()
+	local cap = (self.capabilities and self.capabilities.reactor_power) or 0
+	return {
+		{ icons.ecm, string.format("%.1f MW", cap) },
+		{ icons.hull, format_mass(self.mass) },
+		{ icons.repairs, format_integrity(rawget(self, "integrity") or 1) }
+	}
 end

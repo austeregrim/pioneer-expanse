@@ -63,6 +63,17 @@ function Ship:UpdateWeaponSlots()
 
 		if not ok then
 			logWarning('Unable to add weapon mount slot {} on ship {}' % { slot.id, self.shipId })
+		elseif slot.turret_mount or EquipSet.SlotTypeMatches(slot.type, "weapon.turret") then
+			local idLower = string.lower(tostring(slot.id or ""))
+			local normal = Vector3(0, 1, 0)
+			if idLower:find("bottom") or idLower:find("ventral") or idLower:find("chin") or idLower:find("_2") or idLower:find("_4") then
+				normal = Vector3(0, -1, 0)
+			elseif idLower:find("rear") then
+				normal = Vector3(0, 0, 1)
+			elseif idLower:find("front") or idLower:find("nose") then
+				normal = Vector3(0, 0, -1)
+			end
+			gunManager:SetMountTurret(slot.id, true, normal)
 		end
 	end
 end
@@ -249,6 +260,16 @@ Ship.HyperjumpTo = function (self, path, is_legal)
 	-- display warning if gear is not retracted
 	if self == Game.player and wheels ~= 0 then
 		Comms.ImportantMessage(l.ERROR_LANDING_GEAR_DOWN)
+	end
+
+	-- Hardpoints must be retracted before hyperjump
+	if self.AreHardpointsDeployed and self:AreHardpointsDeployed() then
+		if self == Game.player then
+			Comms.ImportantMessage("Cannot initiate hyperjump: retract hardpoints first.")
+			return "SAFETY_LOCKOUT"
+		else
+			self:SetHardpointsDeployed(false)
+		end
 	end
 
 	return engine:HyperjumpTo(self, path)

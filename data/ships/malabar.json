@@ -16,78 +16,112 @@
 	"atmospheric_pressure_limit": 3,
 	"capacity": 1093,
 	"cargo": 800,
-
 	"equipment_slots": {
-		"cabin_s4_1": {
-			"type": "cabin",
-			"size": 4
-		},
-		"cabin_s4_2": {
-			"type": "cabin",
-			"size": 4
-		},
-		"cabin_s3_3": {
-			"type": "cabin",
-			"size": 3
-		},
-		"cabin_s3_4": {
-			"type": "cabin",
-			"size": 3
-		},
-		"cabin_s3_5": {
-			"type": "cabin",
-			"size": 3
-		},
-		"cabin_s3_6": {
-			"type": "cabin",
-			"size": 3
-		},
-		"cabin_s2_7": {
-			"type": "cabin",
-			"size": 2
-		},
-		"cabin_s2_8": {
-			"type": "cabin",
-			"size": 2
-		},
-		"cabin_s2_9": {
-			"type": "cabin",
-			"size": 2
-		},
-		"cabin_s2_10": {
-			"type": "cabin",
-			"size": 2
-		},
-		"cabin_s2_11": {
-			"type": "cabin",
-			"size": 2
-		},
-		"cabin_s2_12": {
-			"type": "cabin",
-			"size": 2
-		},
-		"cabin_s2_13": {
-			"type": "cabin",
-			"size": 2
-		},
-		"cabin_s2_14": {
-			"type": "cabin",
-			"size": 2
-		},
-		"cabin_s2_15": {
-			"type": "cabin",
-			"size": 2
-		},
-		"cabin_s2_16": {
-			"type": "cabin",
-			"size": 2
-		},
-		"fuel_scoop": {
-			"type": "fuel_scoop",
+		"reactor": {
+			"type": "reactor",
 			"size": 5,
-			"size_min": 3,
-			"tag": "tag_fuel_scoop",
-			"hardpoint": true
+			"required": true,
+			"default": "reactor.default_s5"
+		},
+		"internal_1": {
+			"type": "internal",
+			"size": 4,
+			"size_min": 1
+		},
+		"internal_2": {
+			"type": "internal",
+			"size": 4,
+			"size_min": 1
+		},
+		"internal_3": {
+			"type": "internal",
+			"size": 3,
+			"size_min": 1
+		},
+		"internal_4": {
+			"type": "internal",
+			"size": 3,
+			"size_min": 1
+		},
+		"internal_5": {
+			"type": "internal",
+			"size": 3,
+			"size_min": 1
+		},
+		"internal_6": {
+			"type": "internal",
+			"size": 3,
+			"size_min": 1
+		},
+		"internal_7": {
+			"type": "internal",
+			"size": 3,
+			"size_min": 1
+		},
+		"internal_8": {
+			"type": "internal",
+			"size": 3,
+			"size_min": 1
+		},
+		"internal_9": {
+			"type": "internal",
+			"size": 3,
+			"size_min": 1
+		},
+		"internal_10": {
+			"type": "internal",
+			"size": 3,
+			"size_min": 1
+		},
+		"internal_11": {
+			"type": "internal",
+			"size": 2,
+			"size_min": 1
+		},
+		"internal_12": {
+			"type": "internal",
+			"size": 2,
+			"size_min": 1
+		},
+		"internal_13": {
+			"type": "internal",
+			"size": 2,
+			"size_min": 1
+		},
+		"internal_14": {
+			"type": "internal",
+			"size": 2,
+			"size_min": 1
+		},
+		"internal_15": {
+			"type": "internal",
+			"size": 2,
+			"size_min": 1
+		},
+		"internal_16": {
+			"type": "internal",
+			"size": 2,
+			"size_min": 1
+		},
+		"internal_17": {
+			"type": "internal",
+			"size": 2,
+			"size_min": 1
+		},
+		"internal_18": {
+			"type": "internal",
+			"size": 2,
+			"size_min": 1
+		},
+		"internal_19": {
+			"type": "internal",
+			"size": 2,
+			"size_min": 1
+		},
+		"internal_20": {
+			"type": "internal",
+			"size": 2,
+			"size_min": 1
 		},
 		"computer_1": {
 			"type": "computer",
@@ -101,23 +135,27 @@
 		},
 		"computer_3": {
 			"type": "computer",
-			"size": 1
+			"size": 1,
+			"size_min": 1
 		},
 		"computer_4": {
 			"type": "computer",
-			"size": 1
+			"size": 1,
+			"size_min": 1
 		},
 		"utility_s1_1": {
 			"type": "utility",
 			"size": 1,
 			"tag": "tag_utility_s1_1",
-			"hardpoint": true
+			"hardpoint": true,
+			"size_min": 1
 		},
 		"utility_s1_2": {
 			"type": "utility",
 			"size": 1,
 			"tag": "tag_utility_s1_2",
-			"hardpoint": true
+			"hardpoint": true,
+			"size_min": 1
 		},
 		"utility_s2_3": {
 			"type": "utility",
@@ -161,56 +199,64 @@
 			"tag": "tag_utility_s3_8",
 			"hardpoint": true
 		},
-		"utility_s4_9": {
-			"type": "utility",
-			"size": 4,
-			"size_min": 2,
-			"tag": "tag_utility_s4_9",
-			"hardpoint": true
-		},
 		"utility_s4_10": {
 			"type": "utility",
 			"size": 4,
-			"size_min": 2,
+			"size_min": 1,
 			"tag": "tag_utility_s4_10",
+			"hardpoint": true
+		},
+		"utility_s4_9": {
+			"type": "utility",
+			"size": 4,
+			"size_min": 1,
+			"tag": "tag_utility_s4_9",
 			"hardpoint": true
 		},
 		"utility_s5_11": {
 			"type": "utility",
 			"size": 5,
-			"size_min": 3,
+			"size_min": 1,
 			"tag": "tag_utility_s5_11",
+			"hardpoint": true
+		},
+		"utility_s5_12": {
+			"type": "utility",
+			"size": 5,
+			"size_min": 1,
+			"tag": "tag_utility_s5_12",
+			"hardpoint": true
+		},
+		"fuel_scoop": {
+			"type": "fuel_scoop",
+			"size": 5,
+			"size_min": 3,
+			"tag": "tag_fuel_scoop",
 			"hardpoint": true
 		},
 		"weapon_s3_1": {
 			"type": "weapon",
 			"size": 3,
-			"size_min": 2,
+			"size_min": 1,
 			"i18n_key": "HARDPOINT_WEAPON_FRONT",
 			"tag": "tag_weapon_s3_1",
 			"hardpoint": true,
-			"gimbal": [30,30]
+			"gimbal": [
+				30,
+				30
+			]
 		},
 		"weapon_s3_2": {
 			"type": "weapon",
 			"size": 3,
-			"size_min": 2,
+			"size_min": 1,
 			"i18n_key": "HARDPOINT_WEAPON_REAR",
 			"tag": "tag_weapon_s3_2",
 			"hardpoint": true,
-			"gimbal": [30,30]
-		},
-		"shield_s3_1": {
-			"type": "shield",
-			"size": 3
-		},
-		"shield_s3_2": {
-			"type": "shield",
-			"size": 3
-		},
-		"shield_s3_3": {
-			"type": "shield",
-			"size": 3
+			"gimbal": [
+				30,
+				30
+			]
 		},
 		"missile_bay_1": {
 			"type": "missile_bay.opli_internal",
@@ -227,35 +273,6 @@
 			"tag": "tag_missile_bay_2",
 			"hardpoint": true,
 			"default": "missile_bay.opli_internal_s2"
-		},
-		"utility_s5_12": {
-			"type": "utility",
-			"size": 5,
-			"size_min": 3,
-			"tag": "tag_utility_s5_12",
-			"hardpoint": true
-		},
-		"sensor_s3_1": {
-			"type": "sensor",
-			"size": 3,
-			"size_min": 2
-		},
-		"sensor_s3_2": {
-			"type": "sensor",
-			"size": 3,
-			"size_min": 2
-		},
-		"sensor_s2_3": {
-			"type": "sensor",
-			"size": 2
-		},
-		"sensor_s2_4": {
-			"type": "sensor",
-			"size": 2
-		},
-		"shield_s3_4": {
-			"type": "shield",
-			"size": 3
 		},
 		"hull_1": {
 			"type": "hull",
@@ -279,13 +296,13 @@
 			"count": 12
 		}
 	},
-
-	"roles": ["merchant"],
+	"roles": [
+		"merchant"
+	],
 	"effective_exhaust_velocity": 16900000,
 	"thruster_fuel_use": -1.0,
 	"fuel_tank_mass": 1720,
 	"hyperdrive_class": 4,
-
 	"forward_thrust": 120000000,
 	"forward_acceleration_cap": 17.658,
 	"reverse_thrust": 65000000,
@@ -298,17 +315,13 @@
 	"left_acceleration_cap": 12.1644,
 	"right_thrust": 27000000,
 	"right_acceleration_cap": 12.1644,
-
 	"angular_thrust": 555171928.1,
-
 	"front_cross_section": 635.002,
 	"side_cross_section": 1215.002,
 	"top_cross_section": 980.002,
-
 	"front_drag_coeff": 1.3,
 	"side_drag_coeff": 1.21,
 	"top_drag_coeff": 0.91,
-
 	"lift_coeff": 0.12,
 	"aero_stability": 0.65
 }

@@ -46,6 +46,11 @@ local function shipStats()
 	local atmo_shield = equipSet:GetInstalledOfType("hull.atmo_shield")[1]
 	local atmo_shield_cap = math.max(player["atmo_shield_cap"] or 0, 1)
 
+	local okPB, PowerBudget = pcall(require, 'PowerBudget')
+	local pb = (okPB and PowerBudget and PowerBudget.Compute) and PowerBudget.Compute(player, player.AreHardpointsDeployed and player:AreHardpointsDeployed() or false, player.shipId) or nil
+	local powerStr = pb and string.format("%.1f / %.1f MW (Deployed %.1f MW)", pb.retractedDrawMW, pb.capacityMW, pb.deployedDrawMW) or "N/A"
+	local hpStr = (player.AreHardpointsDeployed and player:AreHardpointsDeployed()) and "DEPLOYED" or "RETRACTED"
+
 	textTable.draw({
 		{ l.REGISTRATION_NUMBER..":",	shipLabel},
 		{ l.HYPERDRIVE..":",			hyperdrive and hyperdrive:GetName() or l.NONE },
@@ -65,6 +70,8 @@ local function shipStats()
 		false,
 		{ l.FRONT_WEAPON..":", frontWeapon and frontWeapon:GetName() or l.NONE },
 		{ l.REAR_WEAPON..":",  rearWeapon and rearWeapon:GetName() or l.NONE },
+		{ "Hardpoints:",       hpStr },
+		{ "Reactor Power:",    powerStr },
 		{ l.FUEL..":",         string.format("%d%%", player.fuel) },
 		{ l.DELTA_V..":",      string.format("%d km/s", player:GetRemainingDeltaV() / 1000) },
 		false,
@@ -89,6 +96,76 @@ table.insert(equipmentWidget.tabs, 1, {
 	draw = function()
 		ui.withStyleVars({ ItemSpacing = Vector2(8, 6) }, function()
 			shipStats()
+		end)
+	end
+})
+
+table.insert(equipmentWidget.tabs, {
+	name = "Power & Modules",
+	draw = function()
+		local player = Game.player
+		local okPB, PowerBudget = pcall(require, 'PowerBudget')
+		if not player or not okPB or not PowerBudget then return end
+
+		local hp = player.AreHardpointsDeployed and player:AreHardpointsDeployed() or false
+		local pb = PowerBudget.Compute(player, hp, player.shipId)
+		local pct = pb.capacityMW > 0 and (pb.activeDrawMW / pb.capacityMW * 100) or 0
+		local headerCol = pb.overload and ui.theme.colors.alertRed or ui.theme.colors.uiPrimaryLight
+
+		ui.withFont(ui.fonts.pionillium.heading, function()
+			ui.textColored(headerCol, string.format("Reactor Output: %.1f MW  |  Active Draw: %.1f MW (%.0f%%)  |  Hardpoints: %s",
+				pb.capacityMW, pb.activeDrawMW, pct, hp and "DEPLOYED" or "STOWED"))
+		end)
+		ui.textColored(ui.theme.colors.fontDim, "Priority 1 = Critical (never shed). When over 100%, Priority 4 -> 3 -> 2 modules shed automatically.")
+		ui.separator()
+
+		local mods = {}
+		for _, m in ipairs(pb.modules) do
+			if m.draw > 0 then
+				table.insert(mods, m)
+			end
+		end
+		table.sort(mods, function(a, b)
+			if a.priority ~= b.priority then return a.priority < b.priority end
+			return tostring(a.slotId) < tostring(b.slotId)
+		end)
+
+		ui.withFont(ui.fonts.pionillium.body, function()
+			for idx, m in ipairs(mods) do
+				local eq = m.equip
+				local name = (eq and eq.GetName and eq:GetName()) or tostring(m.slotId)
+				local statusStr = "ONLINE"
+				local statusCol = ui.theme.colors.alertGreen or ui.theme.colors.uiPrimaryLight
+				if not m.enabled then
+					statusStr = "DISABLED"
+					statusCol = ui.theme.colors.fontDim
+				elseif m.standby then
+					statusStr = "STANDBY"
+					statusCol = ui.theme.colors.fontDim
+				elseif m.offline then
+					statusStr = string.format("SHED (P%d)", m.priority)
+					statusCol = ui.theme.colors.alertRed
+				end
+
+				ui.text(string.format("%-28s  %.2f MW", name:sub(1, 28), m.draw))
+				ui.sameLine()
+				ui.textColored(statusCol, string.format("[%s]", statusStr))
+				ui.sameLine()
+				for p = 1, 4 do
+					local activePrio = (m.priority == p)
+					if ui.button(string.format("%d##prio_%d_%d", p, idx, p), nil, activePrio and ui.theme.buttonColors.selected or ui.theme.buttonColors.default) then
+						eq.powerPriority = p
+						PowerBudget.Recalculate(player)
+					end
+					if p < 4 then ui.sameLine(0, 2) end
+				end
+				ui.sameLine()
+				local toggleLabel = (m.enabled and "ON" or "OFF") .. "##pwr_" .. tostring(idx)
+				if ui.button(toggleLabel, nil, m.enabled and ui.theme.buttonColors.default or ui.theme.buttonColors.disabled) then
+					eq.powerEnabled = not m.enabled
+					PowerBudget.Recalculate(player)
+				end
+			end
 		end)
 	end
 })

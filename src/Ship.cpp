@@ -337,6 +337,17 @@ Ship::Ship(const Json &jsonObj, Space *space) :
 		m_hyperdriveHealth = Clamp(shipObj.value("hyperdrive_health", 1.0f), 0.0f, 1.0f);
 		m_shieldHealth = Clamp(shipObj.value("shield_health", 1.0f), 0.0f, 1.0f);
 		m_sensorHealth = Clamp(shipObj.value("sensor_health", 1.0f), 0.0f, 1.0f);
+
+		m_hardpointsDeployed = shipObj.value("hardpoints_deployed", false);
+		m_hardpointDeployProgress = Clamp(shipObj.value("hardpoint_deploy_progress", m_hardpointsDeployed ? 1.0f : 0.0f), 0.0f, 1.0f);
+		m_chaffActiveTimer = std::max(0.0f, shipObj.value("chaff_active", 0.0f));
+		m_chaffCooldown = std::max(0.0f, shipObj.value("chaff_cooldown", 0.0f));
+		m_chaffAmmo = std::max(0, shipObj.value("chaff_ammo", 0));
+		m_heatSinkActiveTimer = std::max(0.0f, shipObj.value("heatsink_active", 0.0f));
+		m_heatSinkCooldown = std::max(0.0f, shipObj.value("heatsink_cooldown", 0.0f));
+		m_heatSinkAmmo = std::max(0, shipObj.value("heatsink_ammo", 0));
+		m_ecmJammedTimer = std::max(0.0f, shipObj.value("ecm_jammed", 0.0f));
+
 		UpdateEquipStats();
 	} catch (Json::type_error &) {
 		throw SavedGameCorruptException();
@@ -478,6 +489,16 @@ void Ship::SaveToJson(Json &jsonObj, Space *space)
 	shipObj["hyperdrive_health"] = m_hyperdriveHealth;
 	shipObj["shield_health"] = m_shieldHealth;
 	shipObj["sensor_health"] = m_sensorHealth;
+
+	shipObj["hardpoints_deployed"] = m_hardpointsDeployed;
+	shipObj["hardpoint_deploy_progress"] = m_hardpointDeployProgress;
+	shipObj["chaff_active"] = m_chaffActiveTimer;
+	shipObj["chaff_cooldown"] = m_chaffCooldown;
+	shipObj["chaff_ammo"] = m_chaffAmmo;
+	shipObj["heatsink_active"] = m_heatSinkActiveTimer;
+	shipObj["heatsink_cooldown"] = m_heatSinkCooldown;
+	shipObj["heatsink_ammo"] = m_heatSinkAmmo;
+	shipObj["ecm_jammed"] = m_ecmJammedTimer;
 
 	jsonObj["ship"] = shipObj; // Add ship object to supplied object.
 }
@@ -1261,7 +1282,8 @@ void Ship::UpdateEquipStats()
 	float shield_cap = p.Get("shield_cap");
 	const float shieldEff = Subsystems::CalcPerformanceMultiplier(m_shieldHealth);
 	const float shieldTuning = Clamp(float(p.Get("shield_tuning_mult").get_number(1.0)), 1.0f, 3.0f);
-	m_stats.shield_mass = TONS_HULL_PER_SHIELD * shield_cap * shieldEff * shieldTuning;
+	const float shieldPower = m_shieldPowerOffline ? 0.0f : Clamp(m_shieldPowerMult, 0.0f, 1.0f);
+	m_stats.shield_mass = TONS_HULL_PER_SHIELD * shield_cap * shieldEff * shieldTuning * shieldPower;
 	m_stats.shield_mass_left = std::min(m_stats.shield_mass_left, m_stats.shield_mass);
 	p.Set("shieldMass", m_stats.shield_mass);
 	p.Set("shieldMassLeft", m_stats.shield_mass_left);
@@ -1287,6 +1309,22 @@ void Ship::UpdateEquipStats()
 	m_stats.fuel_scoop_cap = p.Get("fuel_scoop_cap");
 	m_stats.cargo_life_support_cap = p.Get("cargo_life_support_cap");
 	m_stats.hull_autorepair_cap = p.Get("hull_autorepair_cap");
+
+	const int prevChaffMax = m_chaffAmmoMax;
+	const int prevHeatSinkMax = m_heatSinkAmmoMax;
+	m_stats.chaff_launcher_cap = p.Get("chaff_launcher_cap");
+	m_stats.heatsink_launcher_cap = p.Get("heatsink_launcher_cap");
+	m_stats.point_defense_cap = p.Get("point_defense_cap");
+
+	m_chaffAmmoMax = std::max(0, m_stats.chaff_launcher_cap) * 10;
+	m_heatSinkAmmoMax = std::max(0, m_stats.heatsink_launcher_cap) * 4;
+	if (m_chaffAmmoMax > prevChaffMax)
+		m_chaffAmmo += (m_chaffAmmoMax - prevChaffMax);
+	m_chaffAmmo = Clamp(m_chaffAmmo, 0, m_chaffAmmoMax);
+
+	if (m_heatSinkAmmoMax > prevHeatSinkMax)
+		m_heatSinkAmmo += (m_heatSinkAmmoMax - prevHeatSinkMax);
+	m_heatSinkAmmo = Clamp(m_heatSinkAmmo, 0, m_heatSinkAmmoMax);
 }
 
 void Ship::UpdateLuaStats()
@@ -1323,7 +1361,7 @@ Ship::HyperjumpStatus Ship::CheckHyperjumpCapability() const
 	if (GetFlightState() == HYPERSPACE)
 		return HYPERJUMP_DRIVE_ACTIVE;
 
-	if (IsHyperdriveOffline() || (m_supercruise && m_supercruise->IsFsdOffline()) || AreThrustersDisabled())
+	if (IsHyperdriveOffline() || m_fsdPowerOffline || AreHardpointsDeployed() || (m_supercruise && m_supercruise->IsFsdOffline()) || AreThrustersDisabled())
 		return HYPERJUMP_SAFETY_LOCKOUT;
 
 	if (GetFlightState() != FLYING && GetFlightState() != JUMPING && GetFlightState() != SUPERCRUISE)
@@ -1334,7 +1372,7 @@ Ship::HyperjumpStatus Ship::CheckHyperjumpCapability() const
 
 Ship::HyperjumpStatus Ship::InitiateHyperjumpTo(const SystemPath &dest, int warmup_time, double duration, const HyperdriveSoundsTable &sounds, LuaRef checks)
 {
-	if (!dest.HasValidSystem() || (GetFlightState() != FLYING && GetFlightState() != SUPERCRUISE) || warmup_time < 1)
+	if (!dest.HasValidSystem() || (GetFlightState() != FLYING && GetFlightState() != SUPERCRUISE) || warmup_time < 1 || m_fsdPowerOffline || AreHardpointsDeployed())
 		return HYPERJUMP_SAFETY_LOCKOUT;
 	StarSystem *s = Pi::game->GetSpace()->GetStarSystem().Get();
 	if (s && s->GetPath().IsSameSystem(dest))
@@ -1431,36 +1469,126 @@ float Ship::GetECMRechargeTime()
 Ship::ECMResult Ship::UseECM()
 {
 	int ecm_power_cap = Properties().Get("ecm_power_cap");
+	if (ecm_power_cap <= 0)
+		return ECM_NOT_INSTALLED;
+	if (m_ecmPowerOffline)
+		return ECM_RECHARGING;
 	if (m_ecmRecharge > 0.0f) return ECM_RECHARGING;
 
-	if (ecm_power_cap > 0) {
-		Sound::BodyMakeNoise(this, "ECM", 1.0f);
-		m_ecmRecharge = GetECMRechargeTime();
+	Sound::BodyMakeNoise(this, "ECM", 1.0f);
+	m_ecmRecharge = GetECMRechargeTime();
 
-		// damage neaby missiles
-		const float ECM_RADIUS = 4000.0f;
+	// damage nearby missiles & jam nearby hostile ship gimbals/turrets
+	const float ECM_RADIUS = 4000.0f;
+	const float ECM_JAM_SHIP_RADIUS = 2500.0f;
 
-		Space::BodyNearList nearby = Pi::game->GetSpace()->GetBodiesMaybeNear(this, ECM_RADIUS);
-		for (Body *body : nearby) {
-			if (body->GetFrame() != GetFrame()) continue;
+	Space::BodyNearList nearby = Pi::game->GetSpace()->GetBodiesMaybeNear(this, ECM_RADIUS);
+	for (Body *body : nearby) {
+		if (body == this || body->GetFrame() != GetFrame()) continue;
 
-			double dist = (body->GetPosition() - GetPosition()).Length();
-			if (body->IsType(ObjectType::MISSILE)) {
-				if (dist < ECM_RADIUS) {
-					// increasing chance of destroying it with proximity
-					if (Pi::rng.Double() > (dist / ECM_RADIUS)) {
-						static_cast<Missile *>(body)->ECMAttack(ecm_power_cap);
-					}
+		double dist = (body->GetPosition() - GetPosition()).Length();
+		if (body->IsType(ObjectType::MISSILE)) {
+			if (dist < ECM_RADIUS) {
+				// increasing chance of destroying it with proximity
+				if (Pi::rng.Double() > (dist / ECM_RADIUS)) {
+					static_cast<Missile *>(body)->ECMAttack(ecm_power_cap);
 				}
 			}
-			else if (body->IsType(ObjectType::SPACESTATION) && dist < ECM_RADIUS) {
-				LuaEvent::Queue("unlawfulDischargeECM", this);
+		} else if (body->IsType(ObjectType::SHIP) && dist < ECM_JAM_SHIP_RADIUS) {
+			Ship *other = static_cast<Ship *>(body);
+			if (GetRelations(other) == 0 || other->IsAIAttacking(this)) {
+				other->ApplyEcmJam(4.0f);
 			}
-			else { continue; }
+		} else if (body->IsType(ObjectType::SPACESTATION) && dist < ECM_RADIUS) {
+			LuaEvent::Queue("unlawfulDischargeECM", this);
 		}
-		return ECM_ACTIVATED;
-	} else
-		return ECM_NOT_INSTALLED;
+	}
+	return ECM_ACTIVATED;
+}
+
+void Ship::SetHardpointsDeployed(bool deployed)
+{
+	if (deployed && (m_flightState == DOCKED || m_flightState == LANDED || m_flightState == SUPERCRUISE || m_flightState == HYPERSPACE))
+		deployed = false;
+
+	if (m_hardpointsDeployed == deployed)
+		return;
+
+	m_hardpointsDeployed = deployed;
+	if (!deployed && m_gunManager) {
+		m_gunManager->SetAllGroupsFiring(false);
+	}
+	if (IsType(ObjectType::PLAYER)) {
+		Sound::BodyMakeNoise(this, "notify_beep", 0.55f);
+	}
+	LuaEvent::Queue("onShipHardpointsChanged", this, deployed);
+}
+
+bool Ship::ToggleHardpoints()
+{
+	SetHardpointsDeployed(!m_hardpointsDeployed);
+	return m_hardpointsDeployed;
+}
+
+void Ship::SetPowerOfflineState(bool fsdOff, float shieldMult, bool ecmOff, bool pdOff, bool chaffOff, bool hsOff, float thermalMult)
+{
+	m_fsdPowerOffline = fsdOff;
+	m_shieldPowerMult = Clamp(shieldMult, 0.0f, 1.0f);
+	m_shieldPowerOffline = (m_shieldPowerMult <= 0.001f);
+	m_ecmPowerOffline = ecmOff;
+	m_pointDefensePowerOffline = pdOff;
+	m_chaffPowerOffline = chaffOff;
+	m_heatSinkPowerOffline = hsOff;
+	m_reactorThermalMult = Clamp(thermalMult, 0.5f, 2.0f);
+	UpdateEquipStats();
+}
+
+int Ship::DeployChaff()
+{
+	if (m_stats.chaff_launcher_cap <= 0)
+		return CM_NOT_INSTALLED;
+	if (m_chaffPowerOffline)
+		return CM_UNPOWERED;
+	if (m_chaffAmmo <= 0)
+		return CM_NO_AMMO;
+	if (m_chaffCooldown > 0.0f)
+		return CM_RECHARGING;
+
+	m_chaffAmmo--;
+	m_chaffActiveTimer = 10.0f;
+	m_chaffCooldown = 10.0f;
+	Sound::BodyMakeNoise(this, "ECM", 0.65f);
+	return CM_OK;
+}
+
+int Ship::DeployHeatSink()
+{
+	if (m_stats.heatsink_launcher_cap <= 0)
+		return CM_NOT_INSTALLED;
+	if (m_heatSinkPowerOffline)
+		return CM_UNPOWERED;
+	if (m_heatSinkAmmo <= 0)
+		return CM_NO_AMMO;
+	if (m_heatSinkCooldown > 0.0f)
+		return CM_RECHARGING;
+
+	m_heatSinkAmmo--;
+	m_heatSinkActiveTimer = 6.0f;
+	m_heatSinkCooldown = 8.0f;
+	if (m_gunManager)
+		m_gunManager->CoolAllWeapons(0.85f);
+	if (m_supercruise)
+		m_supercruise->ClearHeatSpike();
+	if (m_sublightBooster)
+		m_sublightBooster->ClearHeat();
+	Sound::BodyMakeNoise(this, "notify_beep", 0.7f);
+	return CM_OK;
+}
+
+void Ship::RestockCountermeasures()
+{
+	m_chaffAmmo = m_chaffAmmoMax;
+	m_heatSinkAmmo = m_heatSinkAmmoMax;
 }
 
 Missile *Ship::SpawnMissile(const MissileDef &missileStats, Body *target)
@@ -1506,6 +1634,10 @@ void Ship::SetFlightState(Ship::FlightState newState)
 		} else {
 			m_launchLockTimeout = 0.0;
 		}
+	}
+
+	if (newState == DOCKED || newState == LANDED || newState == SUPERCRUISE) {
+		SetHardpointsDeployed(false);
 	}
 
 	if (newState == DOCKED || newState == LANDED) {
@@ -1857,6 +1989,9 @@ double Ship::GetHullTemperature() const
 		temp = std::max(temp, m_supercruise->GetHeatSpike());
 	if (m_sublightBooster)
 		temp = std::max(temp, double(m_sublightBooster->GetHeat()) * 0.55);
+	temp *= double(m_reactorThermalMult);
+	if (m_heatSinkActiveTimer > 0.0f)
+		temp *= 0.15;
 	return temp;
 }
 
@@ -2127,6 +2262,74 @@ void Ship::StaticUpdate(const float timeStep)
 
 	if (m_ecmRecharge > 0.0f) {
 		m_ecmRecharge = std::max(0.0f, m_ecmRecharge - timeStep);
+	}
+
+	if (m_chaffActiveTimer > 0.0f) {
+		m_chaffActiveTimer = std::max(0.0f, m_chaffActiveTimer - timeStep);
+	}
+	if (m_chaffCooldown > 0.0f) {
+		m_chaffCooldown = std::max(0.0f, m_chaffCooldown - timeStep);
+	}
+	if (m_heatSinkActiveTimer > 0.0f) {
+		m_heatSinkActiveTimer = std::max(0.0f, m_heatSinkActiveTimer - timeStep);
+		if (m_gunManager)
+			m_gunManager->CoolAllWeapons(Clamp(timeStep * 0.8f, 0.0f, 1.0f));
+	}
+	if (m_heatSinkCooldown > 0.0f) {
+		m_heatSinkCooldown = std::max(0.0f, m_heatSinkCooldown - timeStep);
+	}
+	if (m_ecmJammedTimer > 0.0f) {
+		m_ecmJammedTimer = std::max(0.0f, m_ecmJammedTimer - timeStep);
+	}
+
+	// Hardpoint deployment animation state
+	const float deployRate = 1.0f / 0.8f;
+	if (m_hardpointsDeployed && m_hardpointDeployProgress < 1.0f) {
+		m_hardpointDeployProgress = std::min(1.0f, m_hardpointDeployProgress + deployRate * timeStep);
+	} else if (!m_hardpointsDeployed && m_hardpointDeployProgress > 0.0f) {
+		m_hardpointDeployProgress = std::max(0.0f, m_hardpointDeployProgress - deployRate * timeStep);
+	}
+
+	// Automated Point Defense Turret missile interception
+	if (m_pointDefenseCooldown > 0.0f) {
+		m_pointDefenseCooldown = std::max(0.0f, m_pointDefenseCooldown - timeStep);
+	}
+	if (GetFlightState() == FLYING && m_stats.point_defense_cap > 0 && !m_pointDefensePowerOffline && m_pointDefenseCooldown <= 0.0f && Pi::game && Pi::game->GetSpace()) {
+		const double PD_RANGE = 2500.0;
+		Space::BodyNearList nearby = Pi::game->GetSpace()->GetBodiesMaybeNear(this, PD_RANGE);
+		Missile *closestMissile = nullptr;
+		double closestDistSq = PD_RANGE * PD_RANGE;
+		for (Body *b : nearby) {
+			if (!b || b->IsDead() || b->GetFrame() != GetFrame() || !b->IsType(ObjectType::MISSILE))
+				continue;
+			Missile *m = static_cast<Missile *>(b);
+			if (m->GetOwner() == this)
+				continue;
+			const double d2 = (m->GetPosition() - GetPosition()).LengthSqr();
+			if (d2 < closestDistSq) {
+				closestDistSq = d2;
+				closestMissile = m;
+			}
+		}
+		if (closestMissile) {
+			const int pdCount = Clamp(m_stats.point_defense_cap, 1, 3);
+			m_pointDefenseCooldown = 0.35f / float(pdCount);
+			const vector3d rel = closestMissile->GetPosition() - GetPosition();
+			const vector3d dir = rel.NormalizedSafe();
+			ProjectileData pdProj;
+			pdProj.lifespan = 0.45f;
+			pdProj.speed = 6000.0f;
+			pdProj.damage = 0.0f; // Direct intercept damage applied cleanly below
+			pdProj.length = 18.0f;
+			pdProj.width = 2.0f;
+			pdProj.color = Color(255, 220, 120, 255);
+			pdProj.mining = false;
+			pdProj.beam = false;
+			Projectile::Add(this, pdProj, GetPosition() + dir * (GetClipRadius() + 4.0), GetVelocity(), dir * pdProj.speed);
+			CollisionContact dummy;
+			closestMissile->OnDamage(this, 40.0f, dummy);
+			Sound::BodyMakeNoise(this, "Pulse_Laser", 0.35f);
+		}
 	}
 
 	if (m_shieldCooldown > 0.0f) {

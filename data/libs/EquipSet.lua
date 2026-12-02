@@ -45,6 +45,24 @@ end
 
 EquipSet.SlotTypeMatches = slotTypeMatches
 
+-- Function: SlotAcceptsType
+--
+-- Checks whether an equipment item's slot.type is accepted by a ship slot's type.
+-- Flexible "internal" bays accept "internal.*", "shield.*", and "cabin.*".
+---@param equipType string
+---@param slotType string
+---@return boolean
+function EquipSet.SlotAcceptsType(equipType, slotType)
+	if not equipType or not slotType then return false end
+	if slotTypeMatches(equipType, slotType) then return true end
+	if slotType == "internal" then
+		return slotTypeMatches(equipType, "internal")
+			or slotTypeMatches(equipType, "shield")
+			or slotTypeMatches(equipType, "cabin")
+	end
+	return false
+end
+
 -- Function: CompatibleWithSlot
 --
 -- Static helper function to check if the given equipment item is compatible
@@ -65,7 +83,7 @@ function EquipSet.CompatibleWithSlot(equip, slot)
 	if not slot then return not equipSlot end
 
 	return equipSlot and
-		slotTypeMatches(equipSlot.type, slot.type)
+		EquipSet.SlotAcceptsType(equipSlot.type, slot.type)
 		and (equipSlot.size <= slot.size)
 		and (equipSlot.size >= (slot.size_min or slot.size))
 end
@@ -102,6 +120,7 @@ function EquipSet:Constructor(ship)
 	-- List of listener functions to be notified of changes to the set of
 	-- installed equipment in this EquipSet
 	self.listeners = {} ---@type EquipSet.Listener[]
+	self.slotSchemaVersion = 2
 
 	-- Initialize ship properties we're responsible for modifying
 	self.ship:setprop("mass_cap", self.ship["mass_cap"] or 0)
@@ -605,6 +624,10 @@ function EquipSet:_InstallInternal(equipment)
 	end
 
 	self.ship:UpdateEquipStats()
+	local okPB, PowerBudget = pcall(require, 'PowerBudget')
+	if okPB and PowerBudget and PowerBudget.Recalculate then
+		PowerBudget.Recalculate(self.ship)
+	end
 end
 
 -- Update ship properties after removing an equipment item
@@ -632,6 +655,10 @@ function EquipSet:_RemoveInternal(equipment)
 	end
 
 	self.ship:UpdateEquipStats()
+	local okPB, PowerBudget = pcall(require, 'PowerBudget')
+	if okPB and PowerBudget and PowerBudget.Recalculate then
+		PowerBudget.Recalculate(self.ship)
+	end
 end
 
 -- Populate the slot cache
@@ -681,6 +708,13 @@ function EquipSet:Unserialize()
 	setmetatable(self, EquipSet.meta)
 
 	self:BuildSlotCache()
+
+	local okMig, SlotMigration = pcall(require, 'SlotMigration')
+	if okMig and SlotMigration and SlotMigration.NeedsMigration and SlotMigration.NeedsMigration(self) then
+		SlotMigration.MigrateEquipSet(self)
+	else
+		self.slotSchemaVersion = self.slotSchemaVersion or 2
+	end
 
 	return self
 end

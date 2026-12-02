@@ -41,7 +41,9 @@ function LaserType:Constructor(specs)
 			cooling = ls.coolrate or 0.01,
 			overheat = 1.0,
 			projectile = projectile,
-			numBarrels = 1 + ls.dual
+			numBarrels = 1 + ls.dual,
+			mountMode = specs.mount_mode or 0,
+			gimbalConeDeg = specs.gimbal_cone or 0,
 		}
 
 	end
@@ -52,7 +54,15 @@ end
 function LaserType:OnInstall(ship, slot)
 	EquipType.OnInstall(self, ship, slot)
 
-	ship:GetComponent('GunManager'):MountWeapon(slot.id, self.weapon_data)
+	local wpnData = self.weapon_data
+	local effMult = self.appliedMod and self.appliedMod.statMultipliers and self.appliedMod.statMultipliers.weapon_efficiency
+	if effMult and effMult > 1.0 then
+		wpnData = table.copy(self.weapon_data)
+		wpnData.cooling = (wpnData.cooling or 0.01) * effMult
+		wpnData.heatPerShot = (wpnData.heatPerShot or 0.01) / effMult
+	end
+
+	ship:GetComponent('GunManager'):MountWeapon(slot.id, wpnData)
 	--- TEMP: enable always-on firing until a UI is provided to the player
 	ship:GetComponent('GunManager'):SetGroupFireWithoutTargeting(0, true)
 end
@@ -408,6 +418,11 @@ local ShieldType = EquipType:NewType("Equipment.ShieldType")
 
 --==============================================================================
 
+---@class Equipment.ReactorType : EquipType
+local ReactorType = EquipType:NewType("Equipment.ReactorType")
+
+--==============================================================================
+
 ---@class Equipment.CargoScoopType : EquipType
 local CargoScoopType = EquipType:NewType("Equipment.CargoScoopType")
 
@@ -455,4 +470,5 @@ return {
 	ThrusterType    = ThrusterType,
 	MissileType     = MissileType,
 	ShieldType		= ShieldType,
+	ReactorType		= ReactorType,
 }

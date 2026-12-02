@@ -114,6 +114,11 @@ private:
 		Action *cycleSubsystemsPrev;
 		Action *primaryFire;
 		Action *secondaryFire;
+		Action *toggleHardpoints;
+		Action *deployChaff;
+		Action *deployHeatSink;
+		Action *triggerECM;
+		Action *cycleTurretMode;
 
 		// Flight
 		Axis *pitch;
@@ -212,5 +217,10 @@ private:
 	ConnectionTicket m_cycleSubsystemsNext;
 	ConnectionTicket m_cycleSubsystemsPrev;
 	ConnectionTicket m_toggleLandingGear;
+	ConnectionTicket m_toggleHardpoints;
+	ConnectionTicket m_deployChaff;
+	ConnectionTicket m_deployHeatSink;
+	ConnectionTicket m_triggerECM;
+	ConnectionTicket m_cycleTurretMode;
 	std::string m_targetSubsystemId;
 };

@@ -398,9 +398,9 @@ SupercruiseController::Status SupercruiseController::GetStatus(std::string *outR
 	if (IsActive())
 		return SC_ACTIVE;
 
-	if (m_fsdOffline || m_ship->IsHyperdriveOffline()) {
+	if (m_fsdOffline || m_ship->IsHyperdriveOffline() || m_ship->IsFsdPowerOffline()) {
 		if (outReason)
-			*outReason = "FRAMESHIFT DRIVE OFFLINE";
+			*outReason = m_ship->IsFsdPowerOffline() ? "FSD UNPOWERED — CHECK REACTOR BUDGET" : "FRAMESHIFT DRIVE OFFLINE";
 		return SC_FSD_OFFLINE;
 	}
 
@@ -435,6 +435,12 @@ SupercruiseController::Status SupercruiseController::GetStatus(std::string *outR
 		if (outReason)
 			*outReason = "CANNOT ENGAGE FSD: LANDING GEAR DEPLOYED";
 		return SC_GEAR_DOWN;
+	}
+
+	if (m_ship->AreHardpointsDeployed()) {
+		if (outReason)
+			*outReason = "CANNOT ENGAGE FSD: HARDPOINTS DEPLOYED";
+		return SC_HARDPOINTS_DEPLOYED;
 	}
 
 	std::string massLockReason;

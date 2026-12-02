@@ -665,6 +665,146 @@ static int l_ship_is_ecm_ready(lua_State *l)
 	return 1;
 }
 
+static int l_ship_set_hardpoints_deployed(lua_State *l)
+{
+	Ship *s = LuaObject<Ship>::CheckFromLua(1);
+	bool deployed = lua_toboolean(l, 2);
+	s->SetHardpointsDeployed(deployed);
+	return 0;
+}
+
+static int l_ship_toggle_hardpoints(lua_State *l)
+{
+	Ship *s = LuaObject<Ship>::CheckFromLua(1);
+	lua_pushboolean(l, s->ToggleHardpoints());
+	return 1;
+}
+
+static int l_ship_are_hardpoints_deployed(lua_State *l)
+{
+	Ship *s = LuaObject<Ship>::CheckFromLua(1);
+	lua_pushboolean(l, s->AreHardpointsDeployed());
+	return 1;
+}
+
+static int l_ship_are_hardpoints_ready(lua_State *l)
+{
+	Ship *s = LuaObject<Ship>::CheckFromLua(1);
+	lua_pushboolean(l, s->AreHardpointsReady());
+	return 1;
+}
+
+static int l_ship_get_hardpoint_deploy_progress(lua_State *l)
+{
+	Ship *s = LuaObject<Ship>::CheckFromLua(1);
+	lua_pushnumber(l, s->GetHardpointDeployProgress());
+	return 1;
+}
+
+static int l_ship_set_power_offline_state(lua_State *l)
+{
+	Ship *s = LuaObject<Ship>::CheckFromLua(1);
+	bool fsdOff = lua_toboolean(l, 2);
+	float shieldMult = float(luaL_optnumber(l, 3, 1.0));
+	bool ecmOff = lua_toboolean(l, 4);
+	bool pdOff = lua_toboolean(l, 5);
+	bool chaffOff = lua_toboolean(l, 6);
+	bool hsOff = lua_toboolean(l, 7);
+	float thermalMult = float(luaL_optnumber(l, 8, 1.0));
+	s->SetPowerOfflineState(fsdOff, shieldMult, ecmOff, pdOff, chaffOff, hsOff, thermalMult);
+	return 0;
+}
+
+static int l_ship_deploy_chaff(lua_State *l)
+{
+	Ship *s = LuaObject<Ship>::CheckFromLua(1);
+	int res = s->DeployChaff();
+	lua_pushboolean(l, res == Ship::CM_OK);
+	lua_pushinteger(l, res);
+	return 2;
+}
+
+static int l_ship_is_chaff_active(lua_State *l)
+{
+	Ship *s = LuaObject<Ship>::CheckFromLua(1);
+	lua_pushboolean(l, s->IsChaffActive());
+	return 1;
+}
+
+static int l_ship_get_chaff_cooldown(lua_State *l)
+{
+	Ship *s = LuaObject<Ship>::CheckFromLua(1);
+	lua_pushnumber(l, s->GetChaffCooldown());
+	return 1;
+}
+
+static int l_ship_get_chaff_ammo(lua_State *l)
+{
+	Ship *s = LuaObject<Ship>::CheckFromLua(1);
+	lua_pushinteger(l, s->GetChaffAmmo());
+	lua_pushinteger(l, s->GetChaffAmmoMax());
+	return 2;
+}
+
+static int l_ship_deploy_heatsink(lua_State *l)
+{
+	Ship *s = LuaObject<Ship>::CheckFromLua(1);
+	int res = s->DeployHeatSink();
+	lua_pushboolean(l, res == Ship::CM_OK);
+	lua_pushinteger(l, res);
+	return 2;
+}
+
+static int l_ship_is_heatsink_active(lua_State *l)
+{
+	Ship *s = LuaObject<Ship>::CheckFromLua(1);
+	lua_pushboolean(l, s->IsHeatSinkActive());
+	return 1;
+}
+
+static int l_ship_get_heatsink_cooldown(lua_State *l)
+{
+	Ship *s = LuaObject<Ship>::CheckFromLua(1);
+	lua_pushnumber(l, s->GetHeatSinkCooldown());
+	return 1;
+}
+
+static int l_ship_get_heatsink_ammo(lua_State *l)
+{
+	Ship *s = LuaObject<Ship>::CheckFromLua(1);
+	lua_pushinteger(l, s->GetHeatSinkAmmo());
+	lua_pushinteger(l, s->GetHeatSinkAmmoMax());
+	return 2;
+}
+
+static int l_ship_restock_countermeasures(lua_State *l)
+{
+	Ship *s = LuaObject<Ship>::CheckFromLua(1);
+	s->RestockCountermeasures();
+	return 0;
+}
+
+static int l_ship_is_ecm_jammed(lua_State *l)
+{
+	Ship *s = LuaObject<Ship>::CheckFromLua(1);
+	lua_pushboolean(l, s->IsEcmJammed());
+	return 1;
+}
+
+static int l_ship_is_ecm_power_offline(lua_State *l)
+{
+	Ship *s = LuaObject<Ship>::CheckFromLua(1);
+	lua_pushboolean(l, s->IsEcmPowerOffline());
+	return 1;
+}
+
+static int l_ship_is_pd_power_offline(lua_State *l)
+{
+	Ship *s = LuaObject<Ship>::CheckFromLua(1);
+	lua_pushboolean(l, s->IsPointDefensePowerOffline());
+	return 1;
+}
+
 /*
  * Method: GetDurationForDistance
  *
@@ -1686,6 +1826,7 @@ static int l_ship_get_supercruise_status(lua_State *l)
 	case SupercruiseController::SC_COOLDOWN: stName = "COOLDOWN"; break;
 	case SupercruiseController::SC_MASS_LOCKED: stName = "MASS_LOCKED"; break;
 	case SupercruiseController::SC_GEAR_DOWN: stName = "GEAR_DOWN"; break;
+	case SupercruiseController::SC_HARDPOINTS_DEPLOYED: stName = "HARDPOINTS_DEPLOYED"; break;
 	case SupercruiseController::SC_TOO_SLOW: stName = "TOO_SLOW"; break;
 	case SupercruiseController::SC_FSD_OFFLINE: stName = "FSD_OFFLINE"; break;
 	case SupercruiseController::SC_NOT_FLYING: stName = "NOT_FLYING"; break;
@@ -2457,6 +2598,24 @@ void LuaObject<Ship>::RegisterClass()
 
 		{ "UseECM", l_ship_use_ecm },
 		{ "IsECMReady", l_ship_is_ecm_ready },
+		{ "SetHardpointsDeployed", l_ship_set_hardpoints_deployed },
+		{ "ToggleHardpoints", l_ship_toggle_hardpoints },
+		{ "AreHardpointsDeployed", l_ship_are_hardpoints_deployed },
+		{ "AreHardpointsReady", l_ship_are_hardpoints_ready },
+		{ "GetHardpointDeployProgress", l_ship_get_hardpoint_deploy_progress },
+		{ "SetPowerOfflineState", l_ship_set_power_offline_state },
+		{ "DeployChaff", l_ship_deploy_chaff },
+		{ "IsChaffActive", l_ship_is_chaff_active },
+		{ "GetChaffCooldown", l_ship_get_chaff_cooldown },
+		{ "GetChaffAmmo", l_ship_get_chaff_ammo },
+		{ "DeployHeatSink", l_ship_deploy_heatsink },
+		{ "IsHeatSinkActive", l_ship_is_heatsink_active },
+		{ "GetHeatSinkCooldown", l_ship_get_heatsink_cooldown },
+		{ "GetHeatSinkAmmo", l_ship_get_heatsink_ammo },
+		{ "RestockCountermeasures", l_ship_restock_countermeasures },
+		{ "IsEcmJammed", l_ship_is_ecm_jammed },
+		{ "IsEcmPowerOffline", l_ship_is_ecm_power_offline },
+		{ "IsPointDefensePowerOffline", l_ship_is_pd_power_offline },
 		{ "GetDurationForDistance", l_ship_get_duration_for_distance },
 
 		{ "GetDockedWith", l_ship_get_docked_with },

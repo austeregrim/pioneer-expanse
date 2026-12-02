@@ -432,7 +432,7 @@ local function getNumSlotsCompatibleWithType(def, type)
 	local count = 0
 
 	for _, slot in pairs(config.slots) do
-		if EquipSet.SlotTypeMatches(type, slot.type) then
+		if EquipSet.SlotAcceptsType(type, slot.type) then
 			count = count + (slot.count or 1)
 		end
 	end
@@ -443,7 +443,7 @@ end
 local function getBestSlotSizeOfType(def, type)
 	local config = HullConfig.GetHullConfig(def.id)
 	local slot, size = utils.best_score(config.slots, function(_, slot)
-		return EquipSet.SlotTypeMatches(type, slot.type) and slot.size or nil
+		return EquipSet.SlotAcceptsType(type, slot.type) and slot.size or nil
 	end)
 
 	return slot and size or 0

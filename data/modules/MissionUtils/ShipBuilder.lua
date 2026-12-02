@@ -317,7 +317,9 @@ function ShipBuilder.ApplyEquipmentRule(shipPlan, rule, rand, hullThreat)
 
 	local matchRuleSlot = function(slot, filter)
 		local minSize = slot.size_min or slot.size
-		return slotTypeMatches(slot.type, filter)
+		local typeOk = slotTypeMatches(slot.type, filter)
+			or (slot.type == "internal" and (filter == "shield" or filter == "cabin" or filter == "internal"))
+		return typeOk
 			and (not rule.maxSize or minSize <= rule.maxSize)
 			and (not rule.minSize or slot.size >= rule.minSize)
 	end
@@ -684,6 +686,17 @@ function ShipBuilder.MakePlan(template, shipConfig, threat)
 
 	-- Post-rule pass: Ensure essential systems are installed on NPC ships
 
+	-- 0. Reactor: Ensure required reactor slot is populated
+	for _, slot in pairs(shipPlan.slots) do
+		if EquipSet.SlotTypeMatches(slot.type, "reactor") and not shipPlan.filled[slot.id] then
+			local defaultId = slot.default or ("reactor.default_s" .. tostring(slot.size or 1))
+			local proto = Equipment.Get(defaultId)
+			if proto and EquipSet.CompatibleWithSlot(proto, slot) then
+				shipPlan:AddEquipToPlan(proto:Instance(), slot)
+			end
+		end
+	end
+
 	-- 1. Hyperdrive & Fuel: Every ship with a hyperdrive slot gets a drive and full fuel unless explicitly noHyperdrive
 	if not template.noHyperdrive then
 		for _, slot in pairs(shipPlan.slots) do
@@ -781,6 +794,20 @@ function ShipBuilder.MakePlan(template, shipConfig, threat)
 				if EquipSet.SlotTypeMatches(slot.type, "weapon.mining") then
 					local miningId = slot.size >= 4 and "laser.miningcannon_17mw" or "laser.miningcannon_5mw"
 					local proto = Equipment.Get(miningId)
+					if proto and EquipSet.CompatibleWithSlot(proto, slot) and shipPlan.freeVolume >= proto.volume then
+						local inst = proto:Instance()
+						shipPlan:AddEquipToPlan(inst, slot)
+					end
+				elseif EquipSet.SlotTypeMatches(slot.type, "weapon.turret") then
+					local turretId
+					if slot.size >= 3 then
+						turretId = "laser.pulsecannon_4mw_turret"
+					elseif slot.size == 2 then
+						turretId = "laser.pulsecannon_2mw_turret"
+					else
+						turretId = "laser.pulsecannon_1mw_turret"
+					end
+					local proto = Equipment.Get(turretId)
 					if proto and EquipSet.CompatibleWithSlot(proto, slot) and shipPlan.freeVolume >= proto.volume then
 						local inst = proto:Instance()
 						shipPlan:AddEquipToPlan(inst, slot)

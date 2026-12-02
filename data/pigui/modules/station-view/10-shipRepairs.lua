@@ -422,6 +422,9 @@ local function drawShipRepair()
 								if equipSet then equipSet:NotifyListeners("modify", mod.equip) end
 							end
 							ComponentIntegrity.SyncShipSubsystems(Game.player)
+							if Game.player.RestockCountermeasures then
+								Game.player:RestockCountermeasures()
+							end
 							ui.playSfx("Repairing_Ship")
 							if servicedHD then
 								local okBS, BreakdownServicing = pcall(require, 'modules.BreakdownServicing.BreakdownServicing')

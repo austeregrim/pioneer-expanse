@@ -36,6 +36,19 @@ public:
 
 	struct WeaponMount;
 
+	enum MountMode : uint8_t {
+		MOUNT_FIXED = 0,
+		MOUNT_GIMBALLED = 1,
+		MOUNT_TURRETED = 2,
+	};
+
+	enum TurretMode : uint8_t {
+		TURRET_TARGET_ONLY = 0,
+		TURRET_FIRE_AT_WILL = 1,
+		TURRET_FORWARD_ONLY = 2,
+		TURRET_HOLD_FIRE = 3,
+	};
+
 	enum ProjectileType : uint8_t { // <enum scope='GunManager' name='ProjectileType' prefix='PROJECTILE_' public>
 		PROJECTILE_BALLISTIC, // Impact weapons: pulsecannons, railguns, etc.
 		PROJECTILE_BEAM,      // Instantaneous-hit weapons: lasers
@@ -81,6 +94,8 @@ public:
 		ProjectileType projectileType = PROJECTILE_BALLISTIC;
 		uint8_t numBarrels = 1;		 // total number of barrels on the model
 		bool staggerBarrels = false; // should we fire one barrel after another, or both at the same time?
+		MountMode mountMode = MOUNT_FIXED;
+		float gimbalConeDeg = 0.0f; // 0 = Fixed, ~22 = Gimballed, 180 = Turreted
 
 		ProjectileData projectile; // deprecated, to replace with RefCountedPtr<ProjectileDef>
 		std::string modelPath; // model to render this weapon with
@@ -97,6 +112,7 @@ public:
 		double nextFireTime = 0; // time at which the gun will be ready to fire again
 		float health = 1.0f;	 // component integrity [0..1]
 		bool disabled = false;	 // true when weapon mount is destroyed/offline (0% integrity)
+		bool powerOffline = false; // true when shed by reactor power budget
 		// TODO: integrate this with a whole-ship cooling system
 		// Currently uses GunManager::m_coolingBoost
 		// float coolerOverclock = 1.0; // any boost to gun coolers from ship equipment
@@ -115,6 +131,8 @@ public:
 		StringName id;
 		SceneGraph::Tag *tag;     // Tag in the parent model that this weapon mount is attached to
 		vector2f gimbalLimitTan;  // tangent of gimbal limits
+		bool isTurretMount = false;
+		vector3f mountNormal = vector3f(0.f, 0.f, -1.f); // Ship-space outward normal for hemisphere occlusion
 		//SceneGraph::Model *model; // model to render for this weapon mount, if any
 		// TODO: enable/disable hardpoint based on ship configuration, i.e. landing/vtol/wings?
 	};
@@ -171,6 +189,23 @@ public:
 	void SetWeaponHealth(const StringName &hardpoint, float health);
 	void SetWeaponDisabled(const StringName &hardpoint, bool disabled);
 	bool IsWeaponDisabled(const StringName &hardpoint) const;
+	void SetMountTurret(const StringName &hardpoint, bool isTurret, const vector3d &normal);
+	void SetWeaponPowerOffline(const StringName &hardpoint, bool offline);
+	bool IsWeaponPowerOffline(const StringName &hardpoint) const;
+	void SetTurretMode(uint32_t mode);
+	uint32_t GetTurretMode() const { return static_cast<uint32_t>(m_turretMode); }
+	uint32_t CycleTurretMode();
+	void CoolAllWeapons(float fraction);
+
+	// Pure aiming evaluation helper (also used by unit tests)
+	static void EvaluateAimSolution(
+		WeaponState &state,
+		const matrix4x4f &xform,
+		const vector3d &shipLeadPos,
+		bool targetDisrupted,
+		float jitterPhase,
+		size_t weaponIndex,
+		TurretMode turretMode);
 
 	// ==========================================
 
@@ -242,4 +277,6 @@ private:
 	ModelBody *m_parent = nullptr;
 	bool m_isAnyFiring = false;
 	float m_coolingBoost = 1.0;
+	TurretMode m_turretMode = TURRET_TARGET_ONLY;
+	float m_jitterPhase = 0.0f;
 };

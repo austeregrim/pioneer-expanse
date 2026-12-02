@@ -55,9 +55,9 @@ local ALLEGIANCES = {
 		trimColor = Color('3A7BD5'),
 		loadoutOverrides = {
 			trader    = { weapon_s2_1 = "laser.beamlaser_1mw", utility_s1_3 = "misc.target_scanner" },
-			miner     = { computer_1 = "misc.autopilot_mk2", utility_s1_1 = "misc.target_scanner" },
+			miner     = { avionics_autopilot = "misc.autopilot_mk2", utility_s1_1 = "misc.target_scanner" },
 			explorer  = { weapon_s2_1 = "laser.beamlaser_1mw", utility_s2_1 = "misc.target_scanner" },
-			mercenary = { computer_1 = "misc.autopilot_mk2", laser_front_s2 = "laser.beamlaser_dual_1mw" },
+			mercenary = { avionics_autopilot = "misc.autopilot_mk2", laser_front_s2 = "laser.beamlaser_dual_1mw" },
 		},
 	},
 	{
@@ -70,10 +70,10 @@ local ALLEGIANCES = {
 		logPrefix = "Commissioned at Eridani Commercial Center (Epsilon Eridani) within the Commonwealth of Independent Worlds.",
 		trimColor = Color('2ECC71'),
 		loadoutOverrides = {
-			trader    = { computer = "misc.autopilot_mk2", utility_s1_3 = "misc.target_scanner" },
-			miner     = { computer_1 = "misc.autopilot_mk2", utility_s1_1 = "misc.ecm_basic" },
+			trader    = { avionics_autopilot = "misc.autopilot_mk2", utility_s1_3 = "misc.target_scanner" },
+			miner     = { avionics_autopilot = "misc.autopilot_mk2", utility_s1_1 = "misc.ecm_basic" },
 			explorer  = { weapon_s2_1 = "laser.pulsecannon_dual_1mw", computer_3 = "misc.trade_computer" },
-			mercenary = { computer_1 = "misc.autopilot_mk2", laser_front_s2 = "laser.pulsecannon_dual_1mw" },
+			mercenary = { avionics_autopilot = "misc.autopilot_mk2", laser_front_s2 = "laser.pulsecannon_dual_1mw" },
 		},
 	},
 	{
@@ -87,9 +87,9 @@ local ALLEGIANCES = {
 		trimColor = Color('E67E22'),
 		loadoutOverrides = {
 			trader    = { weapon_s2_1 = "laser.pulsecannon_2mw", thruster = "thruster.improved_s2" },
-			miner     = { shield_s1_2 = "shield.basic_s1", thruster = "thruster.improved_s1" },
+			miner     = { internal_4 = "shield.basic_s1", thruster = "thruster.improved_s1" },
 			explorer  = { weapon_s2_1 = "laser.pulsecannon_2mw", utility_s2_1 = "misc.target_scanner" },
-			mercenary = { computer_2 = "misc.subsystem_targeting_computer", thruster = "thruster.improved_s2" },
+			mercenary = { computer_1 = "misc.subsystem_targeting_computer", thruster = "thruster.improved_s2" },
 		},
 	},
 	{
@@ -120,8 +120,8 @@ local ALLEGIANCES = {
 		loadoutOverrides = {
 			trader    = { utility_s1_3 = "misc.ecm_basic", utility_s1_4 = "misc.scan_detector" },
 			miner     = { utility_s1_1 = "misc.planetscanner", utility_s1_2 = "misc.scan_detector" },
-			explorer  = { utility_s2_1 = "misc.ecm_basic", cabin_s1_2 = "misc.cabin_hold_s1" },
-			mercenary = { computer_2 = "misc.interdiction_nullifier", utility_s1_1 = "misc.scan_detector" },
+			explorer  = { utility_s2_1 = "misc.ecm_basic", internal_4 = "misc.cabin_hold_s1" },
+			mercenary = { avionics_fsd = "misc.interdiction_nullifier", utility_s1_1 = "misc.scan_detector" },
 		},
 	},
 	{
@@ -134,9 +134,9 @@ local ALLEGIANCES = {
 		logPrefix = "Departing Karlsen Orbital Haven (Anvisium) under the Druello Pirate black flag.",
 		trimColor = Color('C0392B'),
 		loadoutOverrides = {
-			trader    = { cabin_s1_1 = "misc.cabin_smuggler_hold_s1", utility_s1_3 = "misc.scan_detector", weapon_s2_1 = "laser.pulsecannon_dual_1mw" },
-			miner     = { cabin_s1_1 = "misc.cabin_smuggler_hold_s1", utility_s1_1 = "misc.scan_detector", computer_2 = "misc.fsd_interdictor_1" },
-			explorer  = { weapon_s2_1 = "laser.beamlaser_1mw", utility_s2_1 = "misc.scan_detector", cabin_s1_2 = "misc.cabin_smuggler_hold_s1" },
+			trader    = { internal_3 = "misc.cabin_smuggler_hold_s1", utility_s1_3 = "misc.scan_detector", weapon_s2_1 = "laser.pulsecannon_dual_1mw" },
+			miner     = { internal_2 = "misc.cabin_smuggler_hold_s1", utility_s1_1 = "misc.scan_detector", avionics_fsd = "misc.fsd_interdictor_1" },
+			explorer  = { weapon_s2_1 = "laser.beamlaser_1mw", utility_s2_1 = "misc.scan_detector", internal_4 = "misc.cabin_smuggler_hold_s1" },
 			mercenary = { laser_front_s2 = "laser.pulsecannon_dual_1mw", weapon_left_s1 = "laser.beamlaser_1mw", weapon_right_s1 = "laser.beamlaser_1mw", utility_s1_1 = "misc.wake_tracer" },
 		},
 	},
@@ -151,9 +151,9 @@ local ALLEGIANCES = {
 		trimColor = Color('16A085'),
 		loadoutOverrides = {
 			trader    = { weapon_s2_1 = "laser.pulsecannon_2mw", utility_s1_3 = "misc.hypercloud_analyzer" },
-			miner     = { utility_s1_1 = "misc.planetscanner", shield_s1_2 = "shield.basic_s1" },
+			miner     = { utility_s1_1 = "misc.planetscanner", internal_4 = "shield.basic_s1" },
 			explorer  = { weapon_s2_1 = "laser.pulsecannon_dual_1mw", utility_s2_1 = "misc.hypercloud_analyzer" },
-			mercenary = { utility_s1_1 = "misc.hypercloud_analyzer", computer_2 = "misc.subsystem_targeting_computer" },
+			mercenary = { utility_s1_1 = "misc.hypercloud_analyzer", computer_1 = "misc.subsystem_targeting_computer" },
 		},
 	},
 	{
@@ -169,7 +169,7 @@ local ALLEGIANCES = {
 			trader    = { sensor = "sensor.sublight_array_1", weapon_s2_1 = "laser.beamlaser_1mw" },
 			miner     = { sensor = "sensor.sublight_array_1", utility_s1_1 = "misc.ecm_basic" },
 			explorer  = { sensor = "sensor.sublight_array_1", computer_3 = "misc.subsystem_targeting_computer" },
-			mercenary = { sensor = "sensor.sublight_array_1", computer_2 = "misc.subsystem_targeting_computer", laser_front_s2 = "laser.beamlaser_dual_1mw" },
+			mercenary = { sensor = "sensor.sublight_array_1", computer_1 = "misc.subsystem_targeting_computer", laser_front_s2 = "laser.beamlaser_dual_1mw" },
 		},
 	},
 	{
@@ -182,10 +182,10 @@ local ALLEGIANCES = {
 		logPrefix = "Cleared from Ruiz Gateway (Torisay) under Tolisian Scientific Community charter.",
 		trimColor = Color('9B59B6'),
 		loadoutOverrides = {
-			trader    = { utility_s1_3 = "misc.planetscanner", computer = "misc.autopilot_mk2", sensor = "sensor.sublight_array_1" },
-			miner     = { utility_s1_1 = "misc.orbitscanner", computer_1 = "misc.autopilot_mk2", sensor = "sensor.sublight_array_1" },
+			trader    = { utility_s1_3 = "misc.planetscanner", avionics_autopilot = "misc.autopilot_mk2", sensor = "sensor.sublight_array_1" },
+			miner     = { utility_s1_1 = "misc.orbitscanner", avionics_autopilot = "misc.autopilot_mk2", sensor = "sensor.sublight_array_1" },
 			explorer  = { sensor = "sensor.sublight_array_1", computer_3 = "misc.trade_computer", utility_s2_1 = "misc.hypercloud_analyzer" },
-			mercenary = { computer_2 = "misc.interdiction_nullifier", sensor = "sensor.sublight_array_1", laser_front_s2 = "laser.beamlaser_dual_1mw" },
+			mercenary = { avionics_fsd = "misc.interdiction_nullifier", sensor = "sensor.sublight_array_1", laser_front_s2 = "laser.beamlaser_dual_1mw" },
 		},
 	},
 	{
@@ -198,8 +198,8 @@ local ALLEGIANCES = {
 		logPrefix = "Launched from Medina Industrial Center (Nikunito) deep within the Blood Expanse.",
 		trimColor = Color('922B21'),
 		loadoutOverrides = {
-			trader    = { cabin_s1_2 = "misc.cabin_hold_s1", weapon_s2_1 = "laser.pulsecannon_2mw" },
-			miner     = { shield_s1_2 = "shield.basic_s1", cabin_s1_2 = "misc.cabin_hold_s1" },
+			trader    = { internal_4 = "misc.cabin_hold_s1", weapon_s2_1 = "laser.pulsecannon_2mw" },
+			miner     = { internal_4 = "shield.basic_s1", internal_2 = "misc.cabin_hold_s1" },
 			explorer  = { weapon_s2_1 = "laser.pulsecannon_2mw", thruster = "thruster.improved_s3" },
 			mercenary = { thruster = "thruster.improved_s2", utility_s1_1 = "misc.scan_detector" },
 		},
@@ -217,7 +217,7 @@ local ALLEGIANCES = {
 			trader    = { weapon_s2_1 = "laser.pulsecannon_dual_1mw", utility_s1_3 = "misc.target_scanner", utility_s1_4 = "misc.ecm_basic" },
 			miner     = { utility_s1_1 = "misc.target_scanner", utility_s1_2 = "misc.ecm_basic" },
 			explorer  = { weapon_s2_1 = "laser.beamlaser_1mw", computer_3 = "misc.subsystem_targeting_computer", utility_s2_1 = "misc.target_scanner" },
-			mercenary = { computer_2 = "misc.subsystem_targeting_computer", utility_s1_1 = "misc.wake_tracer", laser_front_s2 = "laser.pulsecannon_dual_1mw", weapon_left_s1 = "laser.beamlaser_1mw", weapon_right_s1 = "laser.beamlaser_1mw" },
+			mercenary = { computer_1 = "misc.subsystem_targeting_computer", utility_s1_1 = "misc.wake_tracer", laser_front_s2 = "laser.pulsecannon_dual_1mw", weapon_left_s1 = "laser.beamlaser_1mw", weapon_right_s1 = "laser.beamlaser_1mw" },
 		},
 	},
 }
@@ -231,15 +231,16 @@ local CAREER_ROLES = {
 		desc     = "CAREER BUILDOUT: Commercial Trader & Merchant Hauler\nOutfitted with a medium OPLI Sinonatrix freighter (32t total cargo capacity with auxiliary rack), Class 2 Hyperdrive, Class 2 Shielding, 1MW Pulse Cannon, Autopilot, Trade Computer, and Atmospheric Shielding S2, plus 1,000 Cr working capital for immediate commodity trading.",
 		logRole  = "Vessel outfitted for commercial freight and interstellar commodity trade.",
 		equipment = {
-			computer       = "misc.autopilot",
-			computer_2     = "misc.trade_computer",
-			weapon_s2_1    = "laser.pulsecannon_1mw",
-			shield_s2_1    = "shield.basic_s2",
-			sensor         = "sensor.radar",
-			hull_1         = "hull.atmospheric_shielding_s2",
-			hyperdrive     = "hyperspace.hyperdrive_2",
-			thruster       = "thruster.default_s2",
-			cabin_s1_1     = "misc.cabin_hold_s1",
+			reactor            = "reactor.default_s2",
+			avionics_autopilot = "misc.autopilot",
+			computer_1         = "misc.trade_computer",
+			weapon_s2_1        = "laser.pulsecannon_1mw",
+			internal_1         = "shield.basic_s2",
+			sensor             = "sensor.radar",
+			hull_1             = "hull.atmospheric_shielding_s2",
+			hyperdrive         = "hyperspace.hyperdrive_2",
+			thruster           = "thruster.default_s2",
+			internal_3         = "misc.cabin_hold_s1",
 		},
 		cargo   = {},
 		pattern = 1,
@@ -253,17 +254,18 @@ local CAREER_ROLES = {
 		desc     = "CAREER BUILDOUT: Asteroid Miner & Prospector\nEquipped with an agile OPLI Coronatrix hull mounting a heavy 5MW Mining Cannon, Cargo Scoop for ore recovery, Fuel Scoop for deep-field refueling, Class 2 Hyperdrive, Trade Computer, Autopilot, and an Auxiliary Cargo Rack in the internal storage compartment (24t total cargo space).",
 		logRole  = "Vessel configured for asteroid extraction and mineral prospecting.",
 		equipment = {
-			[1]            = "misc.cargo_scoop",
-			computer_1     = "misc.autopilot",
-			computer_2     = "misc.trade_computer",
-			laser_front_s2 = "laser.miningcannon_5mw",
-			shield_s1_1    = "shield.basic_s1",
-			fuel_scoop_s1  = "misc.fuel_scoop_s1",
-			sensor         = "sensor.radar",
-			hull_1         = "hull.atmospheric_shielding_s1",
-			hyperdrive     = "hyperspace.hyperdrive_2",
-			thruster       = "thruster.default_s1",
-			cabin_s1_1     = "misc.cabin_hold_s1",
+			reactor            = "reactor.default_s1",
+			avionics_autopilot = "misc.autopilot",
+			computer_1         = "misc.trade_computer",
+			laser_front_s2     = "laser.miningcannon_5mw",
+			internal_1         = "shield.basic_s1",
+			internal_2         = "misc.cabin_hold_s1",
+			internal_3         = "misc.cargo_scoop",
+			fuel_scoop_s1      = "misc.fuel_scoop_s1",
+			sensor             = "sensor.radar",
+			hull_1             = "hull.atmospheric_shielding_s1",
+			hyperdrive         = "hyperspace.hyperdrive_2",
+			thruster           = "thruster.default_s1",
 		},
 		cargo   = {},
 		pattern = 2,
@@ -277,10 +279,11 @@ local CAREER_ROLES = {
 		desc     = "CAREER BUILDOUT: Deep-Space Explorer & Survey Vessel\nOutfitted with a sleek Kaluri Skipjack long-range exploration ship featuring a pressurized Passenger Cabin (living quarters) in the internal storage compartment, long-range Class 2 Hyperdrive, Fuel Scoop for stellar refueling, Orbital & Surface Planet Scanners for survey contracts, Autopilot Mk 2 (Supercruise Assist), FSD Interdiction Nullifier defense device, and Class 2 Shielding.",
 		logRole  = "Vessel equipped with orbital/surface survey scanners, Supercruise Assist, Interdiction Nullifier, fuel scoop, and living quarters for deep-space exploration.",
 		equipment = {
-			computer           = "misc.autopilot_mk2",
-			computer_2         = "misc.interdiction_nullifier",
+			reactor            = "reactor.default_s2",
+			avionics_autopilot = "misc.autopilot_mk2",
+			avionics_fsd       = "misc.interdiction_nullifier",
 			weapon_s2_1        = "laser.pulsecannon_1mw",
-			shield_s2          = "shield.basic_s2",
+			internal_1         = "shield.basic_s2",
 			utility_s1_1       = "misc.orbitscanner",
 			utility_s1_2       = "misc.planetscanner",
 			fuel_scoop_s1_left = "misc.fuel_scoop_s1",
@@ -288,7 +291,7 @@ local CAREER_ROLES = {
 			hull_1             = "hull.atmospheric_shielding_s2",
 			hyperdrive         = "hyperspace.hyperdrive_2",
 			thruster           = "thruster.default_s3",
-			cabin_s1_1         = "misc.cabin_s1",
+			internal_3         = "misc.cabin_s1",
 		},
 		cargo   = {},
 		pattern = 1,
@@ -302,20 +305,21 @@ local CAREER_ROLES = {
 		desc     = "CAREER BUILDOUT: Tactical Mercenary & Combat Escort\nCombat-heavy Auronox Wave medium fighter armed with a heavy 2MW center Pulse Cannon, dual 1MW wing Pulse Cannons, dual S2 Shield Generators, Laser Cooling Booster, Target Scanner, Basic ECM, FSD Interdictor, Autopilot, and Class 2 Hyperdrive.",
 		logRole  = "Vessel armed and shielded for combat escort, bounty hunting, and interdiction operations.",
 		equipment = {
-			[1]            = "misc.laser_cooling_booster",
-			computer_1     = "misc.autopilot",
-			computer_2     = "misc.fsd_interdictor_1",
-			laser_front_s2 = "laser.pulsecannon_2mw",
-			weapon_left_s1 = "laser.pulsecannon_1mw",
-			weapon_right_s1= "laser.pulsecannon_1mw",
-			shield_s2_1    = "shield.basic_s2",
-			shield_s2_2    = "shield.basic_s2",
-			utility_s1_1   = "misc.target_scanner",
-			utility_s1_2   = "misc.ecm_basic",
-			sensor         = "sensor.radar",
-			hull_1         = "hull.atmospheric_shielding_s2",
-			hyperdrive     = "hyperspace.hyperdrive_2",
-			thruster       = "thruster.default_s2",
+			reactor            = "reactor.default_s2",
+			avionics_autopilot = "misc.autopilot",
+			avionics_fsd       = "misc.fsd_interdictor_1",
+			laser_front_s2     = "laser.pulsecannon_2mw_gimbal",
+			weapon_left_s1     = "laser.pulsecannon_1mw",
+			weapon_right_s1    = "laser.pulsecannon_1mw",
+			internal_1         = "shield.basic_s2",
+			internal_2         = "shield.basic_s2",
+			internal_3         = "misc.laser_cooling_booster",
+			utility_s1_1       = "misc.chaff_launcher",
+			utility_s1_2       = "misc.ecm_basic",
+			sensor             = "sensor.radar",
+			hull_1             = "hull.atmospheric_shielding_s2",
+			hyperdrive         = "hyperspace.hyperdrive_2",
+			thruster           = "thruster.default_s2",
 		},
 		cargo   = {},
 		pattern = 1,
@@ -513,6 +517,14 @@ local function startGame(gameParams)
 		drive:SetFuel(player, drive:GetMaxFuel())
 	end
 
+	local okPB, PowerBudget = pcall(require, 'PowerBudget')
+	if okPB and PowerBudget and PowerBudget.Recalculate then
+		PowerBudget.Recalculate(player)
+	end
+	if player.RestockCountermeasures then
+		player:RestockCountermeasures()
+	end
+
 	-- Force initial residency at the starting station with 42 days remaining on the 90-day lock
 	-- (only for predefined allegiance starts; Custom Start begins stateless with no residency)
 	if startMode == "PREDEFINED" then
@@ -637,10 +649,11 @@ local function applyCustomBudgetStart()
 		shipType  = "coronatrix",
 		money     = 0,
 		equipment = {
-			computer_1 = "misc.autopilot",
-			sensor     = "sensor.radar",
-			hyperdrive = "hyperspace.hyperdrive_1",
-			thruster   = "thruster.default_s1",
+			reactor            = "reactor.default_s1",
+			avionics_autopilot = "misc.autopilot",
+			sensor             = "sensor.radar",
+			hyperdrive         = "hyperspace.hyperdrive_1",
+			thruster           = "thruster.default_s1",
 		},
 		cargo     = {},
 		pattern   = 1,

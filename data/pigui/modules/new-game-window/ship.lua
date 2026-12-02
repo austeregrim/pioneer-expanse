@@ -520,8 +520,6 @@ function ShipEquip:resetForShip(shipID)
 	local config = HullConfig.GetHullConfig(shipID)
 	local eq = {}
 	if config and config.slots then
-		local computerSlot = nil
-		local computerSlots = {}
 		for slotID, slot in pairs(config.slots) do
 			if slot.default
 				and not EquipSet.SlotTypeMatches(slot.type, "missile_bay")
@@ -529,14 +527,20 @@ function ShipEquip:resetForShip(shipID)
 			then
 				eq[slotID] = slot.default
 			end
-			if EquipSet.SlotTypeMatches(slot.type, "computer") then
-				table.insert(computerSlots, slotID)
-			end
 		end
-		table.sort(computerSlots)
-		computerSlot = computerSlots[1]
-		if computerSlot then
-			eq[computerSlot] = "misc.autopilot"
+		if config.slots.avionics_autopilot then
+			eq.avionics_autopilot = "misc.autopilot"
+		else
+			local computerSlots = {}
+			for slotID, slot in pairs(config.slots) do
+				if EquipSet.SlotTypeMatches(slot.type, "computer") then
+					table.insert(computerSlots, slotID)
+				end
+			end
+			table.sort(computerSlots)
+			if computerSlots[1] then
+				eq[computerSlots[1]] = "misc.autopilot"
+			end
 		end
 		if config.slots.sensor then
 			eq.sensor = "sensor.radar"
@@ -1230,6 +1234,20 @@ function ShipEquip:update()
 		Crew.Player.Money.value = math.floor(self.budgetTotal - shipPrice - self.totalCost)
 	end
 
+	local okPB, PowerBudget = pcall(require, 'PowerBudget')
+	if okPB and PowerBudget and PowerBudget.Compute then
+		local pbItems = {}
+		for _, item in ipairs(self.viewData) do
+			local eq = Equipment.Get(item.itemID)
+			if eq then
+				table.insert(pbItems, { slotId = table.concat(item.path or {}, "##"), equip = eq })
+			end
+		end
+		self.powerSummary = PowerBudget.Compute(pbItems, true, ShipType.value)
+	else
+		self.powerSummary = nil
+	end
+
 	ShipSummary:prepareAndValidateParamList()
 end
 
@@ -1293,9 +1311,15 @@ ShipEquip.editDialog = ModalWindow.New('ShipEquipEditDialog', function(self)
 	ui.separator()
 
 	if self.selectedItem then
+		local eqObj = Equipment.Get(self.selectedItem)
+		local pDraw = eqObj and tonumber(eqObj.power_draw) or 0
 		property(leq.STAT_VOLUME, self.selectedItemProperties.volume, ui.Format.Volume)
 		ui.sameLine()
 		property(lc.MASS, self.selectedItemProperties.mass, function(v) return ui.Format.Mass(v * 1000, 0) end)
+		if pDraw > 0 then
+			ui.sameLine()
+			property(leq.STAT_POWER_DRAW or "Power Draw:", pDraw, function(v) return string.format("%.2f MW", v) end)
+		end
 		if ShipEquip.budgetTotal then
 			ui.sameLine()
 			property((lc.PRICE or "Price") .. ":", self.selectedItemProperties.price, function(v) return ui.Format.Money(v or 0, false) end)
@@ -1913,6 +1937,11 @@ ShipEquip.reader = Helpers.versioned {{
 		if not success then
 			errorString = lui.FAILED_TO_RECOVER_SOME_EQUIPMENT
 		end
+		local okMig, SlotMigration = pcall(require, 'SlotMigration')
+		local shipId = Helpers.getPlayerShipParameter(saveGame, "ship/ship_type_id")
+		if okMig and SlotMigration and SlotMigration.MigrateRecoveryTree and shipId then
+			value = SlotMigration.MigrateRecoveryTree(shipId, value)
+		end
 		return value, errorString
 	end
 }}
@@ -1989,6 +2018,12 @@ function ShipSummary:prepareAndValidateParamList()
 		{ lui.CARGO_SPACE .. ":", cargoStr, color = nil },
 		{ (lui.CREW_CABINS or "Living Space") .. ":", crewStr, color = nil },
 	}
+	if ShipEquip.powerSummary then
+		local ps = ShipEquip.powerSummary
+		local pStr = string.format("%.1f / %.1f MW (Max %.1f)", ps.retractedDrawMW, ps.capacityMW, ps.deployedDrawMW)
+		local pCol = ps.retractedOverload and ui.theme.colors.alertRed or (ps.deployedOverload and ui.theme.colors.alertYellow or nil)
+		table.insert(paramList, 2, { "Reactor Power:", pStr, color = pCol })
+	end
 	if ShipEquip.budgetTotal then
 		local rem = Crew.Player.Money.value
 		table.insert(paramList, 1, {

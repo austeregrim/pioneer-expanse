@@ -16,13 +16,56 @@
 	"atmospheric_pressure_limit": 3.2,
 	"capacity": 35,
 	"cargo": 16,
-
 	"equipment_slots": {
+		"reactor": {
+			"type": "reactor",
+			"size": 1,
+			"required": true,
+			"default": "reactor.default_s1"
+		},
+		"internal_1": {
+			"type": "internal",
+			"size": 1,
+			"size_min": 1
+		},
+		"internal_2": {
+			"type": "internal",
+			"size": 1,
+			"size_min": 1
+		},
+		"internal_3": {
+			"type": "internal",
+			"size": 1,
+			"size_min": 1
+		},
+		"internal_4": {
+			"type": "internal",
+			"size": 1,
+			"size_min": 1
+		},
+		"computer_1": {
+			"type": "computer",
+			"size": 1,
+			"size_min": 1
+		},
+		"computer_2": {
+			"type": "computer",
+			"size": 1,
+			"size_min": 1
+		},
+		"utility_s1_1": {
+			"type": "utility",
+			"size": 1,
+			"tag": "tag_utility_s1_1",
+			"hardpoint": true,
+			"size_min": 1
+		},
 		"utility_s1_2": {
 			"type": "utility",
 			"size": 1,
 			"tag": "tag_utility_s1_2",
-			"hardpoint": true
+			"hardpoint": true,
+			"size_min": 1
 		},
 		"missile_bay_1": {
 			"type": "missile_bay.opli_internal",
@@ -46,24 +89,6 @@
 			"tag": "tag_fuel_scoop_s1",
 			"hardpoint": true
 		},
-		"utility_s1_1": {
-			"type": "utility",
-			"size": 1,
-			"tag": "tag_utility_s1_1",
-			"hardpoint": true
-		},
-		"shield_s1_1": {
-			"type": "shield",
-			"size": 1
-		},
-		"shield_s1_2": {
-			"type": "shield",
-			"size": 1
-		},
-		"computer_2": {
-			"type": "computer",
-			"size": 1
-		},
 		"laser_front_s2": {
 			"type": "weapon",
 			"size": 2,
@@ -71,19 +96,10 @@
 			"i18n_key": "HARDPOINT_WEAPON_FRONT",
 			"tag": "tag_laser_front_s2",
 			"hardpoint": true,
-			"gimbal": [4,4]
-		},
-		"computer_1": {
-			"type": "computer",
-			"size": 1
-		},
-		"cabin_s1_1": {
-			"type": "cabin",
-			"size": 1
-		},
-		"cabin_s1_2": {
-			"type": "cabin",
-			"size": 1
+			"gimbal": [
+				4,
+				4
+			]
 		},
 		"hull_1": {
 			"type": "hull",
@@ -107,13 +123,15 @@
 			"count": 16
 		}
 	},
-
-	"roles": ["pirate","mercenary","courier"],
+	"roles": [
+		"pirate",
+		"mercenary",
+		"courier"
+	],
 	"effective_exhaust_velocity": 12600000,
 	"thruster_fuel_use": -1.0,
 	"fuel_tank_mass": 23,
 	"hyperdrive_class": 1,
-
 	"forward_thrust": 1800000,
 	"forward_acceleration_cap": 40.221,
 	"reverse_thrust": 1420000,
@@ -126,17 +144,13 @@
 	"left_acceleration_cap": 11.4777,
 	"right_thrust": 920000,
 	"right_acceleration_cap": 11.4777,
-
 	"angular_thrust": 3799843.42,
-
 	"front_cross_section": 16.2,
 	"side_cross_section": 39,
 	"top_cross_section": 125,
-
 	"front_drag_coeff": 0.27,
 	"side_drag_coeff": 0.45,
 	"top_drag_coeff": 0.96,
-
 	"lift_coeff": 0.1,
 	"aero_stability": 0.35
 }

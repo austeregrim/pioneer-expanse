@@ -10,6 +10,7 @@
 #include "ModelBody.h"
 #include "Pi.h"
 #include "Projectile.h"
+#include "Ship.h"
 #include "Space.h"
 #include "lua/LuaBodyComponent.h"
 #include "matrix4x4.h"
@@ -49,6 +50,7 @@ void GunManager::SaveToJson(Json &out, Space *space)
 {
 	out["isAnyFiring"] = m_isAnyFiring;
 	out["coolingBoost"] = m_coolingBoost;
+	out["turretMode"] = int(m_turretMode);
 
 	Json &mounts = (out["mounts"] = Json::object());
 	for (auto &pair : m_mounts) {
@@ -74,6 +76,7 @@ void GunManager::LoadFromJson(const Json &jsonObj, Space *space)
 {
 	m_isAnyFiring = jsonObj.value<bool>("isAnyFiring", false);
 	m_coolingBoost = jsonObj.value<float>("coolingBoost", 1.0);
+	m_turretMode = TurretMode(Clamp(jsonObj.value<int>("turretMode", int(TURRET_TARGET_ONLY)), 0, int(TURRET_HOLD_FIRE)));
 
 	const Json &mounts = jsonObj["mounts"];
 	for (const auto &[key, value] : mounts.items()) {
@@ -269,6 +272,55 @@ bool GunManager::IsWeaponDisabled(const StringName &hardpoint) const
 		}
 	}
 	return false;
+}
+
+void GunManager::SetMountTurret(const StringName &hardpoint, bool isTurret, const vector3d &normal)
+{
+	auto iter = m_mounts.find(hardpoint);
+	if (iter == m_mounts.end())
+		return;
+	iter->second.isTurretMount = isTurret;
+	if (normal.LengthSqr() > 1e-6) {
+		iter->second.mountNormal = vector3f(normal.Normalized());
+	}
+}
+
+void GunManager::SetWeaponPowerOffline(const StringName &hardpoint, bool offline)
+{
+	for (WeaponState &ws : m_weapons) {
+		if (ws.mount && ws.mount->id == hardpoint) {
+			ws.powerOffline = offline;
+		}
+	}
+}
+
+bool GunManager::IsWeaponPowerOffline(const StringName &hardpoint) const
+{
+	for (const WeaponState &ws : m_weapons) {
+		if (ws.mount && ws.mount->id == hardpoint) {
+			return ws.powerOffline;
+		}
+	}
+	return false;
+}
+
+void GunManager::SetTurretMode(uint32_t mode)
+{
+	m_turretMode = TurretMode(Clamp(int(mode), 0, int(TURRET_HOLD_FIRE)));
+}
+
+uint32_t GunManager::CycleTurretMode()
+{
+	m_turretMode = TurretMode((static_cast<uint32_t>(m_turretMode) + 1) % 4);
+	return static_cast<uint32_t>(m_turretMode);
+}
+
+void GunManager::CoolAllWeapons(float fraction)
+{
+	const float mult = Clamp(1.0f - fraction, 0.0f, 1.0f);
+	for (WeaponState &ws : m_weapons) {
+		ws.temperature *= mult;
+	}
 }
 
 void GunManager::SetupDefaultGroups()
@@ -493,49 +545,120 @@ void GunManager::StaticUpdate(float deltaTime)
 	m_stoppedThisFrame = m_stoppedNextFrame;
 	m_stoppedNextFrame.reset();
 	m_firedThisFrame.reset();
+	m_jitterPhase += deltaTime * 9.5f;
 
-	// TODO(sensors): go through groups and collate sensor information on group target
+	const Ship *parentShip = m_parent && m_parent->IsType(ObjectType::SHIP) ? static_cast<const Ship *>(m_parent) : nullptr;
+	const bool hardpointsReady = !parentShip || parentShip->AreHardpointsReady();
+	const bool parentEcmJammed = parentShip && parentShip->IsEcmJammed();
 
-	for (WeaponState &gun : m_weapons) {
+	const Body *fireAtWillTarget = nullptr;
+	bool scannedHostiles = false;
 
+	for (size_t weaponIdx = 0; weaponIdx < m_weapons.size(); ++weaponIdx) {
+		WeaponState &gun = m_weapons[weaponIdx];
 		GroupState &gs = m_groups[gun.group];
 
-		bool isBeam = gun.data.projectile.beam || gun.data.projectileType == PROJECTILE_BEAM;
+		const Body *effectiveTarget = gs.target;
+		const bool isTurret = (gun.data.mountMode == MOUNT_TURRETED);
+
+		if (isTurret && m_turretMode == TURRET_FIRE_AT_WILL) {
+			bool targetHostile = false;
+			if (effectiveTarget && !effectiveTarget->IsDead() && effectiveTarget != m_parent) {
+				if (parentShip && effectiveTarget->IsType(ObjectType::SHIP)) {
+					const Ship *tShip = static_cast<const Ship *>(effectiveTarget);
+					targetHostile = (parentShip->GetRelations(const_cast<Body *>(effectiveTarget)) == 0) || tShip->IsAIAttacking(parentShip);
+				} else {
+					targetHostile = true;
+				}
+			}
+			if (!targetHostile) {
+				if (!scannedHostiles && parentShip && Pi::game && Pi::game->GetSpace()) {
+					scannedHostiles = true;
+					double bestDistSq = 3500.0 * 3500.0;
+					Space::BodyNearList nearby = Pi::game->GetSpace()->GetBodiesMaybeNear(m_parent, 3500.0);
+					for (Body *b : nearby) {
+						if (!b || b == m_parent || b->IsDead() || b->GetFrame() != m_parent->GetFrame())
+							continue;
+						if (!b->IsType(ObjectType::SHIP))
+							continue;
+						const Ship *other = static_cast<const Ship *>(b);
+						if (other->GetFlightState() != Ship::FLYING)
+							continue;
+						const bool isHostile = (parentShip->GetRelations(b) == 0) || other->IsAIAttacking(parentShip);
+						if (!isHostile)
+							continue;
+						const double d2 = (b->GetPosition() - m_parent->GetPosition()).LengthSqr();
+						if (d2 < bestDistSq) {
+							bestDistSq = d2;
+							fireAtWillTarget = b;
+						}
+					}
+				}
+				effectiveTarget = fireAtWillTarget;
+			}
+		}
 
 		// Compute weapon lead direction
-		if (gs.target) {
+		if (effectiveTarget) {
 			const matrix3x3d &orient = m_parent->GetOrient();
-			vector3d relPosition = gs.target->GetPositionRelTo(m_parent);
-			if (gs.hasTargetOffset) {
-				const matrix3x3d targOrient = gs.target->GetOrientRelTo(m_parent->GetFrame());
+			vector3d relPosition = effectiveTarget->GetPositionRelTo(m_parent);
+			if (gs.hasTargetOffset && effectiveTarget == gs.target) {
+				const matrix3x3d targOrient = effectiveTarget->GetOrientRelTo(m_parent->GetFrame());
 				relPosition += targOrient * gs.targetLocalOffset;
 			}
-			const vector3d relVelocity = gs.target->GetVelocityRelTo(m_parent->GetFrame()) - m_parent->GetVelocity();
+			const vector3d relVelocity = effectiveTarget->GetVelocityRelTo(m_parent->GetFrame()) - m_parent->GetVelocity();
 			vector3d relAccel = vector3d::Zero;
 
-			if (gs.target->IsType(ObjectType::DYNAMICBODY)) {
-				relAccel = static_cast<const DynamicBody *>(gs.target)->GetLastForce() / gs.target->GetMass();
+			if (effectiveTarget->IsType(ObjectType::DYNAMICBODY)) {
+				relAccel = static_cast<const DynamicBody *>(effectiveTarget)->GetLastForce() / effectiveTarget->GetMass();
 			}
 
 			// bring position, velocity and acceleration into ship-space
 			CalcWeaponLead(gun, relPosition * orient, relVelocity * orient, relAccel * orient);
+
+			const Ship *targetShip = effectiveTarget->IsType(ObjectType::SHIP) ? static_cast<const Ship *>(effectiveTarget) : nullptr;
+			const bool targetDisrupted = parentEcmJammed || (targetShip && targetShip->IsChaffActive());
+			EvaluateAimSolution(gun, GetMountTransform(gun), gun.currentLeadPos, targetDisrupted, m_jitterPhase, weaponIdx, m_turretMode);
 		} else {
 			gun.currentLead = vector3f(0, 0, 1);
 			gun.currentLeadPos = vector3d::Zero;
+			gun.withinGimbalLimit = false;
 		}
 
 		// Update gun cooling per tick
 		gun.temperature = std::max(0.0f, gun.temperature - gun.data.coolingPerSecond * m_coolingBoost * deltaTime);
 		double currentTime = Pi::game->GetTime();
 
+		bool wantFire = gs.firing;
+		if (isTurret) {
+			if (m_turretMode == TURRET_HOLD_FIRE) {
+				wantFire = false;
+			} else if (m_turretMode == TURRET_TARGET_ONLY || m_turretMode == TURRET_FIRE_AT_WILL) {
+				if (effectiveTarget && gun.withinGimbalLimit) {
+					const double maxRange = (gun.data.projectileType == PROJECTILE_BEAM || gun.data.projectile.beam)
+						? std::max(double(gun.data.projectile.length), 3500.0)
+						: double(gun.data.projectile.speed) * double(gun.data.projectile.lifespan);
+					const double distSq = gun.currentLeadPos.LengthSqr();
+					if (distSq <= maxRange * maxRange)
+						wantFire = true;
+				}
+			}
+		}
+
 		// determine if we should fire this update
-		isAnyFiring |= gs.firing;
+		isAnyFiring |= wantFire;
 
 		// determine if something prevents this gun from firing
-		// Component integrity, temperature, gimbal checks, etc.
-		bool canFire = !gun.disabled && gun.temperature < gun.data.overheatThreshold && (gs.fireWithoutTargeting || gs.target && gun.withinGimbalLimit);
+		// Component integrity, power budget, hardpoints, temperature, gimbal checks
+		bool canFire = hardpointsReady && !gun.disabled && !gun.powerOffline && gun.temperature < gun.data.overheatThreshold &&
+			(gs.fireWithoutTargeting || (effectiveTarget && gun.withinGimbalLimit));
 
-		if (gs.firing && canFire && currentTime >= gun.nextFireTime) {
+		if (isTurret && (m_turretMode == TURRET_TARGET_ONLY || m_turretMode == TURRET_FIRE_AT_WILL) && !gs.firing) {
+			canFire = hardpointsReady && !gun.disabled && !gun.powerOffline && gun.temperature < gun.data.overheatThreshold &&
+				(effectiveTarget && gun.withinGimbalLimit);
+		}
+
+		if (wantFire && canFire && currentTime >= gun.nextFireTime) {
 
 			// Determine how much time we missed since the gun was supposed to fire
 			double missedTime = currentTime - gun.nextFireTime;
@@ -552,14 +675,13 @@ void GunManager::StaticUpdate(float deltaTime)
 			// set the next fire time, making sure to preserve accumulated (fractional) shot time
 			gun.nextFireTime += deltaShot * numShots;
 
-			size_t weaponIdx = std::distance(&m_weapons.front(), &gun);
 			m_firedThisFrame[weaponIdx] = true;
 
 		}
 
 		// ensure next fire time is properly handled when the gun is meant to be firing
 		// but unable to fire (e.g. during gun overheat)
-		if (gs.firing)
+		if (wantFire)
 			gun.nextFireTime = std::max(gun.nextFireTime, currentTime);
 
 	}
@@ -613,7 +735,6 @@ void GunManager::CalcWeaponLead(WeaponState &state, vector3d position, vector3d 
 	// NOTE: weapons by convention use +Z as their "forward" vector,
 	// as this is the most natural mapping to the content authoring pipeline for ships
 	const matrix4x4f &xform = GetMountTransform(state);
-	const vector3f forward = vector3f(0, 0, 1);
 
 	if (state.data.projectileType == PROJECTILE_BALLISTIC) {
 		// Calculate firing solution and relative velocity along our z axis by
@@ -662,24 +783,97 @@ void GunManager::CalcWeaponLead(WeaponState &state, vector3d position, vector3d 
 		// Beam weapons should just aim at the target
 		state.currentLeadPos = position;
 	}
+}
 
-	// Transform the target's direction into the coordinate space of the mount,
-	// with the barrel pointing "forward" towards +Z.
-	// float has plenty of precision when working with normalized directions.
-	vector3f targetDir = vector3f(state.currentLeadPos.Normalized()) * xform.GetOrient();
+void GunManager::EvaluateAimSolution(
+	WeaponState &state,
+	const matrix4x4f &xform,
+	const vector3d &shipLeadPos,
+	bool targetDisrupted,
+	float jitterPhase,
+	size_t weaponIndex,
+	TurretMode turretMode)
+{
+	const vector3f forward = vector3f(0, 0, 1);
+	if (!state.mount || shipLeadPos.LengthSqr() <= 1e-12) {
+		state.withinGimbalLimit = false;
+		state.currentLead = forward;
+		return;
+	}
 
-	// We represent the maximum traverse of the weapon as an ellipse relative
-	// to the +Z axis of the mount.
-	// To determine whether the lead target is within this traverse, we modify
-	// the coordinate system such that the ellipse becomes the unit circle in
-	// 2D space, and test the length of the 2D components of the direction
-	// vector.
-	// Note that we scale the targetDir vector such that the z component has a length of 1.0,
-	// so that the comparison with the tangent of the gimbal limit is correct.
-	vector2f traverseRel = (targetDir * (1.0 / targetDir.z)).xy() / state.mount->gimbalLimitTan;
+	const vector3f shipDir = vector3f(shipLeadPos.Normalized());
+	const vector3f targetDir = shipDir * xform.GetOrient();
 
-	state.withinGimbalLimit = targetDir.z > 0 && traverseRel.LengthSqr() <= 1.0;
-	state.currentLead = state.withinGimbalLimit ? targetDir : forward;
+	if (state.data.mountMode == MOUNT_FIXED ||
+		(state.data.mountMode == MOUNT_TURRETED && turretMode == TURRET_FORWARD_ONLY)) {
+		// Fixed weapons always fire straight ahead along the mount axis and are immune to chaff/ECM
+		state.withinGimbalLimit = (targetDir.z > 0.996f); // within ~5 deg of boresight
+		state.currentLead = forward;
+		return;
+	}
+
+	if (state.data.mountMode == MOUNT_TURRETED) {
+		if (turretMode == TURRET_HOLD_FIRE) {
+			state.withinGimbalLimit = false;
+			state.currentLead = forward;
+			return;
+		}
+		// Hemisphere occlusion: dedicated turret mounts check ship-space outward normal;
+		// standard forward hardpoints fitted with a turret check forward hemisphere (+Z in mount space)
+		bool inHemisphere = false;
+		if (state.mount->isTurretMount) {
+			inHemisphere = (shipDir.Dot(state.mount->mountNormal) >= -0.08f);
+		} else {
+			inHemisphere = (targetDir.z >= -0.08f);
+		}
+		state.withinGimbalLimit = inHemisphere;
+		if (!inHemisphere) {
+			state.currentLead = forward;
+			return;
+		}
+
+		vector3f aimDir = targetDir;
+		if (targetDisrupted) {
+			const float phase = jitterPhase + float(weaponIndex) * 1.73f;
+			const float maxJitterRad = DEG2RAD(10.0f);
+			const float yawOff = std::sin(phase) * maxJitterRad;
+			const float pitchOff = std::cos(phase * 1.37f) * maxJitterRad;
+			aimDir = (matrix3x3f::RotateY(yawOff) * matrix3x3f::RotateX(pitchOff) * aimDir).Normalized();
+		}
+		state.currentLead = aimDir;
+		return;
+	}
+
+	// MOUNT_GIMBALLED: ±22 deg default cone (or larger if hull mount specifies wider)
+	const float coneDeg = state.data.gimbalConeDeg > 0.0f ? state.data.gimbalConeDeg : 22.0f;
+	const float coneTan = std::tan(DEG2RAD(coneDeg));
+	const vector2f effLimitTan(
+		std::max(state.mount->gimbalLimitTan.x, coneTan),
+		std::max(state.mount->gimbalLimitTan.y, coneTan)
+	);
+
+	if (targetDir.z <= 0.0f) {
+		state.withinGimbalLimit = false;
+		state.currentLead = forward;
+		return;
+	}
+
+	const vector2f traverseRel = (targetDir * (1.0f / targetDir.z)).xy() / effLimitTan;
+	state.withinGimbalLimit = (traverseRel.LengthSqr() <= 1.0f);
+	if (!state.withinGimbalLimit) {
+		state.currentLead = forward;
+		return;
+	}
+
+	vector3f aimDir = targetDir;
+	if (targetDisrupted) {
+		const float phase = jitterPhase + float(weaponIndex) * 1.73f;
+		const float maxJitterRad = DEG2RAD(10.0f);
+		const float yawOff = std::sin(phase) * maxJitterRad;
+		const float pitchOff = std::cos(phase * 1.37f) * maxJitterRad;
+		aimDir = (matrix3x3f::RotateY(yawOff) * matrix3x3f::RotateX(pitchOff) * aimDir).Normalized();
+	}
+	state.currentLead = aimDir;
 }
 
 // Default matrix to use +Z as weapon forward
@@ -708,6 +902,8 @@ void from_json(const Json &obj, GunManager::WeaponData &data)
 	data.projectileType = GunManager::ProjectileType(obj.value("type", 0));
 	data.numBarrels = obj.value("numBarrels", 1);
 	data.staggerBarrels = obj.value("staggerBarrels", false);
+	data.mountMode = GunManager::MountMode(Clamp(obj.value<int>("mountMode", int(GunManager::MOUNT_FIXED)), 0, int(GunManager::MOUNT_TURRETED)));
+	data.gimbalConeDeg = obj.value("gimbalConeDeg", 0.0f);
 
 	data.modelPath = obj.value("modelPath", std::string());
 
@@ -736,6 +932,8 @@ void to_json(Json &out, const GunManager::WeaponData &data)
 	out["type"] = int(data.projectileType);
 	out["numBarrels"] = data.numBarrels;
 	out["staggerBarrels"] = data.staggerBarrels;
+	out["mountMode"] = int(data.mountMode);
+	out["gimbalConeDeg"] = data.gimbalConeDeg;
 
 	if (!data.modelPath.empty()) {
 		out["modelPath"] = data.modelPath;
@@ -762,6 +960,7 @@ void from_json(const Json &obj, GunManager::WeaponState &weapon)
 	weapon.nextFireTime = obj.value("nextFireTime", 0.0);
 	weapon.health = obj.value("health", 1.0f);
 	weapon.disabled = obj.value("disabled", weapon.health <= 0.001f);
+	weapon.powerOffline = obj.value("powerOffline", false);
 	weapon.data = obj["data"].get<GunManager::WeaponData>();
 }
 
@@ -774,6 +973,7 @@ void to_json(Json &out, const GunManager::WeaponState &weapon)
 	out["nextFireTime"] = weapon.nextFireTime;
 	out["health"] = weapon.health;
 	out["disabled"] = weapon.disabled;
+	out["powerOffline"] = weapon.powerOffline;
 
 	// All lead calculation variables are transient and will be recreated on next timestep
 	// Weapon model is reconstructed from WeaponData
@@ -786,6 +986,8 @@ void from_json(const Json &obj, GunManager::WeaponMount &mount)
 	// mount tag will be fixed up on load
 	mount.tag = nullptr;
 	mount.gimbalLimitTan = obj["gimbalLimit"].get<vector2f>();
+	mount.isTurretMount = obj.value("isTurretMount", false);
+	mount.mountNormal = obj.value("mountNormal", vector3f(0.f, 0.f, -1.f));
 }
 
 void to_json(Json &out, const GunManager::WeaponMount &mount)
@@ -793,6 +995,8 @@ void to_json(Json &out, const GunManager::WeaponMount &mount)
 	out["id"] = mount.id;
 	out["tag"] = mount.tag ? mount.tag->GetName() : "";
 	out["gimbalLimit"] = mount.gimbalLimitTan;
+	out["isTurretMount"] = mount.isTurretMount;
+	out["mountNormal"] = mount.mountNormal;
 }
 
 void from_json(const Json &obj, GunManager::GroupState &group)

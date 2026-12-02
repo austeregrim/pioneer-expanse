@@ -16,8 +16,51 @@
 	"atmospheric_pressure_limit": 4,
 	"capacity": 14.5,
 	"cargo": 4,
-
 	"equipment_slots": {
+		"reactor": {
+			"type": "reactor",
+			"size": 1,
+			"required": true,
+			"default": "reactor.default_s1"
+		},
+		"internal_1": {
+			"type": "internal",
+			"size": 1,
+			"size_min": 1
+		},
+		"internal_2": {
+			"type": "internal",
+			"size": 1,
+			"size_min": 1
+		},
+		"internal_3": {
+			"type": "internal",
+			"size": 1,
+			"size_min": 1
+		},
+		"computer_1": {
+			"type": "computer",
+			"size": 1,
+			"size_min": 1
+		},
+		"computer_2": {
+			"type": "computer",
+			"size": 1,
+			"size_min": 1
+		},
+		"utility_s1_1": {
+			"type": "utility",
+			"size": 1,
+			"tag": "tag_utility_s1_1",
+			"hardpoint": true,
+			"size_min": 1
+		},
+		"utility_s1_2": {
+			"type": "utility",
+			"size": 1,
+			"size_min": 1,
+			"hardpoint": true
+		},
 		"missile_s1_1": {
 			"type": "missile",
 			"size": 1,
@@ -48,39 +91,17 @@
 			"tag": "tag_fuel_scoop_s1",
 			"hardpoint": true
 		},
-		"cabin_s1_1": {
-			"type": "cabin",
-			"size": 1
-		},
 		"laser_front_s1": {
 			"type": "weapon",
 			"size": 1,
 			"i18n_key": "HARDPOINT_WEAPON_FRONT",
 			"tag": "tag_laser_front_s1",
 			"hardpoint": true,
-			"gimbal": [2,2]
-		},
-		"shield_s1_1": {
-			"type": "shield",
-			"size": 1
-		},
-		"utility_s1_1": {
-			"type": "utility",
-			"size": 1,
-			"tag": "tag_utility_s1_1",
-			"hardpoint": true
-		},
-		"cabin_s1_2": {
-			"type": "cabin",
-			"size": 1
-		},
-		"computer_1": {
-			"type": "computer",
-			"size": 1
-		},
-		"computer_2": {
-			"type": "computer",
-			"size": 1
+			"gimbal": [
+				2,
+				2
+			],
+			"size_min": 1
 		},
 		"hull_1": {
 			"type": "hull",
@@ -104,13 +125,14 @@
 			"count": 12
 		}
 	},
-
-	"roles": ["pirate","mercenary"],
+	"roles": [
+		"pirate",
+		"mercenary"
+	],
 	"effective_exhaust_velocity": 15200000,
 	"thruster_fuel_use": -1.0,
 	"fuel_tank_mass": 10,
 	"hyperdrive_class": 1,
-
 	"forward_thrust": 1320000,
 	"forward_acceleration_cap": 41.202,
 	"reverse_thrust": 700000,
@@ -123,17 +145,13 @@
 	"left_acceleration_cap": 15.9903,
 	"right_thrust": 160000,
 	"right_acceleration_cap": 15.9903,
-
 	"angular_thrust": 1001276.26,
-
 	"front_cross_section": 38,
 	"side_cross_section": 45,
 	"top_cross_section": 72,
-
 	"front_drag_coeff": 0.1,
 	"side_drag_coeff": 0.2,
 	"top_drag_coeff": 0.6,
-
 	"lift_coeff": 0.5,
 	"aero_stability": 1.6
 }

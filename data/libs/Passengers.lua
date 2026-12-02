@@ -171,7 +171,7 @@ function Passengers.GetMaxPassengersForHull(hull, maxMass)
 
 	-- Get a list of the cabin slots available to this hull type
 	local cabinSlots = utils.to_array(hull.slots, function(slot)
-		return EquipSet.SlotTypeMatches(slot.type, "cabin") and slot or nil
+		return EquipSet.SlotAcceptsType("cabin.passenger.basic", slot.type) and slot or nil
 	end)
 
 	-- Sort the cabin slots in order of largest size to smallest

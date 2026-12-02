@@ -220,7 +220,7 @@
     "message": "Low Power Thrust Mode (hold)"
   },
   "BIND_SUBLIGHT_BOOST": {
-    "description": "Hold to fire the Sub-Light Booster (0 -> 300 km/s)",
+    "description": "Hold to fire the Sub-Light Booster for rapid forward acceleration",
     "message": "Sub-Light Booster (Hold)"
   },
   "BIND_TOGGLE_CRUISE": {
@@ -445,6 +445,26 @@
   "Y": {
     "description": "keybinding: y axis",
     "message": "Y"
+  },
+  "BIND_CYCLE_TURRET_MODE": {
+    "description": "Cycle turret fire-control mode",
+    "message": "Cycle Turret Mode"
+  },
+  "BIND_DEPLOY_CHAFF": {
+    "description": "Deploy chaff countermeasures",
+    "message": "Deploy Chaff"
+  },
+  "BIND_DEPLOY_HEAT_SINK": {
+    "description": "Eject a thermal heat sink",
+    "message": "Deploy Heat Sink"
+  },
+  "BIND_TOGGLE_HARDPOINTS": {
+    "description": "Deploy or retract weapon hardpoints",
+    "message": "Toggle Hardpoints"
+  },
+  "BIND_TRIGGER_ECM": {
+    "description": "Discharge ECM countermeasure pulse",
+    "message": "Trigger ECM"
   },
   "Z": {
     "description": "keybinding: z axis",

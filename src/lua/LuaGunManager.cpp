@@ -6,7 +6,9 @@
 #include "LuaTable.h"
 #include "LuaColor.h"
 #include "LuaVector2.h"
+#include "LuaVector.h"
 #include "ship/GunManager.h"
+#include <algorithm>
 
 void pi_lua_generic_pull(lua_State *l, int idx, ProjectileData &out)
 {
@@ -39,6 +41,8 @@ void pi_lua_generic_pull(lua_State *l, int idx, GunManager::WeaponData &out)
 	out.projectileType = out.projectile.beam ? GunManager::PROJECTILE_BEAM : GunManager::PROJECTILE_BALLISTIC;
 	out.numBarrels = tab.Get<uint32_t>("numBarrels", 1);
 	out.staggerBarrels = tab.Get<bool>("stagger", true);
+	out.mountMode = GunManager::MountMode(std::clamp(tab.Get<int>("mountMode", int(GunManager::MOUNT_FIXED)), 0, int(GunManager::MOUNT_TURRETED)));
+	out.gimbalConeDeg = tab.Get<float>("gimbalConeDeg", 0.0f);
 }
 
 template<>
@@ -69,6 +73,13 @@ void LuaObject<GunManager>::RegisterClass()
 		.AddFunction("SetWeaponHealth", &GunManager::SetWeaponHealth)
 		.AddFunction("SetWeaponDisabled", &GunManager::SetWeaponDisabled)
 		.AddFunction("IsWeaponDisabled", &GunManager::IsWeaponDisabled)
+		.AddFunction("SetMountTurret", &GunManager::SetMountTurret)
+		.AddFunction("SetWeaponPowerOffline", &GunManager::SetWeaponPowerOffline)
+		.AddFunction("IsWeaponPowerOffline", &GunManager::IsWeaponPowerOffline)
+		.AddFunction("SetTurretMode", &GunManager::SetTurretMode)
+		.AddFunction("GetTurretMode", &GunManager::GetTurretMode)
+		.AddFunction("CycleTurretMode", &GunManager::CycleTurretMode)
+		.AddFunction("CoolAllWeapons", &GunManager::CoolAllWeapons)
 		.AddFunction("IsFiring", &GunManager::IsFiring)
 		.AddFunction("IsGroupFiring", &GunManager::IsGroupFiring);
 	metaType.StopRecording();

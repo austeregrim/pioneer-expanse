@@ -29,6 +29,7 @@ Slot.i18n_key = nil ---@type string?
 Slot.i18n_res = "equipment-core"
 Slot.count = nil ---@type integer?
 Slot.gimbal = nil ---@type table?
+Slot.turret_mount = false ---@type boolean
 
 -- Class: HullConfig
 --
@@ -49,8 +50,10 @@ HullConfig.equipCapacity = 0
 -- Individual shipdefs can redefine slots or remove them by setting the slot to 'false'
 ---@type table<string, HullConfig.Slot>
 HullConfig.slots = {
-	sensor = Slot:clone { type = "sensor", size = 1 },
+	sensor = Slot:clone { type = "sensor.radar", size = 1, default = "sensor.radar" },
 	sensor_discovery = Slot:clone { type = "sensor.discovery_scanner", size = 1 },
+	avionics_autopilot = Slot:clone { type = "computer.autopilot", size = 1, default = "misc.autopilot", i18n_key = "SLOT_AVIONICS_AUTOPILOT" },
+	avionics_fsd = Slot:clone { type = "computer.fsd", size = 1, i18n_key = "SLOT_AVIONICS_FSD" },
 }
 
 function HullConfig:__clone()

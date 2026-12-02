@@ -1270,5 +1270,125 @@
   "SCRAP_RECLAIMER_1_DESCRIPTION": {
     "description": "",
     "message": "Automated molecular separator that boosts engineering component recovery from scooped ship wreckage by +75%."
+  },
+  "REACTOR_DEFAULT": {
+    "description": "Standard fusion reactor",
+    "message": "Standard Fusion Reactor"
+  },
+  "REACTOR_IMPROVED": {
+    "description": "Improved fusion reactor",
+    "message": "Improved Fusion Reactor"
+  },
+  "REACTOR_OVERCHARGED": {
+    "description": "Overcharged fusion reactor",
+    "message": "Overcharged Fusion Reactor"
+  },
+  "REACTOR_LOW_EMISSION": {
+    "description": "Low-emission fusion reactor",
+    "message": "Low-Emission Fusion Reactor"
+  },
+  "CHAFF_LAUNCHER": {
+    "description": "Chaff countermeasure launcher",
+    "message": "Chaff Launcher"
+  },
+  "HEATSINK_LAUNCHER": {
+    "description": "Heat sink ejector",
+    "message": "Heat Sink Launcher"
+  },
+  "POINT_DEFENSE_TURRET": {
+    "description": "Point defense turret",
+    "message": "Point Defense Turret"
+  },
+  "PULSECANNON_1MW_GIMBAL": {
+    "description": "1MW Gimballed Pulse Cannon",
+    "message": "1MW Gimballed Pulse Cannon"
+  },
+  "PULSECANNON_2MW_GIMBAL": {
+    "description": "2MW Gimballed Pulse Cannon",
+    "message": "2MW Gimballed Pulse Cannon"
+  },
+  "PULSECANNON_4MW_GIMBAL": {
+    "description": "4MW Gimballed Pulse Cannon",
+    "message": "4MW Gimballed Pulse Cannon"
+  },
+  "PULSECANNON_10MW_GIMBAL": {
+    "description": "10MW Gimballed Pulse Cannon",
+    "message": "10MW Gimballed Pulse Cannon"
+  },
+  "BEAMLASER_1MW_GIMBAL": {
+    "description": "1MW Gimballed Beam Laser",
+    "message": "1MW Gimballed Beam Laser"
+  },
+  "BEAMLASER_2MW_GIMBAL": {
+    "description": "2MW Gimballed Beam Laser",
+    "message": "2MW Gimballed Beam Laser"
+  },
+  "BEAMLASER_4MW_GIMBAL": {
+    "description": "4MW Gimballed Beam Laser",
+    "message": "4MW Gimballed Beam Laser"
+  },
+  "PULSECANNON_1MW_TURRET": {
+    "description": "1MW Turreted Pulse Cannon",
+    "message": "1MW Turreted Pulse Cannon"
+  },
+  "PULSECANNON_2MW_TURRET": {
+    "description": "2MW Turreted Pulse Cannon",
+    "message": "2MW Turreted Pulse Cannon"
+  },
+  "PULSECANNON_4MW_TURRET": {
+    "description": "4MW Turreted Pulse Cannon",
+    "message": "4MW Turreted Pulse Cannon"
+  },
+  "BEAMLASER_1MW_TURRET": {
+    "description": "1MW Turreted Beam Laser",
+    "message": "1MW Turreted Beam Laser"
+  },
+  "BEAMLASER_2MW_TURRET": {
+    "description": "2MW Turreted Beam Laser",
+    "message": "2MW Turreted Beam Laser"
+  },
+  "SLOT_REACTOR": {
+    "description": "Reactor slot",
+    "message": "Reactor Core"
+  },
+  "SLOT_INTERNAL": {
+    "description": "Flexible internal bay",
+    "message": "Internal Compartment"
+  },
+  "SLOT_AVIONICS_AUTOPILOT": {
+    "description": "Dedicated autopilot avionics slot",
+    "message": "Avionics: Autopilot"
+  },
+  "SLOT_AVIONICS_FSD": {
+    "description": "Dedicated FSD avionics slot",
+    "message": "Avionics: FSD Suite"
+  },
+  "HARDPOINT_TURRET": {
+    "description": "Turret hardpoint",
+    "message": "Turret Hardpoint"
+  },
+  "CORE_INTERNALS": {
+    "description": "Core internals section",
+    "message": "Core Internals"
+  },
+  "DEDICATED_AVIONICS": {
+    "description": "Dedicated avionics section",
+    "message": "Dedicated Avionics"
+  },
+  "FLEXIBLE_INTERNALS": {
+    "description": "Flexible internal bays section",
+    "message": "Internal Compartments"
+  },
+  "UTILITY_MOUNTS": {
+    "description": "Utility mounts section",
+    "message": "Utility Mounts"
+  },
+  "STAT_REACTOR_OUTPUT": {
+    "description": "Reactor MW output",
+    "message": "Reactor Output"
+  },
+  "STAT_MOUNT_TYPE": {
+    "description": "Weapon mount type",
+    "message": "Mount Type"
   }
 }

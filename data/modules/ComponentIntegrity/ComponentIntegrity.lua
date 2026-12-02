@@ -51,6 +51,8 @@ function ComponentIntegrity.ClassifyEquipment(equip, slotId)
 
 	if slotType:match("^thruster") then
 		return "thrusters", "Thrusters", true
+	elseif slotType:match("^reactor") then
+		return "reactor", "Reactor", true
 	elseif slotType:match("^hyperdrive") then
 		return "hyperdrive", "Hyperdrive", true
 	elseif slotType:match("^shield") then
@@ -59,7 +61,7 @@ function ComponentIntegrity.ClassifyEquipment(equip, slotId)
 		return "weapon", name, true
 	elseif slotType:match("^sensor") or slotType:match("^utility%.scanner") then
 		return "sensors", name, true
-	elseif slotType:match("^utility%.ecm") or slotType:match("^fuel_scoop") or id == "misc.cargo_scoop" then
+	elseif slotType:match("^utility%.ecm") or slotType:match("^utility%.chaff") or slotType:match("^utility%.heatsink") or slotType:match("^utility%.point_defense") or slotType:match("^fuel_scoop") or slotType:match("^internal%.") or id == "misc.cargo_scoop" then
 		return "utility", name, true
 	elseif slotType:match("^structure") then
 		return "structure", name, false
@@ -67,7 +69,7 @@ function ComponentIntegrity.ClassifyEquipment(equip, slotId)
 		return "hull", name, false
 	elseif slotType:match("^computer") then
 		return "computer", name, false
-	elseif slotType:match("^cabin") then
+	elseif slotType:match("^cabin") or slotType:match("^internal") then
 		return "cabin", name, false
 	elseif slotType:match("^missile") or slotType:match("^pylon") then
 		return "missile", name, false

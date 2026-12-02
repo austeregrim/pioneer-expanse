@@ -78,6 +78,9 @@ struct shipstats_t {
 	int fuel_scoop_cap;
 	int cargo_life_support_cap;
 	int hull_autorepair_cap;
+	int chaff_launcher_cap;
+	int heatsink_launcher_cap;
+	int point_defense_cap;
 };
 
 struct HyperdriveSoundsTable {
@@ -235,7 +238,49 @@ public:
 		ECM_RECHARGING,
 	};
 
+	enum CountermeasureResult : int {
+		CM_OK = 0,
+		CM_NOT_INSTALLED = 1,
+		CM_NO_AMMO = 2,
+		CM_RECHARGING = 3,
+		CM_UNPOWERED = 4,
+	};
+
 	ECMResult UseECM();
+
+	// Hardpoints & Power Budget
+	void SetHardpointsDeployed(bool deployed);
+	bool ToggleHardpoints();
+	bool AreHardpointsDeployed() const { return m_hardpointsDeployed; }
+	bool AreHardpointsReady() const { return m_hardpointsDeployed && m_hardpointDeployProgress >= 0.99f; }
+	float GetHardpointDeployProgress() const { return m_hardpointDeployProgress; }
+
+	void SetPowerOfflineState(bool fsdOff, float shieldMult, bool ecmOff, bool pdOff, bool chaffOff, bool hsOff, float thermalMult);
+	bool IsFsdPowerOffline() const { return m_fsdPowerOffline; }
+	bool IsShieldPowerOffline() const { return m_shieldPowerOffline; }
+	bool IsEcmPowerOffline() const { return m_ecmPowerOffline; }
+	bool IsPointDefensePowerOffline() const { return m_pointDefensePowerOffline; }
+	float GetShieldPowerMult() const { return m_shieldPowerMult; }
+	float GetReactorThermalMult() const { return m_reactorThermalMult; }
+
+	// Countermeasures (Chaff, Heat Sink, Point Defense, ECM Jam)
+	int DeployChaff();
+	bool IsChaffActive() const { return m_chaffActiveTimer > 0.0f; }
+	float GetChaffActiveTimer() const { return m_chaffActiveTimer; }
+	float GetChaffCooldown() const { return m_chaffCooldown; }
+	int GetChaffAmmo() const { return m_chaffAmmo; }
+	int GetChaffAmmoMax() const { return m_chaffAmmoMax; }
+
+	int DeployHeatSink();
+	bool IsHeatSinkActive() const { return m_heatSinkActiveTimer > 0.0f; }
+	float GetHeatSinkActiveTimer() const { return m_heatSinkActiveTimer; }
+	float GetHeatSinkCooldown() const { return m_heatSinkCooldown; }
+	int GetHeatSinkAmmo() const { return m_heatSinkAmmo; }
+	int GetHeatSinkAmmoMax() const { return m_heatSinkAmmoMax; }
+
+	void RestockCountermeasures();
+	bool IsEcmJammed() const { return m_ecmJammedTimer > 0.0f; }
+	void ApplyEcmJam(float seconds) { m_ecmJammedTimer = std::max(m_ecmJammedTimer, seconds); }
 
 	virtual Missile *SpawnMissile(const MissileDef &missileStats, Body *target);
 
@@ -488,6 +533,32 @@ private:
 	float m_hyperdriveHealth = 1.0f;
 	float m_shieldHealth = 1.0f;
 	float m_sensorHealth = 1.0f;
+
+	// Hardpoints, Power-Budget Offline State & Countermeasures
+	bool m_hardpointsDeployed = false;
+	float m_hardpointDeployProgress = 0.0f;
+
+	bool m_fsdPowerOffline = false;
+	bool m_shieldPowerOffline = false;
+	bool m_ecmPowerOffline = false;
+	bool m_pointDefensePowerOffline = false;
+	bool m_chaffPowerOffline = false;
+	bool m_heatSinkPowerOffline = false;
+	float m_shieldPowerMult = 1.0f;
+	float m_reactorThermalMult = 1.0f;
+
+	float m_chaffActiveTimer = 0.0f;
+	float m_chaffCooldown = 0.0f;
+	int m_chaffAmmo = 0;
+	int m_chaffAmmoMax = 0;
+
+	float m_heatSinkActiveTimer = 0.0f;
+	float m_heatSinkCooldown = 0.0f;
+	int m_heatSinkAmmo = 0;
+	int m_heatSinkAmmoMax = 0;
+
+	float m_pointDefenseCooldown = 0.0f;
+	float m_ecmJammedTimer = 0.0f;
 
 	LastCollisionInfo m_lastCollision;
 	std::string m_lastAttackerLabel;

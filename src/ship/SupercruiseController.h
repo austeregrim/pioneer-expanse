@@ -45,6 +45,7 @@ public:
 		SC_GEAR_DOWN,
 		SC_TOO_SLOW,
 		SC_FSD_OFFLINE,
+		SC_HARDPOINTS_DEPLOYED,
 		SC_NOT_FLYING
 	};
 
@@ -155,6 +156,7 @@ public:
 
 	// Heat spike from emergency drop / stellar corona scooping
 	double GetHeatSpike() const { return m_heatSpike; }
+	void ClearHeatSpike() { m_heatSpike = 0.0; }
 
 	// Stellar fuel scooping telemetry (active in Supercruise near scoopable stars)
 	bool IsFuelScoopActive() const { return m_fuelScoopActive; }
