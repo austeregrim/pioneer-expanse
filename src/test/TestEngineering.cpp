@@ -96,4 +96,11 @@ TEST_CASE("SublightBooster state machine, tuning multipliers, overheat, and Boos
 	CHECK(tunedAccel > baseAccel);
 	CHECK(tuned.GetCapacitor() > baseline.GetCapacitor());
 	CHECK(tuned.GetHeat() < baseline.GetHeat());
+
+	// Tuned sub-light booster acceleration envelope (~300 m/s in 1-2s)
+	CHECK(SublightBooster::MIN_ACCEL < SublightBooster::BASE_ACCEL);
+	CHECK(SublightBooster::BASE_ACCEL < SublightBooster::MAX_ACCEL);
+	const double timeTo300 = 300.0 / SublightBooster::BASE_ACCEL;
+	CHECK(timeTo300 >= 1.0);
+	CHECK(timeTo300 <= 2.5);
 }

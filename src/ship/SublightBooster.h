@@ -9,16 +9,16 @@
 
 class Ship;
 
-// Standard Sub-Light Booster (0 -> 300 km/s) installed on every ship.
-// Governed by a Boost Capacitor + Heat bar and enhanced via crafted
-// Workshop blueprints (longer burn / quicker ramp & recharge) and
-// field-synthesized Overdrive Boost Cells.
+// Standard Sub-Light Booster installed on every ship.
+// Provides a smooth ~180 m/s^2 forward boost (~300 m/s in ~1.7s, sustained
+// at that same rate while held), governed by a Boost Capacitor + Heat bar
+// and enhanced via crafted Workshop blueprints and Overdrive Boost Cells.
 class SublightBooster {
 public:
-	static constexpr double TARGET_SPEED = 300000.0;        // 300 km/s in m/s
-	static constexpr double BASE_ACCEL = 65000.0;           // ~4.6s stock 0 -> 300 km/s
-	static constexpr double MIN_ACCEL = 45000.0;
-	static constexpr double MAX_ACCEL = 90000.0;
+	static constexpr double TARGET_SPEED = 300000.0;        // 300 km/s max sub-light ceiling (m/s)
+	static constexpr double BASE_ACCEL = 180.0;             // ~1.67s per +300 m/s delta-v (~18g)
+	static constexpr double MIN_ACCEL = 130.0;              // heavy hulls: ~2.3s per +300 m/s
+	static constexpr double MAX_ACCEL = 260.0;              // agile fighters: ~1.15s per +300 m/s
 	static constexpr float BASE_DRAIN_RATE = 0.22f;         // capacitor/s
 	static constexpr float BASE_RECHARGE_RATE = 0.14f;      // capacitor/s
 	static constexpr float BASE_RECHARGE_DELAY = 0.8f;      // seconds before recharge begins

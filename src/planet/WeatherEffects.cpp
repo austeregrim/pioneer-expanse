@@ -620,7 +620,8 @@ void WeatherEffects::Update(float timeStep)
 	}
 
 	const double gameTime = Pi::game ? Pi::game->GetTime() : 0.0;
-	const WeatherState weather = planet->GetWeatherState(m_ship->GetPosition(), gameTime);
+	const vector3d samplePos = m_hasCameraPos ? m_cameraPos : m_ship->GetPosition();
+	const WeatherState weather = planet->GetWeatherState(samplePos, gameTime);
 	const double cloudCeiling = (weather.lowerCloudAltM > 100.0)
 		? weather.lowerCloudAltM
 		: Clamp(sbody->GetRadius() * 0.0012, 2400.0, 5500.0);
@@ -633,11 +634,14 @@ void WeatherEffects::Update(float timeStep)
 	}
 
 	vector3d east, north, up;
-	WeatherSystem::BuildLocalENU(m_ship->GetPosition(), east, north, up);
+	WeatherSystem::BuildLocalENU(samplePos, east, north, up);
 
 	const bool isPaused = (Pi::game && Pi::game->IsPaused()) || (timeStep <= 0.0f);
-	const double agl = m_ship->GetAltitudeRelTo(planet, AltitudeType::ABOVE_TERRAIN);
-	const vector3d shipVel = (fs == Ship::DOCKED || fs == Ship::LANDED) ? vector3d(0.0) : m_ship->GetVelocity();
+	const double agl = m_hasCameraPos
+		? std::max(0.0, samplePos.Length() - planet->GetTerrainHeight((samplePos.LengthSqr() > 1e-12) ? samplePos.Normalized() : vector3d(0.0, 1.0, 0.0)))
+		: m_ship->GetAltitudeRelTo(planet, AltitudeType::ABOVE_TERRAIN);
+	const bool camFarFromShip = m_hasCameraPos && ((samplePos - m_ship->GetPosition()).LengthSqr() > 250.0 * 250.0);
+	const vector3d shipVel = (fs == Ship::DOCKED || fs == Ship::LANDED || camFarFromShip) ? vector3d(0.0) : m_ship->GetVelocity();
 
 	// 1. Forked lightning bolts & upward cloud-top sprites in storms
 	m_lightningVisible = false;
@@ -756,7 +760,7 @@ void WeatherEffects::Update(float timeStep)
 	const double volc = sbody->GetVolcanicity();
 	if (volc >= 0.40 && agl < 2000.0) {
 		double pressure = 0.0, density = 0.0;
-		planet->GetAtmosphericState(m_ship->GetPosition().Length(), &pressure, &density);
+		planet->GetAtmosphericState(samplePos.Length(), &pressure, &density);
 		if (pressure >= 0.005) {
 			const float volcFactor = Clamp(float((volc - 0.35) / 0.65), 0.15f, 1.0f);
 			const float altFade = Clamp(float(1.0 - agl / 2000.0), 0.0f, 1.0f);

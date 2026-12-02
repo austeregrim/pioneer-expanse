@@ -28,6 +28,11 @@ public:
 	void Render(Graphics::Renderer *r);
 
 	void SetTransform(const matrix4x4d &t) { m_transform = t; }
+	void SetCameraPosition(const vector3d &posInFrame)
+	{
+		m_cameraPos = posInFrame;
+		m_hasCameraPos = true;
+	}
 
 private:
 	static constexpr int NUM_PARTICLES = 2520;
@@ -55,6 +60,8 @@ private:
 	Graphics::VertexArray m_lightningBloomVerts;
 
 	matrix4x4d m_transform;
+	vector3d m_cameraPos = vector3d(0.0);
+	bool m_hasCameraPos = false;
 	bool m_precipVisible;
 	bool m_volcanicVisible;
 	bool m_lightningVisible;
