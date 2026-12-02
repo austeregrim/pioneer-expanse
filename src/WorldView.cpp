@@ -372,6 +372,9 @@ void WorldView::Update()
 	}
 
 	if (m_weatherEffects) {
+		matrix4x4d camToPlayerFrame;
+		Frame::GetFrameTransform(camFrameId, playerFrameId, camToPlayerFrame);
+		m_weatherEffects->SetCameraPosition(camToPlayerFrame.GetTranslate());
 		m_weatherEffects->Update(m_game->GetTimeStep());
 		m_weatherEffects->SetTransform(frameRotToCam);
 	}
