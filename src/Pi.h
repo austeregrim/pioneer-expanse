@@ -185,6 +185,8 @@ public:
 	static float GetStarFieldStarSizeFactor() { return starFieldStarSizeFactor; }
 	static bool AreSkyboxFillerStarsEnabled() { return skyboxFillerStarsEnabled; }
 	static void SetSkyboxFillerStarsEnabled(bool enabled) { skyboxFillerStarsEnabled = enabled; }
+	static bool IsProceduralMilkyWayEnabled() { return proceduralMilkyWayEnabled; }
+	static void SetProceduralMilkyWayEnabled(bool enabled) { proceduralMilkyWayEnabled = enabled; }
 	static bool MustRefreshBackgroundClearFlag()
 	{
 		const bool bRet = bRefreshBackgroundStars;
@@ -241,6 +243,7 @@ private:
 	static float amountOfBackgroundStarsDisplayed;
 	static float starFieldStarSizeFactor;
 	static bool skyboxFillerStarsEnabled;
+	static bool proceduralMilkyWayEnabled;
 
 	static bool isRecordingVideo;
 	static FILE *ffmpegFile;

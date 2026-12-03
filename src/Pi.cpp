@@ -9,6 +9,7 @@
 #include "BodyComponent.h"
 
 #include "BaseSphere.h"
+#include "Background.h"
 #include "Beam.h"
 #include "CityOnPlanet.h"
 #include "DeathView.h"
@@ -129,6 +130,7 @@ bool Pi::bRefreshBackgroundStars = true;
 float Pi::amountOfBackgroundStarsDisplayed = 1.0f;
 float Pi::starFieldStarSizeFactor = 1.0f;
 bool Pi::skyboxFillerStarsEnabled = true;
+bool Pi::proceduralMilkyWayEnabled = true;
 bool Pi::DrawGUI = true;
 Graphics::Renderer *Pi::renderer;
 PiGui::Instance *Pi::pigui = nullptr;
@@ -359,6 +361,7 @@ void Pi::App::OnStartup()
 	Pi::SetAmountBackgroundStars(config->Float("AmountOfBackgroundStars"));
 	Pi::SetStarFieldStarSizeFactor(config->Float("StarFieldStarSizeFactor"));
 	Pi::SetSkyboxFillerStarsEnabled(config->Int("SkyboxFillerStars", 1) != 0);
+	Pi::SetProceduralMilkyWayEnabled(config->Int("ProceduralMilkyWay", 1) != 0);
 	Pi::detail.planets = config->Int("DetailPlanets");
 	Pi::detail.cities = config->Int("DetailCities");
 	SetTargetFrameRate(config->Int("MaxFPS", 0));
@@ -454,6 +457,7 @@ void Pi::App::OnShutdown()
 	CityOnPlanet::Uninit();
 	BaseSphere::Uninit();
 	FaceParts::Uninit();
+	Background::Uninit();
 	Graphics::Uninit();
 
 	PiGui::Lua::Uninit();

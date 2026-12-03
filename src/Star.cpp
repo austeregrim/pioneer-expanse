@@ -299,7 +299,9 @@ void Star::Render(Graphics::Renderer *renderer, const Camera *camera, const vect
 			m_blackHoleMat->SetPushConstant(s_bhBasisXName, bhX, float(camDistRadii));
 			m_blackHoleMat->SetPushConstant(s_bhBasisYName, bhY, seedPhase);
 
-			Background::Container *bg = (Pi::game && Pi::game->GetSpace()) ? Pi::game->GetSpace()->GetBackground() : nullptr;
+			Background::Container *bg = Background::Container::GetLastDrawn();
+			if (!bg && Pi::game && Pi::game->GetSpace())
+				bg = Pi::game->GetSpace()->GetBackground();
 			Graphics::Texture *skyCube = bg ? bg->GetSkyboxCubemap() : nullptr;
 			if (skyCube) {
 				m_blackHoleMat->SetTexture(s_texture0Name, skyCube);
@@ -309,7 +311,8 @@ void Star::Render(Graphics::Renderer *renderer, const Camera *camera, const vect
 			const vector3f skyY(skyInv * localY);
 			const float bgIntensity = bg ? bg->GetIntensity() : 1.0f;
 			m_blackHoleMat->SetPushConstant(s_bhSkyXName, skyX, bgIntensity);
-			m_blackHoleMat->SetPushConstant(s_bhSkyYName, skyY, skyCube ? 1.0f : 0.0f);
+			const float cubeMode = !skyCube ? 0.0f : (bg->IsUsingProceduralSkybox() ? 2.0f : 1.0f);
+			m_blackHoleMat->SetPushConstant(s_bhSkyYName, skyY, cubeMode);
 
 			renderer->SetTransform(matrix4x4f(ctrans * matrix4x4d::ScaleMatrix(bhRad) * bhRot));
 			renderer->DrawMesh(m_coronaMesh.get(), m_blackHoleMat.get());

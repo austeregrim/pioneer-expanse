@@ -8,6 +8,7 @@
 #include "Frame.h"
 #include "Game.h"
 #include "GameConfig.h"
+#include "gameconsts.h"
 #include "GeoSphere.h"
 #include "Pi.h"
 #include "Planet.h"
@@ -35,6 +36,8 @@
 #include "graphics/TextureBuilder.h"
 #include "graphics/VertexArray.h"
 #include "imgui/imgui.h"
+#include "nanosvg/nanosvg.h"
+#include "nanosvg/nanosvgrast.h"
 #include "pigui/LuaPiGui.h"
 #include "planet/WeatherSystem.h"
 #include "profiler/Profiler.h"
@@ -209,6 +212,54 @@ namespace {
 		}
 	}
 
+	static void DrawLogoToScreendump(Graphics::ScreendumpState &sd, int targetHeight, int padding)
+	{
+		if (!sd.pixels || sd.width <= 0 || sd.height <= 0 || targetHeight <= 0)
+			return;
+
+		const std::string svgPath = FileSystem::JoinPathBelow(FileSystem::GetDataDir(), "icons/logo.svg");
+		NSVGimage *image = nsvgParseFromFile(svgPath.c_str(), "px", 96.0f);
+		if (!image)
+			return;
+
+		const float srcH = std::max(1.0f, image->height);
+		const float srcW = std::max(1.0f, image->width);
+		const float scale = float(targetHeight) / srcH;
+		const int logoH = std::max(1, targetHeight);
+		const int logoW = std::max(1, int(std::round(srcW * scale)));
+
+		NSVGrasterizer *rast = nsvgCreateRasterizer();
+		if (!rast) {
+			nsvgDelete(image);
+			return;
+		}
+
+		std::vector<Uint8> rgba(size_t(logoW) * size_t(logoH) * 4, 0);
+		nsvgRasterize(rast, image, 0.0f, 0.0f, scale, rgba.data(), logoW, logoH, logoW * 4);
+		nsvgDeleteRasterizer(rast);
+		nsvgDelete(image);
+
+		const int dstX0 = int(sd.width) - padding - logoW;
+		const int dstY0 = int(sd.height) - padding - logoH;
+
+		for (int row = 0; row < logoH; ++row) {
+			const int imgTopY = dstY0 + row;
+			if (imgTopY < 0 || imgTopY >= int(sd.height))
+				continue;
+			const int bufY = (int(sd.height) - 1) - imgTopY;
+			const Uint8 *srcRow = rgba.data() + size_t(row) * size_t(logoW) * 4;
+			Uint8 *dstRow = sd.pixels.get() + size_t(bufY) * size_t(sd.stride);
+
+			for (int col = 0; col < logoW; ++col) {
+				const int imgX = dstX0 + col;
+				if (imgX < 0 || imgX >= int(sd.width))
+					continue;
+				const Uint8 *px = srcRow + size_t(col) * 4;
+				BlendPixelRGB(dstRow + imgX * sd.bpp, px[0], px[1], px[2], px[3]);
+			}
+		}
+	}
+
 	static double GetOrbitRefRadius(const Body *body, const SystemBody *sbody)
 	{
 		if (sbody && sbody->GetSuperType() == SystemBody::SUPERTYPE_STAR)
@@ -330,7 +381,8 @@ ObjectViewerView::ObjectViewerView() :
 	m_screenshotScaleIndex(1),
 	m_pendingCaptureScale(0),
 	m_ssIncludeLabel(true),
-	m_ssIncludeTelemetry(true)
+	m_ssIncludeTelemetry(true),
+	m_ssIncludeLogo(false)
 {
 	float znear;
 	float zfar;
@@ -356,6 +408,7 @@ void ObjectViewerView::ClearRemoteTarget()
 {
 	m_remoteTargetBody = nullptr;
 	m_remoteBodies.clear();
+	m_remoteBackground.reset();
 	m_remoteSystem.Reset();
 }
 
@@ -408,7 +461,16 @@ void ObjectViewerView::SetTargetSystemBody(RefCountedPtr<StarSystem> system, Sys
 	if (m_remoteSystem.Get() != system.Get()) {
 		m_remoteTargetBody = nullptr;
 		m_remoteBodies.clear();
+		m_remoteBackground.reset();
 		m_remoteSystem = system;
+		if (Pi::renderer && Pi::game && Pi::game->GetGalaxy()) {
+			const SystemPath &path = m_remoteSystem->GetPath();
+			Uint32 _init[5] = { path.systemIndex, Uint32(path.sectorX), Uint32(path.sectorY), Uint32(path.sectorZ), UNIVERSE_SEED };
+			Random rand(_init, 5);
+			m_remoteBackground.reset(new Background::Container(Pi::renderer, rand));
+			m_remoteBackground->PrepareProceduralSkybox(&path, Pi::game->GetGalaxy());
+			m_remoteBackground->GetStarfield()->Fill(rand, &path, Pi::game->GetGalaxy());
+		}
 	}
 
 	Body *b = GetOrCreateRemoteBody(sbody);
@@ -727,9 +789,10 @@ void ObjectViewerView::Draw3D()
 		m_renderer->SetTransform(matrix4x4f::Identity);
 		m_renderer->ClearScreen();
 
-		if (Pi::game->GetSpace()->GetBackground()) {
-			Pi::game->GetSpace()->GetBackground()->SetIntensity(remoteBgIntensity);
-			Pi::game->GetSpace()->GetBackground()->Draw(matrix4x4d(worldToCam));
+		Background::Container *remoteBg = m_remoteBackground ? m_remoteBackground.get() : Pi::game->GetSpace()->GetBackground();
+		if (remoteBg) {
+			remoteBg->SetIntensity(remoteBgIntensity);
+			remoteBg->Draw(matrix4x4d(worldToCam));
 			m_renderer->ClearDepthBuffer();
 		}
 
@@ -977,6 +1040,12 @@ void ObjectViewerView::Draw3D()
 					DrawTextToScreendump(sd, teleText, marginX, topY, fontPx, 215, 224, 238);
 				}
 
+				if (m_ssIncludeLogo) {
+					const int logoH = std::max(16, int(std::round(double(capH) / 5.0)));
+					const int pad = std::max(12, int(std::round(double(capH) * 0.025)));
+					DrawLogoToScreendump(sd, logoH, pad);
+				}
+
 				char buf[256];
 				const time_t now = time(0);
 				struct tm *_tm = localtime(&now);
@@ -1096,14 +1165,32 @@ void ObjectViewerView::Update()
 				const double bodyRad = std::max(m_targetBody->GetClipRadius(), 100.0);
 				const double speedMps = std::clamp(m_altitudeM * 0.45, 8.0, bodyRad * 0.25) * moveMult;
 				const double dAng = (speedMps * dt) / bodyRad;
+
+				// Normalize diagonal WASD input so strafe+forward doesn't move 1.41x faster
+				const double inputLen = std::hypot(fwd, right);
+				const double nFwd = fwd / inputLen;
+				const double nRight = right / inputLen;
+
+				// Step on the exact same 3D ENU camera tangent basis used by Draw3D()
+				const double latR = DEG2RAD(m_latDeg);
+				const double lonR = DEG2RAD(m_lonDeg);
+				const vector3d localUpBody(
+					std::cos(latR) * std::cos(lonR),
+					std::sin(latR),
+					std::cos(latR) * std::sin(lonR));
+				vector3d eastBody, northBody, enuUp;
+				WeatherSystem::BuildLocalENU(localUpBody, eastBody, northBody, enuUp);
+
 				const double hR = DEG2RAD(double(m_headingDeg));
-				const double northStep = (fwd * std::cos(hR) - right * std::sin(hR)) * dAng;
-				const double eastStep = (fwd * std::sin(hR) + right * std::cos(hR)) * dAng;
-				m_latDeg = Clamp(m_latDeg + RAD2DEG(northStep), -89.999, 89.999);
-				const double cosLat = std::max(std::cos(DEG2RAD(m_latDeg)), 0.02);
-				m_lonDeg += RAD2DEG(eastStep / cosLat);
-				while (m_lonDeg >= 180.0) m_lonDeg -= 360.0;
-				while (m_lonDeg < -180.0) m_lonDeg += 360.0;
+				const vector3d horizFwd = (northBody * std::cos(hR) + eastBody * std::sin(hR)).NormalizedSafe();
+				const vector3d horizRight = horizFwd.Cross(localUpBody).NormalizedSafe();
+				const vector3d moveTangent = (horizFwd * nFwd + horizRight * nRight).NormalizedSafe();
+
+				const vector3d newUp = (localUpBody * std::cos(dAng) + moveTangent * std::sin(dAng)).NormalizedSafe();
+				m_latDeg = Clamp(RAD2DEG(std::asin(Clamp(newUp.y, -1.0, 1.0))), -89.999, 89.999);
+				if (newUp.x * newUp.x + newUp.z * newUp.z > 1e-12) {
+					m_lonDeg = RAD2DEG(std::atan2(newUp.z, newUp.x));
+				}
 			}
 		} else {
 			const double orbRate = 0.65 * double(rotMult) * dt;
@@ -1356,6 +1443,7 @@ void ObjectViewerView::DrawControlsWindow()
 	ImGui::Checkbox("Body & System Label", &m_ssIncludeLabel);
 	ImGui::SameLine();
 	ImGui::Checkbox("Telemetry Footer", &m_ssIncludeTelemetry);
+	ImGui::Checkbox("Game Logo", &m_ssIncludeLogo);
 
 	if (ImGui::Button("Capture Screenshot", ImVec2(-1, 0))) {
 		m_pendingCaptureScale = curScale;

@@ -21,6 +21,7 @@
 
 #include "graphics/Graphics.h"
 #include "graphics/RenderState.h"
+#include "graphics/RenderTarget.h"
 #include "graphics/TextureBuilder.h"
 #include "graphics/Types.h"
 #include "graphics/VertexArray.h"
@@ -42,6 +43,84 @@ namespace {
 	constexpr Sint32 BG_STAR_RADIUS_MAX = 500;
 	constexpr Uint32 NUM_HYPERSPACE_STARS = 8000;
 	static RefCountedPtr<Graphics::Texture> s_defaultCubeMap;
+	static RefCountedPtr<Graphics::Texture> s_procCubeMap;
+	static RefCountedPtr<Graphics::Texture> s_galaxyDensityTex;
+	static std::unique_ptr<Graphics::RenderTarget> s_bakeRT;
+	static RefCountedPtr<Graphics::Material> s_bakeMat;
+	static std::unique_ptr<Graphics::MeshObject> s_bakeQuad;
+	static Sint32 s_procSectorX = 0;
+	static Sint32 s_procSectorY = 0;
+	static Sint32 s_procSectorZ = 0;
+	static bool s_procCubeValid = false;
+	static Background::Container *s_lastDrawnBackground = nullptr;
+
+	static void EnsureGalaxyDensityTexture(Graphics::Renderer *renderer, Galaxy *galaxy)
+	{
+		if (s_galaxyDensityTex.Valid() || !renderer || !galaxy)
+			return;
+
+		constexpr int kTexSize = 256;
+		const vector3f corePos(-galaxy->SOL_OFFSET_X, galaxy->SOL_OFFSET_Y, 0.0f);
+		const float galRad = galaxy->GALAXY_RADIUS;
+
+		std::vector<float> rawD(kTexSize * kTexSize, 0.0f);
+		for (int iy = 0; iy < kTexSize; ++iy) {
+			const float wy = corePos.y + (((float(iy) + 0.5f) / float(kTexSize)) * 2.0f - 1.0f) * galRad;
+			const int sy = int(std::floor(wy / Sector::SIZE));
+			for (int ix = 0; ix < kTexSize; ++ix) {
+				const float wx = corePos.x + (((float(ix) + 0.5f) / float(kTexSize)) * 2.0f - 1.0f) * galRad;
+				const int sx = int(std::floor(wx / Sector::SIZE));
+				rawD[iy * kTexSize + ix] = float(galaxy->GetSectorDensity(sx, sy, 0)) / 255.0f;
+			}
+		}
+
+		auto boxBlurPass = [&](const std::vector<float> &src, int radius) {
+			std::vector<float> horiz(kTexSize * kTexSize);
+			std::vector<float> dst(kTexSize * kTexSize);
+			const float invSpan = 1.0f / float(2 * radius + 1);
+			for (int y = 0; y < kTexSize; ++y) {
+				const int row = y * kTexSize;
+				for (int x = 0; x < kTexSize; ++x) {
+					float sum = 0.0f;
+					for (int dx = -radius; dx <= radius; ++dx)
+						sum += src[row + Clamp(x + dx, 0, kTexSize - 1)];
+					horiz[row + x] = sum * invSpan;
+				}
+			}
+			for (int y = 0; y < kTexSize; ++y) {
+				for (int x = 0; x < kTexSize; ++x) {
+					float sum = 0.0f;
+					for (int dy = -radius; dy <= radius; ++dy)
+						sum += horiz[Clamp(y + dy, 0, kTexSize - 1) * kTexSize + x];
+					dst[y * kTexSize + x] = sum * invSpan;
+				}
+			}
+			return dst;
+		};
+
+		auto smoothBlur = [&](const std::vector<float> &src, int radius) {
+			return boxBlurPass(boxBlurPass(src, radius), radius);
+		};
+
+		std::vector<float> dKnot = smoothBlur(rawD, 1);
+		std::vector<float> dArm = smoothBlur(rawD, 4);
+		std::vector<float> dBroad = smoothBlur(rawD, 18);
+
+		std::vector<uint8_t> rgba(kTexSize * kTexSize * 4);
+		for (int i = 0; i < kTexSize * kTexSize; ++i) {
+			const float kPeak = Clamp((dKnot[i] - dArm[i] * 1.02f) * 9.0f, 0.0f, 1.0f);
+			rgba[i * 4 + 0] = Uint8(Clamp(rawD[i] * 255.0f, 0.0f, 255.0f));
+			rgba[i * 4 + 1] = Uint8(Clamp(dArm[i] * 255.0f, 0.0f, 255.0f));
+			rgba[i * 4 + 2] = Uint8(Clamp(dBroad[i] * 255.0f, 0.0f, 255.0f));
+			rgba[i * 4 + 3] = Uint8(Clamp(kPeak * 255.0f, 0.0f, 255.0f));
+		}
+
+		const vector3f texSize(static_cast<float>(kTexSize), static_cast<float>(kTexSize), 0.f);
+		const Graphics::TextureDescriptor texDesc(
+			Graphics::TEXTURE_RGBA_8888, texSize, Graphics::LINEAR_CLAMP, false, false, false, 0, Graphics::TEXTURE_2D);
+		s_galaxyDensityTex.Reset(renderer->CreateTexture(texDesc));
+		s_galaxyDensityTex->Update(rgba.data(), texSize, Graphics::TEXTURE_RGBA_8888);
+	}
 
 	static Uint32 GetNumSkyboxes()
 	{
@@ -63,6 +142,18 @@ namespace {
 } // namespace
 
 namespace Background {
+
+	void Uninit()
+	{
+		s_defaultCubeMap.Reset();
+		s_procCubeMap.Reset();
+		s_galaxyDensityTex.Reset();
+		s_bakeRT.reset();
+		s_bakeMat.Reset();
+		s_bakeQuad.reset();
+		s_procCubeValid = false;
+		s_lastDrawnBackground = nullptr;
+	}
 
 #pragma pack(push, 4)
 	struct MilkyWayVert {
@@ -164,6 +255,7 @@ namespace Background {
 
 		m_material.Reset(m_renderer->CreateMaterial("skybox", desc, stateDesc, fmt));
 		m_material->diffuse = Color4f(0.8, 0.8, 0.8, 1.0);
+		m_material->SetPushConstant("skyParams"_hash, vector3f(0.0f, 0.0f, 0.0f), 0.0f);
 
 		m_universeBox.reset(m_renderer->CreateMeshObject(fmt, vertexBuf));
 		m_numCubemaps = GetNumSkyboxes();
@@ -171,10 +263,128 @@ namespace Background {
 		SetIntensity(1.0f);
 	}
 
+	bool UniverseBox::IsUsingProceduralSkybox() const
+	{
+		return Pi::IsProceduralMilkyWayEnabled() && m_hasSectorContext && m_galaxy.Valid() && s_procCubeValid && s_procCubeMap.Valid();
+	}
+
+	Graphics::Texture *UniverseBox::GetCubemap() const
+	{
+		if (IsUsingProceduralSkybox())
+			return s_procCubeMap.Get();
+		return m_cubemap.Get();
+	}
+
+	void UniverseBox::BakeProceduralCubemap()
+	{
+		if (!m_renderer || !m_galaxy.Valid())
+			return;
+
+		constexpr int kCubeSize = 512;
+		EnsureGalaxyDensityTexture(m_renderer, m_galaxy.Get());
+		if (!s_galaxyDensityTex.Valid())
+			return;
+
+		if (!s_procCubeMap.Valid()) {
+			const vector3f cubeSize(float(kCubeSize), float(kCubeSize), 0.0f);
+			const Graphics::TextureDescriptor cubeDesc(
+				Graphics::TEXTURE_RGBA_8888, cubeSize, Graphics::LINEAR_CLAMP, false, false, false, 0, Graphics::TEXTURE_CUBE_MAP);
+			s_procCubeMap.Reset(m_renderer->CreateTexture(cubeDesc));
+		}
+
+		if (!s_bakeRT) {
+			Graphics::RenderTargetDesc rtDesc(kCubeSize, kCubeSize, Graphics::TEXTURE_NONE, Graphics::TEXTURE_NONE, false);
+			s_bakeRT.reset(m_renderer->CreateRenderTarget(rtDesc));
+		}
+
+		if (!s_bakeMat.Valid()) {
+			Graphics::MaterialDescriptor desc;
+			Graphics::RenderStateDesc rsd;
+			rsd.depthTest = false;
+			rsd.depthWrite = false;
+			const Graphics::VertexFormatDesc vfmt = Graphics::VertexFormatDesc::FromAttribSet(Graphics::ATTRIB_POSITION);
+			s_bakeMat.Reset(m_renderer->CreateMaterial("milkyway_bake", desc, rsd, vfmt));
+		}
+
+		if (!s_bakeQuad) {
+			std::unique_ptr<Graphics::VertexArray> va(new Graphics::VertexArray(Graphics::ATTRIB_POSITION, 6));
+			va->Add(vector3f(-1.0f, -1.0f, 0.0f));
+			va->Add(vector3f(1.0f, -1.0f, 0.0f));
+			va->Add(vector3f(1.0f, 1.0f, 0.0f));
+			va->Add(vector3f(-1.0f, -1.0f, 0.0f));
+			va->Add(vector3f(1.0f, 1.0f, 0.0f));
+			va->Add(vector3f(-1.0f, 1.0f, 0.0f));
+			s_bakeQuad.reset(m_renderer->CreateMeshObjectFromArray(va.get()));
+		}
+
+		const vector3f sectorCenterLy = Sector::SIZE * vector3f(float(m_sectorX) + 0.5f, float(m_sectorY) + 0.5f, float(m_sectorZ) + 0.5f);
+		const vector3f corePosLy(-m_galaxy->SOL_OFFSET_X, m_galaxy->SOL_OFFSET_Y, 0.0f);
+		const vector3f ro = sectorCenterLy - corePosLy;
+
+		m_renderer->FlushCommandBuffers();
+		{
+			Graphics::Renderer::StateTicket ticket(m_renderer);
+			m_renderer->SetRenderTarget(s_bakeRT.get());
+			s_bakeMat->SetTexture("texture0"_hash, s_galaxyDensityTex.Get());
+			s_bakeMat->SetPushConstant("uGalPos"_hash, ro, m_galaxy->GALAXY_RADIUS);
+			for (Uint32 face = 0; face < 6; ++face) {
+				s_bakeRT->SetCubeFaceTexture(face, s_procCubeMap.Get());
+				m_renderer->SetViewport({ 0, 0, kCubeSize, kCubeSize });
+				s_bakeMat->SetPushConstant("uFaceInfo"_hash, vector3f(float(face), 0.0f, 0.0f), 0.0f);
+				m_renderer->DrawMesh(s_bakeQuad.get(), s_bakeMat.Get());
+				m_renderer->FlushCommandBuffers();
+			}
+			s_bakeRT->SetCubeFaceTexture(0, nullptr);
+		}
+
+		s_procSectorX = m_sectorX;
+		s_procSectorY = m_sectorY;
+		s_procSectorZ = m_sectorZ;
+		s_procCubeValid = true;
+		Output("Baked procedural Milky Way cubemap for sector (%d, %d, %d)\n", m_sectorX, m_sectorY, m_sectorZ);
+	}
+
+	void UniverseBox::PrepareProceduralSkybox(const SystemPath *systemPath, RefCountedPtr<Galaxy> galaxy)
+	{
+		m_galaxy = galaxy;
+		if (systemPath && galaxy.Valid()) {
+			m_sectorX = systemPath->sectorX;
+			m_sectorY = systemPath->sectorY;
+			m_sectorZ = systemPath->sectorZ;
+			m_hasSectorContext = true;
+		} else {
+			m_hasSectorContext = false;
+		}
+
+		if (Pi::IsProceduralMilkyWayEnabled() && m_hasSectorContext) {
+			if (!s_procCubeValid || s_procSectorX != m_sectorX || s_procSectorY != m_sectorY || s_procSectorZ != m_sectorZ) {
+				BakeProceduralCubemap();
+			}
+		}
+	}
+
 	void UniverseBox::Draw()
 	{
-		if (m_cubemap.Valid())
+		if (Pi::IsProceduralMilkyWayEnabled() && m_hasSectorContext && m_galaxy.Valid()) {
+			if (!s_procCubeValid || s_procSectorX != m_sectorX || s_procSectorY != m_sectorY || s_procSectorZ != m_sectorZ) {
+				BakeProceduralCubemap();
+			}
+			if (s_procCubeValid && s_procCubeMap.Valid()) {
+				m_material->SetTexture("texture0"_hash, s_procCubeMap.Get());
+				const float sx = std::fmod(float(m_sectorX) * 0.004f, 64.0f);
+				const float sy = std::fmod(float(m_sectorY) * 0.004f, 64.0f);
+				const float sz = std::fmod(float(m_sectorZ) * 0.004f, 64.0f);
+				m_material->SetPushConstant("skyParams"_hash, vector3f(1.0f, sx, sy), sz);
+				m_renderer->DrawMesh(m_universeBox.get(), m_material.Get());
+				return;
+			}
+		}
+
+		if (m_cubemap.Valid()) {
+			m_material->SetTexture("texture0"_hash, m_cubemap.Get());
+			m_material->SetPushConstant("skyParams"_hash, vector3f(0.0f, 0.0f, 0.0f), 0.0f);
 			m_renderer->DrawMesh(m_universeBox.get(), m_material.Get());
+		}
 	}
 
 	void UniverseBox::LoadCubeMap(Random &rand)
@@ -512,17 +722,30 @@ namespace Background {
 
 		PROFILE_SCOPED_DESC("Generate Random Stars")
 		Random fillerRand(m_fillerSeed);
+		m_fillerProceduralAligned = Pi::IsProceduralMilkyWayEnabled();
 
 		StarInfo filler;
 		filler.pos.resize(m_fillerCount);
 		filler.color.resize(m_fillerCount);
 		filler.brightness.resize(m_fillerCount);
 
-		// Lock procedural galactic plane, core bulge, and clusters to skybox.dds
-		// Measured skybox.dds: plane normal = (0.052, 0.999, 0.000), core = (0.985, -0.061, 0.161).
-		// Under Container::Draw's Zup_to_Yup transform (x_sky=y_star, y_sky=z_star, z_sky=x_star):
-		const float coreAzimuth = std::atan2(0.985f, 0.161f);
-		const float coreLat = -0.061f;
+		float coreAzimuth = std::atan2(0.985f, 0.161f);
+		float coreLat = -0.061f;
+		float planeTilt = 0.052f;
+		float coreWrap = 0.0f;
+		if (m_fillerProceduralAligned) {
+			const vector3f toCore = -m_galacticPosRelCore;
+			const float len = toCore.Length();
+			coreWrap = Clamp(1.0f - (len - 1500.0f) / 6500.0f, 0.0f, 1.0f);
+			if (len > 1.0f) {
+				coreAzimuth = std::atan2(toCore.y, toCore.x);
+				coreLat = std::asin(Clamp(toCore.z / len, -1.0f, 1.0f));
+			} else {
+				coreAzimuth = 0.0f;
+				coreLat = 0.0f;
+			}
+			planeTilt = 0.0f;
+		}
 
 		// Pre-generate 14 open star clusters / stellar nurseries along the aligned galactic plane
 		struct StarCluster {
@@ -535,7 +758,7 @@ namespace Background {
 		StarCluster clusters[NUM_CLUSTERS];
 		for (int c = 0; c < NUM_CLUSTERS; ++c) {
 			clusters[c].theta = float(fillerRand.Double(0.0, 2.0 * M_PI));
-			clusters[c].lat = Clamp(float(fillerRand.Double(-0.16, 0.16)) - 0.052f * std::sin(clusters[c].theta), -1.55f, 1.55f);
+			clusters[c].lat = Clamp(float(fillerRand.Double(-0.16, 0.16)) - planeTilt * std::sin(clusters[c].theta), -1.55f, 1.55f);
 			clusters[c].spread = float(fillerRand.Double(0.06, 0.14));
 			clusters[c].blueTint = (c % 3 != 0);
 		}
@@ -558,18 +781,18 @@ namespace Background {
 
 				// Stronger longitudinal concentration from outer rim toward galactic core
 				theta = float(fillerRand.Double(0.0, 2.0 * M_PI));
-				if (fillerRand.Double(0.0, 1.0) < 0.48) {
+				if (fillerRand.Double(0.0, 1.0) < 0.48 * double(1.0f - coreWrap)) {
 					const float dCore = std::cos(theta - coreAzimuth) * 0.5f + 0.5f;
 					if (fillerRand.Double(0.0, 1.0) > 0.25 + 0.75 * dCore)
 						theta = coreAzimuth + float(fillerRand.Double(-0.85, 0.85));
 				}
-				lat = Clamp(sign * (-std::log(uLat)) * scale - 0.052f * std::sin(theta), -1.55f, 1.55f);
+				lat = Clamp(sign * (-std::log(uLat)) * scale - planeTilt * std::sin(theta), -1.55f, 1.55f);
 			} else if (pop < 0.985) {
-				// Galactic core bulge locked to skybox.dds (+0.985, -0.061, +0.161)
+				// Galactic core bulge aligned with active skybox core
 				const float uLon = float(fillerRand.Double(-1.0, 1.0) + fillerRand.Double(-1.0, 1.0)) * 0.5f;
 				const float uLat = float(fillerRand.Double(-1.0, 1.0) + fillerRand.Double(-1.0, 1.0)) * 0.5f;
-				theta = coreAzimuth + uLon * 0.55f;
-				lat = Clamp(coreLat + uLat * 0.17f, -1.55f, 1.55f);
+				theta = coreAzimuth + uLon * (0.55f + coreWrap * (float(M_PI) - 0.55f));
+				lat = Clamp(coreLat + uLat * (0.17f + coreWrap * 0.22f), -1.55f, 1.55f);
 				magBias = 1.18;
 				warmBulge = true;
 			} else {
@@ -588,9 +811,11 @@ namespace Background {
 			const vector3f unitDir(cosLat * std::cos(theta), cosLat * std::sin(theta), std::sin(lat));
 			const vector3f skyDir(unitDir.y, unitDir.z, unitDir.x);
 
-			// Dark equatorial dust rift attenuation matching skybox-space plane
+			// Dark equatorial dust rift attenuation matching active skybox plane
 			double dustAtten = 1.0;
-			const double planeDist = std::abs(double(skyDir.x) * 0.052 + double(skyDir.y) * 0.999);
+			const double planeDist = m_fillerProceduralAligned
+				? std::abs(double(unitDir.z))
+				: std::abs(double(skyDir.x) * 0.052 + double(skyDir.y) * 0.999);
 			if (planeDist < 0.18) {
 				const double riftN = noise(vector3d(skyDir * 5.0));
 				if (riftN > 0.15) {
@@ -636,6 +861,7 @@ namespace Background {
 		// Statically calibrated astronomical starfield (~9,000 crisp stars per 65 deg FOV):
 		// samples real nearby galaxy catalog stars plus abundant distant 1px pinpoints.
 		constexpr Uint32 NUM_BG_STARS = 115000;
+		constexpr int32_t MAX_CATALOG_STARS = 300000;
 		constexpr Uint32 NUM_FILLER_STARS = 45000;
 		m_animMesh.reset();
 		m_pointSprites.reset(new Graphics::Drawables::PointSprites);
@@ -655,13 +881,17 @@ namespace Background {
 		assert(sizeof(StarVert) == 16);
 
 		StarInfo stars;
-		stars.pos.reserve(NUM_BG_STARS);
-		stars.color.reserve(NUM_BG_STARS);
-		stars.brightness.reserve(NUM_BG_STARS);
+		stars.pos.reserve(MAX_CATALOG_STARS);
+		stars.color.reserve(MAX_CATALOG_STARS);
+		stars.brightness.reserve(MAX_CATALOG_STARS);
 
 		//fill the array
 		Uint32 num = 0;
+		m_galacticPosRelCore = vector3f(25000.0f, 0.0f, 0.0f);
 		if (systemPath && galaxy.Valid()) {
+			const vector3f secPos = Sector::SIZE * vector3f(float(systemPath->sectorX) + 0.5f, float(systemPath->sectorY) + 0.5f, float(systemPath->sectorZ) + 0.5f);
+			const vector3f corePos(-galaxy->SOL_OFFSET_X, galaxy->SOL_OFFSET_Y, 0.0f);
+			m_galacticPosRelCore = secPos - corePos;
 			PROFILE_SCOPED_DESC("Pick Stars from Galaxy")
 
 			TaskGraph *graph = Pi::GetApp()->GetTaskGraph();
@@ -696,9 +926,9 @@ namespace Background {
 
 			TaskSet *sampleStarsTaskSet = new TaskSet();
 
-			int32_t starsLeft = NUM_BG_STARS;
+			int32_t starsLeft = MAX_CATALOG_STARS;
 			const double realRadius = info.sectorMax;
-			const double realDensity = NUM_BG_STARS / (M_PI / 0.75 * realRadius * realRadius * realRadius);
+			const double realDensity = MAX_CATALOG_STARS / (M_PI / 0.75 * realRadius * realRadius * realRadius);
 
 			std::vector<StarInfo> taskStars(numTasks);
 
@@ -792,7 +1022,7 @@ namespace Background {
 			m_material->SetPushConstant("starBoost"_hash, vector3f(sizeScale, emitBoost, faintLift), resScale);
 			m_pointSprites->Draw(m_renderer, m_material.Get());
 			if (Pi::AreSkyboxFillerStarsEnabled() && m_fillerCount > 0) {
-				if (!m_fillerGenerated)
+				if (!m_fillerGenerated || m_fillerProceduralAligned != Pi::IsProceduralMilkyWayEnabled())
 					GenerateFillerStars();
 				m_fillerPointSprites->Draw(m_renderer, m_material.Get());
 			}
@@ -888,9 +1118,26 @@ namespace Background {
 		m_universeBox.LoadCubeMap(rand);
 	}
 
+	Container::~Container()
+	{
+		if (s_lastDrawnBackground == this)
+			s_lastDrawnBackground = nullptr;
+	}
+
+	Container *Container::GetLastDrawn()
+	{
+		return s_lastDrawnBackground;
+	}
+
+	void Container::PrepareProceduralSkybox(const SystemPath *systemPath, RefCountedPtr<Galaxy> galaxy)
+	{
+		m_universeBox.PrepareProceduralSkybox(systemPath, galaxy);
+	}
+
 	void Container::Draw(const matrix4x4d &transform)
 	{
 		PROFILE_SCOPED()
+		s_lastDrawnBackground = this;
 		m_lastTransform = transform;
 		if (m_intensity <= 0.005f)
 			return;

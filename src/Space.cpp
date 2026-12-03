@@ -386,9 +386,11 @@ void Space::RefreshBackground()
 		Uint32 _init[5] = { path.systemIndex, Uint32(path.sectorX), Uint32(path.sectorY), Uint32(path.sectorZ), UNIVERSE_SEED };
 		Random rand(_init, 5);
 		m_background.reset(new Background::Container(Pi::renderer, rand));
+		m_background->PrepareProceduralSkybox(&this->GetStarSystem()->GetPath(), m_game->GetGalaxy());
 		m_background->GetStarfield()->Fill(rand, &this->GetStarSystem()->GetPath(), m_game->GetGalaxy());
 	} else {
 		m_background.reset(new Background::Container(Pi::renderer, Pi::rng));
+		m_background->PrepareProceduralSkybox(nullptr, m_game->GetGalaxy());
 		m_background->GetStarfield()->Fill(Pi::rng, nullptr, m_game->GetGalaxy());
 	}
 }

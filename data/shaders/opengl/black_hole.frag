@@ -64,9 +64,25 @@ float bhFbm3D(vec3 p)
 	return sum;
 }
 
-vec3 evalLensedSkybox(vec3 skyDir, float bgIntensity, bool hasCube)
+vec3 evalLensedSkybox(vec3 skyDir, float bgIntensity, float cubeMode)
 {
 	vec3 dir = normalize(skyDir);
+
+	// Lensed background stars so Einstein arcs streak visibly around the shadow
+	float s1 = pow(clamp(bhNoise3D(dir * 145.0), 0.0, 1.0), 22.0);
+	float s2 = pow(clamp(bhNoise3D(dir * 270.0 + vec3(17.3, -9.1, 4.7)), 0.0, 1.0), 28.0);
+	vec3 starTint = mix(vec3(0.75, 0.86, 1.0), vec3(1.0, 0.88, 0.72), bhHash31(floor(dir * 145.0)));
+	vec3 lensedStars = starTint * (s1 * 1.45 + s2 * 1.85);
+
+	if (cubeMode > 1.5) {
+		vec4 baked = textureLod(texture0, dir, 0.0);
+		float cloudMod = mix(0.45, 1.30, smoothstep(0.22, 0.76, bhFbm3D(dir * 4.8)));
+		float rift = clamp(smoothstep(0.46, 0.80, bhFbm3D(dir * 5.2 + vec3(2.1, -1.7, 3.3))) * baked.a * 1.05, 0.0, 0.90);
+		vec3 baseCol = baked.rgb * cloudMod * exp(-rift * vec3(1.85, 2.35, 3.05)) * 0.84;
+		return (baseCol + lensedStars) * bgIntensity;
+	}
+
+	bool hasCube = (cubeMode > 0.5);
 	const vec3 planeNormal = vec3(0.051930, 0.998651, 0.0);
 	float lat = abs(dot(dir, planeNormal));
 
@@ -97,12 +113,6 @@ vec3 evalLensedSkybox(vec3 skyDir, float bgIntensity, bool hasCube)
 		: vec3(0.015, 0.018, 0.025) * bandWide;
 	vec3 discGlow = vec3(0.055, 0.048, 0.052) * bandTight + vec3(0.11, 0.082, 0.048) * coreBulge;
 	vec3 nebGlow = vec3(0.14, 0.055, 0.05) * nebWarm + vec3(0.04, 0.075, 0.13) * nebCool;
-
-	// Lensed background stars so Einstein arcs streak visibly around the shadow
-	float s1 = pow(clamp(bhNoise3D(dir * 145.0), 0.0, 1.0), 22.0);
-	float s2 = pow(clamp(bhNoise3D(dir * 270.0 + vec3(17.3, -9.1, 4.7)), 0.0, 1.0), 28.0);
-	vec3 starTint = mix(vec3(0.75, 0.86, 1.0), vec3(1.0, 0.88, 0.72), bhHash31(floor(dir * 145.0)));
-	vec3 lensedStars = starTint * (s1 * 1.45 + s2 * 1.85);
 
 	vec3 sky = baseCol + (discGlow + nebGlow) * (1.0 - rift * 0.72) + lensedStars;
 	return sky * (bgIntensity * 0.85);
@@ -284,7 +294,7 @@ void main(void)
 			vec3 sY = normalize(bhSkyY.xyz);
 			vec3 sZ = normalize(cross(sX, sY));
 			vec3 skyDir = normalize(vel.x * sX + vel.y * sY + vel.z * sZ);
-			lensedSky = evalLensedSkybox(skyDir, bhSkyX.w, bhSkyY.w > 0.5);
+			lensedSky = evalLensedSkybox(skyDir, bhSkyX.w, bhSkyY.w);
 		}
 	}
 

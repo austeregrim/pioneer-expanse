@@ -2255,6 +2255,14 @@
     "description": "",
     "message": "Price"
   },
+  "PROCEDURAL_MILKY_WAY": {
+    "description": "Label of the procedural 3D Milky Way skybox checkbox in the video settings menu",
+    "message": "Procedural 3D Milky Way Skybox"
+  },
+  "PROCEDURAL_MILKY_WAY_DESC": {
+    "description": "Tooltip of the procedural 3D Milky Way skybox checkbox in the video settings menu",
+    "message": "Procedurally generates the Milky Way skybox cubemap once per sector from your 3D position in the galaxy. Disable to use the classic static skybox texture (applies immediately)."
+  },
   "PROFESSIONAL": {
     "description": "For player reputation",
     "message": "Professional"

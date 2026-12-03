@@ -64,6 +64,7 @@ GameConfig::GameConfig(const map_string &override_)
 	map["AmountOfBackgroundStars"] = "1.0";
 	map["StarFieldStarSizeFactor"] = "0.5";
 	map["SkyboxFillerStars"] = "1"; // 0=Real galaxy catalog stars only, 1=Include procedural galactic filler stars
+	map["ProceduralMilkyWay"] = "1"; // 0=Classic static skybox.dds, 1=Procedural 3D volumetric Milky Way baked per sector
 	map["UseAnisotropicFiltering"] = "1";
 	map["RendererName"] = "Opengl 3.x"; // default to our best renderer
 	map["EnableGLDebug"] = "0";

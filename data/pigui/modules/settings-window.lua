@@ -228,6 +228,7 @@ local function showVideoOptions()
 	local realisticScattering = Engine.GetRealisticScattering()
 	local enhancedGraphics = Engine.GetEnhancedGraphics()
 	local skyboxFillerStars = Engine.GetSkyboxFillerStars()
+	local proceduralMilkyWay = Engine.GetProceduralMilkyWay()
 
 	local curPlanetDetailStr = Engine.GetPlanetDetailLevel()
 	local curCityDetailStr = Engine.GetCityDetailLevel()
@@ -330,6 +331,11 @@ local function showVideoOptions()
 	c,skyboxFillerStars = checkbox(lui.SKYBOX_FILLER_STARS or "Skybox Random Filler Stars", skyboxFillerStars, lui.SKYBOX_FILLER_STARS_DESC or "Adds procedural galactic disc, bulge, and open cluster filler stars on top of real galaxy catalog stars (applies immediately).")
 	if c then
 		Engine.SetSkyboxFillerStars(skyboxFillerStars)
+	end
+
+	c,proceduralMilkyWay = checkbox(lui.PROCEDURAL_MILKY_WAY or "Procedural 3D Milky Way Skybox", proceduralMilkyWay, lui.PROCEDURAL_MILKY_WAY_DESC or "Procedurally generates the Milky Way skybox cubemap once per sector from your 3D position in the galaxy. Disable to use the classic static skybox texture (applies immediately).")
+	if c then
+		Engine.SetProceduralMilkyWay(proceduralMilkyWay)
 	end
 
 	c,selectedAA = combo(lui.MULTISAMPLING, selectedAA, aaLabels, lui.MULTISAMPLING_DESC)
