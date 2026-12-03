@@ -5,6 +5,7 @@
 
 #include "CargoBody.h"
 #include "EnumStrings.h"
+#include "FileSystem.h"
 #include "Frame.h"
 #include "Game.h"
 #include "GameConfig.h"
@@ -13,47 +14,45 @@
 #include "JsonUtils.h"
 #include "Missile.h"
 #include "NavLights.h"
-#include "FileSystem.h"
 #include "Pi.h"
 #include "Planet.h"
-#include "perlin.h"
-#include "planet/WeatherSystem.h"
-#include "galaxy/SystemBody.h"
 #include "Player.h" // <-- Here only for 1 occurrence of "Pi::player" in Ship::Explode
 #include "Sensors.h"
 #include "Sfx.h"
 #include "Shields.h"
 #include "ShipAICmd.h"
-#include "ship/ShipLights.h"
-#include "ship/SublightBooster.h"
-#include "ship/SupercruiseController.h"
-#include "ship/Visibility.h"
 #include "Space.h"
 #include "SpaceStation.h"
+#include "ThrusterExhaust.h"
 #include "WorldView.h"
 #include "collider/CollisionContact.h"
 #include "collider/CollisionSpace.h"
+#include "galaxy/SystemBody.h"
 #include "graphics/RenderState.h"
-#include "sound/CockpitVoice.h"
 #include "graphics/Renderer.h"
 #include "graphics/TextureBuilder.h"
 #include "graphics/Types.h"
 #include "graphics/VertexBuffer.h"
-#include "lua/LuaEvent.h"
-#include "lua/LuaObject.h"
-#include "scenegraph/Animation.h"
-#include "scenegraph/MatrixTransform.h"
-#include "scenegraph/Model.h"
-#include "scenegraph/Tag.h"
-#include "ThrusterExhaust.h"
-#include "scenegraph/CollisionGeometry.h"
-#include "scenegraph/NodeVisitor.h"
-#include "scenegraph/StaticGeometry.h"
-#include "ship/GunManager.h"
-#include "ship/PlayerShipController.h"
-#include "ship/SupercruiseController.h"
 #include "imgui/imgui.h"
 #include "imgui/imgui_internal.h"
+#include "lua/LuaEvent.h"
+#include "lua/LuaObject.h"
+#include "perlin.h"
+#include "planet/WeatherSystem.h"
+#include "scenegraph/Animation.h"
+#include "scenegraph/CollisionGeometry.h"
+#include "scenegraph/MatrixTransform.h"
+#include "scenegraph/Model.h"
+#include "scenegraph/NodeVisitor.h"
+#include "scenegraph/StaticGeometry.h"
+#include "scenegraph/Tag.h"
+#include "ship/GunManager.h"
+#include "ship/PlayerShipController.h"
+#include "ship/ShipLights.h"
+#include "ship/SublightBooster.h"
+#include "ship/SupercruiseController.h"
+#include "ship/Visibility.h"
+#include "sound/CockpitVoice.h"
 
 #include <algorithm>
 #include <cmath>
@@ -597,8 +596,8 @@ void Ship::SetSubsystemHealthSummary(float thrusterHealth, float hyperdriveHealt
 	m_sensorHealth = Clamp(sensorHealth, 0.0f, 1.0f);
 
 	if (m_supercruise) {
-		m_supercruise->SetFsdOffline(m_hyperdriveHealth <= 0.001f);
-		if (m_hyperdriveHealth <= 0.001f && IsHyperspaceActive())
+		m_supercruise->SetFsdOffline(IsHyperdriveOffline());
+		if (IsHyperdriveOffline() && IsHyperspaceActive())
 			AbortHyperjump();
 	}
 
@@ -778,7 +777,8 @@ vector3d Ship::CalcAtmosphericForce() const
 		const double groundAtten = CalcGroundTurbulenceAtten(this);
 		const double areaMassScale = Clamp((topCrossSec + sideCrossSec) / std::max(GetMass() * 0.002, 1.0), 0.55, 1.45);
 		const double gustAccel = Clamp((0.20 + 1.35 * weather.turbulence + 0.025 * weather.gustSpeed) *
-			densityFactor * airspeedFactor * areaMassScale * aiAtten * groundAtten, 0.0, 1.8);
+				densityFactor * airspeedFactor * areaMassScale * aiAtten * groundAtten,
+			0.0, 1.8);
 
 		const double phase = CalcShipNoisePhase(GetLabel(), 0.0173);
 		const double tFreq = (Pi::game ? Pi::game->GetTime() : 0.0) * (1.1 + 1.4 * weather.turbulence);
@@ -1063,7 +1063,6 @@ bool Ship::OnCollision(Body *b, Uint32 flags, double relVel)
 		}
 	}
 
-
 	if (b->IsType(ObjectType::PLANET)) {
 		// geoms still enabled when landed
 		if (m_flightState != FLYING)
@@ -1291,7 +1290,7 @@ void Ship::UpdateEquipStats()
 	UpdateFuelStats();
 
 	unsigned int thruster_power_cap = p.Get("thruster_power_cap");
-	const double thrusterEff = double(Subsystems::CalcPerformanceMultiplier(m_thrusterHealth));
+	const double thrusterEff = m_thrusterPowerOffline ? 0.0 : double(Subsystems::CalcPerformanceMultiplier(m_thrusterHealth));
 	const double power_mul = m_type->thrusterUpgrades[Clamp(thruster_power_cap, 0U, 3U)] * thrusterEff;
 	m_propulsion->SetThrustPowerMult(power_mul, m_type->linThrust, m_type->angThrust);
 	m_propulsion->SetDisabled(thrusterEff <= 0.001);
@@ -1301,8 +1300,8 @@ void Ship::UpdateEquipStats()
 	p.Set("maxHyperspaceRange", m_stats.hyperspace_range_max);
 
 	m_stats.atmo_shield_cap = p.Get("atmo_shield_cap");
-	m_stats.radar_cap = p.Get("radar_cap");
-	m_stats.sublight_sensor_cap = p.Get("sublight_sensor_cap");
+	m_stats.radar_cap = m_sensorPowerOffline ? 0 : int(p.Get("radar_cap"));
+	m_stats.sublight_sensor_cap = m_sensorPowerOffline ? 0 : int(p.Get("sublight_sensor_cap"));
 	m_stats.warrant_scanner_cap = p.Get("warrant_scanner_cap");
 	m_stats.scan_detector_cap = p.Get("scan_detector_cap");
 	m_stats.wake_tracer_cap = p.Get("wake_tracer_cap");
@@ -1530,7 +1529,7 @@ bool Ship::ToggleHardpoints()
 	return m_hardpointsDeployed;
 }
 
-void Ship::SetPowerOfflineState(bool fsdOff, float shieldMult, bool ecmOff, bool pdOff, bool chaffOff, bool hsOff, float thermalMult)
+void Ship::SetPowerOfflineState(bool fsdOff, float shieldMult, bool ecmOff, bool pdOff, bool chaffOff, bool hsOff, float thermalMult, bool thrusterOff, bool sensorOff)
 {
 	m_fsdPowerOffline = fsdOff;
 	m_shieldPowerMult = Clamp(shieldMult, 0.0f, 1.0f);
@@ -1540,6 +1539,19 @@ void Ship::SetPowerOfflineState(bool fsdOff, float shieldMult, bool ecmOff, bool
 	m_chaffPowerOffline = chaffOff;
 	m_heatSinkPowerOffline = hsOff;
 	m_reactorThermalMult = Clamp(thermalMult, 0.5f, 2.0f);
+	m_thrusterPowerOffline = thrusterOff;
+	m_sensorPowerOffline = sensorOff;
+
+	if (m_supercruise) {
+		m_supercruise->SetFsdOffline(IsHyperdriveOffline());
+		if ((IsHyperdriveOffline() || AreThrustersDisabled()) && m_supercruise->IsActive()) {
+			m_supercruise->EmergencyDrop(AreThrustersDisabled() ? "THRUSTERS UNPOWERED" : "FSD UNPOWERED");
+		}
+	}
+	if ((IsHyperdriveOffline() || AreThrustersDisabled()) && IsHyperspaceActive()) {
+		AbortHyperjump();
+	}
+
 	UpdateEquipStats();
 }
 
@@ -1715,7 +1727,7 @@ void Ship::Blastoff()
 			Log::Warning("It wasn't the player's ship that tried to take off without an autopilot!");
 			return;
 		}
-		auto p = static_cast<Player*>(this);
+		auto p = static_cast<Player *>(this);
 		p->DoFixspeedTakeoff();
 	} else {
 		const double planetRadius = 2.0 + static_cast<Planet *>(f->GetBody())->GetTerrainHeight(up);
@@ -2717,7 +2729,7 @@ void Ship::Render(Graphics::Renderer *renderer, const Camera *camera, const vect
 			// Use Game::GetTime() as the streak seed to achieve a highly variable random streak distribution effect.
 			// If the game is paused we don't draw streaks at all - pass in -1 to signify this.
 			const double simT = Pi::game->GetTime();
-			const float reentryPhaseT = Pi::game->IsPaused() ? -1.f	: float(std::fmod(simT, 2048.0));
+			const float reentryPhaseT = Pi::game->IsPaused() ? -1.f : float(std::fmod(simT, 2048.0));
 			for (ReentryGlowMatPair &mats : m_reentryGlowMaterials) {
 				mats.backShellPass->SetPushConstant(s_reentryFlightParam, flight, glow);
 				mats.backShellPass->SetPushConstant(s_reentryTimeParam, reentryPhaseT);

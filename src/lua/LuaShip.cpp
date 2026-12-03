@@ -711,7 +711,9 @@ static int l_ship_set_power_offline_state(lua_State *l)
 	bool chaffOff = lua_toboolean(l, 6);
 	bool hsOff = lua_toboolean(l, 7);
 	float thermalMult = float(luaL_optnumber(l, 8, 1.0));
-	s->SetPowerOfflineState(fsdOff, shieldMult, ecmOff, pdOff, chaffOff, hsOff, thermalMult);
+	bool thrusterOff = lua_toboolean(l, 9);
+	bool sensorOff = lua_toboolean(l, 10);
+	s->SetPowerOfflineState(fsdOff, shieldMult, ecmOff, pdOff, chaffOff, hsOff, thermalMult, thrusterOff, sensorOff);
 	return 0;
 }
 
@@ -802,6 +804,27 @@ static int l_ship_is_pd_power_offline(lua_State *l)
 {
 	Ship *s = LuaObject<Ship>::CheckFromLua(1);
 	lua_pushboolean(l, s->IsPointDefensePowerOffline());
+	return 1;
+}
+
+static int l_ship_is_thrusters_power_offline(lua_State *l)
+{
+	Ship *s = LuaObject<Ship>::CheckFromLua(1);
+	lua_pushboolean(l, s->IsThrustersPowerOffline());
+	return 1;
+}
+
+static int l_ship_is_sensors_power_offline(lua_State *l)
+{
+	Ship *s = LuaObject<Ship>::CheckFromLua(1);
+	lua_pushboolean(l, s->IsSensorsPowerOffline());
+	return 1;
+}
+
+static int l_ship_are_sensors_disabled(lua_State *l)
+{
+	Ship *s = LuaObject<Ship>::CheckFromLua(1);
+	lua_pushboolean(l, s->AreSensorsDisabled());
 	return 1;
 }
 
@@ -2616,6 +2639,9 @@ void LuaObject<Ship>::RegisterClass()
 		{ "IsEcmJammed", l_ship_is_ecm_jammed },
 		{ "IsEcmPowerOffline", l_ship_is_ecm_power_offline },
 		{ "IsPointDefensePowerOffline", l_ship_is_pd_power_offline },
+		{ "IsThrustersPowerOffline", l_ship_is_thrusters_power_offline },
+		{ "IsSensorsPowerOffline", l_ship_is_sensors_power_offline },
+		{ "AreSensorsDisabled", l_ship_are_sensors_disabled },
 		{ "GetDurationForDistance", l_ship_get_duration_for_distance },
 
 		{ "GetDockedWith", l_ship_get_docked_with },

@@ -480,10 +480,16 @@ local function displayRadar()
 	-- only display if there actually *is* a radar installed
 	local equipped_radar = player:GetComponent("EquipSet"):GetInstalledOfType("sensor.radar")
 	-- TODO: get ship radar capability and determine functionality based on level of radar installed
-	if #equipped_radar  == 0 then return end
+	if #equipped_radar == 0 then return end
+
+	local center = Vector2(ui.screenWidth / 2, ui.screenHeight - radar2d.size - SCREEN_BORDER)
+	if (player["radar_cap"] or 0) <= 0 or (player.AreSensorsDisabled and player:AreSensorsDisabled()) then
+		ui.addStyledText(center, ui.anchor.center, ui.anchor.center,
+			"RADAR / SENSORS OFFLINE", colors.alertRed, pionillium.small, nil, colors.lightBlackBackground)
+		return
+	end
 
 	local instrument = shouldDisplay2DRadar and radar2d or radar3d
-	local center = Vector2(ui.screenWidth / 2, ui.screenHeight - radar2d.size - SCREEN_BORDER)
 	local zoom = 0
 	local toggle_radar = false
 

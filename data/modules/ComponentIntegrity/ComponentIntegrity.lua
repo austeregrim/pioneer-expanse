@@ -286,6 +286,11 @@ function ComponentIntegrity.SyncShipSubsystems(ship)
 	if ship.SetSubsystemHealthSummary then
 		ship:SetSubsystemHealthSummary(thrusterH, hyperH, shieldH, sensorH)
 	end
+
+	local okPB, PowerBudget = pcall(require, 'PowerBudget')
+	if okPB and PowerBudget and PowerBudget.Recalculate then
+		PowerBudget.Recalculate(ship)
+	end
 end
 
 local function updateHealthSummaryOnly(ship)
