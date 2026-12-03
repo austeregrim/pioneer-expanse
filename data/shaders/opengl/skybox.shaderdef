@@ -4,6 +4,7 @@
 Shader skybox
 
 Texture samplerCube texture0
+PushConstant vec4 skyParams
 Buffer DrawData binding=1
 
 Vertex "skybox.vert"

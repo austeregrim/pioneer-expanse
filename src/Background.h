@@ -24,6 +24,8 @@ namespace Graphics {
  */
 
 namespace Background {
+	void Uninit();
+
 	class BackgroundElement {
 	public:
 		void SetIntensity(float intensity);
@@ -48,15 +50,23 @@ namespace Background {
 
 		void Draw();
 		void LoadCubeMap(Random &rand);
-		Graphics::Texture *GetCubemap() const { return m_cubemap.Get(); }
+		void PrepareProceduralSkybox(const SystemPath *systemPath, RefCountedPtr<Galaxy> galaxy);
+		Graphics::Texture *GetCubemap() const;
+		bool IsUsingProceduralSkybox() const;
 
 	private:
 		void Init();
+		void BakeProceduralCubemap();
 
 		std::unique_ptr<Graphics::MeshObject> m_universeBox;
 		RefCountedPtr<Graphics::Texture> m_cubemap;
 
 		Uint32 m_numCubemaps;
+		Sint32 m_sectorX = 0;
+		Sint32 m_sectorY = 0;
+		Sint32 m_sectorZ = 0;
+		bool m_hasSectorContext = false;
+		RefCountedPtr<Galaxy> m_galaxy;
 	};
 
 	class Starfield : public BackgroundElement {
@@ -76,6 +86,8 @@ namespace Background {
 		Uint32 m_fillerSeed = 0;
 		Uint32 m_fillerCount = 0;
 		bool m_fillerGenerated = false;
+		bool m_fillerProceduralAligned = false;
+		vector3f m_galacticPosRelCore = vector3f(25000.0f, 0.0f, 0.0f);
 
 		//hyperspace animation vertex data
 		std::unique_ptr<vector3f[]> m_hyperVtx; // BG_STAR_MAX * 3
@@ -102,13 +114,17 @@ namespace Background {
 		};
 
 		Container(Graphics::Renderer *, Random &rand);
+		~Container();
 		void Draw(const matrix4x4d &transform);
+		static Container *GetLastDrawn();
 
 		void SetIntensity(float intensity);
 		void SetDrawFlags(const Uint32 flags);
 		Uint32 GetDrawFlags() const { return m_drawFlags; }
 
 		Starfield *GetStarfield() { return &m_starField; }
+		void PrepareProceduralSkybox(const SystemPath *systemPath, RefCountedPtr<Galaxy> galaxy);
+		bool IsUsingProceduralSkybox() const { return m_universeBox.IsUsingProceduralSkybox(); }
 		Graphics::Texture *GetSkyboxCubemap() const { return m_universeBox.GetCubemap(); }
 		const matrix4x4d &GetLastTransform() const { return m_lastTransform; }
 		float GetIntensity() const { return m_intensity; }

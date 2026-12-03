@@ -14,6 +14,10 @@
 class Body;
 class SystemBody;
 
+namespace Background {
+	class Container;
+}
+
 namespace Graphics {
 	class Material;
 }
@@ -53,6 +57,7 @@ private:
 
 	RefCountedPtr<StarSystem> m_remoteSystem;
 	std::unordered_map<const SystemBody *, std::unique_ptr<Body>> m_remoteBodies;
+	std::unique_ptr<Background::Container> m_remoteBackground;
 	Body *m_remoteTargetBody;
 	std::unique_ptr<Graphics::Material> m_remoteBillboardMaterial;
 	Body *m_targetBody;
@@ -89,6 +94,7 @@ private:
 	int m_pendingCaptureScale;
 	bool m_ssIncludeLabel;
 	bool m_ssIncludeTelemetry;
+	bool m_ssIncludeLogo;
 	std::string m_lastScreenshotMsg;
 
 	RefCountedPtr<CameraContext> m_cameraContext;
