@@ -63,6 +63,7 @@ GameConfig::GameConfig(const map_string &override_)
 	map["EnableServerAgent"] = "0";
 	map["AmountOfBackgroundStars"] = "1.0";
 	map["StarFieldStarSizeFactor"] = "0.5";
+	map["SkyboxFillerStars"] = "1"; // 0=Real galaxy catalog stars only, 1=Include procedural galactic filler stars
 	map["UseAnisotropicFiltering"] = "1";
 	map["RendererName"] = "Opengl 3.x"; // default to our best renderer
 	map["EnableGLDebug"] = "0";

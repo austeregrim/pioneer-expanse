@@ -69,8 +69,13 @@ namespace Background {
 
 	private:
 		void Init();
+		void GenerateFillerStars();
 
 		std::unique_ptr<Graphics::Drawables::PointSprites> m_pointSprites;
+		std::unique_ptr<Graphics::Drawables::PointSprites> m_fillerPointSprites;
+		Uint32 m_fillerSeed = 0;
+		Uint32 m_fillerCount = 0;
+		bool m_fillerGenerated = false;
 
 		//hyperspace animation vertex data
 		std::unique_ptr<vector3f[]> m_hyperVtx; // BG_STAR_MAX * 3
