@@ -286,7 +286,7 @@ namespace Background {
 			return;
 
 		if (!s_procCubeMap.Valid()) {
-			const vector3f cubeSize(float(kCubeSize), float(kCubeSize), 0.0f);
+			const vector3f cubeSize{ static_cast<float>(kCubeSize), static_cast<float>(kCubeSize), 0.0f };
 			const Graphics::TextureDescriptor cubeDesc(
 				Graphics::TEXTURE_RGBA_8888, cubeSize, Graphics::LINEAR_CLAMP, false, false, false, 0, Graphics::TEXTURE_CUBE_MAP);
 			s_procCubeMap.Reset(m_renderer->CreateTexture(cubeDesc));
