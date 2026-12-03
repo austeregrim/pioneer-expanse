@@ -2639,6 +2639,14 @@
     "description": "",
     "message": "Simulating evolution of the universe: {age} billion years ;-)"
   },
+  "SKYBOX_FILLER_STARS": {
+    "description": "Label of the skybox random filler stars checkbox in the video settings menu",
+    "message": "Skybox Random Filler Stars"
+  },
+  "SKYBOX_FILLER_STARS_DESC": {
+    "description": "Tooltip of the skybox random filler stars checkbox in the video settings menu",
+    "message": "Adds procedural galactic disc, bulge, and open cluster filler stars on top of real galaxy catalog stars (applies immediately)."
+  },
   "SOME_PARAMETERS_ARE_NOT_OK": {
     "description": "Diagnostics at game start",
     "message": "Some parameters are not OK:"

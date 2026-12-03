@@ -785,6 +785,22 @@ static int l_engine_get_star_field_star_size_factor(lua_State *l)
 	return 1;
 }
 
+static int l_engine_get_skybox_filler_stars(lua_State *l)
+{
+	lua_pushboolean(l, Pi::config->Int("SkyboxFillerStars", 1) != 0);
+	return 1;
+}
+
+static int l_engine_set_skybox_filler_stars(lua_State *l)
+{
+	if (lua_isnone(l, 1))
+		return luaL_error(l, "SetSkyboxFillerStars takes one boolean argument");
+	const bool enabled = lua_toboolean(l, 1);
+	Pi::config->SetInt("SkyboxFillerStars", enabled ? 1 : 0);
+	Pi::SetSkyboxFillerStarsEnabled(enabled);
+	return 0;
+}
+
 static int l_engine_get_available_sound_backends(lua_State *l)
 {
 	const std::vector<std::string_view> backends = Sound::GetAvailableBackends();
@@ -1384,6 +1400,8 @@ void LuaEngine::Register()
 		{ "GetAmountStars", l_engine_get_amount_stars },
 		{ "SetStarFieldStarSizeFactor", l_engine_set_star_field_star_size_factor },
 		{ "GetStarFieldStarSizeFactor", l_engine_get_star_field_star_size_factor },
+		{ "GetSkyboxFillerStars", l_engine_get_skybox_filler_stars },
+		{ "SetSkyboxFillerStars", l_engine_set_skybox_filler_stars },
 
 		{ "GetAvailableSoundBackends", l_engine_get_available_sound_backends },
 		{ "GetSoundBackend", l_engine_get_sound_backend },

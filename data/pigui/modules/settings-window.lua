@@ -227,6 +227,7 @@ local function showVideoOptions()
 
 	local realisticScattering = Engine.GetRealisticScattering()
 	local enhancedGraphics = Engine.GetEnhancedGraphics()
+	local skyboxFillerStars = Engine.GetSkyboxFillerStars()
 
 	local curPlanetDetailStr = Engine.GetPlanetDetailLevel()
 	local curCityDetailStr = Engine.GetCityDetailLevel()
@@ -324,6 +325,11 @@ local function showVideoOptions()
 	c,enhancedGraphics = checkbox(lui.ENHANCED_GRAPHICS or "Enhanced Graphics (PBR, Glare & Lens Flare)", enhancedGraphics, lui.ENHANCED_GRAPHICS_DESC or "Enables enhanced PBR ship/station materials, star glare, and optical lens flare. Disable to restore Classic Pioneer graphics immediately.")
 	if c then
 		Engine.SetEnhancedGraphics(enhancedGraphics)
+	end
+
+	c,skyboxFillerStars = checkbox(lui.SKYBOX_FILLER_STARS or "Skybox Random Filler Stars", skyboxFillerStars, lui.SKYBOX_FILLER_STARS_DESC or "Adds procedural galactic disc, bulge, and open cluster filler stars on top of real galaxy catalog stars (applies immediately).")
+	if c then
+		Engine.SetSkyboxFillerStars(skyboxFillerStars)
 	end
 
 	c,selectedAA = combo(lui.MULTISAMPLING, selectedAA, aaLabels, lui.MULTISAMPLING_DESC)

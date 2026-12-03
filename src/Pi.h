@@ -183,6 +183,8 @@ public:
 		bRefreshBackgroundStars = true;
 	}
 	static float GetStarFieldStarSizeFactor() { return starFieldStarSizeFactor; }
+	static bool AreSkyboxFillerStarsEnabled() { return skyboxFillerStarsEnabled; }
+	static void SetSkyboxFillerStarsEnabled(bool enabled) { skyboxFillerStarsEnabled = enabled; }
 	static bool MustRefreshBackgroundClearFlag()
 	{
 		const bool bRet = bRefreshBackgroundStars;
@@ -238,6 +240,7 @@ private:
 	static bool bRefreshBackgroundStars;
 	static float amountOfBackgroundStarsDisplayed;
 	static float starFieldStarSizeFactor;
+	static bool skyboxFillerStarsEnabled;
 
 	static bool isRecordingVideo;
 	static FILE *ffmpegFile;

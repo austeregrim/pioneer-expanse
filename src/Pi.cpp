@@ -128,6 +128,7 @@ bool Pi::hudTrailsDisplayed = false;
 bool Pi::bRefreshBackgroundStars = true;
 float Pi::amountOfBackgroundStarsDisplayed = 1.0f;
 float Pi::starFieldStarSizeFactor = 1.0f;
+bool Pi::skyboxFillerStarsEnabled = true;
 bool Pi::DrawGUI = true;
 Graphics::Renderer *Pi::renderer;
 PiGui::Instance *Pi::pigui = nullptr;
@@ -357,6 +358,7 @@ void Pi::App::OnStartup()
 	// TODO: add a better configuration interface for this kind of thing
 	Pi::SetAmountBackgroundStars(config->Float("AmountOfBackgroundStars"));
 	Pi::SetStarFieldStarSizeFactor(config->Float("StarFieldStarSizeFactor"));
+	Pi::SetSkyboxFillerStarsEnabled(config->Int("SkyboxFillerStars", 1) != 0);
 	Pi::detail.planets = config->Int("DetailPlanets");
 	Pi::detail.cities = config->Int("DetailCities");
 	SetTargetFrameRate(config->Int("MaxFPS", 0));
