@@ -25,13 +25,18 @@ local function slotTypeMatches(actualType, filter)
 	return actualType == filter or string.sub(actualType, 1, #filter + 1) == (filter .. ".")
 end
 
+local function isShipObject(source)
+	local t = type(source)
+	return (t == "userdata" or t == "table") and source.GetComponent ~= nil
+end
+
 --- Compute reactor MW capacity and thermal multiplier from installed modules or item list.
----@param source any Ship or array/map of { id, equip }
+---@param source any Ship or EquipSet or array/map of { id, equip }
 ---@param hullId string?
 ---@return number capacityMW, number thermalMult
 function PowerBudget.GetReactorCapacity(source, hullId)
 	local items = {}
-	if type(source) == "table" and source.GetComponent then
+	if isShipObject(source) then
 		local equipSet = source:GetComponent("EquipSet")
 		if equipSet then
 			for k, eq in pairs(equipSet:GetInstalledEquipment()) do
@@ -39,6 +44,10 @@ function PowerBudget.GetReactorCapacity(source, hullId)
 			end
 		end
 		hullId = hullId or source.shipId
+	elseif type(source) == "table" and source.GetInstalledEquipment then
+		for k, eq in pairs(source:GetInstalledEquipment()) do
+			table.insert(items, { slotId = k, equip = eq })
+		end
 	elseif type(source) == "table" then
 		for k, eq in pairs(source) do
 			if type(eq) == "table" and eq.equip then
@@ -109,7 +118,7 @@ end
 ---@param hullId string?
 function PowerBudget.Compute(source, hardpointsDeployed, hullId)
 	local entries = {}
-	local isShip = type(source) == "table" and source.GetComponent ~= nil
+	local isShip = isShipObject(source)
 
 	if isShip then
 		local equipSet = source:GetComponent("EquipSet")
@@ -122,6 +131,10 @@ function PowerBudget.Compute(source, hardpointsDeployed, hullId)
 			hardpointsDeployed = source:AreHardpointsDeployed()
 		end
 		hullId = hullId or source.shipId
+	elseif type(source) == "table" and source.GetInstalledEquipment then
+		for slotId, eq in pairs(source:GetInstalledEquipment()) do
+			table.insert(entries, { slotId = slotId, equip = eq })
+		end
 	elseif type(source) == "table" then
 		for k, item in pairs(source) do
 			if type(item) == "table" and item.equip then
@@ -224,6 +237,10 @@ function PowerBudget.Recalculate(ship)
 	local pdOff = false
 	local chaffOff = false
 	local hsOff = false
+	local thrusterCount = 0
+	local thrusterOnlineCount = 0
+	local sensorCount = 0
+	local sensorOnlineCount = 0
 	local totalShieldCap = 0.0
 	local poweredShieldCap = 0.0
 
@@ -238,11 +255,15 @@ function PowerBudget.Recalculate(ship)
 			gunManager:SetWeaponPowerOffline(info.slotId, info.offline)
 		elseif slotTypeMatches(st, "hyperdrive") then
 			if info.offline then fsdOff = true end
-		elseif slotTypeMatches(st, "shield") then
-			local cap = (eq.capabilities and eq.capabilities.shield) or 0
-			totalShieldCap = totalShieldCap + cap
+		elseif slotTypeMatches(st, "thruster") then
+			thrusterCount = thrusterCount + 1
 			if not info.offline then
-				poweredShieldCap = poweredShieldCap + cap
+				thrusterOnlineCount = thrusterOnlineCount + 1
+			end
+		elseif slotTypeMatches(st, "sensor.radar") then
+			sensorCount = sensorCount + 1
+			if not info.offline then
+				sensorOnlineCount = sensorOnlineCount + 1
 			end
 		elseif slotTypeMatches(st, "utility.ecm") then
 			if info.offline then ecmOff = true end
@@ -253,15 +274,49 @@ function PowerBudget.Recalculate(ship)
 		elseif slotTypeMatches(st, "utility.heatsink") then
 			if info.offline then hsOff = true end
 		end
+
+		local shieldCap = eq and eq.capabilities and eq.capabilities.shield
+		if type(shieldCap) == "number" and shieldCap > 0 then
+			totalShieldCap = totalShieldCap + shieldCap
+			if not info.offline then
+				poweredShieldCap = poweredShieldCap + shieldCap
+			end
+		end
 	end
+
+	local thrusterOff = (thrusterCount > 0 and thrusterOnlineCount == 0)
+	local sensorOff = (sensorCount > 0 and sensorOnlineCount == 0)
 
 	local shieldMult = 1.0
 	if totalShieldCap > 0 then
 		shieldMult = poweredShieldCap / totalShieldCap
 	end
 
+	if equipSet.SyncPoweredCapabilities then
+		equipSet:SyncPoweredCapabilities()
+	end
+
 	if ship.SetPowerOfflineState then
-		ship:SetPowerOfflineState(fsdOff, shieldMult, ecmOff, pdOff, chaffOff, hsOff, result.thermalMult or 1.0)
+		ship:SetPowerOfflineState(fsdOff, shieldMult, ecmOff, pdOff, chaffOff, hsOff, result.thermalMult or 1.0, thrusterOff, sensorOff)
+	end
+
+	if ship.IsPlayer and ship:IsPlayer() then
+		local apCap = ship["autopilot_cap"] or 0
+		if apCap <= 0 then
+			if ship.GetFlightControlState and ship:GetFlightControlState() == "CONTROL_AUTOPILOT" then
+				if ship.CancelAI then ship:CancelAI() end
+				if ship.SetFlightControlState then ship:SetFlightControlState("CONTROL_MANUAL") end
+			end
+			if ship.IsSupercruiseAssistActive and ship:IsSupercruiseAssistActive() and ship.SetSupercruiseAssist then
+				ship:SetSupercruiseAssist(false)
+			end
+		end
+		if thrusterOff then
+			if ship.GetFlightControlState and ship:GetFlightControlState() == "CONTROL_AUTOPILOT" then
+				if ship.CancelAI then ship:CancelAI() end
+				if ship.SetFlightControlState then ship:SetFlightControlState("CONTROL_MANUAL") end
+			end
+		end
 	end
 
 	return result

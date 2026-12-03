@@ -100,6 +100,13 @@ table.insert(equipmentWidget.tabs, 1, {
 	end
 })
 
+local TURRET_MODE_NAMES = {
+	[0] = "Target Only",
+	[1] = "Fire At Will",
+	[2] = "Forward Only",
+	[3] = "Hold Fire",
+}
+
 table.insert(equipmentWidget.tabs, {
 	name = "Power & Modules",
 	draw = function()
@@ -109,14 +116,60 @@ table.insert(equipmentWidget.tabs, {
 
 		local hp = player.AreHardpointsDeployed and player:AreHardpointsDeployed() or false
 		local pb = PowerBudget.Compute(player, hp, player.shipId)
-		local pct = pb.capacityMW > 0 and (pb.activeDrawMW / pb.capacityMW * 100) or 0
-		local headerCol = pb.overload and ui.theme.colors.alertRed or ui.theme.colors.uiPrimaryLight
+		local cap = math.max(0.1, pb.capacityMW)
+		local activePct = pb.activeDrawMW / cap * 100
+		local retractedPct = pb.retractedDrawMW / cap * 100
+		local deployedPct = pb.deployedDrawMW / cap * 100
+		local headerCol = (pb.overload or pb.retractedOverload) and ui.theme.colors.alertRed
+			or (pb.deployedOverload and ui.theme.colors.alertYellow or ui.theme.colors.uiPrimaryLight)
 
 		ui.withFont(ui.fonts.pionillium.heading, function()
-			ui.textColored(headerCol, string.format("Reactor Output: %.1f MW  |  Active Draw: %.1f MW (%.0f%%)  |  Hardpoints: %s",
-				pb.capacityMW, pb.activeDrawMW, pct, hp and "DEPLOYED" or "STOWED"))
+			ui.textColored(headerCol, string.format(
+				"Reactor: %.1f MW  |  Retracted: %.1f MW (%.0f%%)  |  Deployed: %.1f MW (%.0f%%)",
+				pb.capacityMW, pb.retractedDrawMW, retractedPct, pb.deployedDrawMW, deployedPct))
 		end)
-		ui.textColored(ui.theme.colors.fontDim, "Priority 1 = Critical (never shed). When over 100%, Priority 4 -> 3 -> 2 modules shed automatically.")
+
+		ui.withFont(ui.fonts.pionillium.details, function()
+			ui.textColored(ui.theme.colors.uiPrimaryLight, string.format(
+				"Active Draw: %.1f MW (%.0f%%)  |  Hardpoints: %s",
+				pb.activeDrawMW, activePct, hp and "DEPLOYED" or "STOWED"))
+
+			if player:GetFlightState() == "FLYING" and player.ToggleHardpoints then
+				ui.sameLine(0, 12)
+				local hpBtnLabel = (hp and "Retract Hardpoints" or "Deploy Hardpoints") .. "##pwr_hp_toggle"
+				if ui.button(hpBtnLabel, nil, hp and ui.theme.buttonColors.selected or ui.theme.buttonColors.default) then
+					player:ToggleHardpoints()
+					ui.playSfx("OK")
+				end
+			end
+
+			local equipSet = player:GetComponent("EquipSet")
+			local hasTurret = false
+			if equipSet then
+				for _, w in ipairs(equipSet:GetInstalledOfType("weapon")) do
+					if w.mount_mode == 2 then
+						hasTurret = true
+						break
+					end
+				end
+			end
+			if hasTurret then
+				local gm = player:GetComponent("GunManager")
+				if gm and gm.GetTurretMode and gm.CycleTurretMode then
+					local tMode = gm:GetTurretMode()
+					ui.sameLine(0, 10)
+					if ui.button(string.format("Turret Mode: %s##pwr_turret_mode", TURRET_MODE_NAMES[tMode] or "Target Only")) then
+						gm:CycleTurretMode()
+						ui.playSfx("OK")
+					end
+				end
+			end
+		end)
+
+		ui.textColored(ui.theme.colors.fontDim, "Reactor output drops with wear/damage. Priority 1 = Critical (never shed); exceeding 100% (e.g. deploying weapons) sheds P4 -> P3 -> P2 automatically.")
+		if player.IsThrustersPowerOffline and player:IsThrustersPowerOffline() then
+			ui.textColored(ui.theme.colors.alertRed, "WARNING: Thrusters unpowered — propulsion disabled.")
+		end
 		ui.separator()
 
 		local mods = {}
@@ -130,41 +183,70 @@ table.insert(equipmentWidget.tabs, {
 			return tostring(a.slotId) < tostring(b.slotId)
 		end)
 
+		if #mods == 0 then
+			ui.textColored(ui.theme.colors.fontDim, "No power-drawing modules installed.")
+			return
+		end
+
 		ui.withFont(ui.fonts.pionillium.body, function()
-			for idx, m in ipairs(mods) do
-				local eq = m.equip
-				local name = (eq and eq.GetName and eq:GetName()) or tostring(m.slotId)
-				local statusStr = "ONLINE"
-				local statusCol = ui.theme.colors.alertGreen or ui.theme.colors.uiPrimaryLight
-				if not m.enabled then
-					statusStr = "DISABLED"
-					statusCol = ui.theme.colors.fontDim
-				elseif m.standby then
-					statusStr = "STANDBY"
-					statusCol = ui.theme.colors.fontDim
-				elseif m.offline then
-					statusStr = string.format("SHED (P%d)", m.priority)
-					statusCol = ui.theme.colors.alertRed
+			if ui.beginTable("##PowerModulesTable", 5, { "BordersInnerH", "RowBg", "ScrollY" }) then
+				local rescale = ui.rescaleUI(Vector2(1, 1))
+				ui.tableSetupColumn("Module", { "WidthStretch" })
+				ui.tableSetupColumn("Draw", { "WidthFixed" }, 76 * rescale.x)
+				ui.tableSetupColumn("Status", { "WidthFixed" }, 96 * rescale.x)
+				ui.tableSetupColumn("Priority", { "WidthFixed" }, 120 * rescale.x)
+				ui.tableSetupColumn("Power", { "WidthFixed" }, 62 * rescale.x)
+				ui.tableHeadersRow()
+
+				for idx, m in ipairs(mods) do
+					local eq = m.equip
+					local name = (eq and eq.GetName and eq:GetName()) or tostring(m.slotId)
+					local statusStr = "ONLINE"
+					local statusCol = ui.theme.colors.alertGreen or ui.theme.colors.uiPrimaryLight
+					if not m.enabled then
+						statusStr = "DISABLED"
+						statusCol = ui.theme.colors.fontDim
+					elseif m.standby then
+						statusStr = "STANDBY"
+						statusCol = ui.theme.colors.fontDim
+					elseif m.offline then
+						statusStr = string.format("SHED (P%d)", m.priority)
+						statusCol = ui.theme.colors.alertRed
+					end
+
+					ui.tableNextRow()
+					ui.tableNextColumn()
+					ui.text(name)
+
+					ui.tableNextColumn()
+					ui.text(string.format("%.2f MW", m.draw))
+
+					ui.tableNextColumn()
+					ui.textColored(statusCol, statusStr)
+
+					ui.tableNextColumn()
+					for p = 1, 4 do
+						local activePrio = (m.priority == p)
+						if ui.button(string.format("%d##prio_%d_%d", p, idx, p), Vector2(24 * rescale.x, 0),
+							activePrio and ui.theme.buttonColors.selected or ui.theme.buttonColors.default) then
+							eq.powerPriority = p
+							PowerBudget.Recalculate(player)
+							ui.playSfx("OK")
+						end
+						if p < 4 then ui.sameLine(0, 2) end
+					end
+
+					ui.tableNextColumn()
+					local toggleLabel = (m.enabled and "ON" or "OFF") .. "##pwr_" .. tostring(idx)
+					if ui.button(toggleLabel, Vector2(52 * rescale.x, 0),
+						m.enabled and ui.theme.buttonColors.default or ui.theme.buttonColors.disabled) then
+						eq.powerEnabled = not m.enabled
+						PowerBudget.Recalculate(player)
+						ui.playSfx("OK")
+					end
 				end
 
-				ui.text(string.format("%-28s  %.2f MW", name:sub(1, 28), m.draw))
-				ui.sameLine()
-				ui.textColored(statusCol, string.format("[%s]", statusStr))
-				ui.sameLine()
-				for p = 1, 4 do
-					local activePrio = (m.priority == p)
-					if ui.button(string.format("%d##prio_%d_%d", p, idx, p), nil, activePrio and ui.theme.buttonColors.selected or ui.theme.buttonColors.default) then
-						eq.powerPriority = p
-						PowerBudget.Recalculate(player)
-					end
-					if p < 4 then ui.sameLine(0, 2) end
-				end
-				ui.sameLine()
-				local toggleLabel = (m.enabled and "ON" or "OFF") .. "##pwr_" .. tostring(idx)
-				if ui.button(toggleLabel, nil, m.enabled and ui.theme.buttonColors.default or ui.theme.buttonColors.disabled) then
-					eq.powerEnabled = not m.enabled
-					PowerBudget.Recalculate(player)
-				end
+				ui.endTable()
 			end
 		end)
 	end

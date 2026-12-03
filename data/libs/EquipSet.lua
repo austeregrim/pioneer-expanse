@@ -18,6 +18,25 @@ local EquipSet = utils.class("EquipSet")
 
 ---@alias EquipSet.Listener fun(op: 'install'|'remove'|'modify', equip: EquipType, slot: HullConfig.Slot?)
 
+-- Physical/passive capabilities or capabilities managed via dedicated C++ power-offline flags
+-- (must never be zeroed out when unpowered so cargo, ammo, hull, and hyperdrive stats stay intact).
+local POWER_EXEMPT_CAPS = {
+	cargo = true,
+	cabin = true,
+	cabin_occupied = true,
+	atmo_shield = true,
+	reactor_power = true,
+	reactor_thermal_mult = true,
+	hyperclass = true,
+	shield = true,
+	thruster_power = true,
+	chaff_launcher = true,
+	heatsink_launcher = true,
+	point_defense = true,
+	ecm_power = true,
+	ecm_recharge = true,
+}
+
 -- Function: SlotTypeMatches
 --
 -- Static helper function that performs filtering of slot type identifiers.
@@ -120,6 +139,7 @@ function EquipSet:Constructor(ship)
 	-- List of listener functions to be notified of changes to the set of
 	-- installed equipment in this EquipSet
 	self.listeners = {} ---@type EquipSet.Listener[]
+	self.poweredCapKeys = {} ---@type table<string, boolean>
 	self.slotSchemaVersion = 2
 
 	-- Initialize ship properties we're responsible for modifying
@@ -598,6 +618,31 @@ function EquipSet:Remove(equipment)
 	return true
 end
 
+--- Recompute all power-gated ship capability properties (`<key>_cap`) from installed
+--- equipment, omitting modules whose `powerOffline` flag is true.
+function EquipSet:SyncPoweredCapabilities()
+	if not self.ship then return end
+	self.poweredCapKeys = self.poweredCapKeys or {}
+
+	local totals = {}
+	for _, equip in pairs(self.installed) do
+		if equip.capabilities then
+			for k, v in pairs(equip.capabilities) do
+				if not POWER_EXEMPT_CAPS[k] then
+					self.poweredCapKeys[k] = true
+					if not equip.powerOffline then
+						totals[k] = (totals[k] or 0) + v
+					end
+				end
+			end
+		end
+	end
+
+	for k in pairs(self.poweredCapKeys) do
+		self.ship:setprop(k .. "_cap", totals[k] or 0)
+	end
+end
+
 -- Update ship properties after installing an equipment item
 ---@param equipment EquipType
 ---@private
@@ -605,11 +650,22 @@ function EquipSet:_InstallInternal(equipment)
 	self.ship:setprop("mass_cap", self.ship["mass_cap"] + equipment.mass)
 	self.ship:setprop("equipVolume", self.ship.equipVolume + equipment.volume)
 
+	self.poweredCapKeys = self.poweredCapKeys or {}
+	local hasPoweredCaps = false
 	if equipment.capabilities then
 		for k, v in pairs(equipment.capabilities) do
-			local cap = k .. "_cap"
-			self.ship:setprop(cap, (self.ship:hasprop(cap) and self.ship[cap] or 0) + v)
+			if POWER_EXEMPT_CAPS[k] then
+				local cap = k .. "_cap"
+				self.ship:setprop(cap, (self.ship:hasprop(cap) and self.ship[cap] or 0) + v)
+			else
+				self.poweredCapKeys[k] = true
+				hasPoweredCaps = true
+			end
 		end
+	end
+
+	if hasPoweredCaps then
+		self:SyncPoweredCapabilities()
 	end
 
 	if equipment.provides_slots then
@@ -647,11 +703,22 @@ function EquipSet:_RemoveInternal(equipment)
 		end
 	end
 
+	self.poweredCapKeys = self.poweredCapKeys or {}
+	local hasPoweredCaps = false
 	if equipment.capabilities then
 		for k, v in pairs(equipment.capabilities) do
-			local cap = k .. "_cap"
-			self.ship:setprop(cap, self.ship[cap] - v)
+			if POWER_EXEMPT_CAPS[k] then
+				local cap = k .. "_cap"
+				self.ship:setprop(cap, self.ship[cap] - v)
+			else
+				self.poweredCapKeys[k] = true
+				hasPoweredCaps = true
+			end
 		end
+	end
+
+	if hasPoweredCaps then
+		self:SyncPoweredCapabilities()
 	end
 
 	self.ship:UpdateEquipStats()
@@ -689,6 +756,7 @@ function EquipSet:Serialize()
 	obj.slotCache = nil
 	obj.idCache = nil
 	obj.listeners = nil
+	obj.poweredCapKeys = nil
 
 	return obj
 end
@@ -697,9 +765,17 @@ end
 function EquipSet:Unserialize()
 	self.cache = {}
 	self.listeners = {}
+	self.poweredCapKeys = {}
 
 	for k, v in pairs(self.installed) do
 		self.cache[v] = k
+		if v.capabilities then
+			for capKey in pairs(v.capabilities) do
+				if not POWER_EXEMPT_CAPS[capKey] then
+					self.poweredCapKeys[capKey] = true
+				end
+			end
+		end
 	end
 
 	self.slotCache = {}

@@ -255,11 +255,13 @@ public:
 	bool AreHardpointsReady() const { return m_hardpointsDeployed && m_hardpointDeployProgress >= 0.99f; }
 	float GetHardpointDeployProgress() const { return m_hardpointDeployProgress; }
 
-	void SetPowerOfflineState(bool fsdOff, float shieldMult, bool ecmOff, bool pdOff, bool chaffOff, bool hsOff, float thermalMult);
+	void SetPowerOfflineState(bool fsdOff, float shieldMult, bool ecmOff, bool pdOff, bool chaffOff, bool hsOff, float thermalMult, bool thrusterOff = false, bool sensorOff = false);
 	bool IsFsdPowerOffline() const { return m_fsdPowerOffline; }
 	bool IsShieldPowerOffline() const { return m_shieldPowerOffline; }
 	bool IsEcmPowerOffline() const { return m_ecmPowerOffline; }
 	bool IsPointDefensePowerOffline() const { return m_pointDefensePowerOffline; }
+	bool IsThrustersPowerOffline() const { return m_thrusterPowerOffline; }
+	bool IsSensorsPowerOffline() const { return m_sensorPowerOffline; }
 	float GetShieldPowerMult() const { return m_shieldPowerMult; }
 	float GetReactorThermalMult() const { return m_reactorThermalMult; }
 
@@ -370,9 +372,9 @@ public:
 	float GetHyperdriveHealth() const { return m_hyperdriveHealth; }
 	float GetShieldHealth() const { return m_shieldHealth; }
 	float GetSensorHealth() const { return m_sensorHealth; }
-	bool AreThrustersDisabled() const { return m_thrusterHealth <= 0.001f; }
-	bool IsHyperdriveOffline() const { return m_hyperdriveHealth <= 0.001f; }
-	bool AreSensorsDisabled() const { return m_sensorHealth <= 0.001f; }
+	bool AreThrustersDisabled() const { return m_thrusterHealth <= 0.001f || m_thrusterPowerOffline; }
+	bool IsHyperdriveOffline() const { return m_hyperdriveHealth <= 0.001f || m_fsdPowerOffline; }
+	bool AreSensorsDisabled() const { return m_sensorHealth <= 0.001f || m_sensorPowerOffline; }
 
 	// Black Box Flight Recorder & Diagnostic Tracking
 	struct BlackBoxRecord {
@@ -544,6 +546,8 @@ private:
 	bool m_pointDefensePowerOffline = false;
 	bool m_chaffPowerOffline = false;
 	bool m_heatSinkPowerOffline = false;
+	bool m_thrusterPowerOffline = false;
+	bool m_sensorPowerOffline = false;
 	float m_shieldPowerMult = 1.0f;
 	float m_reactorThermalMult = 1.0f;
 

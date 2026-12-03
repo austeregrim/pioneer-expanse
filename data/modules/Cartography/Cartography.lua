@@ -51,7 +51,13 @@ function Cartography.HasDiscoveryScanner(ship)
 	local equipSet = ship:GetComponent("EquipSet")
 	if not equipSet then return false end
 	local scanners = equipSet:GetInstalledOfType("sensor.discovery_scanner")
-	return scanners and #scanners > 0
+	if not scanners then return false end
+	for _, s in ipairs(scanners) do
+		if not s.powerOffline then
+			return true
+		end
+	end
+	return false
 end
 
 function Cartography.IsSystemOriginallyUnexplored(system)

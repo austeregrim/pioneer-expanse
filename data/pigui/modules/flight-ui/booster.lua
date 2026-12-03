@@ -17,7 +17,6 @@ local colCyan      = Color(70, 210, 255, 240)
 local colAmber     = Color(255, 185, 40, 240)
 local colRed       = Color(255, 70, 55, 245)
 local colGreen     = Color(75, 235, 130, 240)
-local colWhite     = Color(235, 245, 255, 240)
 local colDim       = Color(150, 175, 195, 215)
 
 local toastQueue = {}
@@ -40,15 +39,6 @@ end)
 Event.Register("onLeaveSystem", function()
 	toastQueue = {}
 end)
-
-local function drawBar(tl, br, frac, fillCol)
-	ui.addRectFilled(tl, br, colBarBg, 2, ui.RoundCornersAll)
-	local f = math.clamp(frac or 0, 0, 1)
-	if f > 0.005 then
-		ui.addRectFilled(tl, Vector2(tl.x + (br.x - tl.x) * f, br.y), fillCol, 2, ui.RoundCornersAll)
-	end
-	ui.addRect(tl, br, Color(80, 120, 150, 110), 2, ui.RoundCornersAll, 1.0)
-end
 
 local function drawToasts(center, radius)
 	local now = Game.time
@@ -74,8 +64,21 @@ local function drawToasts(center, radius)
 	end
 end
 
+local function drawBottomArc(center, r, aRight, aLeft, frac, fillCol, trackCol, thickness)
+	ui.pathArcTo(center, r, aRight, aLeft, 36)
+	ui.pathStroke(trackCol, false, thickness)
+	local f = math.clamp(frac or 0, 0, 1)
+	if f > 0.005 then
+		local aStart = aLeft - (aLeft - aRight) * f
+		ui.pathArcTo(center, r, aStart, aLeft, 36)
+		ui.pathStroke(fillCol, false, thickness)
+	end
+end
+
 local function drawBoosterHUD(player, center, radius)
 	if player:GetFlightState() ~= "FLYING" then return end
+	if player.IsSupercruiseActive and player:IsSupercruiseActive() then return end
+	if player.IsTakingOff and player:IsTakingOff() then return end
 	if not player.GetBoosterCapacitor then return end
 
 	local cap        = player:GetBoosterCapacitor() or 1.0
@@ -86,19 +89,31 @@ local function drawBoosterHUD(player, center, radius)
 	local cells      = (player.GetConsumableCount and player:GetConsumableCount("overdrive_boost_cell")) or 0
 	local fsdBoost   = (player.GetFsdJumpBoost and player:GetFsdJumpBoost()) or 1.0
 
-	local panelW = 196
-	local panelH = (fsdBoost > 1.001) and 92 or 74
-	local x = math.max(18, center.x - radius - panelW - 36)
-	local y = center.y + 18
-	local tl = Vector2(x, y)
-	local br = Vector2(x + panelW, y + panelH)
+	local scale = ui.rescaleUI(1)
+	local aRight = math.rad(62)
+	local aLeft  = math.rad(118)
+	local capR   = radius + 24 * scale
+	local heatR  = radius + 31 * scale
+	local capThick  = 5.0 * scale
+	local heatThick = 3.5 * scale
 
-	local borderCol = overheated and colRed or ((overdrive > 0.0) and colGreen or (active and colCyan or colBorder))
-	ui.addRectFilled(tl, br, colPanelBg, 4, ui.RoundCornersAll)
-	ui.addRect(tl, br, borderCol, 4, ui.RoundCornersAll, (active or overheated) and 1.8 or 1.0)
+	-- Subtle radial end-cap ticks matching the corner-arc reticle
+	for _, a in ipairs({ aRight, aLeft }) do
+		local dir = Vector2(math.cos(a), math.sin(a))
+		ui.addLine(center + dir * (capR - 3 * scale), center + dir * (heatR + 3 * scale), colBorder, 1.5 * scale)
+	end
 
+	-- Capacitor arc (inner)
+	local capCol = overdrive > 0 and colGreen or (cap < 0.25 and colAmber or colCyan)
+	drawBottomArc(center, capR, aRight, aLeft, cap, capCol, colBarBg, capThick)
+
+	-- Heat arc (outer)
+	local heatCol = (heat >= 0.80 or overheated) and colRed or (heat >= 0.50 and colAmber or Color(235, 130, 55, 220))
+	drawBottomArc(center, heatR, aRight, aLeft, heat, heatCol, colBarBg, heatThick)
+
+	-- Compact shadowed label below the bottom arc
 	local header = "BOOST [LALT]"
-	local headerCol = colWhite
+	local headerCol = colDim
 	if overheated then
 		header = "BOOST OVERHEAT"
 		headerCol = colRed
@@ -110,24 +125,14 @@ local function drawBoosterHUD(player, center, radius)
 		headerCol = colCyan
 	end
 
-	ui.addStyledText(Vector2(x + 8, y + 6), ui.anchor.left, ui.anchor.top, header, headerCol, pionillium.tiny)
-	ui.addStyledText(Vector2(x + panelW - 8, y + 6), ui.anchor.right, ui.anchor.top,
-		string.format("CELLS:%d [;]", cells), cells > 0 and colAmber or colDim, pionillium.tiny)
-
-	-- Capacitor bar
-	ui.addStyledText(Vector2(x + 8, y + 25), ui.anchor.left, ui.anchor.top, "CAP", colDim, pionillium.tiny)
-	drawBar(Vector2(x + 42, y + 27), Vector2(x + panelW - 8, y + 36), cap,
-		overdrive > 0 and colGreen or (cap < 0.25 and colAmber or colCyan))
-
-	-- Heat bar
-	ui.addStyledText(Vector2(x + 8, y + 43), ui.anchor.left, ui.anchor.top, "HEAT", colDim, pionillium.tiny)
-	drawBar(Vector2(x + 42, y + 45), Vector2(x + panelW - 8, y + 54), heat,
-		(heat >= 0.80 or overheated) and colRed or (heat >= 0.50 and colAmber or Color(235, 130, 55, 220)))
+	local labelY = center.y + heatR + 5 * scale
+	ui.addStyledText(Vector2(center.x, labelY), ui.anchor.center, ui.anchor.top,
+		string.format("%s  ·  CELLS:%d [;]", header, cells), headerCol, pionillium.tiny)
 
 	if fsdBoost > 1.001 then
 		local pct = math.floor((fsdBoost - 1.0) * 100 + 0.5)
-		ui.addStyledText(Vector2(x + 8, y + 65), ui.anchor.left, ui.anchor.top,
-			string.format("FSD INJECTED: +%d%% RANGE", pct), colGreen, pionillium.tiny)
+		ui.addStyledText(Vector2(center.x, labelY + 13 * scale), ui.anchor.center, ui.anchor.top,
+			string.format("FSD INJECTED +%d%%", pct), colGreen, pionillium.tiny)
 	end
 end
 
