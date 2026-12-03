@@ -5390,11 +5390,11 @@ local function completeFleetMission(entry, simNow, silentComms)
 				MilitaryOrders.FailDelegatedOrder(mission.orderId, entry.shipName .. " missed Naval Command order deadline")
 			else
 				mission.status = "FAILED"
-				mission:Remove()
+				mission:Remove("FAILED", "Fleet vessel " .. entry.shipName .. " missed deadline")
 			end
 		else
 			mission.status = "FAILED"
-			mission:Remove()
+			mission:Remove("FAILED", "Fleet vessel " .. entry.shipName .. " missed deadline")
 		end
 		if dockedPath then maintainFleetShipAtStation(entry, dockedPath, now, silentComms) end
 		return
@@ -5484,7 +5484,7 @@ local function completeFleetMission(entry, simNow, silentComms)
 	if mission.domicile then mission.domicile = farOff end
 	if mission.station then mission.station = farOff end
 	if mission.backstation then mission.backstation = farOff end
-	mission:Remove()
+	mission:Remove("COMPLETED", "Completed by fleet vessel " .. entry.shipName)
 
 	if dockedPath then
 		maintainFleetShipAtStation(entry, dockedPath, now, silentComms)

@@ -30,12 +30,12 @@ local Calculator = utils.class("MissionUtils.Calculator")
 MissionUtils.Calculator = Calculator
 
 -- Default starting parameters (calibrated for Supercruise + real-time play)
-Calculator.baseDuration = 6 * Hours
+Calculator.baseDuration = 12 * Hours
 Calculator.baseReward = 0
 
 Calculator.inSystemTime = 4 * Hours
 Calculator.travelTimeAU = 0.5 * Hours
-Calculator.typHyperTime = 5 * Days
+Calculator.typHyperTime = 18 * Days
 Calculator.typHyperDist = 15
 
 Calculator.inSystemReward = 200
@@ -61,20 +61,19 @@ end
 ---@param urgency number scalar between 0..1 determining how urgent the mission is
 ---@param random number? optional scalar between 0..1 determining the random deviation of the result
 function Calculator:CalcTravelTime(station, location, urgency, random)
-	local distDur
-
+	local randFactor = (random and Engine.rand:Number(1.0 - random, 1.0 + random) or 1.0)
 	if station.path:IsSameSystem(location) then
 		local dist = math.sqrt(station:DistanceTo(location:GetSystemBody().body))
-		distDur = math.max((dist / AU_sqrt) * self.travelTimeAU, self.inSystemTime)
+		local distDur = math.max((dist / AU_sqrt) * self.travelTimeAU, self.inSystemTime)
+		return self.baseDuration + distDur * (1.5 - (urgency or 0)) * randFactor
 	else
-		distDur = (location:DistanceTo(Game.system) / self.typHyperDist) * self.typHyperTime
+		local dist = location:DistanceTo(Game.system)
+		local distDur = (dist / self.typHyperDist) * self.typHyperTime
+		local urgencyFactor = math.max(1.05, 1.5 - 0.4 * (urgency or 0))
+		local dur = self.baseDuration + distDur * urgencyFactor * randFactor
+		local minHyper = MissionUtils.TravelTime(dist, location)
+		return math.max(dur, minHyper)
 	end
-
-	local dur = self.baseDuration + distDur
-		* (1.5 - urgency)
-		* (random and Engine.rand:Number(1.0 - random, 1.0 + random) or 1.0)
-
-	return dur
 end
 
 -- Calculate the adjusted reward for a mission between the given station and the destination
@@ -202,6 +201,66 @@ function MissionUtils.TravelTimeLocal(distance)
 end
 
 --
+-- Function: EstimateShipHyperTime
+--
+-- Estimates the actual hyperjump travel time (in seconds) for a ship to cover
+-- `distance` light-years, accounting for single- or multi-hop routing and
+-- optional extra cargo mass.
+--
+---@param distance number distance in light years
+---@param ship? Ship defaults to Game.player
+---@param extraMass? number additional cargo mass in tons
+---@return number|nil jumpSec
+---@return integer|nil hops
+function MissionUtils.EstimateShipHyperTime(distance, ship, extraMass)
+	if not distance or distance <= 0.001 then
+		return 0, 0
+	end
+
+	ship = ship or Game.player
+	if not ship or not ship.GetInstalledHyperdrive then
+		return nil
+	end
+
+	local okD, drive = pcall(function() return ship:GetInstalledHyperdrive() end)
+	if not okD or not drive or not drive.GetDuration or not drive.GetMaximumRange then
+		return nil
+	end
+
+	local okR, maxRange = pcall(function() return drive:GetMaximumRange(ship) end)
+	if not okR or type(maxRange) ~= "number" or maxRange < 1.0 then
+		return nil
+	end
+
+	local hops, jumpSec
+	if distance <= maxRange * 0.92 then
+		hops = 1
+		local okT, dur = pcall(function() return drive:GetDuration(ship, distance, maxRange) end)
+		if not okT or type(dur) ~= "number" or dur <= 0 then
+			return nil
+		end
+		jumpSec = dur
+	else
+		local effDist = distance * 1.25
+		local hopLen = math.max(1.0, maxRange * 0.75)
+		hops = math.max(2, math.ceil(effDist / hopLen))
+		local perHopDist = effDist / hops
+		local okT, perHopSec = pcall(function() return drive:GetDuration(ship, perHopDist, maxRange) end)
+		if not okT or type(perHopSec) ~= "number" or perHopSec <= 0 then
+			return nil
+		end
+		jumpSec = perHopSec * hops + (hops - 1) * (1.5 * Hours)
+	end
+
+	if extraMass and extraMass > 0 then
+		local curMass = math.max(1, (ship.staticMass or 0) + (ship.fuelMassLeft or 0))
+		jumpSec = jumpSec * (((curMass + extraMass) / curMass) ^ 1.2)
+	end
+
+	return jumpSec, hops
+end
+
+--
 -- Function: TravelTime
 --
 -- Returns a standardized hyperspace travel time
@@ -217,23 +276,39 @@ end
 --   location - optional, the location in the target system
 --              must be a station or planet
 --
+--   opts     - optional table { extraMass = number }
+--
 -- Returns:
 --
 --   the travel time in seconds
 --
-function MissionUtils.TravelTime(distance, location)
+function MissionUtils.TravelTime(distance, location, opts)
 	local ltt
 
-	if location then
-		local sbody = location:GetSystemBody()
-		-- find the primary planet orbiting the star or gravpoint to calculate the local travel time
-		while sbody and sbody.parent and sbody.parent.superType ~= 'STAR' do sbody = sbody.parent end
-		ltt = sbody and MissionUtils.TravelTimeLocal(((sbody.periapsis or 0) + (sbody.apoapsis or 0)) / 2) or MissionUtils.TravelTimeLocal(AU)
+	if location and type(location.IsBodyPath) == "function" and location:IsBodyPath() and type(location.GetSystemBody) == "function" then
+		local ok, sbody = pcall(function() return location:GetSystemBody() end)
+		if ok and sbody then
+			-- find the primary planet orbiting the star or gravpoint to calculate the local travel time
+			while sbody and sbody.parent and sbody.parent.superType ~= 'STAR' do sbody = sbody.parent end
+			ltt = sbody and MissionUtils.TravelTimeLocal(((sbody.periapsis or 0) + (sbody.apoapsis or 0)) / 2) or MissionUtils.TravelTimeLocal(AU)
+		else
+			ltt = MissionUtils.TravelTimeLocal(AU)
+		end
 	else
 		ltt = MissionUtils.TravelTimeLocal(AU)
 	end
 
-	return 12 * Hours + distance * 0.45 * Days + ltt
+	if not distance or distance <= 0.001 then
+		return ltt + 4 * Hours
+	end
+
+	local baselineHyper = 12 * Hours + distance * 1.25 * Days
+	local extraMass = (type(opts) == "table" and opts.extraMass) or 0
+	local shipHyper = MissionUtils.EstimateShipHyperTime(distance, Game.player, extraMass)
+	local shipHyperWithMargin = shipHyper and (shipHyper * 1.50 + 12 * Hours) or 0
+	local hyperTime = math.max(baselineHyper, shipHyperWithMargin)
+
+	return hyperTime + ltt + 4 * Hours
 end
 
 function MissionUtils.CountStationAds(adsTable, station)
@@ -247,11 +322,15 @@ function MissionUtils.CountStationAds(adsTable, station)
 	return count
 end
 
-function MissionUtils.CalcBoardTimeout(now, dueDurationSec, maxBoardHours)
+function MissionUtils.CalcBoardTimeout(now, dueDurationSec, maxBoardHours, minRemainingSec)
 	local tNow = now or Game.time or 0
 	local maxSec = (maxBoardHours or 36) * Hours
 	local dur = math.max(0, tonumber(dueDurationSec) or 0)
-	return tNow + math.max(15 * 60, math.min(maxSec, dur * 0.45))
+	local waitCap = math.min(maxSec, dur * 0.20)
+	if type(minRemainingSec) == "number" then
+		waitCap = math.min(waitCap, math.max(15 * 60, dur - minRemainingSec))
+	end
+	return tNow + math.max(15 * 60, waitCap)
 end
 
 function MissionUtils.IsAdExpired(ad, now)
@@ -267,12 +346,28 @@ function MissionUtils.IsAdExpired(ad, now)
 end
 
 function MissionUtils.SetupOverdueTimer(mission)
+	if not mission or type(mission.due) ~= "number" then return end
+	mission._overdueCancelled = nil
 	if Game.time < mission.due then
 		Timer:CallAt(mission.due, function ()
-			if mission and mission.status then
-				mission.status = 'FAILED'
+			if mission and not mission._overdueCancelled and mission.status
+				and mission.status ~= 'COMPLETED'
+				and mission.status ~= 'FAILED'
+				and mission.status ~= 'CANCELLED'
+			then
+				if mission.SetStatus then
+					mission:SetStatus('FAILED', 'Deadline expired')
+				else
+					mission.status = 'FAILED'
+				end
 			end
 		end)
+	end
+end
+
+function MissionUtils.RemoveOverdueTimer(mission)
+	if mission then
+		mission._overdueCancelled = true
 	end
 end
 

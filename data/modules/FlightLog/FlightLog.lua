@@ -27,6 +27,7 @@ local MaxTotalNonCustomElements = 3000
 -- private data - the log itself
 ---@type FlightLogEntry.Base[]
 local FlightLogData = {}
+local missionLogSeq = 0
 
 local FlightLog = {}
 
@@ -352,11 +353,145 @@ end
 -- onEnterSystem
 local AddSystemArrivalToLog = function (ship)
 	FlightLog.AddEntry( FlightLogEntry.System.New( Game.system.path, Game.time, nil, nil ) )
+	FlightLog.SyncActiveMissions()
 end
 
 -- onPlayerDocked
 local AddStationToLog = function (ship, station)
 	FlightLog.AddEntry( FlightLogEntry.Station.New( station.path, Game.time, PlayerState.GetMoney(), nil ) )
+	FlightLog.SyncActiveMissions()
+end
+
+local function extractOriginInfo()
+	local originSystem = (Game.system and Game.system.path) or nil
+	local originStation = ""
+	if Game.player and Game.player:exists() and Game.player:GetFlightState() == "DOCKED" then
+		local st = Game.player:GetDockedWith()
+		if st and st:exists() then
+			originStation = st.label or ""
+		end
+	end
+	return originSystem, originStation
+end
+
+local function extractDestinationLabel(dest)
+	if not dest then return "" end
+	if type(dest) == "string" then return dest end
+	if type(dest) == "userdata" then
+		local ok, text = pcall(function()
+			local sys = dest:GetStarSystem()
+			local sysName = sys and sys.name or ""
+			if dest.bodyIndex and dest:IsBodyPath() then
+				local sbody = dest:GetSystemBody()
+				if sbody and sbody.name then
+					return (sysName ~= "") and (sbody.name .. ", " .. sysName) or sbody.name
+				end
+			end
+			return sysName
+		end)
+		if ok and text then return text end
+	end
+	return ""
+end
+
+---@param logId string
+---@return FlightLogEntry.Mission|nil
+function FlightLog.FindMissionEntry(logId)
+	if not logId or logId == "" then return nil end
+	for _, entry in ipairs(FlightLogData) do
+		if entry:GetType() == "Mission" and entry.missionId == logId then
+			return entry
+		end
+	end
+	return nil
+end
+
+---@param mission table
+---@return FlightLogEntry.Mission|nil
+function FlightLog.RecordMissionAccepted(mission)
+	if not mission then return nil end
+	if mission._logId then
+		local existing = FlightLog.FindMissionEntry(mission._logId)
+		if existing then
+			existing:SetStatus(mission.status or "ACTIVE", nil, {
+				destination = mission.destination or mission.location,
+				due = mission.due,
+				reward = mission.reward,
+			})
+			return existing
+		end
+	end
+
+	missionLogSeq = missionLogSeq + 1
+	local logId = string.format("M-%d-%d", math.floor(Game.time or 0), missionLogSeq)
+	mission._logId = logId
+
+	local missionType = (mission.GetTypeDescription and mission:GetTypeDescription()) or mission.type or "Mission"
+	local status = mission.status or "ACTIVE"
+	local clientName = (mission.client and mission.client.name) or ""
+	local originSystem, originStation = extractOriginInfo()
+	local dest = mission.destination or mission.location
+	local destLabel = extractDestinationLabel(dest)
+
+	local entry = FlightLogEntry.Mission.New(
+		logId,
+		missionType,
+		status,
+		clientName,
+		originSystem,
+		originStation,
+		dest,
+		destLabel,
+		Game.time or 0,
+		mission.due,
+		mission.reward
+	)
+	FlightLog.AddEntry(entry)
+	return entry
+end
+
+---@param mission table
+---@param newStatus string?
+---@param note string?
+function FlightLog.UpdateMissionStatus(mission, newStatus, note)
+	if not mission then return end
+	local entry = mission._logId and FlightLog.FindMissionEntry(mission._logId)
+	if not entry then
+		entry = FlightLog.RecordMissionAccepted(mission)
+	end
+	if entry then
+		entry:SetStatus(newStatus or mission.status or "ACTIVE", note, {
+			destination = mission.destination or mission.location,
+			due = mission.due,
+			reward = mission.reward,
+		})
+	end
+end
+
+---@param mission table
+function FlightLog.RemoveMissionEntry(mission)
+	if not mission or not mission._logId then return end
+	local entry = FlightLog.FindMissionEntry(mission._logId)
+	if entry then
+		FlightLog:RemoveEntry(entry)
+	end
+end
+
+function FlightLog.SyncActiveMissions()
+	local player = Character.persistent and Character.persistent.player
+	if not player or not player.missions then return end
+	for _, mission in pairs(player.missions) do
+		local entry = mission._logId and FlightLog.FindMissionEntry(mission._logId)
+		if not entry then
+			FlightLog.RecordMissionAccepted(mission)
+		else
+			local curStatus = mission.status or "ACTIVE"
+			local curDest = mission.destination or mission.location
+			if entry.status ~= curStatus or (curDest ~= nil and entry.destination ~= curDest) then
+				FlightLog.UpdateMissionStatus(mission, curStatus)
+			end
+		end
+	end
 end
 
 -- Method: RecordTransaction
@@ -410,7 +545,19 @@ local loaded_data
 local onGameStart = function ()
 
 	if loaded_data then
-		FlightLogData = loaded_data.Data
+		FlightLogData = loaded_data.Data or {}
+		missionLogSeq = loaded_data.MissionLogSeq or 0
+	end
+
+	if missionLogSeq == 0 then
+		for _, e in ipairs(FlightLogData) do
+			if e:GetType() == "Mission" and e.missionId then
+				local seq = tonumber(string.match(e.missionId, "%-(%d+)$"))
+				if seq and seq > missionLogSeq then
+					missionLogSeq = seq
+				end
+			end
+		end
 	end
 
 	NonCustomElementCount = 0
@@ -421,16 +568,19 @@ local onGameStart = function ()
 	end
 
 	loaded_data = nil
+	FlightLog.SyncActiveMissions()
 end
 
 local onGameEnd = function ()
 	FlightLogData = {}
 	NonCustomElementCount = 0
+	missionLogSeq = 0
 end
 
 local serialize = function ()
 	return {
 		Data = FlightLogData,
+		MissionLogSeq = missionLogSeq,
 	}
 end
 

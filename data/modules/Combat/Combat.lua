@@ -265,7 +265,7 @@ local makeAdvert = function (station)
 	reward = MissionUtils.ApplyFactionReward(reward, factionName)
 	reward = utils.round(reward, 100)
 	time = Engine.rand:Number(1.5*24*60*60, 4*24*60*60)
-	due = time + MissionUtils.TravelTime(dist, location) * 1.6 * (1.35 - 0.4 * urgency)
+	due = time + MissionUtils.TravelTime(dist, location) * 2.1 * (1.35 - 0.30 * urgency)
 	timeout = MissionUtils.CalcBoardTimeout(Game.time, due, 48)
 	due = utils.round(due + Game.time, 900)
 
@@ -446,10 +446,12 @@ local finishMission = function (ref, mission)
 	local delta_reputation = 0
 	local standingDelta = (mission.flavour and (mission.flavour.id == "POLICE" or mission.flavour.id == "MILITARY")) and 8 or 4
 	if Game.time > mission.due then
+		mission.status = "FAILED"
 		Comms.ImportantMessage(l["FAILUREMSG_" .. Engine.rand:Integer(1, MissionUtils.getNumberOfFlavours(l, "FAILUREMSG"))], mission.client.name)
 		delta_reputation = -2.5
 		FactionStanding.Adjust(mission.factionName, -standingDelta, "Combat contract failed")
 	elseif mission.complete then
+		mission.status = "COMPLETED"
 		Comms.ImportantMessage(l["SUCCESSMSG_" .. Engine.rand:Integer(1, MissionUtils.getNumberOfFlavours(l, "SUCCESSMSG"))], mission.client.name)
 		delta_reputation = 2.5
 		PlayerState.AddMoney(mission.reward)

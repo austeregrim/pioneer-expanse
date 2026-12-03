@@ -114,7 +114,7 @@ local function makeAdvert(station)
 	local reward = requireBodyScan
 		and (math.floor((8000 + dist * 250) / 100) * 100)
 		or (math.floor((3500 + dist * 150) / 100) * 100)
-	local dueDur = MissionUtils.TravelTime(dist) * 1.8 + (requireBodyScan and 3 or 2) * 86400
+	local dueDur = MissionUtils.TravelTime(dist) * 2.1 + (requireBodyScan and 3 or 2) * 86400
 	local due = math.floor((Game.time + dueDur) / 900 + 0.5) * 900
 	local timeout = MissionUtils.CalcBoardTimeout(Game.time, dueDur, 48)
 

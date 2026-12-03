@@ -1207,7 +1207,7 @@ local makeAdvert = function (station, manualFlavour, closestplanets)
 		if not planet_target then return nil end
 		location = planet_target
 		dist = system_local:DistanceTo(system_target)
-		due = MissionUtils.TravelTime(dist) * Engine.rand:Number(1.0, 1.3)
+		due = MissionUtils.TravelTime(dist, location) * 2.1 * Engine.rand:Number(1.0, 1.3)
 	end
 
 	-- Create message string for the cases where the target landed on a planet that is higher gravity (> 1.2 g)
@@ -1417,6 +1417,7 @@ local closeMission = function (mission)
 
 	-- if mission due date has passed
 	if Game.time > mission.due then
+		mission.status = "FAILED"
 		Comms.ImportantMessage(mission.flavour.failuremsg)
 		Character.persistent.player.reputation = Character.persistent.player.reputation - delta_reputation
 		FactionStanding.Adjust(mission.factionName, -4, "Rescue contract overdue")
@@ -1428,6 +1429,7 @@ local closeMission = function (mission)
 	-- if mission was aborted (target destroyed)
 	elseif missionStatus(mission) == "ABORT" then
 		if mission.target_destroyed == "BY_PLAYER" then
+			mission.status = "FAILED"
 			Comms.ImportantMessage(l.PLAYER_DESTROYED_TARGET)
 			Character.persistent.player.reputation = Character.persistent.player.reputation - 2*delta_reputation
 			FactionStanding.Adjust(mission.factionName, -15, "Destroyed distress vessel")
@@ -1435,6 +1437,7 @@ local closeMission = function (mission)
 			            Character.persistent.player.reputation, Character.persistent.player.killcount)
 			removeMission(mission)
 		else
+			mission.status = "COMPLETED"
 			local destroyedtxt = string.interp(l.ACCIDENT_DESTROYED_TARGET, {shiplabel = mission.shiplabel})
 			Comms.ImportantMessage(destroyedtxt)
 			local partialReward = mission.reward/2
@@ -1451,6 +1454,7 @@ local closeMission = function (mission)
 	else
 		-- mission has been completed
 		if missionStatus(mission) == "COMPLETE" then
+			mission.status = "COMPLETED"
 			local successtxt = string.interp(mission.flavour.successmsg, {cash = Format.Money(mission.reward)})
 			Comms.ImportantMessage(successtxt)
 			PlayerState.AddMoney(mission.reward)

@@ -228,7 +228,7 @@ local makeAdvert = function (station)
 	local urgency = Engine.rand:Number(1)
 	local ns = location:GetStarSystem().numberOfStations
 	local reward = math.ceil(dist * (typical_reward + ns) * (1 + risk) * (1.5 + urgency) * Engine.rand:Number(0.8, 1.2))
-	local dueDur = math.min(3 * 86400, ns * 4 * 3600) + MissionUtils.TravelTime(dist) * 1.4 * (1.35 - 0.4 * urgency) * Engine.rand:Number(0.9, 1.1)
+	local dueDur = math.min(3 * 86400, ns * 4 * 3600) + MissionUtils.TravelTime(dist, location) * 2.1 * (1.35 - 0.30 * urgency) * Engine.rand:Number(0.95, 1.15)
 	local timeout = MissionUtils.CalcBoardTimeout(Game.time, dueDur, 48)
 	local due = Game.time + dueDur
 
@@ -438,6 +438,7 @@ local onPlayerDocked = function (player, station)
 				local reputation = 2
 				local oldReputation = Character.persistent.player.reputation
 				if Game.time <= mission.due then
+					mission.status = "COMPLETED"
 					if mission.surprise then
 						if mission.flavour.ship then
 							msg = string.interp(l["SUCCESS_ATK_" .. Engine.rand:Integer(1, MissionUtils.getNumberOfFlavours(l, "SUCCESS_ATK"))], { wanted = mission.wanted.name })
@@ -456,6 +457,7 @@ local onPlayerDocked = function (player, station)
 					end
 					FactionStanding.ApplyMissionOutcome(mission.factionName, 3, mission.destFactionName, "Missing person contract completed")
 				else
+					mission.status = "FAILED"
 					msg = string.interp(l["FAILUREMSG_" .. Engine.rand:Integer(1, MissionUtils.getNumberOfFlavours(l, "FAILUREMSG"))], { wanted = mission.wanted.name })
 					Comms.ImportantMessage(msg, mission.client.name)
 					Character.persistent.player.reputation = Character.persistent.player.reputation - reputation

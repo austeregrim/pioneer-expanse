@@ -88,7 +88,7 @@ MissionCalc:SetParams({
 	travelTimeAU = 1 * MissionUtils.Hours,
 	inSystemReward = local_reward,
 
-	hyperspaceTime = 12 * MissionUtils.Days,
+	hyperspaceTime = 36 * MissionUtils.Days,
 	hyperspaceDist = max_scout_dist,
 	hyperspaceReward = hyperspace_reward
 })
@@ -571,7 +571,7 @@ local makeAdvert = function (station)
 		info = calcSurfaceScanMission(missionBody, difficulty, flavour.reward)
 	end
 
-	local dueDur = days * MissionUtils.Days + MissionCalc:CalcTravelTime(station, location, urgency, 0.1) * 1.6
+	local dueDur = days * MissionUtils.Days + MissionCalc:CalcTravelTime(station, location, urgency, 0.1) * (flavour.localscout and 1.6 or 2.1)
 	due = utils.round(Game.time + dueDur, 900)
 	local timeout = MissionUtils.CalcBoardTimeout(Game.time, dueDur, flavour.localscout and 18 or 48)
 	reward = info.reward + MissionCalc:CalcReward(station, location, urgency, difficulty - 1.0, 0.2) * 1.6

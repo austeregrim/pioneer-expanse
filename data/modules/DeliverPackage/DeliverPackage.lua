@@ -311,7 +311,7 @@ local makeAdvert = function (station, manualFlavour, nearbystations)
 		location = nearbysystems[Engine.rand:Integer(1,#nearbysystems)]
 		dist = location:DistanceTo(Game.system)
 		reward = ((dist / max_delivery_dist) * typical_reward * (1+risk) * (1.5+urgency) * Engine.rand:Number(0.8,1.2))
-		due = MissionUtils.TravelTime(dist, location) * (1.35 - 0.45*urgency) * Engine.rand:Number(0.9,1.1)
+		due = MissionUtils.TravelTime(dist, location) * (1.45 - 0.35*urgency) * Engine.rand:Number(0.95, 1.15)
 	end
 	if not flav.covert then
 		reward = MissionUtils.ApplyFactionReward(reward, issuingFaction)
@@ -453,12 +453,14 @@ local onPlayerDocked = function (player, station)
 			local isLocal = flav and flav.localdelivery
 			local isCovert = flav and flav.covert
 			if Game.time > mission.due then
+				mission.status = "FAILED"
 				Comms.ImportantMessage(flav.failuremsg, mission.client.name)
 				Character.persistent.player.reputation = Character.persistent.player.reputation - reward
 				if not isCovert then
 					FactionStanding.Adjust(mission.factionName, -(isLocal and 2 or 3), "Package delivery failed")
 				end
 			else
+				mission.status = "COMPLETED"
 				Comms.ImportantMessage(flav.successmsg, mission.client.name)
 				PlayerState.AddMoney(mission.reward)
 				local okTax, TaxAuthority = pcall(require, 'modules.Economy.TaxAuthority')
