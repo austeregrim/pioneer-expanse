@@ -94,6 +94,8 @@ local function getEntryTitle(entry)
 		end
 	elseif eType == "Transaction" then
 		return entry.title or entry:GetLocalizedName()
+	elseif eType == "Mission" then
+		return entry.GetHeadline and entry:GetHeadline() or (entry.missionType or entry:GetLocalizedName())
 	end
 	return entry:GetLocalizedName()
 end
@@ -105,6 +107,18 @@ local function getEntryCategoryBadge(eType, entry)
 		return "[STATION]", colors.econProfit
 	elseif eType == "Custom" then
 		return "[COMMANDER'S LOG]", colors.maneuver
+	elseif eType == "Mission" then
+		local st = entry and entry.status or "ACTIVE"
+		if st == "COMPLETED" then
+			return "[MISSION · COMPLETED]", colors.econProfit
+		elseif st == "FAILED" then
+			return "[MISSION · FAILED]", colors.alertRed or colors.danger
+		elseif st == "PENDING_RETURN" then
+			return "[MISSION · RETURN]", colors.alertYellow
+		elseif st == "CANCELLED" or st == "ABANDONED" then
+			return "[MISSION · CANCELLED]", colors.alertOrange or colors.fontDim
+		end
+		return "[MISSION · ACTIVE]", colors.uiPrimaryLight
 	elseif eType == "Transaction" then
 		local cat = entry and entry.category
 		local catBadge = cat and ("[" .. cat .. "]") or "[FINANCIAL]"
@@ -136,6 +150,8 @@ local function getEntryIcon(eType, entry)
 		return icons.comms or icons.bbs or icons.docking
 	elseif eType == "Custom" then
 		return icons.bookmark or icons.pencil
+	elseif eType == "Mission" then
+		return icons.star or icons.bbs or icons.bookmark
 	elseif eType == "Transaction" then
 		local cat = entry and entry.category
 		if cat == "SHIP_LOSS" then
@@ -156,6 +172,7 @@ local function renderFilterBar()
 	ui.horizontalGroup(function()
 		local pillLabels = {
 			{ id = "ALL", label = "All Logs" },
+			{ id = "Mission", label = l.MISSIONS or "Missions" },
 			{ id = "Transaction", label = "Operations & Events" },
 			{ id = "System", label = l.LOG_SYSTEM or "Systems" },
 			{ id = "Station", label = l.LOG_STATION or "Stations" },
@@ -179,7 +196,7 @@ local function renderFilterBar()
 		ui.sameLine(0, widgetSizes.controlSpacing.x)
 
 		if ui.button((l.LOG_EXPORT or "Export") .. "##exportBtn", Vector2(0, 0)) then
-			local incSet = { System = true, Custom = true, Station = true, Transaction = true }
+			local incSet = { System = true, Custom = true, Station = true, Transaction = true, Mission = true }
 			FlightLogExporter.Export(incSet, earliestFirst, true, exportHtml)
 		end
 	end)
@@ -276,7 +293,24 @@ local logTable = Table.New("FlightLogTable", false, {
 			-- Line 3: Summary text preview
 			ui.withFont(pionillium.body, function()
 				local preview = entry.entry or ""
-				if preview == "" and eType == "Custom" and entry.location and entry.location[1] then
+				if eType == "Mission" then
+					local parts = {}
+					local stLabel = entry.GetStatusLabel and entry:GetStatusLabel() or (entry.status or "Active")
+					table.insert(parts, "Status: " .. stLabel)
+					if entry.clientName and entry.clientName ~= "" then
+						table.insert(parts, "Client: " .. entry.clientName)
+					end
+					if entry.resolvedTime then
+						table.insert(parts, "Resolved: " .. (entry.formatDate(entry.resolvedTime) or "---"))
+					elseif type(entry.due) == "number" and entry.due > 0 then
+						table.insert(parts, "Due: " .. (entry.formatDate(entry.due) or "---"))
+					end
+					if type(entry.reward) == "number" and entry.reward > 0 then
+						table.insert(parts, "Reward: " .. Format.Money(entry.reward))
+					end
+					local statusSummary = table.concat(parts, " | ")
+					preview = (preview ~= "") and (statusSummary .. " — " .. preview) or statusSummary
+				elseif preview == "" and eType == "Custom" and entry.location and entry.location[1] then
 					preview = entry.composeLocationString(entry.location)
 				elseif preview == "" and eType == "Transaction" then
 					local amtStr = (entry.amount and entry.amount >= 0 and "+" or "") .. Format.Money(entry.amount or 0)
@@ -351,8 +385,12 @@ local function renderDetailsPanel(activeItem)
 			if pair[1] and pair[2] then
 				ui.textColored(colors.fontDim, string.gsub(pair[1], ":", "") .. ":")
 				ui.sameLine()
-				ui.text(pair[2])
-				if entry.systemp and (string.find(pair[1], "System") or string.find(pair[1], "Station") or string.find(pair[1], "Facility") or string.find(pair[1], "Location")) then
+				if eType == "Mission" and pair[1] == (l.STATUS or "Status") then
+					ui.textColored(catColor, pair[2])
+				else
+					ui.text(pair[2])
+				end
+				if entry.systemp and (string.find(pair[1], "System") or string.find(pair[1], "Station") or string.find(pair[1], "Facility") or string.find(pair[1], "Location") or string.find(pair[1], "Destination")) then
 					local bId = getBookmarkForPath(entry.systemp)
 					local bmTooltip = bId and "Bookmarked in Sector Map (Click to remove)" or "Bookmark system in Sector Map"
 					ui.sameLine(nil, 6)
@@ -427,8 +465,11 @@ local function renderDetailsPanel(activeItem)
 end
 
 local function drawScreen()
+	if FlightLog.SyncActiveMissions then
+		FlightLog.SyncActiveMissions()
+	end
 	local allEntries = {}
-	local incSet = { System = true, Custom = true, Station = true, Transaction = true }
+	local incSet = { System = true, Custom = true, Station = true, Transaction = true, Mission = true }
 	local idx = 0
 	for entry in FlightLog:GetLogEntries(incSet, nil, earliestFirst) do
 		idx = idx + 1
@@ -443,6 +484,13 @@ local function drawScreen()
 				match = string.find(string.lower(title or ""), query, 1, true)
 					or string.find(string.lower(timeStr or ""), query, 1, true)
 					or string.find(string.lower(note or ""), query, 1, true)
+					or (eType == "Mission" and (
+						string.find(string.lower(entry.status or ""), query, 1, true)
+						or string.find(string.lower(entry:GetStatusLabel() or ""), query, 1, true)
+						or string.find(string.lower(entry.missionType or ""), query, 1, true)
+						or string.find(string.lower(entry.clientName or ""), query, 1, true)
+						or string.find(string.lower(entry.destinationLabel or ""), query, 1, true)
+					))
 			end
 			if match then
 				table.insert(allEntries, {

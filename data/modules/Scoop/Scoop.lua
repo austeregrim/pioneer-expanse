@@ -768,6 +768,7 @@ local onPlayerDocked = function (player, station)
 		-- remove stale missions, if any
 		-- all cargo related to flavour 1 and 2 scooped or destroyed
 		elseif mission.reward < 0 and mission.location == nil then
+			mission.status = "FAILED"
 			mission:Remove()
 			missions[ref] = nil
 		end

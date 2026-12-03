@@ -283,6 +283,9 @@ local function populateStationAds(station)
 			if pickedComm and needed > 0 then
 				local amount = math.min(needed, Engine.rand:Integer(10, 32))
 				local reward = math.floor(amount * (pickedComm.price or 100) * 1.45 + distFromHere * 180 + 1800)
+				local haulDur = (distFromHere <= 0.01)
+					and (12 * Hours)
+					or (MissionUtils.TravelTime(distFromHere, stagingSp, { extraMass = amount }) * 1.25)
 				postAdvert(station, {
 					kind = "EXPANSION_HAUL",
 					domicileKey = tostring(station.path),
@@ -298,8 +301,8 @@ local function populateStationAds(station)
 					cargotype = pickedComm,
 					amount = amount,
 					reward = reward,
-					due = now + math.max(12, math.floor(distFromHere * 2.5 + 16)) * Hours,
-					expiresAt = now + 24 * Hours,
+					due = now + haulDur,
+					expiresAt = MissionUtils.CalcBoardTimeout(now, haulDur, 24),
 				})
 				existingCount = existingCount + 1
 			end
@@ -309,6 +312,10 @@ local function populateStationAds(station)
 		if existingCount < MAX_STATION_ADS and targetSp and distFromHere <= 30.0
 			and (proj.status == "CONVOY_TRANSIT" or (proj.progress or 0) >= 80.0) then
 			local reward = 18000 + (proj.tier or 1) * 9500
+			local dTarget = Game.system:DistanceTo(targetSp)
+			local escortDur = ((dTarget <= 0.01)
+				and (24 * Hours)
+				or (MissionUtils.TravelTime(dTarget, targetSp) * 1.35)) + 24 * Hours
 			postAdvert(station, {
 				kind = "CONVOY_ESCORT",
 				domicileKey = tostring(station.path),
@@ -319,8 +326,8 @@ local function populateStationAds(station)
 				targetName = proj.targetName,
 				stationName = proj.stationName,
 				reward = reward,
-				due = now + 72 * Hours,
-				expiresAt = now + 24 * Hours,
+				due = now + escortDur,
+				expiresAt = MissionUtils.CalcBoardTimeout(now, escortDur, 24),
 			})
 			existingCount = existingCount + 1
 		end
@@ -331,6 +338,9 @@ local function populateStationAds(station)
 			local dTarget = Game.system:DistanceTo(targetSp)
 			if dTarget <= 35.0 and (proj.status == "CONVOY_TRANSIT" or (proj.progress or 0) >= 75.0) then
 				local reward = 22000 + (proj.tier or 1) * 11000
+				local sabDur = ((dTarget <= 0.01)
+					and (24 * Hours)
+					or (MissionUtils.TravelTime(dTarget, targetSp) * 1.35)) + 24 * Hours
 				postAdvert(station, {
 					kind = "CONVOY_SABOTAGE",
 					domicileKey = tostring(station.path),
@@ -342,8 +352,8 @@ local function populateStationAds(station)
 					targetName = proj.targetName,
 					stationName = proj.stationName,
 					reward = reward,
-					due = now + 72 * Hours,
-					expiresAt = now + 24 * Hours,
+					due = now + sabDur,
+					expiresAt = MissionUtils.CalcBoardTimeout(now, sabDur, 24),
 				})
 				existingCount = existingCount + 1
 			end
@@ -356,6 +366,10 @@ local function populateStationAds(station)
 			if outp.flipped and outp.systemPath then
 				local osp = deserializePath(outp.systemPath)
 				if osp then
+					local dOutpost = Game.system:DistanceTo(osp)
+					local recDur = ((dOutpost <= 0.01)
+						and (48 * Hours)
+						or (MissionUtils.TravelTime(dOutpost, osp) * 1.45)) + 48 * Hours
 					postAdvert(station, {
 						kind = "OUTPOST_RECLAMATION",
 						domicileKey = tostring(station.path),
@@ -365,8 +379,8 @@ local function populateStationAds(station)
 						targetName = outp.systemName,
 						stationName = outp.stationName,
 						reward = 55000,
-						due = now + 120 * Hours,
-						expiresAt = now + 48 * Hours,
+						due = now + recDur,
+						expiresAt = MissionUtils.CalcBoardTimeout(now, recDur, 48),
 					})
 					existingCount = existingCount + 1
 					break
@@ -510,6 +524,7 @@ Event.Register("onShipDocked", function(ship, station)
 						m.amount, comm:GetName(), Format.Money(m.reward, false)),
 					m.factionName .. " Logistics"
 				)
+				m.status = "COMPLETED"
 				removeMissionAt(i)
 			end
 		end
@@ -530,6 +545,7 @@ Event.Register("onShipDestroyed", function(ship, attacker)
 					if MacroEngine and MacroEngine.ResolveConvoyEscort and m.projectId then
 						pcall(MacroEngine.ResolveConvoyEscort, m.projectId, false)
 					end
+					m.status = "FAILED"
 					removeMissionAt(i)
 				elseif enc.hostiles[ship] then
 					enc.hostiles[ship] = nil
@@ -544,6 +560,7 @@ Event.Register("onShipDestroyed", function(ship, attacker)
 								m.targetName, Format.Money(m.reward, false)),
 							m.factionName .. " Command"
 						)
+						m.status = "COMPLETED"
 						removeMissionAt(i)
 					end
 				end
@@ -559,6 +576,7 @@ Event.Register("onShipDestroyed", function(ship, attacker)
 						string.format("Target constructor destroyed! +%s privateer bounty credited.", Format.Money(m.reward, false)),
 						(m.factionName or "Privateer") .. " Bureau"
 					)
+					m.status = "COMPLETED"
 					removeMissionAt(i)
 				end
 			elseif m.kind == "OUTPOST_RECLAMATION" and enc.hostiles[ship] then
@@ -573,6 +591,7 @@ Event.Register("onShipDestroyed", function(ship, attacker)
 						string.format("%s reclaimed! +%s bounty credited.", m.stationName or "Outpost", Format.Money(m.reward, false)),
 						(m.factionName or "Command") .. " Directorate"
 					)
+					m.status = "COMPLETED"
 					removeMissionAt(i)
 				end
 			end

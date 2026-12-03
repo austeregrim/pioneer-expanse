@@ -265,6 +265,8 @@ FlightLog.reader = Helpers.versioned {{
 				table.insert(value.System, entryWithSafeSystemPath(entry))
 			elseif entryType == 'FlightLogEntry.Station' then
 				table.insert(value.Station, entryWithSafeSystemPath(entry))
+			elseif entryType == 'FlightLogEntry.Transaction' or entryType == 'FlightLogEntry.Mission' then
+				-- skip non-transferable operational logs
 			else
 				return nil, lui.UNKNOWN_STATION_LOG_ENTRY_FORMAT
 			end

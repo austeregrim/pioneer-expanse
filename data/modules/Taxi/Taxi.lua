@@ -331,7 +331,7 @@ local makeAdvert = function (station)
 		reward = MissionUtils.ApplyFactionReward(reward, issuingFaction)
 	end
 	reward = utils.round(reward, 50)
-	due = MissionUtils.TravelTime(dist) * (1.30 - 0.40 * urgency) * Engine.rand:Number(0.9,1.1)
+	due = MissionUtils.TravelTime(dist) * (1.40 - 0.30 * urgency) * Engine.rand:Number(0.95, 1.15)
 	timeout = MissionUtils.CalcBoardTimeout(Game.time, due, 36)
 	due = utils.round(due + Game.time, 900)
 
@@ -449,12 +449,14 @@ local onPlayerDocked = function (player, station)
 			local oldReputation = Character.persistent.player.reputation
 			local isCovert = flavours[mission.flavour] and flavours[mission.flavour].covert
 			if Game.time > mission.due then
+				mission.status = "FAILED"
 				Comms.ImportantMessage(flavours[mission.flavour].failuremsg, mission.client.name)
 				Character.persistent.player.reputation = Character.persistent.player.reputation - 2
 				if not isCovert then
 					FactionStanding.Adjust(mission.factionName, -3, "Passenger transport failed")
 				end
 			else
+				mission.status = "COMPLETED"
 				Comms.ImportantMessage(flavours[mission.flavour].successmsg, mission.client.name)
 				PlayerState.AddMoney(mission.reward)
 				local okTax, TaxAuthority = pcall(require, 'modules.Economy.TaxAuthority')
@@ -487,6 +489,7 @@ local onPlayerUndocked = function (player, station)
         if numPassengers < #mission.group then
             remove_passengers(mission.group)
 
+            mission.status = "FAILED"
             Comms.ImportantMessage(l.HEY_YOU_ARE_GOING_TO_PAY_FOR_THIS, mission.client.name)
             mission:Remove()
             missions[ref] = nil

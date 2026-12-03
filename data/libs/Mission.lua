@@ -24,6 +24,12 @@ local l = Lang.GetResource("ui-core")
 -- Registered mission type data go here
 local MissionRegister = {}
 
+local function getFlightLog()
+	local ok, mod = pcall(require, 'modules.FlightLog.FlightLog')
+	if ok and mod then return mod end
+	return nil
+end
+
 local Mission
 Mission = {
 --
@@ -190,7 +196,21 @@ Mission = {
 		if not (type(newMission.reward) == "number") then newMission.reward = nil end
 		if not (type(newMission.destination) == "string" or type(newMission.destination) == "userdata") then newMission.destination = Game.system.path end
 		table.insert(Character.persistent.player.missions,newMission)
+		local fl = getFlightLog()
+		if fl and fl.RecordMissionAccepted then
+			pcall(fl.RecordMissionAccepted, newMission)
+		end
 		return newMission;
+	end,
+
+	SetStatus = function (self, newStatus, note)
+		if newStatus then
+			self.status = newStatus
+		end
+		local fl = getFlightLog()
+		if fl and fl.UpdateMissionStatus then
+			pcall(fl.UpdateMissionStatus, self, self.status, note)
+		end
 	end,
 --
 -- Method: Remove
@@ -204,7 +224,21 @@ Mission = {
 -- > ourMission:Remove() -- Remove mission from list
 -- > ourMission = nil    -- Remove our reference too
 --
-	Remove = function (self)
+	Remove = function (self, finalStatus, note)
+		self._overdueCancelled = true
+		local resolvedStatus = finalStatus or self.status
+		if resolvedStatus == nil or resolvedStatus == "ACTIVE" or resolvedStatus == "PENDING_RETURN" then
+			if type(self.due) == "number" and Game.time and Game.time > self.due then
+				resolvedStatus = "FAILED"
+			else
+				resolvedStatus = "COMPLETED"
+			end
+		end
+		self.status = resolvedStatus
+		local fl = getFlightLog()
+		if fl and fl.UpdateMissionStatus then
+			pcall(fl.UpdateMissionStatus, self, resolvedStatus, note)
+		end
 		for k,v in pairs(Character.persistent.player.missions) do
 			if v == self then
 				table.remove(Character.persistent.player.missions,k)

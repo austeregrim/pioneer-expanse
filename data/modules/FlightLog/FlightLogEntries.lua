@@ -450,4 +450,269 @@ function FlightLogEntry.Transaction:GetDataPairs(earliest_first)
 	return o
 end
 
+local function isSentinelPath(p)
+	if type(p) ~= "userdata" then return false end
+	local ok, sx, sy, sz = pcall(function()
+		return p.sectorX, p.sectorY, p.sectorZ
+	end)
+	if not ok or not sx then return false end
+	return math.abs(sx) >= 90000 or math.abs(sy or 0) >= 90000 or math.abs(sz or 0) >= 90000
+end
+
+local function resolveMissionSystemPath(destination, originSystem)
+	if type(destination) == "userdata" and not isSentinelPath(destination) then
+		return destination
+	end
+	if type(originSystem) == "userdata" and not isSentinelPath(originSystem) then
+		return originSystem
+	end
+	return nil
+end
+
+local function formatMissionDestination(dest, fallbackLabel)
+	if type(dest) == "string" and dest ~= "" then
+		return dest
+	end
+	if type(dest) == "userdata" and not isSentinelPath(dest) then
+		local ok, text = pcall(function()
+			local sys = dest:GetStarSystem()
+			local sysName = sys and sys.name or ui.Format.SystemPath(dest)
+			if dest.bodyIndex and dest:IsBodyPath() then
+				local sbody = dest:GetSystemBody()
+				if sbody and sbody.name then
+					return string.format("%s, %s", sbody.name, sysName)
+				end
+			end
+			return sysName
+		end)
+		if ok and text and text ~= "" then
+			return text
+		end
+	end
+	return fallbackLabel or ""
+end
+
+---@class FlightLogEntry.Mission : FlightLogEntry.Base
+---@field missionId string
+---@field missionType string
+---@field status string
+---@field clientName string
+---@field originSystem SystemPath|nil
+---@field originStation string
+---@field destination SystemPath|string|nil
+---@field destinationLabel string
+---@field systemp SystemPath|nil
+---@field time number
+---@field due number|nil
+---@field reward number|nil
+---@field updatedTime number
+---@field resolvedTime number|nil
+---@field statusHistory table[]
+FlightLogEntry.Mission = utils.class("FlightLogEntry.Mission", FlightLogEntry.Base)
+
+function FlightLogEntry.Mission:GetType()
+	return "Mission"
+end
+
+function FlightLogEntry.Mission:GetLocalizedName()
+	return l.MISSIONS or "Mission"
+end
+
+function FlightLogEntry.Mission:CanBeRemoved()
+	return true
+end
+
+function FlightLogEntry.Mission:Constructor(missionId, missionType, status, clientName, originSystem, originStation, destination, destinationLabel, acceptedTime, due, reward, updatedTime, resolvedTime, statusHistory, entry)
+	local t = acceptedTime or Game.time or 0
+	FlightLogEntry.Base.Constructor(self, t, entry, true)
+
+	self.missionId = missionId or ""
+	self.missionType = missionType or "Mission"
+	self.status = status or "ACTIVE"
+	self.clientName = clientName or ""
+	self.originSystem = (type(originSystem) == "userdata" and not isSentinelPath(originSystem)) and originSystem or nil
+	self.originStation = originStation or ""
+	self.destination = (not isSentinelPath(destination)) and destination or nil
+	self.destinationLabel = destinationLabel or formatMissionDestination(self.destination, "")
+	self.systemp = resolveMissionSystemPath(self.destination, self.originSystem)
+	self.time = t
+	self.due = (type(due) == "number" and due > 0 and due < t + 100 * 365 * 86400) and due or nil
+	self.reward = type(reward) == "number" and reward or nil
+	self.updatedTime = updatedTime or t
+	self.resolvedTime = resolvedTime
+	if type(statusHistory) == "table" and #statusHistory > 0 then
+		self.statusHistory = statusHistory
+	else
+		self.statusHistory = {
+			{ status = self.status, time = t, note = "Mission accepted" }
+		}
+	end
+end
+
+function FlightLogEntry.Mission:GetStatusLabel()
+	local st = self.status or "ACTIVE"
+	if st == "ACTIVE" then
+		return l.ACTIVE or "Active"
+	elseif st == "PENDING_RETURN" then
+		return l.PENDING_RETURN or "Pending Return"
+	elseif st == "COMPLETED" then
+		return l.COMPLETED or "Completed"
+	elseif st == "FAILED" then
+		return l.FAILED or "Failed"
+	elseif st == "CANCELLED" then
+		return l.CANCELLED or "Cancelled"
+	elseif st == "ABANDONED" then
+		return l.ABANDONED or "Abandoned"
+	end
+	return tostring(st)
+end
+
+function FlightLogEntry.Mission:GetHeadline()
+	local destStr = formatMissionDestination(self.destination, self.destinationLabel)
+	if destStr ~= "" then
+		return string.format("%s — %s", self.missionType, destStr)
+	end
+	return self.missionType
+end
+
+function FlightLogEntry.Mission:SetStatus(newStatus, note, extra)
+	local now = Game.time or self.updatedTime or 0
+	newStatus = newStatus or self.status
+
+	if type(extra) == "table" then
+		if extra.destination ~= nil and not isSentinelPath(extra.destination) then
+			self.destination = extra.destination
+			local formatted = formatMissionDestination(extra.destination, "")
+			if formatted ~= "" then
+				self.destinationLabel = formatted
+			end
+			self.systemp = resolveMissionSystemPath(self.destination, self.originSystem)
+		end
+		if type(extra.due) == "number" and extra.due > 0 and extra.due < now + 100 * 365 * 86400 then
+			self.due = extra.due
+		end
+		if type(extra.reward) == "number" then
+			self.reward = extra.reward
+		end
+	end
+
+	local last = self.statusHistory and self.statusHistory[#self.statusHistory]
+	local hasNewNote = note and note ~= "" and (not last or last.note ~= note or last.status ~= newStatus)
+	local statusChanged = (newStatus ~= self.status)
+
+	if statusChanged or hasNewNote then
+		self.status = newStatus
+		self.updatedTime = now
+		if newStatus == "COMPLETED" or newStatus == "FAILED" or newStatus == "CANCELLED" or newStatus == "ABANDONED" then
+			self.resolvedTime = self.resolvedTime or now
+		end
+		if not self.statusHistory then
+			self.statusHistory = {}
+		end
+		if not last or last.status ~= newStatus or last.note ~= note then
+			table.insert(self.statusHistory, {
+				status = newStatus,
+				time = now,
+				note = note,
+			})
+		end
+	end
+end
+
+function FlightLogEntry.Mission:GetDataPairs(earliest_first)
+	local o = {}
+	table.insert(o, { l.STATUS or "Status", self:GetStatusLabel() })
+	table.insert(o, { l.TYPE or "Mission Type", self.missionType })
+	if self.clientName and self.clientName ~= "" then
+		table.insert(o, { l.CLIENT or "Client", self.clientName })
+	end
+	local originSysName = ""
+	if self.originSystem then
+		local ok, s = pcall(function() return ui.Format.SystemPath(self.originSystem) end)
+		if ok and s then originSysName = s end
+	end
+	if self.originStation and self.originStation ~= "" then
+		local originStr = (originSysName ~= "") and (self.originStation .. ", " .. originSysName) or self.originStation
+		table.insert(o, { "Origin", originStr })
+	elseif originSysName ~= "" then
+		table.insert(o, { "Origin", originSysName })
+	end
+
+	local destStr = formatMissionDestination(self.destination, self.destinationLabel)
+	if destStr ~= "" then
+		table.insert(o, { "Destination", destStr })
+	end
+	table.insert(o, { "Accepted", self.formatDate(self.time) })
+	if type(self.due) == "number" and self.due > 0 then
+		table.insert(o, { l.DEADLINE or "Deadline", self.formatDate(self.due) })
+	end
+	if self.resolvedTime then
+		table.insert(o, { "Resolved", self.formatDate(self.resolvedTime) })
+	end
+	if type(self.reward) == "number" and self.reward > 0 then
+		table.insert(o, { l.REWARD or "Reward", Format.Money(self.reward) })
+	end
+	if self.statusHistory and #self.statusHistory > 0 then
+		for idx, h in ipairs(self.statusHistory) do
+			local statusLabel = h.status
+			if statusLabel == "ACTIVE" then statusLabel = l.ACTIVE or "Active"
+			elseif statusLabel == "PENDING_RETURN" then statusLabel = l.PENDING_RETURN or "Pending Return"
+			elseif statusLabel == "COMPLETED" then statusLabel = l.COMPLETED or "Completed"
+			elseif statusLabel == "FAILED" then statusLabel = l.FAILED or "Failed"
+			elseif statusLabel == "CANCELLED" then statusLabel = l.CANCELLED or "Cancelled"
+			elseif statusLabel == "ABANDONED" then statusLabel = l.ABANDONED or "Abandoned"
+			end
+			local dateStr = self.formatDate(h.time) or "---"
+			local line = string.format("%s — %s", dateStr, statusLabel)
+			if h.note and h.note ~= "" then
+				line = line .. " (" .. h.note .. ")"
+			end
+			table.insert(o, { idx == 1 and "Status History" or " ", line })
+		end
+	end
+	return o
+end
+
+function FlightLogEntry.Mission:Serialize()
+	return {
+		missionId = self.missionId,
+		missionType = self.missionType,
+		status = self.status,
+		clientName = self.clientName,
+		originSystem = self.originSystem,
+		originStation = self.originStation,
+		destination = self.destination,
+		destinationLabel = self.destinationLabel,
+		time = self.time,
+		due = self.due,
+		reward = self.reward,
+		updatedTime = self.updatedTime,
+		resolvedTime = self.resolvedTime,
+		statusHistory = self.statusHistory,
+		entry = self.entry,
+	}
+end
+
+function FlightLogEntry.Mission.Unserialize(data)
+	return FlightLogEntry.Mission.New(
+		data.missionId,
+		data.missionType,
+		data.status,
+		data.clientName,
+		data.originSystem,
+		data.originStation,
+		data.destination,
+		data.destinationLabel,
+		data.time,
+		data.due,
+		data.reward,
+		data.updatedTime,
+		data.resolvedTime,
+		data.statusHistory,
+		data.entry
+	)
+end
+
+Serializer:RegisterClass("FlightLogEntry.Mission", FlightLogEntry.Mission)
+
 return FlightLogEntry

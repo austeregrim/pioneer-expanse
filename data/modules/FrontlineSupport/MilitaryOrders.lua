@@ -185,15 +185,16 @@ local function distanceFromPlayerLy(sysPath)
 	return 15.0
 end
 
-local function calcDeadline(distLy, isMandatory)
+local function calcDeadline(distLy, isMandatory, targetPath)
 	local now = Game.time or 0
-	if isMandatory then
-		local days = math.max(12, math.min(55, 12 + distLy * 0.25))
-		return now + days * DAYS
-	else
-		local days = math.max(8, math.min(35, 8 + distLy * 0.20))
-		return now + days * DAYS
+	if (distLy or 0) <= 0.01 then
+		local baseDays = isMandatory and 5 or 3
+		return now + baseDays * DAYS
 	end
+	local hyperDur = MissionUtils.TravelTime(distLy, targetPath) * (isMandatory and 1.6 or 1.4)
+	local minDur = (isMandatory and 12 or 8) * DAYS
+	local bufferDur = (isMandatory and 4 or 2) * DAYS
+	return now + math.max(minDur, hyperDur + bufferDur)
 end
 
 local function pickLegalCommodity(pool, destSys)
@@ -218,7 +219,7 @@ local function buildOrder(kind, factionName, targetInfo, options)
 	options = options or {}
 	local isMandatory = options.isMandatory == true
 	local distLy = distanceFromPlayerLy(targetInfo.systemPath)
-	local due = calcDeadline(distLy, isMandatory)
+	local due = calcDeadline(distLy, isMandatory, targetInfo.stationPath or targetInfo.systemPath)
 	local sev = options.severity or 1
 	local crisisType = options.crisisType
 	local priorityMult = isMandatory and 1.25 or 1.0
@@ -1298,7 +1299,12 @@ function MilitaryOrders.AssignOrderToFleet(orderId, shipUid)
 	if not assignOk then
 		if autoAccepted then
 			if entry.mission then
-				entry.mission:Remove()
+				entry.mission.status = "CANCELLED"
+				local okFL, FlightLog = pcall(require, 'modules.FlightLog.FlightLog')
+				if okFL and FlightLog and FlightLog.RemoveMissionEntry then
+					FlightLog.RemoveMissionEntry(entry.mission)
+				end
+				entry.mission:Remove("CANCELLED")
 			end
 			activeOrders[orderId] = nil
 			order.accepted = false

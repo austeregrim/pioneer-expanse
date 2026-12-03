@@ -411,12 +411,12 @@ local makeAdvert = function (station)
 
 		risk = 0.75 * cargotype.price / max_price + Engine.rand:Number(0, 0.25) -- goods with price max_price have a risk of 0.75 to 1
 		reward = (dist / max_delivery_dist) * typical_reward * (1+risk) * (1.5+urgency) * (1+amount/max_cargo_wholesaler) * Engine.rand:Number(0.8,1.2)
-		due = MissionUtils.TravelTime(dist, location) * (1.35 - 0.45 * urgency) * Engine.rand:Number(0.9, 1.1)
+		due = MissionUtils.TravelTime(dist, location, { extraMass = amount }) * (1.45 - 0.35 * urgency) * Engine.rand:Number(0.95, 1.15)
 	end
 
 	if pickup then
 		reward = reward * pickup_factor
-		due = due * 1.75
+		due = due * 2.1
 	end
 	timeout = MissionUtils.CalcBoardTimeout(Game.time, due, localdelivery and 12 or 36)
 	due = due + Game.time
@@ -729,6 +729,7 @@ local onPlayerDocked = function (player, station)
 			local amount = cargoMgr:RemoveCommodity(mission.cargotype, mission.amount)
 
 			if Game.time <= mission.due and amount == mission.amount then
+				mission.status = "COMPLETED"
 				local n = MissionUtils.getNumberOfFlavours(l, "SUCCESSMSG_" .. mission.branch)
 				if n >= 1 then
 					Comms.ImportantMessage(l["SUCCESSMSG_" .. mission.branch .. "_" .. Engine.rand:Integer(1, n)], mission.client.name)
@@ -745,6 +746,7 @@ local onPlayerDocked = function (player, station)
 				local standingDelta = mission.localdelivery and 2 or 3
 				FactionStanding.ApplyMissionOutcome(mission.factionName, standingDelta, mission.destFactionName, "Cargo delivery completed")
 			else
+				mission.status = "FAILED"
 				if amount < mission.amount then
 					Comms.ImportantMessage(l.WHAT_IS_THIS, mission.client.name)
 					PlayerState.AddMoney((amount - mission.amount) * mission.cargotype.price) -- pay for the missing
@@ -781,6 +783,7 @@ local onPlayerDocked = function (player, station)
 
 			else
 
+				mission.status = "FAILED"
 				local oldReputation = Character.persistent.player.reputation
 				Character.persistent.player.reputation = Character.persistent.player.reputation - (mission.localdelivery and 1 or 1.5)
 				FactionStanding.Adjust(mission.factionName, -(mission.localdelivery and 3 or 4), "Cargo pickup missed")
