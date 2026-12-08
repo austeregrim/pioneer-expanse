@@ -200,6 +200,7 @@ public:
 	void SetHyperspaceDest(const SystemPath &dest) { m_hyperspace.dest = dest; }
 	const SystemPath &GetHyperspaceDest() const { return m_hyperspace.dest; }
 	double GetHyperspaceDuration() const { return m_hyperspace.duration; }
+	void SetHyperspaceDuration(double duration) { m_hyperspace.duration = duration; }
 	double GetECMRechargeRemain() const { return m_ecmRecharge; }
 
 	enum HyperjumpStatus { // <enum scope='Ship' name=ShipJumpStatus prefix=HYPERJUMP_ public>
@@ -219,9 +220,11 @@ public:
 
 	Ship::HyperjumpStatus CheckHyperjumpCapability() const;
 	virtual Ship::HyperjumpStatus InitiateHyperjumpTo(const SystemPath &dest, int warmup_time, double duration, const HyperdriveSoundsTable &sounds, LuaRef checks);
+	virtual Ship::HyperjumpStatus InitiateEmergencyHyperjump(int warmup_time, const HyperdriveSoundsTable &sounds, LuaRef checks);
 	virtual void AbortHyperjump();
 	float GetHyperspaceCountdown() const { return m_hyperspace.countdown; }
 	bool IsHyperspaceActive() const { return (m_hyperspace.countdown > 0.0f || IsHyperspaceJumpSurging()); }
+	bool IsEmergencyHyperjump() const { return IsHyperspaceActive() && m_hyperspace.isEmergency; }
 	bool IsHyperspaceWaitingForAlign() const { return (m_hyperspace.countdown > 0.0f && m_hyperspace.waitingForAlign); }
 	bool IsHyperspaceJumpSurging() const { return (m_flightState == JUMPING && m_hyperspace.jumpSurgeDuration > 0.0f); }
 	float GetHyperspaceJumpSurgeProgress() const { return IsHyperspaceJumpSurging() ? Clamp(m_hyperspace.jumpSurgeTimer / m_hyperspace.jumpSurgeDuration, 0.0f, 1.0f) : 0.0f; }
@@ -428,6 +431,7 @@ protected:
 		float countdown;
 		bool now;
 		bool waitingForAlign;
+		bool isEmergency;
 		float jumpSurgeTimer;
 		float jumpSurgeDuration;
 		double duration;

@@ -11,6 +11,7 @@ local Passengers = require 'Passengers'
 local Commodities = require 'Commodities'
 local CommodityType = require 'CommodityType'
 local PlayerState   = require 'PlayerState'
+local FuelRescue    = require 'modules.FuelRescue.FuelRescue'
 
 local l = Lang.GetResource("ui-core")
 
@@ -424,6 +425,60 @@ local function drawEconTrade()
 
 		drawFuelTransfer(drive)
 		gauge_hyperdrive(drive)
+	end
+
+	if not player:IsDocked() and not player:IsLanded() then
+		ui.newLine()
+		ui.withFont(orbiteer.heading, function() ui.text("EMERGENCY SAR FUEL RESCUE") end)
+
+		local st = FuelRescue.GetStatus()
+		if st.state ~= "IDLE" then
+			local statusText = "SAR Tanker active."
+			if st.state == "DISPATCHED" then
+				statusText = string.format("SAR Tanker en route — arrival in %.0fs", st.etaRemaining)
+			elseif st.state == "APPROACHING" then
+				local distStr = st.tankerDistM and (st.tankerDistM >= 1000 and string.format("%.2f km", st.tankerDistM / 1000.0) or string.format("%.0f m", st.tankerDistM)) or "..."
+				statusText = string.format("SAR Tanker approaching (%s) — hold steady", distStr)
+			elseif st.state == "TRANSFERRING" then
+				statusText = string.format("Transferring fuel... %d%%", st.transferPct)
+			elseif st.state == "DEPARTING" then
+				statusText = "Refueling complete — SAR Tanker departing."
+			end
+			ui.textColored(colors.hyperspaceInfo or colors.white, statusText)
+			if st.tanker and st.tanker:exists() and st.tanker:GetFlightState() == "FLYING" then
+				if ui.button("Target SAR Tanker##sar_target", Vector2(200, 0)) then
+					player:SetNavTarget(st.tanker)
+				end
+			end
+		else
+			local quote = FuelRescue.GetQuote()
+			if quote.canRequest then
+				local parts = {}
+				if quote.hyperFuelNeeded > 0.05 then
+					table.insert(parts, string.format("+%.1f t Hyperfuel", quote.hyperFuelNeeded))
+				end
+				if quote.needsThruster then
+					table.insert(parts, string.format("Thrusters -> %d%%", quote.thrusterTargetPct))
+				end
+				local creditNote = quote.emergencyCredit and " (Emergency Credit)" or ""
+				ui.text(string.format("Dispatch: %s  |  Nearest Star: %.1f ly  |  Fee: %s%s",
+					table.concat(parts, " + "), quote.nearestDistLy or 0, ui.Format.Money(quote.fee), creditNote))
+				if ui.button("Transmit SAR Fuel Distress Beacon##sar_beacon", Vector2(320, 0)) then
+					local okReq, errMsg = FuelRescue.RequestRescue()
+					if okReq then
+						ui.playSfx("OK")
+					else
+						transferStatusMsg = errMsg or "Unable to dispatch SAR Tanker."
+						transferStatusCol = colors.compareWorse
+						transferStatusTime = ui.getTime()
+						ui.playSfx("error")
+					end
+				end
+			else
+				ui.button("Transmit SAR Fuel Distress Beacon##sar_beacon_dis", Vector2(320, 0), ui.theme.buttonColors.disabled, quote.reason)
+				ui.textColored(colors.grey, quote.reason or "")
+			end
+		end
 	end
 
 	ui.newLine()

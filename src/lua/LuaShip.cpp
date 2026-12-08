@@ -926,6 +926,45 @@ static int l_ship_initiate_hyperjump_to(lua_State *l)
 	return 1;
 }
 
+static int l_ship_initiate_emergency_hyperjump(lua_State *l)
+{
+	Ship *s = LuaObject<Ship>::CheckFromLua(1);
+	int warmup_time = lua_tointeger(l, 2);
+
+	HyperdriveSoundsTable sounds;
+	if (lua_gettop(l) >= 3 && lua_istable(l, 3)) {
+		LuaTable t(l, 3);
+		sounds.warmup_sound = t.Get("warmup", "Hyperdrive_Charge");
+		sounds.abort_sound = t.Get("abort", "Hyperdrive_Abort");
+		sounds.jump_sound = t.Get("jump", "Hyperdrive_Jump");
+	} else {
+		return luaL_error(l, "Ship:InitiateEmergencyHyperjump() requires a sound table in argument 3.");
+	}
+
+	LuaRef checks;
+	if (lua_gettop(l) >= 4)
+		checks = LuaRef(l, 4);
+
+	Ship::HyperjumpStatus status = s->InitiateEmergencyHyperjump(warmup_time, sounds, checks);
+	lua_pushstring(l, EnumStrings::GetString("ShipJumpStatus", status));
+	return 1;
+}
+
+static int l_ship_is_emergency_hyperjump(lua_State *l)
+{
+	Ship *s = LuaObject<Ship>::CheckFromLua(1);
+	lua_pushboolean(l, s->IsEmergencyHyperjump());
+	return 1;
+}
+
+static int l_ship_set_hyperspace_duration(lua_State *l)
+{
+	Ship *s = LuaObject<Ship>::CheckFromLua(1);
+	double duration = luaL_checknumber(l, 2);
+	s->SetHyperspaceDuration(duration);
+	return 0;
+}
+
 /*
  * Method: AbortHyperjump
  *
@@ -1403,9 +1442,19 @@ static int l_ship_get_hyperspace_destination(lua_State *l)
 {
 	Ship *ship = LuaObject<Ship>::CheckFromLua(1);
 	const SystemPath &dest = ship->GetHyperspaceDest();
+	if (!dest.HasValidSystem()) {
+		lua_pushnil(l);
+		LuaPush(l, std::string(""));
+		return 2;
+	}
+	if (dest.IsInterstellarVoid()) {
+		LuaObject<SystemPath>::PushToLua(dest);
+		LuaPush(l, std::string("Interstellar Space"));
+		return 2;
+	}
 	RefCountedPtr<const Sector> s = Pi::game->GetGalaxy()->GetSector(dest);
 	LuaObject<SystemPath>::PushToLua(dest);
-	LuaPush(l, s->m_systems[dest.systemIndex].GetName());
+	LuaPush(l, (s && dest.systemIndex < s->m_systems.size()) ? s->m_systems[dest.systemIndex].GetName() : std::string(""));
 	return 2;
 }
 
@@ -2666,6 +2715,7 @@ void LuaObject<Ship>::RegisterClass()
 		{ "CancelAI", l_ship_cancel_ai },
 
 		{ "InitiateHyperjumpTo", l_ship_initiate_hyperjump_to },
+		{ "InitiateEmergencyHyperjump", l_ship_initiate_emergency_hyperjump },
 		{ "AbortHyperjump", l_ship_abort_hyperjump },
 
 		{ "Create", l_ship_create },
@@ -2701,6 +2751,8 @@ void LuaObject<Ship>::RegisterClass()
 
 		{ "GetHyperspaceCountdown", l_ship_get_hyperspace_countdown },
 		{ "IsHyperspaceActive", l_ship_is_hyperspace_active },
+		{ "IsEmergencyHyperjump", l_ship_is_emergency_hyperjump },
+		{ "SetHyperspaceDuration", l_ship_set_hyperspace_duration },
 		{ "IsHyperspaceWaitingForAlign", l_ship_is_hyperspace_waiting_for_align },
 		{ "IsHyperspaceJumpSurging", l_ship_is_hyperspace_jump_surging },
 		{ "GetHyperspaceJumpSurgeProgress", l_ship_get_hyperspace_jump_surge_progress },

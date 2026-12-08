@@ -496,6 +496,7 @@ end)
 
 Event.Register("onEnterSystem", function()
 	activeEncounters = {}
+	if Game.system and Game.system.isInterstellar then return end
 	checkSystemEncounters()
 end)
 

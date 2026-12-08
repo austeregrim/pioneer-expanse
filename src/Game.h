@@ -76,6 +76,10 @@ public:
 	float GetHyperspaceEntryFovFactor() const { return (m_hyperspaceEntryFovTimer > 0.0f) ? std::min(1.0f, m_hyperspaceEntryFovTimer / HYPERSPACE_ENTRY_FOV_DURATION) : 0.0f; }
 	const SystemPath &GetHyperspaceDest() const { return m_hyperspaceDest; }
 	const SystemPath &GetHyperspaceSource() const { return m_hyperspaceSource; }
+	bool HasHyperspaceSourcePos() const { return m_hasHyperspaceSourcePos; }
+	const vector3f &GetHyperspaceSourcePosLy() const { return m_hyperspaceSourcePosLy; }
+	void ScheduleHyperspaceDropout(double fraction, const std::string &reason);
+	void ClearScheduledHyperspaceDropout();
 	void RemoveHyperspaceCloud(HyperspaceCloud *);
 
 	enum TimeAccel {
@@ -153,6 +157,7 @@ private:
 
 	void SwitchToHyperspace();
 	void SwitchToNormalSpace();
+	void SwitchToInterstellarVoid();
 
 	std::unique_ptr<Player> m_player;
 
@@ -175,6 +180,12 @@ private:
 	std::list<HyperspaceCloud *> m_hyperspaceClouds;
 	SystemPath m_hyperspaceSource;
 	SystemPath m_hyperspaceDest;
+	vector3f m_hyperspaceSourcePosLy = vector3f(0.0f);
+	bool m_hasHyperspaceSourcePos = false;
+	bool m_hyperspaceDropoutPlanned = false;
+	double m_hyperspaceDropoutFraction = 1.0;
+	std::string m_hyperspaceDropoutReason;
+	vector3f m_hyperspaceDropoutPosLy = vector3f(0.0f);
 	double m_hyperspaceProgress;
 	double m_hyperspaceDuration;
 	double m_hyperspaceEndTime;

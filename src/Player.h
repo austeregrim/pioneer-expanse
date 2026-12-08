@@ -49,6 +49,7 @@ public:
 	void ChangeCruiseSpeed(double delta);
 
 	virtual Ship::HyperjumpStatus InitiateHyperjumpTo(const SystemPath &dest, int warmup_time, double duration, const HyperdriveSoundsTable &sounds, LuaRef checks) override;
+	virtual Ship::HyperjumpStatus InitiateEmergencyHyperjump(int warmup_time, const HyperdriveSoundsTable &sounds, LuaRef checks) override;
 	virtual void AbortHyperjump() override;
 
 	// XXX cockpit is here for now because it has a physics component

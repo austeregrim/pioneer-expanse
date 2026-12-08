@@ -383,13 +383,60 @@ local function displayHyperspace(dT)
 	end
 end
 
+local function drawEmergencyAimDiamond(aimedPath, distLy, player)
+	if not aimedPath then return end
+	local dir = player:GetHyperspaceTargetDirection(aimedPath)
+	if not dir then return end
+	local onscreen, pos = Engine.ProjectRelDirection(dir)
+	if not onscreen then return end
+
+	local curRange = player.GetHyperspaceRange and player:GetHyperspaceRange() or 0
+	local inRange = distLy <= curRange
+	local col = inRange and colAmber or colRed
+	local r = 13
+	ui.addLine(Vector2(pos.x, pos.y - r), Vector2(pos.x + r, pos.y), col, 1.5)
+	ui.addLine(Vector2(pos.x + r, pos.y), Vector2(pos.x, pos.y + r), col, 1.5)
+	ui.addLine(Vector2(pos.x, pos.y + r), Vector2(pos.x - r, pos.y), col, 1.5)
+	ui.addLine(Vector2(pos.x - r, pos.y), Vector2(pos.x, pos.y - r), col, 1.5)
+
+	local starName = getSystemNameCached(aimedPath)
+	local label = inRange
+		and string.format("EMERG: %s (%.1f ly)", starName, distLy)
+		or string.format("EMERG: %s (%.1f ly) — VOID DROP @ %.1f ly", starName, distLy, curRange)
+	ui.addStyledText(Vector2(pos.x, pos.y + r + 7), ui.anchor.center, ui.anchor.top, label, col, pionillium.small, nil, colors.lightBlackBackground)
+end
+
 local function displayHyperspaceTargetIndicator(player)
 	if not player or player:IsDocked() or player:IsLanded() or not Game.system then
 		return
 	end
 
+	local isEmergJump = player.IsEmergencyHyperjump and player:IsEmergencyHyperjump() or false
+	if isEmergJump then
+		if player.IsHyperspaceJumpSurging and player:IsHyperspaceJumpSurging() then
+			local destPath = player:GetHyperspaceDestination()
+			if destPath and not Game.system.path:IsSameSystem(destPath) then
+				drawEmergencyAimDiamond(destPath, Game.system:DistanceTo(destPath), player)
+			end
+		elseif player.FindAimedStar then
+			local aimedPath, distLy = player:FindAimedStar(45.0)
+			drawEmergencyAimDiamond(aimedPath, distLy, player)
+		end
+		return
+	end
+
 	local targetPath = (player:IsHyperspaceActive() and player:GetHyperspaceDestination()) or player:GetHyperspaceTarget()
 	if not targetPath or Game.system.path:IsSameSystem(targetPath) then
+		-- No plotted route: only show passive Emergency Aim-Lock reticle when debug overlay is enabled
+		local okDbg, DebugGalaxySim = pcall(require, 'modules.Debug.DebugGalaxySim')
+		local showEmergDebug = okDbg and DebugGalaxySim and DebugGalaxySim.flags and DebugGalaxySim.flags.showEmergencyJumpReticle
+		if showEmergDebug and not player:IsHyperspaceActive() and player.FindAimedStar then
+			local engine = player.GetInstalledHyperdrive and player:GetInstalledHyperdrive() or nil
+			if engine and (engine.storedFuel or 0) > 0.001 then
+				local aimedPath, distLy = player:FindAimedStar(45.0)
+				drawEmergencyAimDiamond(aimedPath, distLy, player)
+			end
+		end
 		return
 	end
 
@@ -468,12 +515,34 @@ local function displayHyperspaceCountdown()
 	local radius = ui.reticuleCircleRadius or (math.min(ui.screenWidth, ui.screenHeight) / 8)
 	local uiPos = Vector2(center.x, center.y - radius - 90)
 
+	local isEmergJump = player.IsEmergencyHyperjump and player:IsEmergencyHyperjump() or false
 	local _, destName = player:GetHyperspaceDestination()
+	destName = destName or ""
 	local surging = player.IsHyperspaceJumpSurging and player:IsHyperspaceJumpSurging()
 	if surging then
+		local title = isEmergJump
+			and ("EMERGENCY HYPERSPACE CONDUIT ENGAGED — " .. string.upper(destName))
+			or ("HYPERSPACE CONDUIT ENGAGED — " .. string.upper(destName))
 		ui.addStyledText(uiPos, ui.anchor.center, ui.anchor.bottom,
-			"HYPERSPACE CONDUIT ENGAGED — " .. string.upper(destName),
+			title,
 			Color(225, 245, 255, 250), pionillium.large, nil, colors.lightBlackBackground)
+		return
+	end
+
+	if isEmergJump then
+		local countdown = math.ceil(player:GetHyperspaceCountdown())
+		ui.addStyledText(uiPos, ui.anchor.center, ui.anchor.bottom,
+			string.format("EMERGENCY HYPERJUMP CHARGING — %ds", countdown),
+			colAmber, pionillium.large, nil, colors.lightBlackBackground)
+		local aimedPath = player.FindAimedStar and player:FindAimedStar(45.0)
+		local subPos = Vector2(uiPos.x, uiPos.y + 4)
+		if not aimedPath then
+			ui.addStyledText(subPos, ui.anchor.center, ui.anchor.top,
+				"NO STAR IN RETICLE", colRed, pionillium.small, nil, colors.lightBlackBackground)
+		else
+			ui.addStyledText(subPos, ui.anchor.center, ui.anchor.top,
+				"AIM NOSE AT DESTINATION STAR", colAmber, pionillium.small, nil, colors.lightBlackBackground)
+		end
 		return
 	end
 
@@ -519,6 +588,42 @@ gameView.registerModule("hyperspace-percentage", {
             lastJumpEndTime = 0.0
             lastDisplayTime = 0.0
             displayHyperspaceTargetIndicator(player)
+            local center = gameView.center or Vector2(ui.screenWidth * 0.5, ui.screenHeight * 0.5)
+            local bannerY = 38 * uiScale
+            if Game.system and Game.system.isInterstellar then
+                ui.addStyledText(Vector2(center.x, bannerY), ui.anchor.center, ui.anchor.top,
+                    "INTERSTELLAR SPACE — NO STELLAR MASS",
+                    colAmber, pionillium.medium, nil, colors.lightBlackBackground)
+                bannerY = bannerY + 22 * uiScale
+                local engine = player.GetInstalledHyperdrive and player:GetInstalledHyperdrive() or nil
+                if engine and (engine.storedFuel or 0) <= 0.01 then
+                    ui.addStyledText(Vector2(center.x, bannerY), ui.anchor.center, ui.anchor.top,
+                        "HYPERDRIVE EMPTY — REFUEL OR CALL SAR VIA INFO [F4] > FUEL",
+                        colRed, pionillium.small, nil, colors.lightBlackBackground)
+                    bannerY = bannerY + 20 * uiScale
+                end
+            end
+            local okSar, FuelRescue = pcall(require, 'modules.FuelRescue.FuelRescue')
+            if okSar and FuelRescue and FuelRescue.GetStatus then
+                local st = FuelRescue.GetStatus()
+                if st and st.state and st.state ~= "IDLE" then
+                    local sarMsg = nil
+                    if st.state == "DISPATCHED" then
+                        sarMsg = string.format("SAR FUEL TANKER EN ROUTE — ARRIVAL IN %.0fs", st.etaRemaining or 0)
+                    elseif st.state == "APPROACHING" then
+                        local dStr = st.tankerDistM and (st.tankerDistM >= 1000 and string.format("%.2f km", st.tankerDistM / 1000.0) or string.format("%.0f m", st.tankerDistM)) or "..."
+                        sarMsg = string.format("SAR FUEL TANKER CLOSING — %s (HOLD POSITION)", dStr)
+                    elseif st.state == "TRANSFERRING" then
+                        sarMsg = string.format("SAR FUEL TRANSFER IN PROGRESS — %d%%", st.transferPct or 0)
+                    elseif st.state == "DEPARTING" then
+                        sarMsg = "SAR FUEL TRANSFER COMPLETE — TANKER DEPARTING"
+                    end
+                    if sarMsg then
+                        ui.addStyledText(Vector2(center.x, bannerY), ui.anchor.center, ui.anchor.top,
+                            sarMsg, colCyan, pionillium.small, nil, colors.lightBlackBackground)
+                    end
+                end
+            end
             if player:IsHyperspaceActive() then
                 displayHyperspaceCountdown()
             end

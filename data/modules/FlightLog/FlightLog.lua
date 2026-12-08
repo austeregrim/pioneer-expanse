@@ -347,11 +347,13 @@ end
 
 -- onLeaveSystem
 local AddSystemDepartureToLog = function (ship)
+	if Game.system and Game.system.isInterstellar then return end
 	FlightLog.AddEntry( FlightLogEntry.System.New( Game.system.path, nil, Game.time, nil ) )
 end
 
 -- onEnterSystem
 local AddSystemArrivalToLog = function (ship)
+	if Game.system and Game.system.isInterstellar then return end
 	FlightLog.AddEntry( FlightLogEntry.System.New( Game.system.path, Game.time, nil, nil ) )
 	FlightLog.SyncActiveMissions()
 end

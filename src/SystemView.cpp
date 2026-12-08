@@ -225,7 +225,15 @@ void SystemView::Update()
 	}
 
 	RefCountedPtr<StarSystem> system = m_map->GetCurrentSystem();
-	if (!system || (system->GetUnexplored() != m_unexplored || !system->GetPath().IsSameSystem(path))) {
+	if (m_viewingCurrentSystem && m_game->IsNormalSpace() && m_game->GetSpace()->GetStarSystem() &&
+		m_game->GetSpace()->GetStarSystem()->IsInterstellarVoid()) {
+		RefCountedPtr<StarSystem> voidSys = m_game->GetSpace()->GetStarSystem();
+		if (system != voidSys) {
+			system = voidSys;
+			m_unexplored = system->GetUnexplored();
+			m_map->SetCurrentSystem(system);
+		}
+	} else if (!system || (system->GetUnexplored() != m_unexplored || !system->GetPath().IsSameSystem(path))) {
 		system = m_game->GetGalaxy()->GetStarSystem(path);
 		m_unexplored = system->GetUnexplored();
 		m_map->SetCurrentSystem(system);

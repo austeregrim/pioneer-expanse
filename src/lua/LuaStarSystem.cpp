@@ -277,13 +277,19 @@ static int l_starsystem_get_nearby_systems(lua_State *l)
 		const int here_y = here.sectorY;
 		const int here_z = here.sectorZ;
 		const Uint32 here_idx = here.systemIndex;
-		RefCountedPtr<const Sector> here_sec = s->m_galaxy->GetSector(here);
-		if (here_idx >= here_sec->m_systems.size()) {
-			LUA_DEBUG_END(l, 1);
-			return 1;
+		const bool isVoid = s->IsInterstellarVoid();
+		vector3f here_pos;
+		RefCountedPtr<const Sector> here_sec;
+		if (isVoid) {
+			here_pos = s->GetGalacticPosLy();
+		} else {
+			here_sec = s->m_galaxy->GetSector(here);
+			if (here_idx >= here_sec->m_systems.size()) {
+				LUA_DEBUG_END(l, 1);
+				return 1;
+			}
+			here_pos = here_sec->m_systems[here_idx].GetFullPosition();
 		}
-
-		const vector3f here_pos = here_sec->m_systems[here_idx].GetFullPosition();
 		const float dist_sqr = float(dist_ly * dist_ly);
 		const float sec_dist_sqr = float((dist_ly + 0.01) * (dist_ly + 0.01));
 
@@ -298,10 +304,13 @@ static int l_starsystem_get_nearby_systems(lua_State *l)
 					RefCountedPtr<const Sector> sec = s->m_galaxy->GetSector(SystemPath(x, y, z));
 
 					for (unsigned int idx = 0; idx < sec->m_systems.size(); idx++) {
-						if (x == here_x && y == here_y && z == here_z && idx == here_idx)
+						if (!isVoid && x == here_x && y == here_y && z == here_z && idx == here_idx)
 							continue;
 
-						if (Sector::DistanceBetweenSqr(here_sec, here_idx, sec, idx) > dist_sqr)
+						const float dSqr = isVoid
+							? (sec->m_systems[idx].GetFullPosition() - here_pos).LengthSqr()
+							: Sector::DistanceBetweenSqr(here_sec, here_idx, sec, idx);
+						if (dSqr > dist_sqr)
 							continue;
 
 						discovered.emplace_back(x, y, z, idx);
@@ -380,15 +389,21 @@ static int l_starsystem_get_nearby_system_paths(lua_State *l)
 	const int here_y = here.sectorY;
 	const int here_z = here.sectorZ;
 	const Uint32 here_idx = here.systemIndex;
-	RefCountedPtr<const Sector> here_sec = s->m_galaxy->GetSector(here);
-	if (here_idx >= here_sec->m_systems.size()) {
-		lua_newtable(l);
-		lua_newtable(l);
-		LUA_DEBUG_END(l, 2);
-		return 2;
+	const bool isVoid = s->IsInterstellarVoid();
+	vector3f here_pos;
+	RefCountedPtr<const Sector> here_sec;
+	if (isVoid) {
+		here_pos = s->GetGalacticPosLy();
+	} else {
+		here_sec = s->m_galaxy->GetSector(here);
+		if (here_idx >= here_sec->m_systems.size()) {
+			lua_newtable(l);
+			lua_newtable(l);
+			LUA_DEBUG_END(l, 2);
+			return 2;
+		}
+		here_pos = here_sec->m_systems[here_idx].GetFullPosition();
 	}
-
-	const vector3f here_pos = here_sec->m_systems[here_idx].GetFullPosition();
 	const float dist_sqr = float(dist_ly * dist_ly);
 	const float sec_dist_sqr = float((dist_ly + 0.01) * (dist_ly + 0.01));
 	const int diff_sec = int(ceil(dist_ly / Sector::SIZE));
@@ -408,14 +423,16 @@ static int l_starsystem_get_nearby_system_paths(lua_State *l)
 
 				RefCountedPtr<const Sector> sec = s->m_galaxy->GetSector(SystemPath(x, y, z));
 				for (unsigned int idx = 0; idx < sec->m_systems.size(); idx++) {
-					if (x == here_x && y == here_y && z == here_z && idx == here_idx)
+					if (!isVoid && x == here_x && y == here_y && z == here_z && idx == here_idx)
 						continue;
 
 					const Sector::System &secSys = sec->m_systems[idx];
 					if (inhabitableOnly && secSys.GetExplored() != StarSystem::eEXPLORED_AT_START && secSys.GetCustomSystem() == nullptr)
 						continue;
 
-					const float dSqr = Sector::DistanceBetweenSqr(here_sec, here_idx, sec, idx);
+					const float dSqr = isVoid
+						? (secSys.GetFullPosition() - here_pos).LengthSqr()
+						: Sector::DistanceBetweenSqr(here_sec, here_idx, sec, idx);
 					if (dSqr > dist_sqr)
 						continue;
 
@@ -487,16 +504,19 @@ static int l_starsystem_find_jump_route(lua_State *l)
 	}
 
 	const double effRange = std::max(1.5, luaL_optnumber(l, 3, 8.0));
-	RefCountedPtr<const Sector> srcSec = s->m_galaxy->GetSector(srcSys);
-	RefCountedPtr<const Sector> dstSec = s->m_galaxy->GetSector(dstSys);
-	if (srcSys.systemIndex >= srcSec->m_systems.size() || dstSys.systemIndex >= dstSec->m_systems.size()) {
+	vector3f srcPosVec, dstPosVec;
+	const bool srcOk = s->IsInterstellarVoid()
+		? (srcPosVec = s->GetGalacticPosLy(), true)
+		: StarSystem::ResolveSystemGalacticPosLy(s->m_galaxy, srcSys, srcPosVec);
+	const bool dstOk = StarSystem::ResolveSystemGalacticPosLy(s->m_galaxy, dstSys, dstPosVec);
+	if (!srcOk || !dstOk) {
 		lua_newtable(l);
 		lua_newtable(l);
 		LUA_DEBUG_END(l, 2);
 		return 2;
 	}
 
-	const float directDist = Sector::DistanceBetween(srcSec, srcSys.systemIndex, dstSec, dstSys.systemIndex);
+	const float directDist = (dstPosVec - srcPosVec).Length();
 	std::vector<SystemPath> hops;
 	std::vector<float> hopDists;
 
@@ -513,11 +533,8 @@ static int l_starsystem_find_jump_route(lua_State *l)
 			return false;
 		};
 
-		SystemPath curSys = srcSys;
-		RefCountedPtr<const Sector> curSec = srcSec;
-		Uint32 curIdx = srcSys.systemIndex;
-		vector3f curPos = curSec->m_systems[curIdx].GetFullPosition();
-		const vector3f dstPos = dstSec->m_systems[dstSys.systemIndex].GetFullPosition();
+		vector3f curPos = srcPosVec;
+		const vector3f dstPos = dstPosVec;
 		const float effRangeF = float(effRange);
 		const float effRangeSqr = effRangeF * effRangeF;
 
@@ -535,8 +552,6 @@ static int l_starsystem_find_jump_route(lua_State *l)
 
 			bool found = false;
 			SystemPath bestNext;
-			RefCountedPtr<const Sector> bestSec;
-			Uint32 bestIdx = 0;
 			vector3f bestPos;
 			float bestRemSqr = curRemSqr;
 			float bestHopDist = 0.0f;
@@ -560,17 +575,15 @@ static int l_starsystem_find_jump_route(lua_State *l)
 								const SystemPath candPath(x, y, z, idx);
 								if (isVisited(candPath))
 									continue;
-								const float hopDistSqr = Sector::DistanceBetweenSqr(curSec, curIdx, sec, idx);
+								const vector3f candPos = sec->m_systems[idx].GetFullPosition();
+								const float hopDistSqr = (candPos - curPos).LengthSqr();
 								if (hopDistSqr > effRangeSqr)
 									continue;
-								const vector3f candPos = sec->m_systems[idx].GetFullPosition();
 								const float remSqr = (candPos - dstPos).LengthSqr();
 								if (remSqr < bestRemSqr) {
 									found = true;
 									bestRemSqr = remSqr;
 									bestNext = candPath;
-									bestSec = sec;
-									bestIdx = idx;
 									bestPos = candPos;
 									bestHopDist = std::sqrt(hopDistSqr);
 								}
@@ -599,9 +612,6 @@ static int l_starsystem_find_jump_route(lua_State *l)
 			visited.push_back(bestNext);
 			hops.push_back(bestNext);
 			hopDists.push_back(bestHopDist);
-			curSys = bestNext;
-			curSec = bestSec;
-			curIdx = bestIdx;
 			curPos = bestPos;
 		}
 
@@ -610,7 +620,7 @@ static int l_starsystem_find_jump_route(lua_State *l)
 			hopDists.push_back(directDist);
 		} else if (!hops.back().IsSameSystem(dstSys)) {
 			hops.push_back(dstSys);
-			hopDists.push_back(Sector::DistanceBetween(curSec, curIdx, dstSec, dstSys.systemIndex));
+			hopDists.push_back((dstPos - curPos).Length());
 		}
 	}
 
@@ -688,13 +698,19 @@ static int l_starsystem_distance_to(lua_State *l)
 		loc2 = &(s2->GetPath());
 	}
 
-	RefCountedPtr<const Sector> sec1 = s->m_galaxy->GetSector(*loc1);
-	RefCountedPtr<const Sector> sec2 = s->m_galaxy->GetSector(*loc2);
-
 	// this only works if the SystemPath is valid
 	if (loc1->HasValidSystem() && loc2->HasValidSystem()) {
-		double dist = Sector::DistanceBetween(sec1, loc1->systemIndex, sec2, loc2->systemIndex);
-		lua_pushnumber(l, dist);
+		vector3f pos1, pos2;
+		if ((s->IsInterstellarVoid() || loc2->IsInterstellarVoid()) &&
+			(s->IsInterstellarVoid() ? (pos1 = s->GetGalacticPosLy(), true) : StarSystem::ResolveSystemGalacticPosLy(s->m_galaxy, *loc1, pos1)) &&
+			StarSystem::ResolveSystemGalacticPosLy(s->m_galaxy, *loc2, pos2)) {
+			lua_pushnumber(l, double((pos2 - pos1).Length()));
+		} else {
+			RefCountedPtr<const Sector> sec1 = s->m_galaxy->GetSector(*loc1);
+			RefCountedPtr<const Sector> sec2 = s->m_galaxy->GetSector(*loc2);
+			double dist = Sector::DistanceBetween(sec1, loc1->systemIndex, sec2, loc2->systemIndex);
+			lua_pushnumber(l, dist);
+		}
 	} else {
 		lua_pushnumber(l, FLT_MAX);
 		return luaL_error(l, "Cannot compare non-systemPaths");
@@ -856,7 +872,7 @@ static int l_starsystem_attr_faction(lua_State *l)
 {
 	PROFILE_SCOPED()
 	StarSystem *s = LuaObject<StarSystem>::CheckFromLua(1);
-	if (s->GetFaction()->IsValid()) {
+	if (s->GetFaction() && s->GetFaction()->IsValid()) {
 		LuaObject<Faction>::PushToLua(const_cast<Faction *>(s->GetFaction())); // XXX const-correctness violation
 		return 1;
 	} else {
@@ -959,6 +975,13 @@ static int l_starsystem_attr_explored(lua_State *l)
 	return 1;
 }
 
+static int l_starsystem_attr_is_interstellar(lua_State *l)
+{
+	StarSystem *s = LuaObject<StarSystem>::CheckFromLua(1);
+	lua_pushboolean(l, s->IsInterstellarVoid());
+	return 1;
+}
+
 template <>
 const char *LuaObject<StarSystem>::s_type = "StarSystem";
 
@@ -999,6 +1022,7 @@ void LuaObject<StarSystem>::RegisterClass()
 		{ "faction", l_starsystem_attr_faction },
 		{ "govtype", l_starsystem_attr_govtype },
 		{ "explored", l_starsystem_attr_explored },
+		{ "isInterstellar", l_starsystem_attr_is_interstellar },
 		{ "numberOfStars", l_starsystem_attr_number_of_stars },
 		{ "numberOfStations", l_starsystem_attr_number_of_stations },
 		{ "numberOfBodies", l_starsystem_attr_number_of_bodies },

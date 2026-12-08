@@ -1,6 +1,7 @@
 // Copyright © 2008-2026 Pioneer Developers. See AUTHORS.txt for details
 // Licensed under the terms of the GPL v3. See licenses/GPL-3.txt
 
+#include "Background.h"
 #include "EnumStrings.h"
 #include "Frame.h"
 #include "Game.h"
@@ -11,6 +12,7 @@
 #include "Pi.h"
 #include "Player.h"
 #include "SectorView.h"
+#include "Space.h"
 #include "TerrainBody.h"
 #include "WorldView.h"
 #include "galaxy/Galaxy.h"
@@ -203,6 +205,38 @@ static int l_set_hyperspace_target(lua_State *l)
 		return 0;
 	} else
 		return luaL_error(l, "Player:SetHyperspaceTarget() cannot be used while in hyperspace");
+}
+
+/*
+ * Method: FindAimedStar
+ *
+ * Find the closest real catalog star aligned with the ship's forward nose vector.
+ *
+ * > path, distLy, angleDeg = player:FindAimedStar([maxAngleDeg])
+ */
+static int l_player_find_aimed_star(lua_State *l)
+{
+	Player *player = LuaObject<Player>::CheckFromLua(1);
+	const float maxAngleDeg = float(luaL_optnumber(l, 2, 45.0));
+
+	if (!Pi::game || !Pi::game->IsNormalSpace() || !Pi::game->GetSpace())
+		return 0;
+
+	Space *space = Pi::game->GetSpace();
+	Background::Container *bg = space->GetBackground();
+	if (!bg)
+		return 0;
+
+	const vector3d shipFwdRoot = -player->GetOrientRelTo(space->GetRootFrame()).VectorZ();
+	Background::SkyCatalogStar star;
+	float angleDeg = 0.0f;
+	if (!bg->GetStarfield()->FindClosestSkyStar(vector3f(shipFwdRoot), maxAngleDeg, star, angleDeg))
+		return 0;
+
+	LuaObject<SystemPath>::PushToLua(star.path);
+	lua_pushnumber(l, double(star.distLy));
+	lua_pushnumber(l, double(angleDeg));
+	return 3;
 }
 
 static int l_get_mouse_direction(lua_State *l)
@@ -879,6 +913,7 @@ void LuaObject<Player>::RegisterClass()
 		{ "SetCombatTarget", l_set_combat_target },
 		{ "GetHyperspaceTarget", l_get_hyperspace_target },
 		{ "SetHyperspaceTarget", l_set_hyperspace_target },
+		{ "FindAimedStar", l_player_find_aimed_star },
 		{ "GetDistanceToZeroV", l_get_distance_to_zero_v },
 		{ "GetHeadingPitchRoll", l_get_heading_pitch_roll },
 		{ "GetMaxDeltaV", l_get_max_delta_v },

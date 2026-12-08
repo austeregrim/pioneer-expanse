@@ -280,6 +280,9 @@ function HyperdriveType:HyperjumpTo(ship, destination)
 
 	ship:setprop('nextJumpFuelUse', fuel_use)
 	ship:setprop('nextJumpDuration', duration)
+	if Game.ClearScheduledHyperspaceDropout then
+		Game.ClearScheduledHyperspaceDropout()
+	end
 	local warmup_time = 5 + self.capabilities.hyperclass*1.5
 
 	local sounds
@@ -290,6 +293,100 @@ function HyperdriveType:HyperjumpTo(ship, destination)
 	end
 
 	return ship:InitiateHyperjumpTo(destination, warmup_time, duration, sounds), fuel_use, duration
+end
+
+-- Function: EmergencyHyperjumpTo
+--
+-- Point-and-jump emergency protocol: starts charging immediately without a plotted route.
+-- Destination is resolved dynamically from whatever star is in the nose reticle when charge completes.
+---@param ship Ship
+function HyperdriveType:EmergencyHyperjumpTo(ship)
+	local engine = ship:GetInstalledHyperdrive()
+	if engine ~= self then
+		return "WRONG_SHIP"
+	end
+
+	if (rawget(self, "integrity") or 1.0) <= 0.001 or (ship.IsFsdOffline and ship:IsFsdOffline()) then
+		return "SAFETY_LOCKOUT"
+	end
+
+	if not Game.system then
+		return "SAFETY_LOCKOUT"
+	end
+
+	if (self.storedFuel or 0.0) <= 0.001 then
+		if ship == Game.player then
+			local Comms = require 'Comms'
+			Comms.ImportantMessage("EMERGENCY JUMP FAILED: Hyperdrive reservoir empty — transfer fuel via Info [F4].", "Flight Computer")
+		end
+		return "INSUFFICIENT_FUEL"
+	end
+
+	if Game.ClearScheduledHyperspaceDropout then
+		Game.ClearScheduledHyperspaceDropout()
+	end
+
+	local warmup_time = 5 + self.capabilities.hyperclass * 1.5
+	local sounds = (self.fuel.name == 'military_fuel') and HYPERDRIVE_SOUNDS_MILITARY or HYPERDRIVE_SOUNDS_NORMAL
+	return ship:InitiateEmergencyHyperjump(warmup_time, sounds)
+end
+
+-- Function: CommitEmergencyHyperjump
+--
+-- Called when emergency jump charging completes with the star currently in the ship's reticle.
+-- Computes fuel, duration, and schedules Interstellar Space dropout if out of range.
+---@param ship Ship
+---@param destination SystemPath
+function HyperdriveType:CommitEmergencyHyperjump(ship, destination)
+	if not Game.system or not destination or Game.system.path:IsSameSystem(destination) then
+		return false
+	end
+
+	if (self.storedFuel or 0.0) <= 0.001 then
+		return false
+	end
+
+	if Game.ClearScheduledHyperspaceDropout then
+		Game.ClearScheduledHyperspaceDropout()
+	end
+
+	local distance = Game.system:DistanceTo(destination)
+	local currentRange = self:GetRange(ship)
+	local Comms = require 'Comms'
+
+	if distance <= currentRange then
+		local fuel_use = self:GetFuelUse(ship, distance)
+		local duration = self:GetDuration(ship, distance, currentRange)
+		ship:setprop('nextJumpFuelUse', fuel_use)
+		ship:setprop('nextJumpDuration', duration)
+		ship:SetHyperspaceDuration(duration)
+		if ship == Game.player then
+			local destSys = destination:GetStarSystem()
+			Comms.ImportantMessage(string.format("EMERGENCY JUMP ENGAGED: %s (%.1f ly).",
+				destSys and destSys.name or "target star", distance), "Flight Computer")
+		end
+		return true
+	end
+
+	-- Insufficient fuel: burn entire reservoir and schedule mid-jump dropout into Interstellar Space
+	local dropoutFraction = math.clamp(currentRange / math.max(distance, 0.01), 0.05, 0.95)
+	local fullDuration = self:GetDuration(ship, distance, currentRange)
+	local fuelUsed = self.storedFuel
+	local actualDuration = fullDuration * dropoutFraction
+
+	ship:setprop('nextJumpFuelUse', fuelUsed)
+	ship:setprop('nextJumpDuration', actualDuration)
+	ship:SetHyperspaceDuration(fullDuration)
+	if Game.ScheduleHyperspaceDropout then
+		Game.ScheduleHyperspaceDropout(dropoutFraction, "INSUFFICIENT_FUEL")
+	end
+	if ship == Game.player then
+		local destSys = destination:GetStarSystem()
+		Comms.ImportantMessage(string.format(
+			"EMERGENCY JUMP: Insufficient fuel for %s (%.1f ly) — drive collapse at %.1f ly!",
+			destSys and destSys.name or "target star", distance, currentRange), "Flight Computer")
+	end
+	return true
 end
 
 -- Function: OnLeaveHyperspace

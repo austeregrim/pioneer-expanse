@@ -786,6 +786,22 @@ static int l_game_set_hardcore(lua_State *l)
 	return 0;
 }
 
+static int l_game_schedule_hyperspace_dropout(lua_State *l)
+{
+	if (!Pi::game) return 0;
+	const double fraction = luaL_checknumber(l, 1);
+	const std::string reason = luaL_optstring(l, 2, "");
+	Pi::game->ScheduleHyperspaceDropout(fraction, reason);
+	return 0;
+}
+
+static int l_game_clear_scheduled_hyperspace_dropout(lua_State *l)
+{
+	if (!Pi::game) return 0;
+	Pi::game->ClearScheduledHyperspaceDropout();
+	return 0;
+}
+
 static int l_game_inspect_body(lua_State *l)
 {
 	if (!Pi::game || !Pi::game->GetSpace())
@@ -1239,6 +1255,8 @@ void LuaGame::Register()
 		{ "GetHyperspaceDuration", l_game_get_hyperspace_duration },
 		{ "GetHyperspaceEndTime", l_game_get_hyperspace_end_time },
 		{ "GetHyperspaceFlashAlpha", l_game_get_hyperspace_flash_alpha },
+		{ "ScheduleHyperspaceDropout", l_game_schedule_hyperspace_dropout },
+		{ "ClearScheduledHyperspaceDropout", l_game_clear_scheduled_hyperspace_dropout },
 
 		{ "SetWorldCamType", l_game_set_world_cam_type },
 		{ "GetWorldCamType", l_game_get_world_cam_type },

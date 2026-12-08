@@ -241,6 +241,31 @@ Space::Space(Game *game, RefCountedPtr<Galaxy> galaxy, const SystemPath &path, S
 	GenSectorCache(galaxy, &path);
 }
 
+Space::Space(Game *game, RefCountedPtr<Galaxy> galaxy, RefCountedPtr<StarSystem> customSystem, Space *oldSpace) :
+	m_starSystemCache(oldSpace ? oldSpace->m_starSystemCache : galaxy->NewStarSystemSlaveCache()),
+	m_starSystem(customSystem),
+	m_game(game),
+	m_bodyIndexValid(false),
+	m_sbodyIndexValid(false),
+	m_bodyNearFinder(this)
+#ifndef NDEBUG
+	,
+	m_processingFinalizationQueue(false)
+#endif
+{
+	PROFILE_SCOPED()
+	RefreshBackground();
+
+	m_rootFrameId = Frame::CreateFrame(FrameId::Invalid, Lang::SYSTEM, Frame::FLAG_DEFAULT, FLT_MAX);
+
+	if (m_starSystem.Valid()) {
+		std::vector<vector3d> positionAccumulator;
+		GenBody(m_game->GetTime(), m_starSystem->GetRootBody().Get(), m_rootFrameId, positionAccumulator);
+		Frame::UpdateOrbitRails(m_game->GetTime(), m_game->GetTimeStep());
+		GenSectorCache(galaxy, &m_starSystem->GetPath());
+	}
+}
+
 Space::Space(Game *game, RefCountedPtr<Galaxy> galaxy, const Json &jsonObj, double at_time) :
 	m_starSystemCache(galaxy->NewStarSystemSlaveCache()),
 	m_game(game),
@@ -387,7 +412,8 @@ void Space::RefreshBackground()
 		Random rand(_init, 5);
 		m_background.reset(new Background::Container(Pi::renderer, rand));
 		m_background->PrepareProceduralSkybox(&this->GetStarSystem()->GetPath(), m_game->GetGalaxy());
-		m_background->GetStarfield()->Fill(rand, &this->GetStarSystem()->GetPath(), m_game->GetGalaxy());
+		const vector3f *overridePos = m_starSystem->IsInterstellarVoid() ? &m_starSystem->GetGalacticPosLy() : nullptr;
+		m_background->GetStarfield()->Fill(rand, &this->GetStarSystem()->GetPath(), m_game->GetGalaxy(), overridePos);
 	} else {
 		m_background.reset(new Background::Container(Pi::renderer, Pi::rng));
 		m_background->PrepareProceduralSkybox(nullptr, m_game->GetGalaxy());
@@ -704,14 +730,12 @@ void Space::GetHyperspaceExitParams(const SystemPath &source, const SystemPath &
 
 	assert(dest.IsSameSystem(m_starSystem->GetPath()));
 
-	RefCountedPtr<const Sector> source_sec = m_sectorCache->GetCached(source);
-	RefCountedPtr<const Sector> dest_sec = m_sectorCache->GetCached(dest);
-
-	Sector::System source_sys = source_sec->m_systems[source.systemIndex];
-	Sector::System dest_sys = dest_sec->m_systems[dest.systemIndex];
-
-	const vector3d sourcePos = vector3d(source_sys.GetFullPosition());
-	const vector3d destPos = vector3d(dest_sys.GetFullPosition());
+	RefCountedPtr<Galaxy> gal = m_game ? m_game->GetGalaxy() : RefCountedPtr<Galaxy>();
+	vector3f sourcePosF, destPosF;
+	const bool gotSrc = StarSystem::ResolveSystemGalacticPosLy(gal, source, sourcePosF);
+	const bool gotDst = StarSystem::ResolveSystemGalacticPosLy(gal, dest, destPosF);
+	const vector3d sourcePos = gotSrc ? vector3d(sourcePosF) : vector3d::Zero;
+	const vector3d destPos = gotDst ? vector3d(destPosF) : vector3d(0.0, 0.0, -1.0);
 
 	// Hyperjumps always lock onto and drop near the primary star of the destination system.
 	Body *primary = nullptr;
@@ -763,24 +787,37 @@ void Space::GetHyperspaceExitParams(const SystemPath &source, const SystemPath &
 
 bool Space::GetHyperspaceTargetDirection(const SystemPath &dest, vector3d &outDirRoot) const
 {
-	if (!m_starSystem || !dest.HasValidSystem() || !m_sectorCache)
+	if (!m_starSystem || !dest.HasValidSystem() || dest.IsInterstellarVoid())
 		return false;
 
 	const SystemPath &source = m_starSystem->GetPath();
 	if (source.IsSameSystem(dest))
 		return false;
 
-	RefCountedPtr<const Sector> sourceSec = m_sectorCache->GetCached(source);
-	RefCountedPtr<const Sector> destSec = m_sectorCache->GetCached(dest);
-	if (!sourceSec || !destSec)
-		return false;
-	if (source.systemIndex >= sourceSec->m_systems.size() || dest.systemIndex >= destSec->m_systems.size())
+	vector3d sourcePos;
+	if (m_starSystem->IsInterstellarVoid()) {
+		sourcePos = vector3d(m_starSystem->GetGalacticPosLy());
+	} else {
+		RefCountedPtr<const Sector> sourceSec;
+		if (m_sectorCache)
+			sourceSec = m_sectorCache->GetCached(source);
+		if (!sourceSec && m_game && m_game->GetGalaxy())
+			sourceSec = m_game->GetGalaxy()->GetSector(source);
+		if (!sourceSec || source.systemIndex >= sourceSec->m_systems.size())
+			return false;
+		sourcePos = vector3d(sourceSec->m_systems[source.systemIndex].GetFullPosition());
+	}
+
+	RefCountedPtr<const Sector> destSec;
+	if (m_sectorCache)
+		destSec = m_sectorCache->GetCached(dest);
+	if (!destSec && m_game && m_game->GetGalaxy())
+		destSec = m_game->GetGalaxy()->GetSector(dest);
+	if (!destSec || dest.systemIndex >= destSec->m_systems.size())
 		return false;
 
-	const Sector::System &sourceSys = sourceSec->m_systems[source.systemIndex];
-	const Sector::System &destSys = destSec->m_systems[dest.systemIndex];
-
-	const vector3d deltaGal = vector3d(destSys.GetFullPosition() - sourceSys.GetFullPosition());
+	const vector3d destPos = vector3d(destSec->m_systems[dest.systemIndex].GetFullPosition());
+	const vector3d deltaGal = destPos - sourcePos;
 	// Transform galactic Z-up coordinates (X, Y, Z) to Space Y-up coordinates (Y, Z, X),
 	// matching Background::Container::Draw's Zup_to_Yup orientation.
 	const vector3d dirSpace(deltaGal.y, deltaGal.z, deltaGal.x);

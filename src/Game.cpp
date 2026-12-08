@@ -188,6 +188,11 @@ Game::Game(const Json &jsonObj) :
 		m_hyperspaceProgress = jsonObj["hyperspace_progress"];
 		m_hyperspaceDuration = jsonObj["hyperspace_duration"];
 		m_hyperspaceEndTime = jsonObj["hyperspace_end_time"];
+		m_hasHyperspaceSourcePos = jsonObj.value("has_hyperspace_source_pos", false);
+		if (m_hasHyperspaceSourcePos && jsonObj.contains("hyperspace_source_pos") && jsonObj["hyperspace_source_pos"].is_array() && jsonObj["hyperspace_source_pos"].size() == 3) {
+			const Json &sp = jsonObj["hyperspace_source_pos"];
+			m_hyperspaceSourcePosLy = vector3f(sp[0].get<float>(), sp[1].get<float>(), sp[2].get<float>());
+		}
 		m_hardcore = jsonObj.value("hardcore", false);
 
 		// space, all the bodies and things
@@ -253,6 +258,10 @@ void Game::ToJson(Json &jsonObj)
 	jsonObj["hyperspace_progress"] = m_hyperspaceProgress;
 	jsonObj["hyperspace_duration"] = m_hyperspaceDuration;
 	jsonObj["hyperspace_end_time"] = m_hyperspaceEndTime;
+	jsonObj["has_hyperspace_source_pos"] = m_hasHyperspaceSourcePos;
+	if (m_hasHyperspaceSourcePos) {
+		jsonObj["hyperspace_source_pos"] = Json::array({ m_hyperspaceSourcePosLy.x, m_hyperspaceSourcePosLy.y, m_hyperspaceSourcePosLy.z });
+	}
 	jsonObj["hardcore"] = m_hardcore;
 
 	// Delete camera frame from frame structure:
@@ -367,8 +376,11 @@ void Game::TimeStep(float step)
 {
 	PROFILE_SCOPED()
 	m_time += step; // otherwise planets lag time accel changes by a frame
-	if (m_state == State::HYPERSPACE && Pi::game->GetTime() >= m_hyperspaceEndTime)
-		m_time = m_hyperspaceEndTime;
+	const double targetEndTime = (m_state == State::HYPERSPACE && m_hyperspaceDropoutPlanned)
+		? (m_hyperspaceEndTime - m_hyperspaceDuration * (1.0 - m_hyperspaceDropoutFraction))
+		: m_hyperspaceEndTime;
+	if (m_state == State::HYPERSPACE && Pi::game->GetTime() >= targetEndTime)
+		m_time = targetEndTime;
 
 	m_space->TimeStep(step);
 
@@ -377,14 +389,30 @@ void Game::TimeStep(float step)
 	if (m_state == State::HYPERSPACE) {
 		// Pure white screen throughout hyperspace transit after the jump-out animation
 		m_hyperspaceFlashAlpha = 1.0f;
-		if (Pi::game->GetTime() >= m_hyperspaceEndTime) {
-			SwitchToNormalSpace();
-			m_player->EnterSystem();
-			if (SupercruiseController *sc = m_player->GetSupercruise())
-				sc->EnterSupercruiseOnHyperspaceExit();
-			m_hyperspaceFlashAlpha = 1.0f;
-			m_hyperspaceEntryFovTimer = HYPERSPACE_ENTRY_FOV_DURATION;
-			RequestTimeAccel(TIMEACCEL_1X);
+		if (Pi::game->GetTime() >= targetEndTime) {
+			if (m_hyperspaceDropoutPlanned) {
+				const std::string dropReason = m_hyperspaceDropoutReason;
+				m_hyperspaceDropoutPlanned = false;
+				m_hyperspaceDropoutFraction = 1.0;
+				m_hyperspaceDropoutReason.clear();
+
+				SwitchToInterstellarVoid();
+				m_player->EnterSystem();
+				if (SupercruiseController *sc = m_player->GetSupercruise())
+					sc->EnterVoidDropoutOnHyperspaceExit(dropReason, 15.0f);
+				m_hyperspaceFlashAlpha = 1.0f;
+				m_hyperspaceEntryFovTimer = HYPERSPACE_ENTRY_FOV_DURATION;
+				RequestTimeAccel(TIMEACCEL_1X);
+				LuaEvent::Queue("onEnterInterstellarSpace", m_player.get(), dropReason.c_str(), &m_hyperspaceDest);
+			} else {
+				SwitchToNormalSpace();
+				m_player->EnterSystem();
+				if (SupercruiseController *sc = m_player->GetSupercruise())
+					sc->EnterSupercruiseOnHyperspaceExit();
+				m_hyperspaceFlashAlpha = 1.0f;
+				m_hyperspaceEntryFovTimer = HYPERSPACE_ENTRY_FOV_DURATION;
+				RequestTimeAccel(TIMEACCEL_1X);
+			}
 		} else {
 			m_hyperspaceProgress += step;
 		}
@@ -463,6 +491,30 @@ double Game::GetHyperspaceArrivalProbability() const
 	return scale * (1.0 - exp(-fudge * progress));
 }
 
+void Game::ScheduleHyperspaceDropout(double fraction, const std::string &reason)
+{
+	m_hyperspaceDropoutPlanned = true;
+	m_hyperspaceDropoutFraction = Clamp(fraction, 0.02, 0.98);
+	m_hyperspaceDropoutReason = reason;
+
+	// If already in hyperspace (e.g. triggered dynamically mid-jump), compute dropout coordinate now
+	if (m_state == State::HYPERSPACE && m_hasHyperspaceSourcePos) {
+		vector3f destPosLy;
+		if (StarSystem::ResolveSystemGalacticPosLy(m_galaxy, m_hyperspaceDest, destPosLy)) {
+			m_hyperspaceDropoutPosLy = m_hyperspaceSourcePosLy + (destPosLy - m_hyperspaceSourcePosLy) * float(m_hyperspaceDropoutFraction);
+		} else {
+			m_hyperspaceDropoutPosLy = m_hyperspaceSourcePosLy;
+		}
+	}
+}
+
+void Game::ClearScheduledHyperspaceDropout()
+{
+	m_hyperspaceDropoutPlanned = false;
+	m_hyperspaceDropoutFraction = 1.0;
+	m_hyperspaceDropoutReason.clear();
+}
+
 void Game::RemoveHyperspaceCloud(HyperspaceCloud *cloud)
 {
 	m_hyperspaceClouds.remove(cloud);
@@ -480,6 +532,20 @@ void Game::SwitchToHyperspace()
 	// remember where we came from so we can properly place the player on exit
 	m_hyperspaceSource = m_space->GetStarSystem()->GetPath();
 	m_hyperspaceDest = m_player->GetHyperspaceDest();
+	if (m_space->GetStarSystem()->IsInterstellarVoid()) {
+		m_hyperspaceSourcePosLy = m_space->GetStarSystem()->GetGalacticPosLy();
+		m_hasHyperspaceSourcePos = true;
+	} else {
+		m_hasHyperspaceSourcePos = StarSystem::ResolveSystemGalacticPosLy(m_galaxy, m_hyperspaceSource, m_hyperspaceSourcePosLy);
+	}
+	if (m_hyperspaceDropoutPlanned) {
+		vector3f destPosLy;
+		if (m_hasHyperspaceSourcePos && StarSystem::ResolveSystemGalacticPosLy(m_galaxy, m_hyperspaceDest, destPosLy)) {
+			m_hyperspaceDropoutPosLy = m_hyperspaceSourcePosLy + (destPosLy - m_hyperspaceSourcePosLy) * float(m_hyperspaceDropoutFraction);
+		} else {
+			m_hyperspaceDropoutPosLy = m_hyperspaceSourcePosLy;
+		}
+	}
 
 	// find all the departure clouds, convert them to arrival clouds and store
 	// them for the next system
@@ -688,6 +754,72 @@ void Game::SwitchToNormalSpace()
 
 	// HACK: we call RebuildObjectTrees to make the internal state of CollisionSpace valid
 	// This is absolutely not our job and CollisionSpace should be redesigned to fix this.
+	Frame::GetFrame(m_player->GetFrame())->GetCollisionSpace()->RebuildObjectTrees();
+}
+
+void Game::SwitchToInterstellarVoid()
+{
+	PROFILE_SCOPED()
+	// Remove the player from hyperspace
+	m_space->RemoveBody(m_player.get());
+
+	// Discard any hyperspace clouds that were bound for the original destination system
+	for (HyperspaceCloud *cloud : m_hyperspaceClouds) {
+		delete cloud;
+	}
+	m_hyperspaceClouds.clear();
+
+	RefCountedPtr<StarSystem> voidSys = StarSystem::CreateInterstellarVoid(m_galaxy, m_hyperspaceDropoutPosLy);
+	m_space.reset(); // HACK: Here because next line will create Frames *before* deleting existing ones
+	m_space.reset(new Space(this, m_galaxy, voidSys, m_space.get()));
+	m_state = State::NORMAL;
+
+	m_player->SetFrame(m_space->GetRootFrame());
+	m_space->AddBody(m_player.get());
+
+	// Compute direction toward the original destination star in Space Y-up coordinates
+	vector3d dirSpace(0.0, 0.0, -1.0);
+	vector3f destPosLy;
+	if (StarSystem::ResolveSystemGalacticPosLy(m_galaxy, m_hyperspaceDest, destPosLy)) {
+		const vector3d deltaGal = vector3d(destPosLy - m_hyperspaceDropoutPosLy);
+		const vector3d rawDir(deltaGal.y, deltaGal.z, deltaGal.x);
+		if (rawDir.LengthSqr() > 1e-6)
+			dirSpace = rawDir.Normalized();
+	}
+
+	m_player->SetPosition(vector3d::Zero);
+	m_player->SetVelocity(dirSpace * 150.0);
+	m_player->SetAngVelocity(vector3d(0.18, -0.12, 0.25));
+
+	// Orient ship facing along the jump vector toward the target star
+	{
+		const vector3d oz = -dirSpace;
+		const vector3d ox = MathUtil::OrthogonalDirection(dirSpace);
+		const vector3d oy = oz.Cross(ox).Normalized();
+		m_player->SetOrient(matrix3x3d::FromVectors(ox, oy, oz));
+	}
+
+	// Clear local nav target; preserve plotted SectorView target if distinct from origin,
+	// otherwise reset SectorView target to the void so the old origin star isn't falsely targeted.
+	m_player->SetNavTarget(nullptr);
+	if (SectorView *sv = GetSectorView()) {
+		const SystemPath curTarget = sv->GetHyperspaceTarget();
+		if (!curTarget.HasValidSystem() || (m_hyperspaceSource.HasValidSystem() && curTarget.IsSameSystem(m_hyperspaceSource))) {
+			sv->ResetHyperspaceTarget();
+		}
+	}
+	m_hyperspaceFlashAlpha = 1.0f;
+
+	// Place arrival hyperspace wake at the dropout point
+	HyperspaceCloud *cloud = new HyperspaceCloud(0, Pi::game->GetTime(), true);
+	cloud->SetFrame(m_space->GetRootFrame());
+	cloud->SetPosition(vector3d::Zero);
+	m_space->AddBody(cloud);
+
+	LuaEvent::Queue("onEnterSystem", m_player.get());
+
+	m_space->GetBackground()->SetDrawFlags(Background::Container::DRAW_SKYBOX | Background::Container::DRAW_STARS);
+
 	Frame::GetFrame(m_player->GetFrame())->GetCollisionSpace()->RebuildObjectTrees();
 }
 

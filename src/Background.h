@@ -69,13 +69,21 @@ namespace Background {
 		RefCountedPtr<Galaxy> m_galaxy;
 	};
 
+	struct SkyCatalogStar {
+		vector3f dirSpace;
+		SystemPath path;
+		float distLy;
+		float appMag;
+	};
+
 	class Starfield : public BackgroundElement {
 	public:
 		//does not Fill the starfield
 		Starfield(Graphics::Renderer *r);
 		void Draw();
 		//create or recreate the starfield
-		void Fill(Random &rand, const SystemPath *const systemPath, RefCountedPtr<Galaxy> galaxy);
+		void Fill(Random &rand, const SystemPath *const systemPath, RefCountedPtr<Galaxy> galaxy, const vector3f *overrideSourcePosLy = nullptr);
+		bool FindClosestSkyStar(const vector3f &dirSpaceUnit, float maxAngleDeg, SkyCatalogStar &outStar, float &outAngleDeg) const;
 
 	private:
 		void Init();
@@ -83,6 +91,7 @@ namespace Background {
 
 		std::unique_ptr<Graphics::Drawables::PointSprites> m_pointSprites;
 		std::unique_ptr<Graphics::Drawables::PointSprites> m_fillerPointSprites;
+		std::vector<SkyCatalogStar> m_skyCatalogStars;
 		Uint32 m_fillerSeed = 0;
 		Uint32 m_fillerCount = 0;
 		bool m_fillerGenerated = false;

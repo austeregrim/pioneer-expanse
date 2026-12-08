@@ -17,6 +17,7 @@ local DebugGalaxySim = {
 		showFleetDebug   = false,
 		expandAllDrivers = true,
 		onlyStocksWithDrivers = false,
+		showEmergencyJumpReticle = false,
 	},
 	selectedCrisisIdx = 0,
 	spawnStatusMsg = nil,
@@ -50,6 +51,9 @@ local function drawDebugGalaxySim()
 	if changedInspector and Game.SetPlanetInspectorEnabled then
 		Game.SetPlanetInspectorEnabled(valInspector)
 	end
+
+	local changedEmergReticle, valEmergReticle = ui.checkbox("Show Emergency Hyperjump Aim-Lock Reticle", DebugGalaxySim.flags.showEmergencyJumpReticle)
+	if changedEmergReticle then DebugGalaxySim.flags.showEmergencyJumpReticle = valEmergReticle end
 
 	ui.spacing()
 	local okInterCast, InterCast = pcall(require, 'modules.InterCast.InterCast')

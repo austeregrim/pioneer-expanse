@@ -998,6 +998,12 @@ void SectorMap::GotoSector(const SystemPath &path)
 void SectorMap::GotoSystem(const SystemPath &path)
 {
 	m_manualMove = false;
+	if (path.IsInterstellarVoid()) {
+		vector3f posLy;
+		if (StarSystem::ResolveSystemGalacticPosLy(m_context.galaxy, path, posLy))
+			m_posMovingTo = posLy * (1.0f / Sector::SIZE);
+		return;
+	}
 	RefCountedPtr<Sector> ps = GetCached(path);
 	const vector3f &p = ps->m_systems[path.systemIndex].GetPosition();
 	m_posMovingTo.x = path.sectorX + p.x / Sector::SIZE;
@@ -1007,12 +1013,20 @@ void SectorMap::GotoSystem(const SystemPath &path)
 
 bool SectorMap::IsCenteredOn(const SystemPath &path)
 {
-	RefCountedPtr<Sector> ps = GetCached(path);
-	const vector3f &p = ps->m_systems[path.systemIndex].GetPosition();
+	vector3f targetPos;
+	if (path.IsInterstellarVoid()) {
+		if (!StarSystem::ResolveSystemGalacticPosLy(m_context.galaxy, path, targetPos))
+			return false;
+		targetPos = targetPos * (1.0f / Sector::SIZE);
+	} else {
+		RefCountedPtr<Sector> ps = GetCached(path);
+		const vector3f &p = ps->m_systems[path.systemIndex].GetPosition();
+		targetPos = vector3f(path.sectorX + p.x / Sector::SIZE, path.sectorY + p.y / Sector::SIZE, path.sectorZ + p.z / Sector::SIZE);
+	}
 	vector3f diff = vector3f(
-		fabs(m_pos.x - path.sectorX - p.x / Sector::SIZE),
-		fabs(m_pos.y - path.sectorY - p.y / Sector::SIZE),
-		fabs(m_pos.z - path.sectorZ - p.z / Sector::SIZE));
+		fabs(m_pos.x - targetPos.x),
+		fabs(m_pos.y - targetPos.y),
+		fabs(m_pos.z - targetPos.z));
 	return ((diff.x < 0.005f && diff.y < 0.005f && diff.z < 0.005f));
 }
 
@@ -1741,6 +1755,12 @@ void SectorMap::ResetView()
 
 vector3f SectorMap::GetSystemPosition(const SystemPath &path)
 {
+	if (path.IsInterstellarVoid()) {
+		vector3f posLy;
+		if (StarSystem::ResolveSystemGalacticPosLy(m_context.galaxy, path, posLy))
+			return posLy;
+		return Sector::SIZE * vector3f(float(path.sectorX) + 0.5f, float(path.sectorY) + 0.5f, float(path.sectorZ) + 0.5f);
+	}
 	const Sector::System sys = GetCached(path)->m_systems[path.systemIndex];
 	return Sector::SIZE * vector3f(float(path.sectorX), float(path.sectorY), float(path.sectorZ)) + sys.GetPosition();
 }

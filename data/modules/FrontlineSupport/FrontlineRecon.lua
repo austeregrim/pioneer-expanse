@@ -579,6 +579,7 @@ local function buildMissionDescription(mission)
 end
 
 local function onEnterSystem()
+	if Game.system and Game.system.isInterstellar then return end
 	ensureStealthPoller()
 end
 

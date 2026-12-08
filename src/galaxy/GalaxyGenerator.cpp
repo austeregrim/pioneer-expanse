@@ -189,6 +189,11 @@ RefCountedPtr<Sector> GalaxyGenerator::GenerateSector(RefCountedPtr<Galaxy> gala
 RefCountedPtr<StarSystem> GalaxyGenerator::GenerateStarSystem(RefCountedPtr<Galaxy> galaxy, const SystemPath &path, StarSystemCache *cache)
 {
 	PROFILE_SCOPED()
+	if (path.IsInterstellarVoid()) {
+		vector3f posLy;
+		StarSystem::ResolveSystemGalacticPosLy(galaxy, path, posLy);
+		return StarSystem::CreateInterstellarVoid(galaxy, posLy);
+	}
 	// NOTE: the original call to GetSector(path) would create a new sector with no underlying cache storage, leading to deletion upon return
 	RefCountedPtr<const Sector> sec = galaxy->GetSectorCache()->GetIfCached(path); // GetSector(path);
 

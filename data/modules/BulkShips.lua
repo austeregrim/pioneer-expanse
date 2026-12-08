@@ -55,10 +55,15 @@ local spawnShips = function ()
 end
 
 local onEnterSystem = function (player)
+	if Game.system and Game.system.isInterstellar then return end
 	spawnShips()
 end
 
 local onGameStart = function ()
+	if Game.system and Game.system.isInterstellar then
+		loaded = nil
+		return
+	end
 	if loaded == nil then
 		spawnShips()
 	end

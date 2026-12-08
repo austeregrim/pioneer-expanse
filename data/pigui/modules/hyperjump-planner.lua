@@ -226,6 +226,10 @@ function hyperJumpPlanner.onShipEquipmentChanged(op, equip, slot)
 end
 
 function hyperJumpPlanner.onEnterSystem(ship)
+	if Game.system and Game.system.isInterstellar then
+		-- Preserve planned route & hyperspace target when dropped into Interstellar Space
+		return
+	end
 	-- remove the first jump if it's the current system (and enabled to do so)
 	-- this should be the case if you are following a route and want the route to be
 	-- updated as you make multiple jumps

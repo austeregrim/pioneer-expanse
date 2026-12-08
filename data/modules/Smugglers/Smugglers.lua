@@ -167,6 +167,7 @@ end
 
 Event.Register("onEnterSystem", function()
 	smugglers = {}
+	if Game.system and Game.system.isInterstellar then return end
 	spawnSmugglers(Game.system)
 end)
 

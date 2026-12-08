@@ -846,6 +846,51 @@ void SupercruiseController::EnterSupercruiseOnHyperspaceExit()
 	ShowStatusMessage("HYPERSPACE EXIT — FSD COOLDOWN ACTIVE", 5.0f);
 }
 
+void SupercruiseController::EnterVoidDropoutOnHyperspaceExit(const std::string &reason, float cooldown)
+{
+	if (!m_ship)
+		return;
+
+	ClearInterdiction();
+	ResetFuelScoopState();
+	m_charging = false;
+	m_chargeCountdown = 0.0f;
+	m_assistActive = false;
+	m_dockOnArrival = false;
+	m_assistMode = ASSIST_APPROACH;
+	m_orbitHoldActive = false;
+	m_orbitPolarPrecess = false;
+	m_orbitTargetRadius = 0.0;
+	m_orbitPlaneAngle = 0.0;
+	m_surveyOrbitBody = nullptr;
+	m_surveyOrbitBodyIndex = 0;
+	m_safeDisengageReady = false;
+	m_slowDownWarning = false;
+	m_cooldown = std::max(0.0f, cooldown);
+	m_entryFlashTimer = 0.0f;
+	m_idleAITimer = 0.0f;
+	m_dropDecelTimer = 0.0f;
+	m_dropDecelRefVel = vector3d(0.0);
+
+	m_ship->SetFlightState(Ship::FLYING);
+	ClearSupercruiseLock();
+	m_speed = 0.0;
+	m_throttle = 0.0;
+	m_desiredSpeed = 0.0;
+
+	m_trailPositions.clear();
+	m_trailSampleTimer = 0.0f;
+	ClearStaleSupercruiseTarget();
+
+	if (reason == "INSUFFICIENT_FUEL") {
+		ShowStatusMessage("HYPERDRIVE FUEL EXHAUSTED — DROPPED IN INTERSTELLAR SPACE", 7.0f);
+	} else if (!reason.empty()) {
+		ShowStatusMessage("HYPERSPACE DROPOUT (" + reason + ") — INTERSTELLAR SPACE", 7.0f);
+	} else {
+		ShowStatusMessage("HYPERSPACE CONDUIT DISRUPTED — DROPPED IN INTERSTELLAR SPACE", 7.0f);
+	}
+}
+
 static void StabilizeNPCAfterSupercruiseDrop(Ship *ship, bool alignNoseAwayFromGravity)
 {
 	if (!ship || ship->IsType(ObjectType::PLAYER) || !Pi::game)
@@ -2420,7 +2465,7 @@ void SupercruiseController::TimeStepUpdate(float timeStep, const vector3d &desir
 		Body *steerTargetBody = GetActiveTarget();
 		bool hasSteerVector = false;
 
-		if (m_ship->IsHyperspaceActive()) {
+		if (m_ship->IsHyperspaceActive() && (!m_ship->IsEmergencyHyperjump() || m_ship->IsHyperspaceJumpSurging())) {
 			vector3d hyperDirInFrame;
 			if (m_ship->GetHyperspaceTargetDirection(m_ship->GetHyperspaceDest(), hyperDirInFrame) && hyperDirInFrame.LengthSqr() > 0.5) {
 				targetRel = hyperDirInFrame * (100.0 * LIGHT_SPEED);

@@ -31,14 +31,23 @@ local bindings = {
 local function button_hyperspace()
 	local disabled = false
 	local shown = true
+	local emergencyMode = false
 	local legal = player:IsHyperjumpAllowed()
 	local targetpath = player:GetHyperspaceTarget()
 	local cooldown = player.GetSupercruiseCooldown and player:GetSupercruiseCooldown() or 0
-	if player:CanHyperjumpTo(targetpath) then
-		if player:IsDocked() or player:IsLanded() or (cooldown > 0.05 and not player:IsHyperspaceActive()) then
+	local engine = player.GetInstalledHyperdrive and player:GetInstalledHyperdrive() or nil
+	local hasDistinctTarget = targetpath and Game.system and not Game.system.path:IsSameSystem(targetpath)
+
+	if player:IsHyperspaceActive() then
+		shown = true
+	elseif hasDistinctTarget and player:CanHyperjumpTo(targetpath) then
+		if player:IsDocked() or player:IsLanded() or cooldown > 0.05 then
 			disabled = true
-		elseif player:IsHyperspaceActive() then
-			abort = true
+		end
+	elseif engine and not player:IsDocked() and not player:IsLanded() and not hasDistinctTarget then
+		emergencyMode = true
+		if cooldown > 0.05 or (engine.storedFuel or 0) <= 0.001 then
+			disabled = true
 		end
 	else
 		shown = false
@@ -47,22 +56,37 @@ local function button_hyperspace()
 	if not shown then return false end
 
 	if disabled then
-		local tip = (cooldown > 0.05) and string.format("FSD Cooldown Active (%.1fs)", cooldown) or lui.HUD_BUTTON_HYPERDRIVE_DISABLED
+		local tip
+		if cooldown > 0.05 then
+			tip = string.format("FSD Cooldown Active (%.1fs)", cooldown)
+		elseif emergencyMode and (not engine or (engine.storedFuel or 0) <= 0.001) then
+			tip = "Emergency Jump [F7] — Hyperdrive reservoir empty (transfer fuel via Info [F4])"
+		else
+			tip = lui.HUD_BUTTON_HYPERDRIVE_DISABLED
+		end
 		ui.mainMenuButton(icons.hyperspace, tip, ui.theme.buttonColors.disabled)
+		if emergencyMode and (not engine or (engine.storedFuel or 0) <= 0.001) and ui.noModifierHeld() and ui.isKeyReleased(ui.keys.f7) then
+			Comms.ImportantMessage("EMERGENCY JUMP FAILED: Hyperdrive reservoir empty — transfer fuel via Info [F4].", "Flight Computer")
+		end
 	else
 		local icon = icons.hyperspace_off
 		local tooltip = lui.HUD_BUTTON_INITIATE_ILLEGAL_HYPERJUMP
-		if legal then
+		if emergencyMode then
+			icon = icons.hyperspace
+			tooltip = "Emergency Hyperjump [F7] — Jump to aimed star (drops in Interstellar Space if out of range)"
+		elseif legal then
 			icon = icons.hyperspace
 			tooltip = lui.HUD_BUTTON_INITIATE_HYPERJUMP
 		end
-		local blocker = player.GetHyperspaceTargetObscuredBy and player:GetHyperspaceTargetObscuredBy(targetpath)
+		local blocker = (not emergencyMode) and player.GetHyperspaceTargetObscuredBy and player:GetHyperspaceTargetObscuredBy(targetpath)
 		if blocker then
 			tooltip = tooltip .. " — OBSCURED BY " .. blocker:GetLabel()
 		end
-		if ui.mainMenuButton(icon, tooltip) or (ui.noModifierHeld() and ui.isKeyReleased(ui.keys.f7))  then
+		if ui.mainMenuButton(icon, tooltip) or (ui.noModifierHeld() and ui.isKeyReleased(ui.keys.f7)) then
 			if player:IsHyperspaceActive() then
 				player:AbortHyperjump()
+			elseif emergencyMode then
+				player:EmergencyHyperjumpTo()
 			else
 				player:HyperjumpTo(player:GetHyperspaceTarget())
 			end

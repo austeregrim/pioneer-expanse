@@ -294,9 +294,18 @@ void Camera::Draw(const Body *excludeBody)
 	}
 
 	if (m_lightSources.empty()) {
-		// no lights means we're somewhere weird (eg hyperspace). fake one
-		Graphics::Light light(Graphics::Light::LIGHT_DIRECTIONAL, vector3f(0.f), Color::WHITE, Color::WHITE);
-		m_lightSources.push_back(LightSource(0, light));
+		const bool inInterstellarVoid = Pi::game && Pi::game->IsNormalSpace() &&
+			Pi::game->GetSpace() && Pi::game->GetSpace()->GetStarSystem() &&
+			Pi::game->GetSpace()->GetStarSystem()->IsInterstellarVoid();
+		if (inInterstellarVoid) {
+			// Deep interstellar space: very dim galactic starlight fill so ships/plumes stand out
+			Graphics::Light light(Graphics::Light::LIGHT_DIRECTIONAL, vector3f(0.35f, 0.70f, 0.62f).Normalized(), Color(42, 48, 64, 255), Color(42, 48, 64, 255));
+			m_lightSources.push_back(LightSource(0, light));
+		} else {
+			// no lights means we're somewhere weird (eg hyperspace). fake one
+			Graphics::Light light(Graphics::Light::LIGHT_DIRECTIONAL, vector3f(0.f), Color::WHITE, Color::WHITE);
+			m_lightSources.push_back(LightSource(0, light));
+		}
 	}
 
 	// Fade space background based on planetary atmosphere thickness AND stellar proximity/glare (auto-exposure)

@@ -6,6 +6,7 @@
 #include "LuaObject.h"
 #include "LuaUtils.h"
 #include "Pi.h"
+#include "Space.h"
 #include "galaxy/Galaxy.h"
 #include "galaxy/GalaxyCache.h"
 #include "galaxy/GalaxyGenerator.h"
@@ -266,10 +267,17 @@ static int l_sbodypath_distance_to(lua_State *l)
 	if (!gal)
 		return luaL_error(l, "SystemPath:DistanceTo() requires an active galaxy");
 
-	RefCountedPtr<const Sector> sec1 = gal->GetSector(*loc1);
-	RefCountedPtr<const Sector> sec2 = gal->GetSector(*loc2);
-
-	double dist = Sector::DistanceBetween(sec1, loc1->systemIndex, sec2, loc2->systemIndex);
+	vector3f pos1, pos2;
+	double dist = 0.0;
+	if ((loc1->IsInterstellarVoid() || loc2->IsInterstellarVoid()) &&
+		StarSystem::ResolveSystemGalacticPosLy(gal, *loc1, pos1) &&
+		StarSystem::ResolveSystemGalacticPosLy(gal, *loc2, pos2)) {
+		dist = double((pos2 - pos1).Length());
+	} else {
+		RefCountedPtr<const Sector> sec1 = gal->GetSector(*loc1);
+		RefCountedPtr<const Sector> sec2 = gal->GetSector(*loc2);
+		dist = Sector::DistanceBetween(sec1, loc1->systemIndex, sec2, loc2->systemIndex);
+	}
 
 	lua_pushnumber(l, dist);
 
@@ -298,6 +306,19 @@ static int l_sbodypath_get_star_system(lua_State *l)
 	RefCountedPtr<Galaxy> gal = Pi::game ? Pi::game->GetGalaxy() : GalaxyGenerator::GetCachedGalaxy();
 	if (!gal)
 		return luaL_error(l, "SystemPath:GetStarSystem() requires an active galaxy");
+
+	if (path->IsInterstellarVoid()) {
+		if (Pi::game && Pi::game->GetSpace() && Pi::game->GetSpace()->GetStarSystem() &&
+			Pi::game->GetSpace()->GetStarSystem()->IsInterstellarVoid()) {
+			LuaObject<StarSystem>::PushToLua(Pi::game->GetSpace()->GetStarSystem().Get());
+			return 1;
+		}
+		vector3f posLy;
+		StarSystem::ResolveSystemGalacticPosLy(gal, *path, posLy);
+		RefCountedPtr<StarSystem> voidSys = StarSystem::CreateInterstellarVoid(gal, posLy);
+		LuaObject<StarSystem>::PushToLua(voidSys.Get());
+		return 1;
+	}
 
 	RefCountedPtr<StarSystem> s = gal->GetStarSystem(path);
 	// LuaObject<StarSystem> shares ownership of the StarSystem,
@@ -362,6 +383,20 @@ static int l_sbodypath_is_system_path(lua_State *l)
 {
 	SystemPath *path = LuaObject<SystemPath>::CheckFromLua(1);
 	LuaPush(l, path->IsSystemPath());
+	return 1;
+}
+
+static int l_sbodypath_is_interstellar_void(lua_State *l)
+{
+	SystemPath *path = LuaObject<SystemPath>::CheckFromLua(1);
+	LuaPush(l, path->IsInterstellarVoid());
+	return 1;
+}
+
+static int l_sbodypath_attr_is_interstellar(lua_State *l)
+{
+	SystemPath *path = LuaObject<SystemPath>::CheckFromLua(1);
+	lua_pushboolean(l, path->IsInterstellarVoid());
 	return 1;
 }
 
@@ -538,6 +573,7 @@ void LuaObject<SystemPath>::RegisterClass()
 		{ "IsSystemPath", l_sbodypath_is_system_path },
 		{ "IsSectorPath", l_sbodypath_is_sector_path },
 		{ "IsBodyPath", l_sbodypath_is_body_path },
+		{ "IsInterstellarVoid", l_sbodypath_is_interstellar_void },
 		{ "ParseString", l_sbodypath_parse_string },
 		{ 0, 0 }
 	};
@@ -548,6 +584,7 @@ void LuaObject<SystemPath>::RegisterClass()
 		{ "sectorZ", l_sbodypath_attr_sector_z },
 		{ "systemIndex", l_sbodypath_attr_system_index },
 		{ "bodyIndex", l_sbodypath_attr_body_index },
+		{ "isInterstellar", l_sbodypath_attr_is_interstellar },
 		{ 0, 0 }
 	};
 

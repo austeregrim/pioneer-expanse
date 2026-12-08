@@ -507,6 +507,7 @@ end
 
 local function onEnterSystem()
 	activeDiscovery = nil
+	if Game.system and Game.system.isInterstellar then return end
 	if Game.system and not Game.system.explored then
 		local key = Cartography.GetSystemKey(Game.system.path)
 		state.originallyUnexplored[key] = true
@@ -519,6 +520,7 @@ end
 
 local function onGameStart()
 	activeDiscovery = nil
+	if Game.system and Game.system.isInterstellar then return end
 	if Game.system and not Game.system.explored then
 		local key = Cartography.GetSystemKey(Game.system.path)
 		state.originallyUnexplored[key] = true

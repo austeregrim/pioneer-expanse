@@ -33,6 +33,7 @@ local WARNING_RESET_INTERVAL = 30.0 -- if player stops firing for 30s, reset war
 local function doLawAndOrder ()
 	if not Game.player or not Game.player:exists() then return end
 	if Game.player.flightState == "HYPERSPACE" then return end
+	if not Game.system or Game.system.isInterstellar or not Game.system.faction then return end
 
 	local crimes, fine = PlayerState.GetCrimeOutstanding()
 	if Game.player and Game.player.SetWanted then
