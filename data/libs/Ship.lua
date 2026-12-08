@@ -278,6 +278,37 @@ Ship.HyperjumpTo = function (self, path, is_legal)
 	return engine:HyperjumpTo(self, path)
 end
 
+Ship.EmergencyHyperjumpTo = function (self)
+	local engine = self:GetInstalledHyperdrive()
+	local wheels = self:GetWheelState()
+	if not engine then
+		return "NO_DRIVE"
+	end
+
+	if self == Game.player and wheels ~= 0 then
+		Comms.ImportantMessage(l.ERROR_LANDING_GEAR_DOWN)
+	end
+
+	if self.AreHardpointsDeployed and self:AreHardpointsDeployed() then
+		if self == Game.player then
+			Comms.ImportantMessage("Cannot initiate emergency hyperjump: retract hardpoints first.")
+			return "SAFETY_LOCKOUT"
+		else
+			self:SetHardpointsDeployed(false)
+		end
+	end
+
+	return engine:EmergencyHyperjumpTo(self)
+end
+
+Ship.CommitEmergencyHyperjump = function (self, destination)
+	local engine = self:GetInstalledHyperdrive()
+	if not engine or not engine.CommitEmergencyHyperjump then
+		return false
+	end
+	return engine:CommitEmergencyHyperjump(self, destination)
+end
+
 
 Ship.CanHyperjumpTo = function(self, path)
 	return self:GetHyperspaceDetails(path) == 'OK'
@@ -800,6 +831,26 @@ local onShipDestroyed = function (ship, attacker)
 end
 
 Event.Register("onShipEnterSystem", onShipEnterSystem)
+Event.Register("onEnterInterstellarSpace", function(ship, reason, destPath)
+	if ship == Game.player then
+		local destName = "destination"
+		if destPath then
+			local ok, sys = pcall(function() return destPath:GetStarSystem() end)
+			if ok and sys and sys.name then
+				destName = sys.name
+			end
+		end
+		if reason == "INSUFFICIENT_FUEL" then
+			Comms.ImportantMessage(string.format(
+				"HYPERSPACE DROPOUT: Fuel exhausted en route to %s. Dropped into Interstellar Space. Transfer hydrogen via Info [F4] or plot a closer star.",
+				destName), "Flight Computer")
+		else
+			Comms.ImportantMessage(string.format(
+				"HYPERSPACE CONDUIT COLLAPSE: Dropped into Interstellar Space en route to %s.",
+				destName), "Flight Computer")
+		end
+	end
+end)
 Event.Register("onShipDestroyed", onShipDestroyed)
 Event.Register("onGameStart", onGameStart)
 Event.Register("onGameEnd", onGameEnd)

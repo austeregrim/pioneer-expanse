@@ -37,8 +37,8 @@ local function drawTable(data, heading1, heading2, headingFont)
 	-- - name of item
 	-- - value of item
 	if ui.beginTable("Data", 2) then
-		ui.tableSetupColumn(heading1 or "", { "WidthStretch" })
-		ui.tableSetupColumn(heading2 or "", { "WidthFixed" } )
+		ui.tableSetupColumn(heading1 or "", { "WidthFixed" })
+		ui.tableSetupColumn(heading2 or "", { "WidthStretch" })
 		if heading1 or heading2 then
 			ui.withFont(headingFont or font_heading, function()
 				ui.tableHeadersRow()
@@ -166,6 +166,36 @@ local function buildTargetScannerRows(target, inSupercruise)
 	return data
 end
 
+local function computeScannerWidth(rows, heading1, heading2, headingFont)
+	local minW = ui.rescaleUI(Vector2(320, 0), Vector2(1920, 1080)).x
+	local maxW = ui.rescaleUI(Vector2(460, 0), Vector2(1920, 1080)).x
+	local col1W = 0
+	local col2W = 0
+
+	ui.withFont(headingFont or font_heading, function()
+		if heading1 and heading1 ~= "" then
+			col1W = math.max(col1W, ui.calcTextSize(heading1).x)
+		end
+		if heading2 and heading2 ~= "" then
+			col2W = math.max(col2W, ui.calcTextSize(heading2).x)
+		end
+	end)
+
+	ui.withFont(font_content, function()
+		for _, item in ipairs(rows) do
+			if item.name and item.name ~= "" then
+				col1W = math.max(col1W, ui.calcTextSize(item.name).x)
+			end
+			if item.value and item.value ~= "" then
+				col2W = math.max(col2W, ui.calcTextSize(item.value).x)
+			end
+		end
+	end)
+
+	local pad = ui.rescaleUI(Vector2(36, 0), Vector2(1920, 1080)).x
+	return math.clamp(col1W + col2W + pad, minW, maxW)
+end
+
 ---@param target Ship
 local function displayTargetScannerFor(target, maxWidth)
 	local playerInSC = player:GetFlightState() == "SUPERCRUISE"
@@ -223,7 +253,15 @@ local function displayTargetScanner(min, max)
 	local playerInSC = player:GetFlightState() == "SUPERCRUISE"
 	local targetInSC = target:GetFlightState() == "SUPERCRUISE"
 	local inSupercruise = playerInSC or targetInSC
+	local isDebugOnly = target:IsShip() and Engine.GetDebugShowAllShips and Engine.GetDebugShowAllShips() and player.CanSeeShip and not player:CanSeeShip(target)
+	local canIdentify = isDebugOnly or (not player.CanIdentify) or player:CanIdentify(target)
+	local headerLeft = canIdentify and target.label or "UNIDENTIFIED"
+	local headerRight = canIdentify and target:GetShipType() or "UNKNOWN VESSEL"
+	local headingFont = isDebugOnly and font_heading_italic or font_heading
 	local rows = buildTargetScannerRows(target, inSupercruise)
+
+	local neededWidth = computeScannerWidth(rows, headerLeft, headerRight, headingFont)
+	min.x = math.max(min.x, max.x - neededWidth)
 
 	local textHeight = ui.getTextLineHeightWithSpacing()
 	local headingHeight = textHeight
@@ -327,10 +365,6 @@ gameView.registerHudModule('target-scanner', {
 		colors = ui.theme.colors
 		icons = ui.theme.icons
 		player = gameView.player
-		-- restrict this HUD module to the width of the time window
-		if ui.timeWindowSize then
-			min.x = math.max(min.x, max.x - ui.timeWindowSize.x)
-		end
 		displayTargetScanner(min, max)
 	end
 })
@@ -343,10 +377,8 @@ gameView.registerHudModule('hyperspacecloud-scanner', {
 		colors = ui.theme.colors
 		icons = ui.theme.icons
 		player = gameView.player
-		-- restrict this HUD module to the width of the time window
-		if ui.timeWindowSize then
-			min.x = math.max(min.x, max.x - ui.timeWindowSize.x)
-		end
+		local cloudW = ui.rescaleUI(Vector2(320, 0), Vector2(1920, 1080)).x
+		min.x = math.max(min.x, max.x - cloudW)
 		displayCloudScanner(min, max)
 	end
 })

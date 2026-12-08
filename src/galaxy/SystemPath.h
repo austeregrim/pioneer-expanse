@@ -118,9 +118,16 @@ public:
 		}
 	};
 
+	static constexpr Uint32 INTERSTELLAR_VOID_INDEX = Uint32(-2);
+
 	bool IsSectorPath() const
 	{
 		return (systemIndex == Uint32(-1) && bodyIndex == Uint32(-1));
+	}
+
+	bool IsInterstellarVoid() const
+	{
+		return (systemIndex == INTERSTELLAR_VOID_INDEX);
 	}
 
 	bool IsSystemPath() const

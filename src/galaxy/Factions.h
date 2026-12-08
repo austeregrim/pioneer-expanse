@@ -125,6 +125,7 @@ public:
 
 	const Faction *GetFaction(const Uint32 index) const;
 	const Faction *GetFaction(const std::string &factionName) const;
+	const Faction *GetNoFaction() const { return &m_no_faction; }
 	const Faction *GetNearestClaimant(const Sector::System *sys) const;
 	bool IsHomeSystem(const SystemPath &sysPath) const;
 

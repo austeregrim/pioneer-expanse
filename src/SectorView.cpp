@@ -101,9 +101,17 @@ public:
 			return DisplayModes::ALWAYS;
 
 		// hide labels outside of hyperjump range if option is set
-		RefCountedPtr<const Sector> sec1 = sv.m_game.GetGalaxy()->GetSector(system);
-		RefCountedPtr<const Sector> sec2 = sv.m_game.GetGalaxy()->GetSector(sv.m_current);
-		float dist = Sector::DistanceBetween(sec1, system.systemIndex, sec2, sv.m_current.systemIndex);
+		float dist = 0.0f;
+		vector3f p1, p2;
+		if ((sv.m_current.IsInterstellarVoid() || system.IsInterstellarVoid()) &&
+			StarSystem::ResolveSystemGalacticPosLy(sv.m_game.GetGalaxy(), system, p1) &&
+			StarSystem::ResolveSystemGalacticPosLy(sv.m_game.GetGalaxy(), sv.m_current, p2)) {
+			dist = (p2 - p1).Length();
+		} else {
+			RefCountedPtr<const Sector> sec1 = sv.m_game.GetGalaxy()->GetSector(system);
+			RefCountedPtr<const Sector> sec2 = sv.m_game.GetGalaxy()->GetSector(sv.m_current);
+			dist = Sector::DistanceBetween(sec1, system.systemIndex, sec2, sv.m_current.systemIndex);
+		}
 
 		if (dist > sv.m_playerHyperspaceRange) {
 			if (sv.m_drawOutRangeLabels) {
@@ -142,9 +150,12 @@ SectorView::SectorView(Game *game) :
 	m_current = system->GetPath();
 	assert(!m_current.IsSectorPath());
 	m_current = m_current.SystemOnly();
-	m_selected = m_hyperspaceTarget = system->GetStars()[0]->GetPath();
+	m_selected = m_hyperspaceTarget = (system->GetNumStars() == 0) ? system->GetPath() : system->GetStars()[0]->GetPath();
 
-	m_map->GotoSystem(m_current);
+	if (system->IsInterstellarVoid())
+		m_map->GotoPositionLy(system->GetGalacticPosLy());
+	else
+		m_map->GotoSystem(m_current);
 
 	m_automaticSystemSelection = true;
 	m_detailBoxVisible = DETAILBOX_INFO;
@@ -306,7 +317,8 @@ void SectorView::SetHyperspaceTarget(const SystemPath &path)
 void SectorView::ResetHyperspaceTarget()
 {
 	SystemPath old = m_hyperspaceTarget;
-	m_hyperspaceTarget = m_game.GetSpace()->GetStarSystem()->GetStars()[0]->GetPath();
+	RefCountedPtr<StarSystem> curSys = m_game.GetSpace()->GetStarSystem();
+	m_hyperspaceTarget = (curSys && curSys->GetNumStars() > 0) ? curSys->GetStars()[0]->GetPath() : (curSys ? curSys->GetPath() : SystemPath());
 
 	if (!old.IsSameSystem(m_hyperspaceTarget)) {
 		onHyperspaceTargetChanged.emit();
@@ -524,10 +536,12 @@ std::unique_ptr<SectorView::AutoRouteState> SectorView::CreateAutoRouteState(con
 
 	state->start_sec = m_game.GetGalaxy()->GetSector(start);
 	state->target_sec = m_game.GetGalaxy()->GetSector(target);
-	state->start_pos = state->start_sec->m_systems[start.systemIndex].GetFullPosition();
-	state->target_pos = state->target_sec->m_systems[target.systemIndex].GetFullPosition();
+	if (!StarSystem::ResolveSystemGalacticPosLy(m_game.GetGalaxy(), start, state->start_pos))
+		state->start_pos = state->start_sec->m_systems[start.systemIndex].GetFullPosition();
+	if (!StarSystem::ResolveSystemGalacticPosLy(m_game.GetGalaxy(), target, state->target_pos))
+		state->target_pos = state->target_sec->m_systems[target.systemIndex].GetFullPosition();
 
-	state->distSqr = Sector::DistanceBetweenSqr(state->start_sec, start.systemIndex, state->target_sec, target.systemIndex) * 1.10f;
+	state->distSqr = (state->target_pos - state->start_pos).LengthSqr() * 1.10f;
 	state->max_dist_from_straight_line = Sector::SIZE * 3.0f;
 	state->sectorRadius = int(std::ceil(state->max_range / Sector::SIZE)) + 1;
 
@@ -630,8 +644,8 @@ void SectorView::StepAutoRoute(AutoRouteState &state, bool runToCompletion) cons
 								const float lineDist = MathUtil::DistanceFromLine(state.start_pos, state.target_pos, spos);
 								if (lineDist >= state.max_dist_from_straight_line)
 									continue;
-								if (Sector::DistanceBetweenSqr(state.start_sec, state.start.systemIndex, sec, sec->m_systems[s].idx) > state.distSqr ||
-									Sector::DistanceBetweenSqr(state.target_sec, state.target.systemIndex, sec, sec->m_systems[s].idx) > state.distSqr)
+								if ((spos - state.start_pos).LengthSqr() > state.distSqr ||
+									(spos - state.target_pos).LengthSqr() > state.distSqr)
 									continue;
 							}
 
@@ -816,9 +830,16 @@ void SectorView::SetupLines(const vector3f &playerAbsPos, const matrix4x4f &tran
 void SectorView::GetPlayerPosAndStarSize(vector3f &playerPosOut, float &currentStarSizeOut)
 {
 	// calculate the player's location (it will be interpolated between systems during a hyperjump)
-	const Sector::System currentSystem = m_map->GetCached(m_current)->m_systems[m_current.systemIndex];
-	playerPosOut = Sector::SIZE * vector3f(float(m_current.sectorX), float(m_current.sectorY), float(m_current.sectorZ)) + currentSystem.GetPosition();
-	currentStarSizeOut = StarSystem::starScale[currentSystem.GetStarType(0)];
+	if (m_current.IsInterstellarVoid()) {
+		if (!StarSystem::ResolveSystemGalacticPosLy(m_game.GetGalaxy(), m_current, playerPosOut)) {
+			playerPosOut = Sector::SIZE * vector3f(float(m_current.sectorX) + 0.5f, float(m_current.sectorY) + 0.5f, float(m_current.sectorZ) + 0.5f);
+		}
+		currentStarSizeOut = 0.45f;
+	} else {
+		const Sector::System currentSystem = m_map->GetCached(m_current)->m_systems[m_current.systemIndex];
+		playerPosOut = Sector::SIZE * vector3f(float(m_current.sectorX), float(m_current.sectorY), float(m_current.sectorZ)) + currentSystem.GetPosition();
+		currentStarSizeOut = StarSystem::starScale[currentSystem.GetStarType(0)];
+	}
 	if (!m_inSystem) {
 		// we are in hyperspace, interpolate
 		// m_current has been set to the destination path
@@ -924,6 +945,15 @@ void SectorView::ResetView()
 	m_map->ResetView();
 }
 
-void SectorView::GotoCurrentSystem() { m_map->GotoSystem(m_current); }
+void SectorView::GotoCurrentSystem()
+{
+	if (m_current.IsInterstellarVoid()) {
+		vector3f posLy;
+		if (StarSystem::ResolveSystemGalacticPosLy(m_game.GetGalaxy(), m_current, posLy))
+			m_map->GotoPositionLy(posLy);
+	} else {
+		m_map->GotoSystem(m_current);
+	}
+}
 void SectorView::GotoSelectedSystem() { m_map->GotoSystem(m_selected); }
 void SectorView::GotoHyperspaceTarget() { m_map->GotoSystem(m_hyperspaceTarget); }

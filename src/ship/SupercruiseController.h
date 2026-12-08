@@ -144,6 +144,7 @@ public:
 	void EnterSupercruise();
 	void EnterSupercruiseImmediate(double initialSpeed = MIN_SPEED);
 	void EnterSupercruiseOnHyperspaceExit();
+	void EnterVoidDropoutOnHyperspaceExit(const std::string &reason, float cooldown = 15.0f);
 	void SafeDisengage();
 	void NormalDrop(const std::string &reason = "");
 	void EmergencyDrop(const std::string &reason = "");

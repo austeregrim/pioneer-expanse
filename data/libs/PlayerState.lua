@@ -205,6 +205,7 @@ local CRIME_STANDING_PENALTY = {
 
 function PlayerState.AddCrime (crime, fine, faction)
 	local targetFaction = faction or (Game.system and Game.system.faction)
+	if not targetFaction or not targetFaction.id then return end
 	local forFaction = targetFaction.id
 	local record = crime_record[forFaction]
 
@@ -234,7 +235,8 @@ end
 --            over past offences
 --
 function PlayerState.ClearCrimeFine (faction, forget)
-	local forFaction = (faction and faction.id) or Game.system.faction.id
+	local forFaction = (faction and faction.id) or (Game.system and Game.system.faction and Game.system.faction.id)
+	if not forFaction then return end
 
 	if not forget then
 		past_record[forFaction]:append(crime_record[forFaction])
@@ -257,7 +259,8 @@ end
 --             the player is currently in
 --
 function PlayerState.ClearCrimeRecordHistory (faction)
-	local forFaction = (faction and faction.id) or Game.system.faction.id
+	local forFaction = (faction and faction.id) or (Game.system and Game.system.faction and Game.system.faction.id)
+	if not forFaction then return end
 	-- use rawset so we don't create a garbage CrimeRecord
 	rawset(past_record, forFaction, nil)
 end
@@ -284,7 +287,8 @@ end
 --   fine - the total fine of the player in faction
 --
 function PlayerState.GetCrimeRecord (faction)
-	local forFaction = (faction and faction.id) or Game.system.faction.id
+	local forFaction = (faction and faction.id) or (Game.system and Game.system.faction and Game.system.faction.id)
+	if not forFaction then return {}, 0 end
 	local record = rawget(past_record, forFaction)
 
 	if not record then
@@ -317,7 +321,8 @@ end
 --   fine - the total fine of the player in faction
 --
 function PlayerState.GetCrimeOutstanding (faction)
-	local forFaction = (faction and faction.id) or Game.system.faction.id
+	local forFaction = (faction and faction.id) or (Game.system and Game.system.faction and Game.system.faction.id)
+	if not forFaction then return {}, 0 end
 	local record = rawget(crime_record, forFaction)
 
 	if not record then

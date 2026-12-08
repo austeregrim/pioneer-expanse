@@ -566,12 +566,13 @@ namespace Background {
 
 	class SampleStarsTask : public Task {
 	public:
-		SampleStarsTask(RefCountedPtr<Galaxy> galaxy, const StarQueryInfo &info, int32_t starsLimit, StarInfo &stars, TaskRange range) :
+		SampleStarsTask(RefCountedPtr<Galaxy> galaxy, const StarQueryInfo &info, int32_t starsLimit, StarInfo &stars, std::vector<SkyCatalogStar> &catalogStars, TaskRange range) :
 			Task(range),
 			galaxy(galaxy),
 			info(info),
 			starsLimit(starsLimit),
-			stars(stars)
+			stars(stars),
+			catalogStars(catalogStars)
 		{
 			stars.pos.reserve(starsLimit);
 			stars.color.reserve(starsLimit);
@@ -679,6 +680,18 @@ namespace Background {
 							stars.pos.push_back(distance.Normalized() * 1000.0f);
 							stars.color.push_back(col);
 							stars.brightness.push_back(sizeRef);
+
+							if (distSqr < (250.0f * 250.0f) || appMag <= 7.5f) {
+								const vector3f dirSpace = vector3f(distance.y, distance.z, distance.x).NormalizedSafe();
+								if (dirSpace.LengthSqr() > 0.5f) {
+									catalogStars.push_back(SkyCatalogStar {
+										dirSpace,
+										ss->GetPath(),
+										std::sqrt(distSqr),
+										appMag
+									});
+								}
+							}
 						}
 					}
 				}
@@ -689,6 +702,7 @@ namespace Background {
 		const StarQueryInfo info;
 		const size_t starsLimit;
 		StarInfo &stars;
+		std::vector<SkyCatalogStar> &catalogStars;
 	};
 
 	// https://en.wikipedia.org/wiki/Spherical_segment
@@ -854,7 +868,7 @@ namespace Background {
 		m_fillerGenerated = true;
 	}
 
-	void Starfield::Fill(Random &rand, const SystemPath *const systemPath, RefCountedPtr<Galaxy> galaxy)
+	void Starfield::Fill(Random &rand, const SystemPath *const systemPath, RefCountedPtr<Galaxy> galaxy, const vector3f *overrideSourcePosLy)
 	{
 		PROFILE_SCOPED()
 
@@ -866,6 +880,7 @@ namespace Background {
 		m_animMesh.reset();
 		m_pointSprites.reset(new Graphics::Drawables::PointSprites);
 		m_fillerPointSprites.reset(new Graphics::Drawables::PointSprites);
+		m_skyCatalogStars.clear();
 		m_fillerGenerated = false;
 		m_fillerCount = 0;
 
@@ -889,7 +904,9 @@ namespace Background {
 		Uint32 num = 0;
 		m_galacticPosRelCore = vector3f(25000.0f, 0.0f, 0.0f);
 		if (systemPath && galaxy.Valid()) {
-			const vector3f secPos = Sector::SIZE * vector3f(float(systemPath->sectorX) + 0.5f, float(systemPath->sectorY) + 0.5f, float(systemPath->sectorZ) + 0.5f);
+			const vector3f secPos = overrideSourcePosLy
+				? *overrideSourcePosLy
+				: (Sector::SIZE * vector3f(float(systemPath->sectorX) + 0.5f, float(systemPath->sectorY) + 0.5f, float(systemPath->sectorZ) + 0.5f));
 			const vector3f corePos(-galaxy->SOL_OFFSET_X, galaxy->SOL_OFFSET_Y, 0.0f);
 			m_galacticPosRelCore = secPos - corePos;
 			PROFILE_SCOPED_DESC("Pick Stars from Galaxy")
@@ -905,7 +922,9 @@ namespace Background {
 			const int32_t visibleRadius = std::min<int32_t>(BG_STAR_RADIUS_MAX, maxBall * Sector::SIZE);
 
 			vector3f sourcePos = Sector::SIZE * vector3f(systemPath->sectorX, systemPath->sectorY, systemPath->sectorZ);
-			if (systemPath->HasValidSystem()) {
+			if (overrideSourcePosLy) {
+				sourcePos = *overrideSourcePosLy;
+			} else if (systemPath->HasValidSystem() && !systemPath->IsInterstellarVoid()) {
 				RefCountedPtr<const Sector> homeSec = galaxy->GetGenerator()->Generate<Sector, SectorCache>(galaxy, *systemPath, nullptr);
 				if (homeSec && systemPath->systemIndex < homeSec->m_systems.size()) {
 					sourcePos = homeSec->m_systems[systemPath->systemIndex].GetFullPosition();
@@ -931,6 +950,7 @@ namespace Background {
 			const double realDensity = MAX_CATALOG_STARS / (M_PI / 0.75 * realRadius * realRadius * realRadius);
 
 			std::vector<StarInfo> taskStars(numTasks);
+			std::vector<std::vector<SkyCatalogStar>> taskCatalog(numTasks);
 
 			// Split the visible area of the galaxy up into separate tasks
 			uint32_t current = 0;
@@ -950,7 +970,7 @@ namespace Background {
 				}
 
 				// in the task the loop runs from current to end inclusive
-				sampleStarsTaskSet->AddTask(new SampleStarsTask(galaxy, info, starsLimit, taskStars[i], { current, end - 1 }));
+				sampleStarsTaskSet->AddTask(new SampleStarsTask(galaxy, info, starsLimit, taskStars[i], taskCatalog[i], { current, end - 1 }));
 				current = end;
 			}
 
@@ -963,6 +983,9 @@ namespace Background {
 				stars.pos.insert(stars.pos.end(), item.pos.begin(), item.pos.end());
 				stars.color.insert(stars.color.end(), item.color.begin(), item.color.end());
 				stars.brightness.insert(stars.brightness.end(), item.brightness.begin(), item.brightness.end());
+			}
+			for (auto &cat : taskCatalog) {
+				m_skyCatalogStars.insert(m_skyCatalogStars.end(), cat.begin(), cat.end());
 			}
 		}
 		num = stars.pos.size();
@@ -995,6 +1018,65 @@ namespace Background {
 		PROFILE_STOP()
 
 		Output("Final stars number: %d (catalog: %u, filler: %u)\n", num + (m_fillerGenerated ? m_fillerCount : 0), num, m_fillerGenerated ? m_fillerCount : 0);
+	}
+
+	bool Starfield::FindClosestSkyStar(const vector3f &dirSpaceUnit, float maxAngleDeg, SkyCatalogStar &outStar, float &outAngleDeg) const
+	{
+		if (m_skyCatalogStars.empty())
+			return false;
+
+		const vector3f dir = dirSpaceUnit.NormalizedSafe();
+		if (dir.LengthSqr() < 0.5f)
+			return false;
+
+		const float primaryConeDeg = std::min(maxAngleDeg, 12.0f);
+		const float minCosPrimary = std::cos(DEG2RAD(primaryConeDeg));
+		const float minCosFallback = std::cos(DEG2RAD(maxAngleDeg));
+
+		bool foundPrimary = false;
+		float bestPrimaryScore = FLT_MAX;
+		float bestPrimaryAngle = FLT_MAX;
+		const SkyCatalogStar *bestPrimaryStar = nullptr;
+
+		bool foundFallback = false;
+		float bestFallbackAngle = FLT_MAX;
+		const SkyCatalogStar *bestFallbackStar = nullptr;
+
+		for (const SkyCatalogStar &star : m_skyCatalogStars) {
+			const float dot = Clamp(dir.Dot(star.dirSpace), -1.0f, 1.0f);
+			if (dot < minCosFallback)
+				continue;
+
+			const float angleDeg = RAD2DEG(std::acos(dot));
+			if (dot >= minCosPrimary) {
+				const float magPenalty = (angleDeg < 1.2f) ? 0.0f : Clamp((star.appMag - 2.0f) * 0.22f, 0.0f, 1.8f);
+				const float score = angleDeg + magPenalty;
+				if (!foundPrimary || score < bestPrimaryScore) {
+					foundPrimary = true;
+					bestPrimaryScore = score;
+					bestPrimaryAngle = angleDeg;
+					bestPrimaryStar = &star;
+				}
+			} else if (!foundPrimary) {
+				if (!foundFallback || angleDeg < bestFallbackAngle) {
+					foundFallback = true;
+					bestFallbackAngle = angleDeg;
+					bestFallbackStar = &star;
+				}
+			}
+		}
+
+		if (foundPrimary && bestPrimaryStar) {
+			outStar = *bestPrimaryStar;
+			outAngleDeg = bestPrimaryAngle;
+			return true;
+		}
+		if (foundFallback && bestFallbackStar) {
+			outStar = *bestFallbackStar;
+			outAngleDeg = bestFallbackAngle;
+			return true;
+		}
+		return false;
 	}
 
 	void Starfield::Draw()

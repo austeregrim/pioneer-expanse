@@ -104,6 +104,14 @@ Anchored far from inhabited core bubbles (`> 300 ly` outer nebulae, ammonia worl
 | **Tier 3** | *Cruiser / Carrier* | Swarm-mother deploying bio-drones + FSD mass-disruptor | Heavy geometric bastion projecting inter-linked shield pylons |
 | **Tier 4** | *Titan / Dreadnought* | Colossal bio-hive leviathan anchoring nebula cradles | Kilometer-scale dormant monolith flagship (end-game raid / mystery center) |
 
+### 4.4 Interstellar Hyperdiction Mechanics *(Foundation Implemented)*
+* **Implemented Engine Foundation**:
+  * **Interstellar Void (`StarSystem::CreateInterstellarVoid`)**: Transient synthetic starless `StarSystem` placed at arbitrary 3D galactic coordinates `(x, y, z)` between stars, with accurate catalog starfield/skybox rendering from that exact void coordinate, dim galactic ambient lighting, Sector/System Map compatibility, JSON save/load support, and `Game.system.isInterstellar` / `SystemPath.isInterstellar` Lua guards.
+  * **Mid-Jump Dropout API (`Game.ScheduleHyperspaceDropout(fraction, reason)`)**: Cuts a hyperspace transit short at `fraction` of the jump vector, drops the player into sub-light `FLYING` inside the Interstellar Void with `15s` FSD cooldown, preserves the original `m_hyperspaceTarget` so the player can jump away without re-plotting, and fires `onEnterInterstellarSpace(player, reason, destPath)`.
+* **Planned Alien Hyperdiction Hook (`EncounterDirector.lua`)**:
+  * On hyperspace entry near outer-sector Hydrazine Swarm cradles (`> 300 ly`) or while carrying Archon relics, roll for conduit interception and call `Game.ScheduleHyperspaceDropout(t, "ALIEN_INTERDICTION")` (`t` in `0.35–0.75`).
+  * Deduct only fractional jump fuel (`t * plannedFuel`) so the player retains enough fuel to finish the remaining `(1 - t)` jump once FSD reboots, apply a `15–25s` FSD disruption cooldown, and spawn Tier 1–3 alien craft on `onEnterInterstellarSpace` to engage the player before they can escape.
+
 ---
 
 ## 5. Implementation Milestones
@@ -120,8 +128,9 @@ Anchored far from inhabited core bubbles (`> 300 ly` outer nebulae, ammonia worl
 * [ ] Add wingman follow/escort Supercruise & combat commands, Passenger Berth UI contracts, and thermal-hazard damaged station evacuation states.
 
 ### Milestone 4: Alien Fleets (8 Hulls, Weapons & AI) & Encounter Director *(Asset-Gated)*
+* [x] **Interstellar Void & Mid-Jump Dropout Foundation *(Completed)***: `StarSystem::CreateInterstellarVoid`, `Game.ScheduleHyperspaceDropout(fraction, reason)`, `onEnterInterstellarSpace`, and Emergency Point-and-Jump protocol.
 * [ ] Implement caustic DoT corrosion & zero-inertia omni-directional `AlienBehavior` AI states.
-* [ ] Create/import 4 Hydrazine Swarm + 4 Archon Automata models, unique audio signatures, and outer-sector nebula/relic trigger logic in `EncounterDirector.lua`.
+* [ ] Create/import 4 Hydrazine Swarm + 4 Archon Automata models, unique audio signatures, and outer-sector nebula/relic hyperdiction trigger logic in `EncounterDirector.lua`.
 
 ---
 

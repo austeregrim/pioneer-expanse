@@ -45,7 +45,7 @@ public:
 	RefCountedPtr<SectorCache::Slave> NewSectorSlaveCache() { return m_sectorCache.NewSlaveCache(); }
 	const SectorCache *GetSectorCache() const { return &m_sectorCache; }
 
-	RefCountedPtr<StarSystem> GetStarSystem(const SystemPath &path) { return m_starSystemCache.GetCached(path); }
+	RefCountedPtr<StarSystem> GetStarSystem(const SystemPath &path);
 	RefCountedPtr<StarSystemCache::Slave> NewStarSystemSlaveCache() { return m_starSystemCache.NewSlaveCache(); }
 	const StarSystemCache *GetStarSystemCache() const { return &m_starSystemCache; }
 

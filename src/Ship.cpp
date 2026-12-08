@@ -3,6 +3,7 @@
 
 #include "Ship.h"
 
+#include "Background.h"
 #include "CargoBody.h"
 #include "EnumStrings.h"
 #include "FileSystem.h"
@@ -191,6 +192,7 @@ Ship::Ship(const ShipType::Id &shipId) :
 	m_hyperspace.countdown = 0;
 	m_hyperspace.now = false;
 	m_hyperspace.waitingForAlign = false;
+	m_hyperspace.isEmergency = false;
 	m_hyperspace.jumpSurgeTimer = 0.0f;
 	m_hyperspace.jumpSurgeDuration = 0.0f;
 	m_ecmRecharge = 0;
@@ -395,6 +397,7 @@ void Ship::Init()
 
 	m_hyperspace.now = false; // TODO: move this on next savegame change, maybe
 	m_hyperspace.waitingForAlign = false;
+	m_hyperspace.isEmergency = false;
 	m_hyperspace.jumpSurgeTimer = 0.0f;
 	m_hyperspace.jumpSurgeDuration = 0.0f;
 	m_hyperspaceCloud = 0;
@@ -1381,9 +1384,32 @@ Ship::HyperjumpStatus Ship::InitiateHyperjumpTo(const SystemPath &dest, int warm
 	m_hyperspace.countdown = warmup_time;
 	m_hyperspace.now = false;
 	m_hyperspace.waitingForAlign = false;
+	m_hyperspace.isEmergency = false;
 	m_hyperspace.jumpSurgeTimer = 0.0f;
 	m_hyperspace.jumpSurgeDuration = 0.0f;
 	m_hyperspace.duration = duration;
+	m_hyperspace.checks = checks;
+	m_hyperspace.sounds = sounds;
+
+	if (IsType(ObjectType::PLAYER))
+		Sound::CockpitVoice::Enqueue("hyperspace_charging", Sound::CockpitVoice::Priority::ADVISORY, 5.0f);
+
+	return Ship::HYPERJUMP_OK;
+}
+
+Ship::HyperjumpStatus Ship::InitiateEmergencyHyperjump(int warmup_time, const HyperdriveSoundsTable &sounds, LuaRef checks)
+{
+	if ((GetFlightState() != FLYING && GetFlightState() != SUPERCRUISE) || warmup_time < 1 || m_fsdPowerOffline || AreHardpointsDeployed())
+		return HYPERJUMP_SAFETY_LOCKOUT;
+
+	m_hyperspace.dest = SystemPath();
+	m_hyperspace.countdown = warmup_time;
+	m_hyperspace.now = false;
+	m_hyperspace.waitingForAlign = false;
+	m_hyperspace.isEmergency = true;
+	m_hyperspace.jumpSurgeTimer = 0.0f;
+	m_hyperspace.jumpSurgeDuration = 0.0f;
+	m_hyperspace.duration = 0.0;
 	m_hyperspace.checks = checks;
 	m_hyperspace.sounds = sounds;
 
@@ -1398,6 +1424,7 @@ void Ship::AbortHyperjump()
 	m_hyperspace.countdown = 0;
 	m_hyperspace.now = false;
 	m_hyperspace.waitingForAlign = false;
+	m_hyperspace.isEmergency = false;
 	m_hyperspace.jumpSurgeTimer = 0.0f;
 	m_hyperspace.jumpSurgeDuration = 0.0f;
 	m_hyperspace.duration = 0;
@@ -2459,6 +2486,41 @@ void Ship::StaticUpdate(const float timeStep)
 			if (!is_equal_exact(m_wheelState, 0.0f)) {
 				AbortHyperjump();
 				Sound::BodyMakeNoise(this, "notify_beep", 0.7f);
+			} else if (m_hyperspace.isEmergency) {
+				m_hyperspace.countdown = std::max(0.0f, m_hyperspace.countdown - timeStep);
+				if (m_hyperspace.countdown <= 0.0f) {
+					Space *space = Pi::game ? Pi::game->GetSpace() : nullptr;
+					Background::Container *bg = space ? space->GetBackground() : nullptr;
+					Background::SkyCatalogStar star;
+					float angleDeg = 0.0f;
+					const vector3d shipFwdRoot = space ? -GetOrientRelTo(space->GetRootFrame()).VectorZ() : vector3d(0, 0, -1);
+					if (!bg || !bg->GetStarfield()->FindClosestSkyStar(vector3f(shipFwdRoot), 45.0f, star, angleDeg)) {
+						AbortHyperjump();
+						Sound::BodyMakeNoise(this, "notify_beep", 0.7f);
+						if (m_supercruise)
+							m_supercruise->ShowStatusMessage("EMERGENCY JUMP ABORTED: NO STAR IN RETICLE", 4.5f);
+					} else if (const Body *blocker = GetHyperspaceTargetObscuredBy(star.path)) {
+						AbortHyperjump();
+						Sound::BodyMakeNoise(this, "notify_beep", 0.7f);
+						if (m_supercruise)
+							m_supercruise->ShowStatusMessage("EMERGENCY JUMP ABORTED: OBSCURED BY " + blocker->GetLabel(), 4.5f);
+					} else {
+						const bool committed = LuaObject<Ship>::CallMethod<bool>(this, "CommitEmergencyHyperjump", &star.path);
+						if (!committed) {
+							AbortHyperjump();
+							Sound::BodyMakeNoise(this, "notify_beep", 0.7f);
+						} else {
+							m_hyperspace.dest = star.path;
+							m_hyperspace.countdown = 0;
+							m_hyperspace.waitingForAlign = false;
+							m_hyperspace.jumpSurgeTimer = 0.0f;
+							m_hyperspace.jumpSurgeDuration = HYPERJUMP_SURGE_DURATION;
+							SetAngVelocity(vector3d::Zero);
+							SetFlightState(JUMPING);
+							OnStartHyperspaceJumpSurge();
+						}
+					}
+				}
 			} else if (const Body *blocker = GetHyperspaceTargetObscuredBy(m_hyperspace.dest)) {
 				AbortHyperjump();
 				Sound::BodyMakeNoise(this, "notify_beep", 0.7f);
@@ -2890,6 +2952,7 @@ void Ship::EnterSystem()
 void Ship::OnEnterSystem()
 {
 	m_hyperspaceCloud = 0;
+	m_hyperspace.isEmergency = false;
 }
 
 void Ship::BindReentryGlowMaterials(bool backShellPass)

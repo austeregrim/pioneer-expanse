@@ -378,12 +378,40 @@ Ship::HyperjumpStatus Player::InitiateHyperjumpTo(const SystemPath &dest, int wa
 	return status;
 }
 
+Ship::HyperjumpStatus Player::InitiateEmergencyHyperjump(int warmup_time, const HyperdriveSoundsTable &sounds, LuaRef checks)
+{
+	if ((GetFlightState() != FLYING && GetFlightState() != SUPERCRUISE) || warmup_time < 1)
+		return HYPERJUMP_SAFETY_LOCKOUT;
+
+	if (SupercruiseController *sc = GetSupercruise()) {
+		if (sc->GetCooldown() > 0.0f) {
+			char buf[128];
+			snprintf(buf, sizeof(buf), "FSD COOLDOWN ACTIVE (%.1fs)", sc->GetCooldown());
+			sc->ShowStatusMessage(buf, 4.0f);
+			Sound::BodyMakeNoise(this, "notify_beep", 0.7f);
+			return HYPERJUMP_SAFETY_LOCKOUT;
+		}
+		if (sc->IsCharging())
+			sc->AbortCharge("EMERGENCY HYPERJUMP FSD CHARGING");
+	}
+
+	m_hyperspaceJumpSoundPlayed = false;
+	HyperjumpStatus status = Ship::InitiateEmergencyHyperjump(warmup_time, sounds, checks);
+
+	if (status == HYPERJUMP_OK)
+		s_soundHyperdrive.Play(m_hyperspace.sounds.warmup_sound.c_str());
+
+	return status;
+}
+
 void Player::AbortHyperjump()
 {
 	if (IsHyperspaceJumpSurging())
 		return;
 	m_hyperspaceJumpSoundPlayed = false;
 	s_soundHyperdrive.Play(m_hyperspace.sounds.abort_sound.c_str());
+	if (Pi::game)
+		Pi::game->ClearScheduledHyperspaceDropout();
 	Ship::AbortHyperjump();
 }
 

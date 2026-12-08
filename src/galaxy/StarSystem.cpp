@@ -4,8 +4,11 @@
 #include "StarSystem.h"
 
 #include "Galaxy.h"
+#include "Game.h"
 #include "JsonUtils.h"
+#include "Pi.h"
 #include "Sector.h"
+#include "Space.h"
 
 #include "EnumStrings.h"
 #include "GameSaveError.h"
@@ -352,6 +355,78 @@ StarSystem::~StarSystem()
 		m_cache->RemoveFromAttic(m_path);
 }
 
+RefCountedPtr<StarSystem> StarSystem::CreateInterstellarVoid(RefCountedPtr<Galaxy> galaxy, const vector3f &galacticPosLy)
+{
+	const int sx = int(std::floor(galacticPosLy.x / Sector::SIZE));
+	const int sy = int(std::floor(galacticPosLy.y / Sector::SIZE));
+	const int sz = int(std::floor(galacticPosLy.z / Sector::SIZE));
+	const SystemPath path(sx, sy, sz, SystemPath::INTERSTELLAR_VOID_INDEX);
+
+	// Quantize coordinates to millilight-years for a deterministic seed
+	const Sint32 qx = Sint32(std::llround(double(galacticPosLy.x) * 1000.0));
+	const Sint32 qy = Sint32(std::llround(double(galacticPosLy.y) * 1000.0));
+	const Sint32 qz = Sint32(std::llround(double(galacticPosLy.z) * 1000.0));
+	Uint32 seed = Uint32(qx * 73856093) ^ Uint32(qy * 19349663) ^ Uint32(qz * 83492791) ^ 0x494E5456u;
+	Random rand(seed);
+
+	RefCountedPtr<StarSystem> sys(new StarSystem(path, galaxy, nullptr, rand));
+	sys->m_isInterstellarVoid = true;
+	sys->m_galacticPosLy = galacticPosLy;
+	sys->m_pos = galacticPosLy - Sector::SIZE * vector3f(float(sx), float(sy), float(sz));
+	sys->m_numStars = 0;
+	sys->m_name = "Interstellar Space";
+	sys->m_shortDesc = stringf("Uncharted void between stars (%.2f, %.2f, %.2f ly)",
+		galacticPosLy.x, galacticPosLy.y, galacticPosLy.z);
+	sys->m_longDesc = "Deep interstellar space outside any stellar gravity well. No local star is present for fuel scooping.";
+	sys->m_faction = galaxy ? galaxy->GetFactions()->GetNoFaction() : nullptr;
+	sys->m_explored = eEXPLORED_BY_PLAYER;
+	sys->m_exploredTime = 0.0;
+	sys->m_polit.govType = Polit::GOV_NONE;
+	sys->m_polit.lawlessness = fixed(1, 1);
+	sys->m_seed = seed;
+
+	SystemBody *root = sys->NewBody();
+	root->m_type = SystemBody::TYPE_GRAVPOINT;
+	root->m_name = "Interstellar Space";
+	root->m_seed = seed;
+	root->m_parent = nullptr;
+	root->m_mass = fixed(0, 1);
+	root->m_radius = fixed(0, 1);
+	sys->m_rootBody.Reset(root);
+
+	return sys;
+}
+
+bool StarSystem::ResolveSystemGalacticPosLy(RefCountedPtr<Galaxy> galaxy, const SystemPath &path, vector3f &outPosLy)
+{
+	if (!path.HasValidSystem())
+		return false;
+
+	if (path.IsInterstellarVoid()) {
+		if (Pi::game && Pi::game->GetSpace() && Pi::game->GetSpace()->GetStarSystem() &&
+			Pi::game->GetSpace()->GetStarSystem()->IsInterstellarVoid()) {
+			outPosLy = Pi::game->GetSpace()->GetStarSystem()->GetGalacticPosLy();
+			return true;
+		}
+		if (Pi::game && Pi::game->HasHyperspaceSourcePos() && Pi::game->GetHyperspaceSource().IsInterstellarVoid()) {
+			outPosLy = Pi::game->GetHyperspaceSourcePosLy();
+			return true;
+		}
+		outPosLy = Sector::SIZE * vector3f(float(path.sectorX) + 0.5f, float(path.sectorY) + 0.5f, float(path.sectorZ) + 0.5f);
+		return true;
+	}
+
+	if (!galaxy.Valid())
+		return false;
+
+	RefCountedPtr<const Sector> sec = galaxy->GetSector(path);
+	if (!sec || path.systemIndex >= sec->m_systems.size())
+		return false;
+
+	outPosLy = sec->m_systems[path.systemIndex].GetFullPosition();
+	return true;
+}
+
 void StarSystem::ToJson(Json &jsonObj, StarSystem *s)
 {
 	if (s) {
@@ -360,6 +435,10 @@ void StarSystem::ToJson(Json &jsonObj, StarSystem *s)
 		starSystemObj["sector_y"] = s->m_path.sectorY;
 		starSystemObj["sector_z"] = s->m_path.sectorZ;
 		starSystemObj["system_index"] = s->m_path.systemIndex;
+		if (s->m_isInterstellarVoid) {
+			starSystemObj["interstellar_void"] = true;
+			starSystemObj["galactic_pos"] = Json::array({ s->m_galacticPosLy.x, s->m_galacticPosLy.y, s->m_galacticPosLy.z });
+		}
 		jsonObj["star_system"] = starSystemObj; // Add star system object to supplied object.
 	}
 }
@@ -368,6 +447,14 @@ RefCountedPtr<StarSystem> StarSystem::FromJson(RefCountedPtr<Galaxy> galaxy, con
 {
 	try {
 		Json starSystemObj = jsonObj["star_system"];
+
+		if (starSystemObj.value("interstellar_void", false)) {
+			const Json &gp = starSystemObj.at("galactic_pos");
+			if (!gp.is_array() || gp.size() != 3)
+				throw SavedGameCorruptException();
+			vector3f pos(gp[0].get<float>(), gp[1].get<float>(), gp[2].get<float>());
+			return CreateInterstellarVoid(galaxy, pos);
+		}
 
 		int sec_x = starSystemObj["sector_x"];
 		int sec_y = starSystemObj["sector_y"];

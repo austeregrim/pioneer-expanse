@@ -340,6 +340,7 @@ end
 
 local function onEnterSystem()
 	clearAllTransientState()
+	if Game.system and Game.system.isInterstellar then return end
 	evaluateSystemZone()
 	ensureZonePoller()
 end

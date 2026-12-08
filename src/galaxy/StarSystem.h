@@ -40,6 +40,12 @@ public:
 
 	void ExportToLua(const char *filename);
 
+	static RefCountedPtr<StarSystem> CreateInterstellarVoid(RefCountedPtr<Galaxy> galaxy, const vector3f &galacticPosLy);
+	static bool ResolveSystemGalacticPosLy(RefCountedPtr<Galaxy> galaxy, const SystemPath &path, vector3f &outPosLy);
+
+	bool IsInterstellarVoid() const { return m_isInterstellarVoid; }
+	const vector3f &GetGalacticPosLy() const { return m_galacticPosLy; }
+
 	const std::string &GetName() const { return m_name; }
 	const std::vector<std::string>& GetOtherNames() const { return m_other_names; }
 	SystemPath GetPathOf(const SystemBody *sbody) const;
@@ -133,6 +139,8 @@ private:
 
 	SystemPath m_path;
 	vector3f m_pos;
+	bool m_isInterstellarVoid = false;
+	vector3f m_galacticPosLy = vector3f(0.0f);
 	unsigned m_numStars;
 	std::string m_name;
 	std::vector<std::string> m_other_names;

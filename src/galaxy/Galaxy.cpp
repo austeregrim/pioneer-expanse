@@ -5,10 +5,14 @@
 
 #include "FileSystem.h"
 #include "GalaxyGenerator.h"
+#include "Game.h"
 #include "GameSaveError.h"
 #include "Json.h"
 #include "MathUtil.h"
+#include "Pi.h"
 #include "Sector.h"
+#include "Space.h"
+#include "StarSystem.h"
 #include "core/Log.h"
 
 #include <SDL_surface.h>
@@ -54,6 +58,20 @@ void Galaxy::SetGalaxyGenerator(RefCountedPtr<GalaxyGenerator> galaxyGenerator)
 
 Galaxy::~Galaxy()
 {
+}
+
+RefCountedPtr<StarSystem> Galaxy::GetStarSystem(const SystemPath &path)
+{
+	if (path.IsInterstellarVoid()) {
+		if (Pi::game && Pi::game->GetSpace() && Pi::game->GetSpace()->GetStarSystem() &&
+			Pi::game->GetSpace()->GetStarSystem()->IsInterstellarVoid()) {
+			return Pi::game->GetSpace()->GetStarSystem();
+		}
+		vector3f posLy;
+		StarSystem::ResolveSystemGalacticPosLy(RefCountedPtr<Galaxy>(this), path, posLy);
+		return StarSystem::CreateInterstellarVoid(RefCountedPtr<Galaxy>(this), posLy);
+	}
+	return m_starSystemCache.GetCached(path);
 }
 
 void Galaxy::Init()

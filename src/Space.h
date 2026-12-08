@@ -24,6 +24,9 @@ public:
 	// initialise with system bodies
 	Space(Game *game, RefCountedPtr<Galaxy> galaxy, const SystemPath &path, Space *oldSpace = nullptr);
 
+	// initialise with a custom/synthetic StarSystem (e.g. Interstellar Void)
+	Space(Game *game, RefCountedPtr<Galaxy> galaxy, RefCountedPtr<StarSystem> customSystem, Space *oldSpace = nullptr);
+
 	// initialise from save file
 	Space(Game *game, RefCountedPtr<Galaxy> galaxy, const Json &jsonObj, double at_time);
 
