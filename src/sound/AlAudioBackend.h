@@ -68,6 +68,7 @@ namespace Sound {
 			void SetGain(float gainL, float gainR);
 			void SetVolume(float vol);
 			void SetOp(Op op);
+			Op GetOp() const { return op; }
 			void SetTargetGain(float gain, float rate);
 			void SetTargetGain(float gainL, float gainR, float rate);
 			bool IsMusic() const { return is_music; }

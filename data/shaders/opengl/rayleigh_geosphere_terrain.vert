@@ -21,6 +21,7 @@ out vec3 varyingObjZ;
 out vec3 rawAlbedo;
 out vec3 varyingInscatter;
 out vec4 vertexColor;
+out float vShoreDistM;
 
 out vec2 texCoord0;
 out float dist;
@@ -28,7 +29,8 @@ out float dist;
 void main(void)
 {
 	gl_Position = matrixTransform();
-	vertexColor = a_color;
+	vShoreDistM = a_uv1.x;
+	vertexColor = vec4(a_color.rgb, 1.0);
 	rawAlbedo = a_color.rgb;
 	objNormal = normalize(a_normal);
 	patchLocalPos = a_vertex.xyz;
@@ -107,18 +109,13 @@ void main(void)
 		terrain *= calculateRayTransmittance(P, L, scatterLUT);
 
 #ifdef TERRAIN_WITH_WATER
-		//water only for specular
-		if (vertexColor.b > 0.05 && vertexColor.r < 0.05) {
-			// TODO: this could be replaced with calculateRayInscattering, but there is a slight visual difference. Need to track down the cause.
+		// Classic-mode vertex ocean specular only; Enhanced mode renders per-pixel ocean & Fresnel reflections in .frag
+		if (enhancedGraphics < 0.5 && a_uv1.x < 0.0) {
 			waterSpecular = calculateAtmosphereColor(planet, atmosphere, lightColor, reflect(L, V), (P - geosphereCenter) * geosphereRadius, eyenorm, uneclipsed, densityLUT, scatterLUT);
 		}
 #endif // TERRAIN_WITH_WATER
 
-		// Water has no diffuse reflection, and is fully specular in Classic mode.
-		// In Enhanced mode, preserve deep ocean blue diffuse base and let the fragment shader handle turbulent water + Fresnel.
-		if (enhancedGraphics >= 0.5) {
-			terrain = terrain + waterSpecular * 2.6;
-		} else {
+		if (enhancedGraphics < 0.5) {
 			terrain = terrain * step(waterSpecular, vec3(0)) + waterSpecular * 20;
 		}
 #endif // ATMOSPHERE

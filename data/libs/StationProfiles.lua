@@ -111,8 +111,9 @@ local CORE_BASELINE_IDS = {
 	["thruster.default_s3"]          = true,
 	["thruster.default_s4"]          = true,
 	["thruster.default_s5"]          = true,
-	["hyperspace.hyperdrive_1"]      = true,
-	["hyperspace.hyperdrive_2"]      = true,
+	["hyperspace.hyperdrive_1"]          = true,
+	["hyperspace.hyperdrive_retrofit_1"] = true,
+	["hyperspace.hyperdrive_2"]          = true,
 	["hyperspace.hyperdrive_3"]      = true,
 	["misc.autopilot"]               = true,
 	["sensor.radar"]                 = true,
@@ -402,7 +403,7 @@ function StationProfiles.CategorizeEquipment(equip)
 	local thruster = slotType:match("^thruster") ~= nil
 	local hyperdriveMil = slotType:match("^hyperdrive%.military") ~= nil
 	local hyperdriveUpgraded = (slotType:match("^hyperdrive%.civilian") ~= nil) and (id:match("_[abc]$") ~= nil)
-	local hyperdriveCiv = (slotType:match("^hyperdrive%.civilian") ~= nil) and not hyperdriveUpgraded
+	local hyperdriveCiv = ((slotType:match("^hyperdrive%.civilian") ~= nil) and not hyperdriveUpgraded) or (slotType:match("^internal%.hyperdrive") ~= nil)
 	local lifeSupport = (id == "misc.cargo_life_support")
 	local booster = (id == "misc.laser_cooling_booster") or (id == "misc.shield_energy_booster")
 
@@ -453,7 +454,7 @@ local function isSpecialtyForPurpose(purpose, secondary, tags, equip)
 			or id:match("^thruster%.optimised") ~= nil or id == "misc.subsystem_targeting_computer"
 	elseif purpose == StationProfiles.PURPOSES.AGRICULTURAL then
 		return tags.lifeSupport or tags.cabin or tags.cargo or tags.atmoShield
-			or id == "misc.trade_computer" or id == "misc.autopilot_mk2" or tags.hyperdriveCiv
+			or id == "misc.trade_computer" or id == "misc.trade_computer_mk2" or id == "misc.autopilot_mk2" or tags.hyperdriveCiv
 	elseif purpose == StationProfiles.PURPOSES.MILITARY then
 		return tags.combatWeapon or tags.heavyWeapon or tags.missile or tags.ecm
 			or tags.interdiction or tags.combatScanner or tags.shield or tags.autorepair

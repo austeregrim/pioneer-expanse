@@ -22,7 +22,10 @@ public:
 		vector3f norm;
 		Color4ub col;
 		vector2f uv;
+		float shoreDist;
 	};
+
+	static Graphics::VertexFormatDesc GetVertexFormatDesc();
 
 	GeoPatchContext(const int _edgeLen)
 	{

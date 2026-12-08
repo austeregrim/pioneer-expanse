@@ -272,6 +272,9 @@ local onGameStart = function ()
 				stcTimerActive = false
 				return true
 			end
+			if Game.InHyperspace and Game.InHyperspace() then
+				return false
+			end
 			notifyControlledSpace()
 			return false
 		end)
@@ -279,6 +282,9 @@ local onGameStart = function ()
 			if not Game.player then
 				stcTimerActive = false
 				return true
+			end
+			if Game.InHyperspace and Game.InHyperspace() then
+				return false
 			end
 			enforceStationSafetyZone()
 			return false

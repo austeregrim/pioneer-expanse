@@ -193,8 +193,9 @@ Sound::AudioBackend::eventid Sound::AlAudioBackend::Play(std::string_view key, c
 		return 0;
 	}
 	auto it = m_events.emplace(++m_next_event_id, sample_it->second).first;
+	const float mixVol = (op & OP_VOICE) ? 1.0f : m_sfxVolume;
 	it->second.SetOp(op);
-	it->second.SetGain(volume_left * m_sfxVolume, volume_right * m_sfxVolume);
+	it->second.SetGain(volume_left * mixVol, volume_right * mixVol);
 	if (!m_paused) {
 		CHECK_OPENAL_ERROR(alSourcePlay, it->second.GetSource());
 	}
@@ -261,7 +262,7 @@ void Sound::AlAudioBackend::SetSfxVolume(float vol)
 {
 	m_sfxVolume = vol;
 	for (auto &[id, ev] : m_events) {
-		if (!ev.IsMusic()) {
+		if (!ev.IsMusic() && !(ev.GetOp() & OP_VOICE)) {
 			ev.SetVolume(m_sfxVolume);
 		}
 	}

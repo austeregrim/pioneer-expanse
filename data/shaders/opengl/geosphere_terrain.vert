@@ -13,6 +13,7 @@ out vec3 varyingObjX;
 out vec3 varyingObjY;
 out vec3 varyingObjZ;
 out vec4 vertexColor;
+out float vShoreDistM;
 
 out vec2 texCoord0;
 out float dist;
@@ -24,7 +25,8 @@ out vec4 varyingEmission;
 void main(void)
 {
 	gl_Position = matrixTransform();
-	vertexColor = a_color;
+	vShoreDistM = a_uv1.x;
+	vertexColor = vec4(a_color.rgb, 1.0);
 	varyingEyepos = vec3(uViewMatrix * a_vertex);
 	mat3 nMat = normalMatrix();
 	varyingNormal = normalize(nMat * a_normal);

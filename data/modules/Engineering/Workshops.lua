@@ -84,7 +84,7 @@ Workshops.BLUEPRINTS = {
 		name = "Long-Range FSD Field Coil",
 		desc = "Optimizes hyperdrive spatial field geometry for extended single-jump range.",
 		workshop = "high_tech",
-		slotPrefix = "hyperdrive",
+		slotPrefixes = { "hyperdrive", "internal.hyperdrive" },
 		statKey = "fsd_range",
 		tiers = {
 			[1] = { mult = 1.12, fee = 4000,  cost = { rare_isotopes = 4, fsd_fragments = 2, navigational_data = 2 } },
@@ -153,7 +153,7 @@ Workshops.EXPERIMENTALS = {
 		name = "Mass Manager",
 		desc = "+6% hyperdrive jump range multiplier.",
 		workshop = "lawless",
-		slotPrefix = "hyperdrive",
+		slotPrefixes = { "hyperdrive", "internal.hyperdrive" },
 		statKey = "fsd_range",
 		mult = 1.06,
 		fee = 9000,

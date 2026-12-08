@@ -887,7 +887,7 @@ void GeoSphere::RenderClouds(Graphics::Renderer *renderer, const DeferredCloudSt
 void GeoSphere::SetUpMaterials()
 {
 	// XXX: this has to be synced with the vertex format used in GeoPatch
-	auto vtxFormat = Graphics::VertexFormatDesc::FromAttribSet(Graphics::ATTRIB_POSITION | Graphics::ATTRIB_NORMAL | Graphics::ATTRIB_DIFFUSE | Graphics::ATTRIB_UV0);
+	auto vtxFormat = GeoPatchContext::GetVertexFormatDesc();
 
 	GetSystemBody()->CalcAtmosphereParams(m_atmosphereParameters);
 	// normal star has a different setup path than geosphere terrain does

@@ -6,6 +6,12 @@
 
 using namespace TerrainNoise;
 
+static inline double Smoothstep(double e0, double e1, double x)
+{
+	const double t = Clamp((x - e0) / (e1 - e0), 0.0, 1.0);
+	return t * t * (3.0 - 2.0 * t);
+}
+
 template <>
 const char *TerrainColorFractal<TerrainColorDesert>::GetColorFractalName() const { return "Desert"; }
 
@@ -18,37 +24,30 @@ TerrainColorFractal<TerrainColorDesert>::TerrainColorFractal(const SystemBody *b
 template <>
 vector3d TerrainColorFractal<TerrainColorDesert>::GetColor(const vector3d &p, double height, const vector3d &norm) const
 {
-	double n = m_invMaxHeight * height / 2;
-	const double flatness = pow(p.Dot(norm), 6.0);
-	const vector3d color_cliffs = m_rockColor[1];
-	// Ice has been left as is so the occasional desert world will have polar ice-caps like mars
-	if (fabs(m_icyness * p.y) + m_icyness * n > 1) {
-		return interpolate_color(flatness, color_cliffs, vector3d(1, 1, 1));
-	}
-	double equatorial_desert = (2.0 - m_icyness) * (-1.0 + 2.0 * octavenoise(12, 0.5, 2.0, (n * 2.0) * p)) *
-		1.0 * (2.0 - m_icyness) * (1.0 - p.y * p.y);
-	vector3d col;
-	if (n > .4) {
-		n = n * n;
-		col = interpolate_color(equatorial_desert, vector3d(.8, .75, .5), vector3d(.52, .5, .3));
-		col = interpolate_color(n, col, vector3d(.1, .0, .0));
-		col = interpolate_color(flatness, color_cliffs, col);
-		return col;
-	} else if (n > .3) {
-		n = n * n;
-		col = interpolate_color(equatorial_desert, vector3d(.81, .68, .3), vector3d(.85, .7, 0));
-		col = interpolate_color(n, col, vector3d(-1.2, -.84, .35));
-		col = interpolate_color(flatness, color_cliffs, col);
-		return col;
-	} else if (n > .2) {
-		col = interpolate_color(equatorial_desert, vector3d(-0.4, -0.47, -0.6), vector3d(-.6, -.7, -2));
-		col = interpolate_color(n, col, vector3d(4, 3.95, 3.94));
-		col = interpolate_color(flatness, color_cliffs, col);
-		return col;
-	} else {
-		col = interpolate_color(equatorial_desert, vector3d(.78, .73, .68), vector3d(.8, .77, .5));
-		col = interpolate_color(n, col, vector3d(-2.0, -2.3, -2.4));
-		col = interpolate_color(flatness, color_cliffs, col);
-		return col;
-	}
+	const double n = Clamp(m_invMaxHeight * height * 0.5, 0.0, 1.0);
+	const double flatDot = Clamp(p.Dot(norm), 0.0, 1.0);
+	const double steepness = Clamp(1.0 - pow(flatDot, 6.0), 0.0, 1.0);
+
+	const double regional = octavenoise(6, 0.52, 2.0, p * 4.0);
+	const double detail = octavenoise(5, 0.50, 2.2, p * 18.0);
+	const double h = Clamp(n + (regional - 0.5) * 0.05 + (detail - 0.5) * 0.015, 0.0, 1.0);
+
+	const vector3d sandTint = m_sandColor[0] * 0.25;
+	const vector3d duneBasin = interpolate_color(detail, vector3d(0.68, 0.55, 0.36), vector3d(0.78, 0.66, 0.45)) * 0.78 + sandTint;
+	const vector3d desertPlain = interpolate_color(regional, vector3d(0.62, 0.46, 0.28), vector3d(0.74, 0.58, 0.36));
+	const vector3d mesaSandstone = interpolate_color(detail, m_dirtColor[0] * 0.85 + vector3d(0.10, 0.06, 0.04), m_rockColor[2] * 0.80);
+	const vector3d highBedrock = interpolate_color(regional, m_darkrockColor[4] * 0.80 + vector3d(0.14, 0.11, 0.09), m_rockColor[1] * 0.85);
+	const vector3d cliffCol = interpolate_color(detail, m_darkrockColor[1] * 0.80 + vector3d(0.08, 0.06, 0.05), m_rockColor[1] * 0.85);
+
+	vector3d col = interpolate_color(Smoothstep(0.08, 0.24, h), duneBasin, desertPlain);
+	col = interpolate_color(Smoothstep(0.22, 0.44, h), col, mesaSandstone);
+	col = interpolate_color(Smoothstep(0.42, 0.75, h), col, highBedrock);
+	col = interpolate_color(steepness * 0.82, col, cliffCol);
+
+	// Smooth polar frost / ice cap
+	const double iceField = fabs(m_icyness * p.y) + m_icyness * n + (regional - 0.5) * 0.12;
+	const double iceMask = Smoothstep(0.82, 1.06, iceField);
+	col = interpolate_color(iceMask * (1.0 - steepness * 0.55), col, vector3d(0.95, 0.96, 0.98));
+
+	return col;
 }

@@ -21,6 +21,11 @@ namespace Sound {
 		// and enforces per-event cooldowns to avoid spam.
 		void Enqueue(const std::string &eventId, Priority priority = Priority::ADVISORY, float cooldownSec = 6.0f);
 
+		// Enqueue a raw sound sample key (e.g. station ATC voice clip) on the non-overlapping voice queue.
+		// cooldownId groups variants for deduplication/cooldown; preDelaySec waits after the preceding clip finishes.
+		void EnqueueSample(const std::string &sampleKey, const std::string &cooldownId,
+			Priority priority = Priority::ADVISORY, float cooldownSec = 6.0f, float preDelaySec = 0.0f);
+
 		// Advance voice queue and play next pending clip if the active clip has completed.
 		void Update(float delta_t);
 

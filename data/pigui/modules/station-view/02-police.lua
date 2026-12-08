@@ -106,7 +106,10 @@ local CRISIS_TYPE_LABELS = {
 	BLOCKADE = "Blockade",
 	INSURGENCY = "Insurgency",
 	PIRATE_RAID = "Pirate Raid",
+	PROXY_SKIRMISH = "Proxy Skirmish",
 	INDUSTRIAL_DISASTER = "Industrial Disaster",
+	SOLAR_STORM = "Solar Storm",
+	REFUGEE_INFLUX = "Refugee Influx",
 }
 
 local function formatCrisisTypeLabel(crisisType)
@@ -165,6 +168,8 @@ local function refreshActiveFrontlines()
 					activityLabel = "Blockade vs. " .. c.opponentFaction
 				elseif c.type == "PIRATE_RAID" then
 					activityLabel = "Pirate Raid (Cartel)"
+				elseif c.type == "PROXY_SKIRMISH" then
+					activityLabel = "Proxy Skirmish (Privateers)"
 				elseif c.type == "INSURGENCY" then
 					activityLabel = "Insurgency (Separatists)"
 				end

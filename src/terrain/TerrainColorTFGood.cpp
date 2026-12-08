@@ -6,6 +6,12 @@
 
 using namespace TerrainNoise;
 
+static inline double Smoothstep(double e0, double e1, double x)
+{
+	const double t = Clamp((x - e0) / (e1 - e0), 0.0, 1.0);
+	return t * t * (3.0 - 2.0 * t);
+}
+
 template <>
 const char *TerrainColorFractal<TerrainColorTFGood>::GetColorFractalName() const { return "TFGood"; }
 
@@ -19,74 +25,49 @@ TerrainColorFractal<TerrainColorTFGood>::TerrainColorFractal(const SystemBody *b
 template <>
 vector3d TerrainColorFractal<TerrainColorTFGood>::GetColor(const vector3d &p, double height, const vector3d &norm) const
 {
-	double n = m_invMaxHeight * height;
-	const double flatness = pow(p.Dot(norm), 8.0);
-	vector3d color_cliffs = m_rockColor[5];
-	// ice on mountains and poles
-	if (fabs(m_icyness * p.y) + m_icyness * n > 1) {
-		return interpolate_color(flatness, color_cliffs, vector3d(1, 1, 1));
-	}
+	const double n = Clamp(m_invMaxHeight * height, 0.0, 1.0);
+	const double flatDot = Clamp(p.Dot(norm), 0.0, 1.0);
+	const double steepness = Clamp(1.0 - pow(flatDot, 6.0), 0.0, 1.0);
 
-	double equatorial_desert = (2.0 - m_icyness) * (-1.0 + 2.0 * octavenoise(12, 0.5, 2.0, (n * 2.0) * p)) *
-		1.0 * (2.0 - m_icyness) * (1.0 - p.y * p.y);
-	// This is for fake ocean depth by the coast.
-	double continents = octavenoise(m_fracdef[0], 0.7 * ridged_octavenoise(m_fracdef[8], 0.58, p), p) - m_sealevel * 0.6;
+	const double moisture = Clamp(octavenoise(6, 0.52, 2.0, p * 3.6) * (1.0 - 0.35 * p.y * p.y), 0.0, 1.0);
+	const double regional = octavenoise(5, 0.50, 2.1, p * 9.5);
+	const double detail = octavenoise(4, 0.50, 2.2, p * 28.0);
 
-	vector3d col;
-	//we don't want water on the poles if there are ice-caps
-	if (fabs(m_icyness * p.y) > 0.75) {
-		col = interpolate_color(equatorial_desert, vector3d(0.42, 0.46, 0), vector3d(0.5, 0.3, 0));
-		col = interpolate_color(flatness, col, vector3d(1, 1, 1));
-		return col;
-	}
-	// water
-	if (n <= 0) {
-		// Oooh, pretty coastal regions with shading based on underwater depth.
-		n += continents - (m_fracdef[0].amplitude * m_sealevel * 0.49);
-		n *= 10.0;
-		n = (n > 0.3 ? 0.3 - (n * n * n - 0.027) : n);
-		col = interpolate_color(equatorial_desert, vector3d(0, 0, 0.15), vector3d(0, 0, 0.25));
-		col = interpolate_color(n, col, vector3d(0, 0.8, 0.6));
+	const double iceField = fabs(m_icyness * p.y) * 0.92 + m_icyness * n * 0.85 + (regional - 0.5) * 0.14;
+	const double iceMask = Smoothstep(0.76, 1.02, iceField);
+
+	// Liquid ocean / polar sea ice
+	if (height <= 0.0) {
+		if (iceMask >= 0.85) {
+			return vector3d(0.92, 0.95, 0.98);
+		}
+		const double shelf = Clamp(octavenoise(6, 0.55, 2.0, p * 4.2) - m_sealevel * 0.48, 0.0, 1.0);
+		vector3d col = interpolate_color(moisture, vector3d(0.0, 0.02, 0.15), vector3d(0.0, 0.04, 0.24));
+		col = interpolate_color(Smoothstep(0.0, 0.55, shelf) * 0.65, col, vector3d(0.0, 0.42, 0.48));
+		if (iceMask > 0.55) {
+			col = interpolate_color(Smoothstep(0.55, 0.85, iceMask), col, vector3d(0.92, 0.95, 0.98));
+		}
 		return col;
 	}
 
-	// More sensitive height detection for application of colours
+	// Organic biome elevation with multi-scale noise jitter
+	const double h = Clamp(n + (regional - 0.5) * 0.045 + (detail - 0.5) * 0.015, 0.0, 1.0);
 
-	if (n > 0.5) {
-		col = interpolate_color(equatorial_desert, m_rockColor[2], m_rockColor[4]);
-		col = interpolate_color(n, col, m_darkrockColor[6]);
-		col = interpolate_color(flatness, color_cliffs, col);
-		return col;
-	} else if (n > 0.25) {
-		color_cliffs = m_darkrockColor[1];
-		col = interpolate_color(equatorial_desert, m_darkrockColor[5], m_darkrockColor[7]);
-		col = interpolate_color(n, col, m_rockColor[1]);
-		col = interpolate_color(flatness, color_cliffs, col);
-		return col;
-	} else if (n > 0.05) {
-		col = interpolate_color(equatorial_desert, m_darkrockColor[5], m_darkrockColor[7]);
-		color_cliffs = col;
-		col = interpolate_color(equatorial_desert, vector3d(.45, .43, .2), vector3d(.4, .43, .2));
-		col = interpolate_color(n, col, vector3d(-1.66, -2.3, -1.75));
-		col = interpolate_color(flatness, color_cliffs, col);
-		return col;
-	} else if (n > 0.01) {
-		color_cliffs = vector3d(0.2, 0.28, 0.2);
-		col = interpolate_color(equatorial_desert, vector3d(.15, .5, -.1), vector3d(.2, .6, -.1));
-		col = interpolate_color(n, col, vector3d(5, -5, 5));
-		col = interpolate_color(flatness, color_cliffs, col);
-		return col;
-	} else if (n > 0.005) {
-		color_cliffs = vector3d(0.25, 0.28, 0.2);
-		col = interpolate_color(equatorial_desert, vector3d(.45, .6, 0), vector3d(.5, .6, .0));
-		col = interpolate_color(n, col, vector3d(-10, -10, 0));
-		col = interpolate_color(flatness, color_cliffs, col);
-		return col;
-	} else {
-		color_cliffs = vector3d(0.3, 0.1, 0.0);
-		col = interpolate_color(equatorial_desert, vector3d(.35, .3, 0), vector3d(.4, .3, .0));
-		col = interpolate_color(n, col, vector3d(0, 20, 0));
-		col = interpolate_color(flatness, color_cliffs, col);
-		return col;
-	}
+	const vector3d coastalSand = interpolate_color(detail, m_darksandColor[0] * 0.75 + vector3d(0.14, 0.12, 0.08), m_sandColor[0] * 0.62 + vector3d(0.10, 0.09, 0.07));
+	const vector3d aridLowland = interpolate_color(detail, m_dirtColor[1] * 0.85 + vector3d(0.06, 0.04, 0.03), m_darksandColor[2] * 0.75 + vector3d(0.12, 0.09, 0.05));
+	const vector3d vegLowland = interpolate_color(detail, m_darkplantColor[0] * 0.85 + vector3d(0.06, 0.09, 0.04), m_plantColor[0] * 0.65 + vector3d(0.06, 0.08, 0.04));
+	const vector3d lowland = interpolate_color(Smoothstep(0.28, 0.72, moisture), aridLowland, vegLowland);
+	const vector3d midland = interpolate_color(regional, m_darkdirtColor[2] * 0.85 + vector3d(0.14, 0.11, 0.08), m_dirtColor[0] * 0.78 + vector3d(0.08, 0.07, 0.05));
+	const vector3d highland = interpolate_color(detail, m_darkrockColor[5] * 0.85 + vector3d(0.12, 0.11, 0.10), m_rockColor[1] * 0.82);
+	const vector3d alpine = interpolate_color(regional, m_rockColor[2] * 0.85, m_darkrockColor[6] * 0.75 + m_greyrockColor[1] * 0.25);
+	const vector3d cliffCol = interpolate_color(detail, m_darkrockColor[1] * 0.85 + vector3d(0.08, 0.07, 0.07), m_rockColor[5] * 0.80);
+
+	vector3d col = interpolate_color(Smoothstep(0.002, 0.022, h), coastalSand, lowland);
+	col = interpolate_color(Smoothstep(0.06, 0.22, h), col, midland);
+	col = interpolate_color(Smoothstep(0.20, 0.48, h), col, highland);
+	col = interpolate_color(Smoothstep(0.46, 0.80, h), col, alpine);
+	col = interpolate_color(steepness * 0.85, col, cliffCol);
+	col = interpolate_color(iceMask * (1.0 - steepness * 0.55), col, vector3d(0.95, 0.96, 0.98));
+
+	return col;
 }

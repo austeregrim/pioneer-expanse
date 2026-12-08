@@ -115,3 +115,50 @@ void TerrainHeightFractal<TerrainHeightMountainsVolcano>::GetHeights(const vecto
 		heightsOut[i] = (n > 0.0 ? n : 0.0);
 	}
 }
+
+template <>
+void TerrainHeightFractal<TerrainHeightMountainsVolcano>::GetShoreField(const vector3d *vP, double *shoreOut, const size_t count) const
+{
+	for (size_t i = 0; i < count; i++) {
+		const vector3d &p = vP[i];
+		const double continents = octavenoise(m_fracdef[0], 0.5, p) - m_sealevel;
+		const double landGate = Clamp(continents * 100.0, 0.0, 1.0);
+		double n = continents - (m_fracdef[0].amplitude * m_sealevel);
+
+		if (landGate > 0.0) {
+			if (n < 0.01)
+				n += megavolcano_function(m_fracdef[7], p) * std::max(n, 0.0) * 3000.0 * landGate;
+			else
+				n += megavolcano_function(m_fracdef[7], p) * 30.0 * landGate;
+
+			const double nPos = std::max(n, 0.0);
+			if (nPos > 0.0) {
+				if ((m_seed >> 2) % 3 > 2) {
+					if (nPos < 0.2)
+						n += canyon3_ridged_function(m_fracdef[8], p) * nPos * 2.0 * landGate;
+					else if (nPos < 0.4)
+						n += canyon3_ridged_function(m_fracdef[8], p) * 0.4 * landGate;
+					else
+						n += canyon3_ridged_function(m_fracdef[8], p) * (0.4 / nPos) * 0.4 * landGate;
+				} else if ((m_seed >> 2) % 3 > 1) {
+					if (nPos < 0.2)
+						n += canyon3_billow_function(m_fracdef[8], p) * nPos * 2.0 * landGate;
+					else if (nPos < 0.4)
+						n += canyon3_billow_function(m_fracdef[8], p) * 0.4 * landGate;
+					else
+						n += canyon3_billow_function(m_fracdef[8], p) * (0.4 / nPos) * 0.4 * landGate;
+				} else {
+					if (nPos < 0.2)
+						n += canyon3_voronoi_function(m_fracdef[8], p) * nPos * 2.0 * landGate;
+					else if (nPos < 0.4)
+						n += canyon3_voronoi_function(m_fracdef[8], p) * 0.4 * landGate;
+					else
+						n += canyon3_voronoi_function(m_fracdef[8], p) * (0.4 / nPos) * 0.4 * landGate;
+				}
+			}
+		}
+
+		n += -0.05;
+		shoreOut[i] = n;
+	}
+}

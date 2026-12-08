@@ -153,7 +153,9 @@ local function showMainMenu()
 			mainTextButton(lui.CONTINUE_GAME, nil, showContinue, continueGame)
 
 			mainTextButton(lui.NEW_GAME, nil, true, function()
-				NewGameWindow:setDebugMode(ui.ctrlHeld())
+				local okDbg, DebugTools = pcall(require, 'modules.Debug.DebugTools')
+				local debugMode = (okDbg and DebugTools and DebugTools.flags and DebugTools.flags.newGameDebugMode) or false
+				NewGameWindow:setDebugMode(debugMode)
 				NewGameWindow.mode = 'NEW_GAME'
 				NewGameWindow:open();
 			end)

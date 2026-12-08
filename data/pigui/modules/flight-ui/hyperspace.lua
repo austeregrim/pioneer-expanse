@@ -42,6 +42,8 @@ local months = {
 }
 
 local hyperspaceRealTimer = 0.0
+local lastJumpEndTime = 0.0
+local lastDisplayTime = 0.0
 
 local colCyan  = Color(70, 210, 255, 230)
 local colAmber = Color(255, 185, 40, 240)
@@ -197,8 +199,13 @@ local function drawRedGlowTabularRow(centerPos, font, alpha, brightCore, segment
 	end
 end
 
-local function drawCurrentClockTabular(centerPos, font, alpha, brightCore)
-	local year, month_num, day, hour, minute, second = Game.GetDateTime()
+local function drawCurrentClockTabular(centerPos, font, alpha, brightCore, displayTime)
+	local year, month_num, day, hour, minute, second
+	if displayTime and Game.GetPartsFromDateTime then
+		second, minute, hour, day, month_num, year = Game.GetPartsFromDateTime(displayTime)
+	else
+		year, month_num, day, hour, minute, second = Game.GetDateTime()
+	end
 	local monthKey = months[month_num] or "MONTH_JAN"
 	local monthStr = string.upper(lc[monthKey] or "JAN")
 	local m = getTabularMetrics(font)
@@ -273,8 +280,24 @@ local function displayHyperspace(dT)
 	hyperspaceRealTimer = hyperspaceRealTimer + (dT or 0.0)
 
 	local accelRate = math.max(1.0, (Game.GetTimeAccelRate and Game.GetTimeAccelRate()) or HYPERSPACE_TIME_ACCEL)
-	local remGameSec = (endTime > 0) and math.max(0.0, endTime - Game.time) or math.max(0.0, duration - progress)
-	local elapsedReal = progress / accelRate
+	local rawTime = (Game.GetInterpolatedTime and Game.GetInterpolatedTime()) or (Game.time or 0)
+	if endTime ~= lastJumpEndTime then
+		lastJumpEndTime = endTime
+		lastDisplayTime = rawTime
+	end
+	local startTime = (endTime > 0) and (endTime - duration) or (rawTime - progress)
+	local displayTime = math.max(startTime, rawTime)
+	if endTime > 0 then
+		displayTime = math.min(endTime, displayTime)
+	end
+	if lastDisplayTime > 0 and displayTime < lastDisplayTime then
+		displayTime = lastDisplayTime
+	end
+	lastDisplayTime = displayTime
+
+	local remGameSec = (endTime > 0) and math.max(0.0, endTime - displayTime) or math.max(0.0, duration - progress)
+	local displayProgress = math.max(0.0, math.min(duration, duration - remGameSec))
+	local elapsedReal = displayProgress / accelRate
 	local remReal = remGameSec / accelRate
 
 	-- Smoothly transition white -> black on entry and back black -> white right before exit
@@ -330,7 +353,7 @@ local function displayHyperspace(dT)
 		headerText, hyperHeaderFont, a * 0.80, false)
 
 	-- Enlarged centered current date/time clock (fixed-width tabular glyphs prevent jitter)
-	drawCurrentClockTabular(Vector2(cx, cy - 54 * s), hyperClockFont, a, true)
+	drawCurrentClockTabular(Vector2(cx, cy - 54 * s), hyperClockFont, a, true, displayTime)
 
 	-- Subtle crimson divider with soft halo
 	local divHalf = 210 * s
@@ -346,7 +369,7 @@ local function displayHyperspace(dT)
 	drawCountdownTabular(Vector2(cx, cy + 62 * s), hyperCountdownFont, a, true, remGameSec, duration)
 
 	-- Thin glowing red progress bar below the countdown
-	local frac = (duration > 0) and math.max(0.0, math.min(1.0, progress / duration)) or 0.0
+	local frac = (duration > 0) and math.max(0.0, math.min(1.0, displayProgress / duration)) or 0.0
 	local barW = 360 * s
 	local barH = 3.0 * s
 	local barTL = Vector2(cx - barW * 0.5, cy + 114 * s)
@@ -493,6 +516,8 @@ gameView.registerModule("hyperspace-percentage", {
             displayHyperspace(dT)
         else
             hyperspaceRealTimer = 0.0
+            lastJumpEndTime = 0.0
+            lastDisplayTime = 0.0
             displayHyperspaceTargetIndicator(player)
             if player:IsHyperspaceActive() then
                 displayHyperspaceCountdown()

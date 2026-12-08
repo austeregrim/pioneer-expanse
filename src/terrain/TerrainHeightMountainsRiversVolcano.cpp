@@ -229,3 +229,58 @@ void TerrainHeightFractal<TerrainHeightMountainsRiversVolcano>::GetHeights(const
 		heightsOut[i] = (n > 0.0 ? n : 0.0);
 	}
 }
+
+template <>
+void TerrainHeightFractal<TerrainHeightMountainsRiversVolcano>::GetShoreField(const vector3d *vP, double *shoreOut, const size_t count) const
+{
+	for (size_t i = 0; i < count; i++) {
+		const vector3d &p = vP[i];
+		const double continents = octavenoise(m_fracdef[0], 0.5, p) - m_sealevel;
+		const double landGate = Clamp(continents * 100.0, 0.0, 1.0);
+		double n = continents - (m_fracdef[0].amplitude * m_sealevel);
+
+		if (landGate > 0.0) {
+			if (n < 0.01)
+				n += megavolcano_function(m_fracdef[7], p) * std::max(n, 0.0) * 800.0 * landGate;
+			else
+				n += megavolcano_function(m_fracdef[7], p) * 8.0 * landGate;
+
+			auto addCanyon = [&](double (*fn)(const fracdef_t &, const vector3d &), const fracdef_t &fd) {
+				const double nPos = std::max(n, 0.0);
+				if (nPos <= 0.0) return;
+				if (nPos < 0.2)
+					n += fn(fd, p) * nPos * 2.0 * landGate;
+				else if (nPos < 0.4)
+					n += fn(fd, p) * 0.4 * landGate;
+				else
+					n += fn(fd, p) * (0.4 / nPos) * 0.4 * landGate;
+			};
+
+			if ((m_seed >> 2) % 3 > 2) {
+				addCanyon(canyon3_ridged_function, m_fracdef[8]);
+				addCanyon(canyon2_ridged_function, m_fracdef[8]);
+				addCanyon(canyon_ridged_function, m_fracdef[8]);
+				addCanyon(canyon3_ridged_function, m_fracdef[9]);
+				addCanyon(canyon2_ridged_function, m_fracdef[9]);
+				addCanyon(canyon_ridged_function, m_fracdef[9]);
+			} else if ((m_seed >> 2) % 3 > 1) {
+				addCanyon(canyon3_billow_function, m_fracdef[8]);
+				addCanyon(canyon2_billow_function, m_fracdef[8]);
+				addCanyon(canyon_billow_function, m_fracdef[8]);
+				addCanyon(canyon3_billow_function, m_fracdef[9]);
+				addCanyon(canyon2_billow_function, m_fracdef[9]);
+				addCanyon(canyon_billow_function, m_fracdef[9]);
+			} else {
+				addCanyon(canyon3_voronoi_function, m_fracdef[8]);
+				addCanyon(canyon2_voronoi_function, m_fracdef[8]);
+				addCanyon(canyon_voronoi_function, m_fracdef[8]);
+				addCanyon(canyon3_voronoi_function, m_fracdef[9]);
+				addCanyon(canyon2_voronoi_function, m_fracdef[9]);
+				addCanyon(canyon_voronoi_function, m_fracdef[9]);
+			}
+		}
+
+		n += -1.0;
+		shoreOut[i] = n;
+	}
+}

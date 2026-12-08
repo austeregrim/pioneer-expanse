@@ -101,3 +101,22 @@ void TerrainHeightFractal<TerrainHeightBarrenRock3>::GetHeights(const vector3d *
 		heightsOut[i] = Clamp(h, 0.0, m_maxHeight);
 	}
 }
+
+template <>
+void TerrainHeightFractal<TerrainHeightBarrenRock3>::GetShoreField(const vector3d *vP, double *shoreOut, const size_t count) const
+{
+	const bool hasSea = m_sealevel > 0.01;
+	const bool isOceanWorld = m_sealevel >= 0.45;
+	const double seaThresh = hasSea ? (0.29 + 0.415 * m_sealevel) : 0.0;
+
+	for (size_t i = 0; i < count; i++) {
+		if (!hasSea) {
+			shoreOut[i] = 1.0;
+			continue;
+		}
+		const vector3d &p = vP[i];
+		const double macro = octavenoise(m_fracdef[0], 0.48, p);
+		const double island = isOceanWorld ? (octavenoise(m_fracdef[1], 0.52, p) - 0.5) * 0.30 : 0.0;
+		shoreOut[i] = (macro + island) - seaThresh;
+	}
+}

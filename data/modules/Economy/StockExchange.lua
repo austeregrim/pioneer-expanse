@@ -22,7 +22,11 @@ local MEGACORPS = {
 		isMegacorp = true,
 		baseDailyVolume = 2850000,
 		description = "The galaxy's primary mineral extraction and refining cartel, operating automated strip-mining dredgers across deep asteroid belts.",
-		crisisSensitivity = { MINERAL_RUSH = 0.45, SUPPLY_GLUT = -0.65, ANTITRUST_PROBE = -0.30, BLOCKADE = -0.15, OUTBREAK = -0.08 },
+		crisisSensitivity = {
+			MINERAL_RUSH = 0.45, SUPPLY_GLUT = -0.65, ANTITRUST_PROBE = -0.30,
+			BLOCKADE = -0.15, OUTBREAK = -0.08, FUEL_SHORTAGE = -0.20,
+			TECH_BOOM = 0.20, FINANCIAL_CRASH = -0.35, PROXY_SKIRMISH = 0.20
+		},
 	},
 	{
 		ticker = "COREDYN",
@@ -34,7 +38,12 @@ local MEGACORPS = {
 		isMegacorp = true,
 		baseDailyVolume = 1950000,
 		description = "Premier military contractor supplying heavy battlecruiser chassis, point-defense turrets, and naval ordnance across civilized space.",
-		crisisSensitivity = { BLOCKADE = 0.55, INSURGENCY = 0.40, INDUSTRIAL_DISASTER = -0.60, PEACE_SUMMIT = -0.35, ANTITRUST_PROBE = -0.25 },
+		crisisSensitivity = {
+			BLOCKADE = 0.55, INSURGENCY = 0.40, INDUSTRIAL_DISASTER = -0.60,
+			PEACE_SUMMIT = -0.35, ANTITRUST_PROBE = -0.25, PIRATE_RAID = 0.30,
+			PROXY_SKIRMISH = 0.50, SOLAR_STORM = 0.25, CYBER_WARFARE = 0.35,
+			SMUGGLING_CRACKDOWN = 0.25, FINANCIAL_CRASH = -0.20
+		},
 	},
 	{
 		ticker = "CETIBIO",
@@ -46,7 +55,11 @@ local MEGACORPS = {
 		isMegacorp = true,
 		baseDailyVolume = 3200000,
 		description = "Leading developer of synthetic antigens, broad-spectrum antiviral agents, cryogenic preservation matrices, and regenerative medicine.",
-		crisisSensitivity = { OUTBREAK = 0.80, FAMINE = 0.15, ANTITRUST_PROBE = -0.50, INDUSTRIAL_DISASTER = -0.30 },
+		crisisSensitivity = {
+			OUTBREAK = 0.80, FAMINE = 0.15, ANTITRUST_PROBE = -0.50,
+			INDUSTRIAL_DISASTER = -0.30, SOLAR_STORM = 0.30, TECH_BOOM = 0.25,
+			REFUGEE_INFLUX = 0.40, SMUGGLING_CRACKDOWN = 0.20, FINANCIAL_CRASH = 0.10
+		},
 	},
 	{
 		ticker = "AGRICORE",
@@ -58,7 +71,11 @@ local MEGACORPS = {
 		isMegacorp = true,
 		baseDailyVolume = 4800000,
 		description = "Massive food consortium operating planetary biosphere domes, algae bioreactors, and synthesized protein nutrient facilities.",
-		crisisSensitivity = { FAMINE = 0.70, SUPPLY_GLUT = -0.55, TARIFF_WAR = -0.35, OUTBREAK = -0.10 },
+		crisisSensitivity = {
+			FAMINE = 0.70, SUPPLY_GLUT = -0.55, TARIFF_WAR = -0.35,
+			OUTBREAK = -0.10, REFUGEE_INFLUX = 0.45, FINANCIAL_CRASH = 0.15,
+			PEACE_SUMMIT = 0.15
+		},
 	},
 	{
 		ticker = "UNITRANS",
@@ -70,7 +87,13 @@ local MEGACORPS = {
 		isMegacorp = true,
 		baseDailyVolume = 2400000,
 		description = "Operates the largest commercial freighter network in the galaxy, securing bulk cargo transport between core worlds and frontier outposts.",
-		crisisSensitivity = { MINERAL_RUSH = 0.30, BLOCKADE = -0.45, TARIFF_WAR = -0.60, LABOR_STRIKE = -0.40 },
+		crisisSensitivity = {
+			MINERAL_RUSH = 0.30, BLOCKADE = -0.45, TARIFF_WAR = -0.60,
+			LABOR_STRIKE = -0.40, PIRATE_RAID = -0.35, PROXY_SKIRMISH = -0.35,
+			PEACE_SUMMIT = 0.30, FUEL_SHORTAGE = -0.45, SOLAR_STORM = -0.35,
+			FINANCIAL_CRASH = -0.45, REFUGEE_INFLUX = 0.20, CYBER_WARFARE = -0.35,
+			SMUGGLING_CRACKDOWN = -0.30
+		},
 	},
 	{
 		ticker = "GUTAMAYA",
@@ -82,7 +105,12 @@ local MEGACORPS = {
 		isMegacorp = true,
 		baseDailyVolume = 1100000,
 		description = "Elite aerospace engineering house renowned for sleek high-performance hulls, harmonic shield emitters, and bespoke cockpit systems.",
-		crisisSensitivity = { PEACE_SUMMIT = 0.30, TARIFF_WAR = -0.55, INDUSTRIAL_DISASTER = -0.45, BLOCKADE = -0.20 },
+		crisisSensitivity = {
+			PEACE_SUMMIT = 0.30, TARIFF_WAR = -0.55, INDUSTRIAL_DISASTER = -0.45,
+			BLOCKADE = -0.20, FUEL_SHORTAGE = -0.25, SOLAR_STORM = 0.20,
+			TECH_BOOM = 0.55, FINANCIAL_CRASH = -0.65, REFUGEE_INFLUX = -0.20,
+			CYBER_WARFARE = -0.30, PROXY_SKIRMISH = -0.20
+		},
 	},
 	{
 		ticker = "ACHILLES",
@@ -94,7 +122,11 @@ local MEGACORPS = {
 		isMegacorp = true,
 		baseDailyVolume = 2150000,
 		description = "Supplies automated cargo handling gantries, sub-surface drill rigs, and industrial drone swarms for orbital stations.",
-		crisisSensitivity = { LABOR_STRIKE = 0.35, MINERAL_RUSH = 0.30, INDUSTRIAL_DISASTER = -0.50, ANTITRUST_PROBE = -0.35 },
+		crisisSensitivity = {
+			LABOR_STRIKE = 0.35, MINERAL_RUSH = 0.30, INDUSTRIAL_DISASTER = -0.50,
+			ANTITRUST_PROBE = -0.35, SOLAR_STORM = -0.25, TECH_BOOM = 0.65,
+			FINANCIAL_CRASH = -0.40, CYBER_WARFARE = -0.60
+		},
 	},
 	{
 		ticker = "HELIOS",
@@ -106,7 +138,11 @@ local MEGACORPS = {
 		isMegacorp = true,
 		baseDailyVolume = 3900000,
 		description = "Monopolizes atmospheric gas giant scooping platforms and orbital deuterium distillation plants, powering civil starship drives.",
-		crisisSensitivity = { BLOCKADE = 0.25, INSURGENCY = 0.20, INDUSTRIAL_DISASTER = -0.70, SUPPLY_GLUT = -0.40 },
+		crisisSensitivity = {
+			BLOCKADE = 0.25, INSURGENCY = 0.20, INDUSTRIAL_DISASTER = -0.70,
+			SUPPLY_GLUT = -0.40, FUEL_SHORTAGE = 0.65, SOLAR_STORM = -0.30,
+			PROXY_SKIRMISH = 0.25
+		},
 	},
 }
 
@@ -399,6 +435,33 @@ function StockExchange.GetLocalEnterprises(sysName)
 			elseif activeCrisis.type == "LABOR_STRIKE" and (t.parent == "UNITRANS" or t.parent == "SIRIUS") then
 				localBase = localBase * 0.55
 				crisisImpactNote = "HALTED: General Dockworkers & Gantry Strike"
+			elseif activeCrisis.type == "FUEL_SHORTAGE" and t.parent == "HELIOS" then
+				localBase = localBase * (isResolution and 0.85 or (1.8 + sev * 0.35))
+				crisisImpactNote = isResolution and "NORMALIZING: Depot Reserves Replenished" or "SURGING: Propellant Rationing Spot Margins"
+			elseif activeCrisis.type == "SOLAR_STORM" and (t.parent == "CETIBIO" or t.parent == "COREDYN") then
+				localBase = localBase * (isResolution and 0.90 or 1.45)
+				crisisImpactNote = isResolution and "COOLING: Magnetosphere Flux Subsiding" or "SURGING: Rad-Med & Shielded Relay Replacement"
+			elseif activeCrisis.type == "TECH_BOOM" and (t.parent == "SIRIUS" or t.parent == "CETIBIO") then
+				localBase = localBase * (isResolution and 0.92 or 1.55)
+				crisisImpactNote = isResolution and "STABILIZING: Fab Capacity Maturing" or "RALLYING: High-Tech Prototyping & Materials Boom"
+			elseif activeCrisis.type == "FINANCIAL_CRASH" and (t.parent == "UNITRANS" or t.parent == "SIRIUS") then
+				localBase = localBase * (isResolution and 0.90 or 0.55)
+				crisisImpactNote = isResolution and "STABILIZING: Central Clearing Liquidity Backstop" or "PLUNGING: Credit Freeze & Freight Contraction"
+			elseif activeCrisis.type == "REFUGEE_INFLUX" and (t.parent == "AGRICORE" or t.parent == "CETIBIO") then
+				localBase = localBase * (isResolution and 0.85 or 1.65)
+				crisisImpactNote = isResolution and "EASING: Resettlement Domes Operational" or "SURGING: Habitat Life-Support & Caloric Relief"
+			elseif activeCrisis.type == "CYBER_WARFARE" and t.parent == "UNITRANS" then
+				localBase = localBase * (isResolution and 0.92 or 0.60)
+				crisisImpactNote = isResolution and "RECOVERING: Quantum Keys Restored" or "DISRUPTED: Port Automation & Telemetry Outage"
+			elseif activeCrisis.type == "SMUGGLING_CRACKDOWN" and t.parent == "UNITRANS" then
+				localBase = localBase * (isResolution and 0.95 or 0.65)
+				crisisImpactNote = isResolution and "NORMALIZING: Customs Dragnet Concluded" or "DELAYED: Heavy Customs Manifest Audits"
+			elseif (activeCrisis.type == "PROXY_SKIRMISH" or activeCrisis.type == "PIRATE_RAID") and t.parent == "COREDYN" then
+				localBase = localBase * (isResolution and 0.85 or 1.60)
+				crisisImpactNote = isResolution and "COOLING: Outer Relays Secured" or "SURGING: Auxiliary Escort & Ordnance Contracts"
+			elseif activeCrisis.type == "PEACE_SUMMIT" and t.parent == "UNITRANS" then
+				localBase = localBase * (isResolution and 1.15 or 1.35)
+				crisisImpactNote = "RALLYING: Peace Accord Trade Corridor Expansion"
 			end
 		end
 
@@ -760,16 +823,28 @@ function StockExchange.ApplyNewsShock(ticker, instantPct, dailyDriftPct, duratio
 	return true
 end
 
+local function getCrisisDriftScale(activeCrises)
+	local count = activeCrises and #activeCrises or 20
+	return math.min(1.0, 20.0 / math.max(20.0, count))
+end
+
 function StockExchange.GetCrisisStockImpacts(crisis)
 	local out = {}
 	if not crisis then return out end
 	local sev = crisis.severity or 1
 	local stageFactor = (sev == 1 and 0.75) or (sev == 2 and 1.30) or -0.55
 
+	local activeCrises = nil
+	local okMacro, MacroEngine = pcall(require, 'modules.MacroGalaxy.MacroGalaxyEngine')
+	if okMacro and MacroEngine and MacroEngine.GetActiveCrises then
+		activeCrises = MacroEngine.GetActiveCrises()
+	end
+	local scale = getCrisisDriftScale(activeCrises)
+
 	for _, corp in ipairs(MEGACORPS) do
 		local sens = corp.crisisSensitivity and corp.crisisSensitivity[crisis.type]
 		if sens then
-			local dailyDriftPct = sens * stageFactor * 0.026 * 100.0
+			local dailyDriftPct = sens * stageFactor * 0.026 * scale * 100.0
 			table.insert(out, {
 				ticker = corp.ticker,
 				name = corp.name,
@@ -788,7 +863,7 @@ function StockExchange.GetCrisisStockImpacts(crisis)
 			local parent = StockExchange.GetStock(ent.parent)
 			local sens = parent and parent.crisisSensitivity and parent.crisisSensitivity[crisis.type]
 			if sens then
-				local dailyDriftPct = sens * stageFactor * 0.026 * 100.0
+				local dailyDriftPct = sens * stageFactor * 0.026 * scale * 100.0
 				table.insert(out, {
 					ticker = ent.ticker,
 					name = ent.name,
@@ -828,18 +903,20 @@ function StockExchange.GetStockDebugBreakdown(ticker, activeCrisesOverride)
 		local p = StockExchange.GetStock(stock.parent)
 		sensMap = p and p.crisisSensitivity or nil
 	end
+	local crisisScale = getCrisisDriftScale(activeCrises)
 	if activeCrises and sensMap then
 		for _, c in ipairs(activeCrises) do
 			local sens = sensMap[c.type]
 			if sens then
 				local sev = c.severity or 1
 				local stageFactor = (sev == 1 and 0.75) or (sev == 2 and 1.30) or -0.55
-				local d = sens * stageFactor * 0.026
+				local d = sens * stageFactor * 0.026 * crisisScale
 				crisisDrift = crisisDrift + d
 				table.insert(drivers, string.format("%s in %s (Stg %d): %+.2f%%/day", c.type, c.system, sev, d * 100.0))
 			end
 		end
 	end
+	crisisDrift = math.clamp(crisisDrift, -0.075, 0.075)
 
 	local newsDrift = 0.0
 	for _, s in ipairs(activeNewsShocks) do
@@ -879,6 +956,7 @@ local function advanceStockDay(stock, dayNum, rand, activeCrises, curTime)
 		local p = StockExchange.GetStock(stock.parent)
 		sensMap = p and p.crisisSensitivity or nil
 	end
+	local crisisScale = getCrisisDriftScale(activeCrises)
 	if activeCrises and sensMap then
 		for _, c in ipairs(activeCrises) do
 			if sensMap[c.type] then
@@ -898,10 +976,11 @@ local function advanceStockDay(stock, dayNum, rand, activeCrises, curTime)
 					stageFactor = -0.55
 				end
 
-				crisisImpact = crisisImpact + (sens * stageFactor * 0.026)
+				crisisImpact = crisisImpact + (sens * stageFactor * 0.026 * crisisScale)
 			end
 		end
 	end
+	crisisImpact = math.clamp(crisisImpact, -0.075, 0.075)
 
 	-- 1b. Active InterCast News Shock Drift
 	local newsImpact = 0.0
@@ -989,9 +1068,9 @@ local function syncStockPricesFromHistory()
 end
 
 -- Daily close-of-day simulation step triggered whenever calendar day advances (in flight, hyperspace, or docked)
-function StockExchange.UpdateToCurrentTime(activeCrisesOverride)
+function StockExchange.UpdateToCurrentTime(activeCrisesOverride, simTimeOverride)
 	if not Game.player then return false end
-	local curTime = Game.time or 0
+	local curTime = simTimeOverride or Game.time or 0
 	local currentDay = math.floor(curTime / 86400)
 
 	if lastProcessedDay == nil or currentDay < lastProcessedDay then
@@ -1090,8 +1169,13 @@ function StockExchange.UpdateToCurrentTime(activeCrisesOverride)
 	return true
 end
 
-function StockExchange.OnMacroTick(deltaDays, activeCrises)
-	return StockExchange.UpdateToCurrentTime(activeCrises)
+function StockExchange.OnMacroTick(deltaDays, activeCrises, simTimeOverride)
+	return StockExchange.UpdateToCurrentTime(activeCrises, simTimeOverride)
+end
+
+local function isMacroCatchupPending()
+	local okMacro, MacroEngine = pcall(require, 'modules.MacroGalaxy.MacroGalaxyEngine')
+	return okMacro and MacroEngine and MacroEngine.GetPendingCatchupDays and MacroEngine.GetPendingCatchupDays() > 0.1
 end
 
 Event.Register("onGameStart", function()
@@ -1109,6 +1193,9 @@ Event.Register("onGameStart", function()
 				stockTimerActive = false
 				return true
 			end
+			if (Game.InHyperspace and Game.InHyperspace()) or isMacroCatchupPending() then
+				return false
+			end
 			StockExchange.UpdateToCurrentTime(nil)
 			return false
 		end)
@@ -1116,7 +1203,9 @@ Event.Register("onGameStart", function()
 end)
 
 Event.Register("onEnterSystem", function()
-	StockExchange.UpdateToCurrentTime(nil)
+	if not isMacroCatchupPending() then
+		StockExchange.UpdateToCurrentTime(nil)
+	end
 end)
 
 Event.Register("onGameEnd", function()

@@ -49,7 +49,7 @@ local function displayTimeWindow()
 		local tooltip = string.interp(lui.HUD_REQUEST_TIME_ACCEL, { time = time })
 		if ui.mainMenuButton(icons['time_accel_' .. name], tooltip, state)
 			or (ui.shiftHeld() and ui.isKeyReleased(key)) then
-			Game.SetTimeAcceleration(name, ui.ctrlHeld() or ui.isMouseDown(1))
+			Game.SetTimeAcceleration(name, false)
 		end
 		-- isItemHovered is true for ALL the buttons
 		if ui.isItemHovered(0) and ui.isMouseDoubleClicked(0) and (name == "paused") then

@@ -930,26 +930,56 @@ local econView = {
 	icon = icons.money,
 	tooltip = lui.ECONOMY_TRADE,
 	exclusive = true,
-	mode = "normal",
+	mode = "compare",
 	drawTitle = function(self)
 		ui.text(lui.ECONOMY_TRADE)
-		if ui.altHeld() or self.mode == "debug" then
-			local buttonSize = Vector2(ui.getButtonHeight())
-			ui.sameLine(ui.getContentRegion().x - buttonSize.x, 0)
-
-			if ui.iconButton("DEBUG", icons.alert1, "Debug Mode", nil, buttonSize) then
-				self.mode = self.mode == "debug" and "normal" or "debug"
-			end
+		local tier = Game.player and (Game.player["trade_computer_cap"] or 0) or 0
+		if tier > 0 then
+			local badge = string.format("Mk %d", tier)
+			local badgeW = ui.calcTextSize(badge).x
+			ui.sameLine(ui.getContentRegion().x - badgeW, 0)
+			ui.textColored(colors.fontDim, badge)
 		end
 	end,
 	drawBody = function(self)
 		local selectedPath = sectorView:GetSelectedSystemPath()
 		local currentPath = sectorView:GetCurrentSystemPath()
+		local tier = Game.player and (Game.player["trade_computer_cap"] or 0) or 0
 
-		if self.mode == "normal" then
+		if (self.mode == "mk2" and tier < 2) or (self.mode == "mk3" and tier < 3) then
+			self.mode = "compare"
+		end
+
+		local function modeBtn(id, label, reqTier, tooltip)
+			local active = (self.mode == id)
+			local enabled = tier >= reqTier
+			local variant = not enabled and ui.theme.buttonColors.disabled
+				or (active and ui.theme.buttonColors.selected or ui.theme.buttonColors.default)
+			if ui.button(label .. "##econMode_" .. id, Vector2(0, 0), variant, tooltip) and enabled then
+				self.mode = id
+			end
+		end
+
+		ui.horizontalGroup(function()
+			modeBtn("compare", "Compare", 0, "Manual 1-to-1 system/station comparison (Mk 1+)")
+			modeBtn("mk2", "Leads (Mk 2)", 2, tier >= 2 and "Regional system-level market leads (up to 20 ly)" or "Requires Trade Computer Mk 2")
+			modeBtn("mk3", "Router (Mk 3)", 3, tier >= 3 and "Single-leg station trade router with auto-plot (up to 30 ly)" or "Requires Trade Computer Mk 3")
+		end)
+		ui.separator()
+		ui.spacing()
+
+		if self.mode == "compare" then
 			systemEconView:drawSystemComparison(selectedPath:GetStarSystem(), currentPath:GetStarSystem())
-		elseif self.mode == "debug" then
-			systemEconView:drawSystemFinder()
+		elseif self.mode == "mk2" then
+			systemEconView:drawMk2Scanner()
+		elseif self.mode == "mk3" then
+			local maxJump, fuelStar, maxLawless, faction = getAutoRouteParams()
+			systemEconView:drawMk3Router({
+				maxJumpDist = maxJump,
+				findFuelStar = fuelStar,
+				maxLawlessness = maxLawless,
+				factionFilter = faction,
+			})
 		end
 	end
 }

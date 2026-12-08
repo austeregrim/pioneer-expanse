@@ -33,6 +33,7 @@ in vec3 varyingObjZ;
 in vec3 rawAlbedo;
 in vec3 varyingInscatter;
 in vec4 vertexColor;
+in float vShoreDistM;
 
 out vec4 frag_color;
 
@@ -457,17 +458,18 @@ void main(void)
 		float microFade = exp(-0.0022 * distMeters);
 		float fineFade = exp(-0.012 * distMeters);
 
-		float rawWater = 0.0;
 		float waterMask = 0.0;
+		float perturbedDistM = vShoreDistM;
+		bool pureDeepOcean = false;
 		float surfFoam = 0.0;
 		float whitecap = 0.0;
 		float waterTurb = 0.5;
+		float slopeTaper = 1.0;
 #ifdef TERRAIN_WITH_WATER
-		float blueCheck = smoothstep(0.03, 0.08, rawAlbedo.b);
-		float notIce = 1.0 - smoothstep(0.32, 0.56, rawAlbedo.r);
-		float blueDom = smoothstep(0.00, 0.22, rawAlbedo.b - rawAlbedo.r);
-		rawWater = blueCheck * notIce * blueDom;
-		waterMask = rawWater;
+		pureDeepOcean = (vShoreDistM < -45.0);
+		if (pureDeepOcean) {
+			waterMask = 1.0;
+		}
 #endif
 
 		float macroGrad = 0.5;
@@ -508,31 +510,34 @@ void main(void)
 		float snowBias = clamp(IceParams.z, 0.0, 1.0);
 
 		// Skip expensive 3D FBM & tri-planar land lookups on pure open-ocean pixels
-		if (rawWater < 0.985) {
+		if (!pureDeepOcean) {
 			macroGrad = rgeoFbm3D(sDir * 9.0);
 			microDetail = rgeoFbm3D(sDir * 36.0 + vec3(macroGrad * 1.4));
 
 			// Distance-gated 5-scale 3D quintic FBM geological detail
-			bool needCoast = (rawWater > 0.01 && rawWater < 0.985);
-			triMacro = (macroFade > 0.001 || needCoast) ? (rgeoFbm3D(worldM * (1.0 / 680.0)) * 2.0 - 1.0) : 0.0;
-			if (midFade > 0.001 || needCoast)
+			triMacro = (macroFade > 0.001) ? (rgeoFbm3D(worldM * (1.0 / 680.0)) * 2.0 - 1.0) : 0.0;
+			if (midFade > 0.001)
 				triMid = rgeoFbm3D(worldM * (1.0 / 160.0) + vec3(triMacro * 0.65)) * 2.0 - 1.0;
-			if (closeFade > 0.001 || needCoast)
+			if (closeFade > 0.001)
 				triClose = rgeoFbm3D(worldM * (1.0 / 28.0) + vec3(triMid * 0.65)) * 2.0 - 1.0;
 			if (microFade > 0.001)
 				triMicro = rgeoFbm3D(worldM * (1.0 / 5.5) + vec3(triClose * 0.75)) * 2.0 - 1.0;
 			if (fineFade > 0.001)
 				triFine = rgeoFbm3D(worldM * (1.0 / 1.15) + vec3(triMicro * 0.85)) * 2.0 - 1.0;
 
-#ifdef TERRAIN_WITH_WATER
-			// Multi-scale organic shoreline breakup (breaks straight triangle edges into natural coves)
-			float coastNoise = triMacro * 0.25 + triMid * 0.45 + triClose * 0.25 + (microDetail - 0.5) * 0.35;
-			float coastBell = 4.0 * rawWater * (1.0 - rawWater);
-			waterMask = smoothstep(0.34, 0.66, clamp(rawWater + coastNoise * coastBell * (0.58 + 0.32 * macroFade), 0.0, 1.0));
-#endif
-
 			// Physical surface slope & tri-planar multi-splat weights (cliffs, scree/talus, flat regolith)
 			float slope = 1.0 - clamp(dot(tnorm, radialUp), 0.0, 1.0);
+#ifdef TERRAIN_WITH_WATER
+			slopeTaper = 1.0 - smoothstep(0.06, 0.24, slope);
+			if (vShoreDistM < 65.0) {
+				float shoreMacroM = (rgeoNoise3D(worldM * (1.0 / 320.0)) - 0.5) * 18.0;
+				float shoreMidM = (rgeoNoise3D(worldM * (1.0 / 85.0) + vec3(11.3, 5.7, 3.1)) - 0.5) * 4.2;
+				float shoreRangeFade = exp(-abs(vShoreDistM) * 0.025);
+				perturbedDistM = vShoreDistM + (shoreMacroM * (0.35 + 0.65 * macroFade) + shoreMidM * midFade) * slopeTaper * shoreRangeFade;
+			}
+			float aaWidth = max(fwidth(perturbedDistM) * 1.35, 0.32);
+			waterMask = 1.0 - smoothstep(-aaWidth, aaWidth, perturbedDistM);
+#endif
 			cliffMask = smoothstep(0.10, 0.34, slope) * (1.0 - waterMask);
 			screeMask = smoothstep(0.03, 0.14, slope) * (1.0 - cliffMask) * (1.0 - waterMask);
 
@@ -777,8 +782,16 @@ void main(void)
 					texH = 0.5;
 				}
 
+				if (!pureDeepOcean && vShoreDistM < 65.0) {
+					perturbedDistM += (texH - 0.5) * 0.55 * midFade * slopeTaper;
+					float aaSwash = max(fwidth(perturbedDistM) * 1.35, 0.32);
+					waterMask = 1.0 - smoothstep(-aaSwash, aaSwash, perturbedDistM);
+				}
+
+				float waterDepthM = max(-perturbedDistM, 0.0);
+				float shallowWaveTaper = smoothstep(0.0, 0.50, waterDepthM);
 				wavePerturb -= tnorm * dot(wavePerturb, tnorm);
-				float normalStrength = (0.78 + 0.32 * nearBlend) * clamp(0.55 + 0.55 * wTurb, 0.35, 1.85) * waveBlend;
+				float normalStrength = (0.78 + 0.32 * nearBlend) * clamp(0.55 + 0.55 * wTurb, 0.35, 1.85) * waveBlend * shallowWaveTaper;
 				waterSurfNorm = normalize(tnorm + wavePerturb * normalStrength);
 
 				float wOrbital = (waterQual >= 2 && waveBlend < 0.92)
@@ -788,9 +801,10 @@ void main(void)
 
 				whitecap = clamp((foamField - 0.12) * 1.45 * clamp(wCapScale, 0.0, 1.85), 0.0, 1.0) * waveBlend * waterMask;
 
-				// Soft organic coastal foam on breaking swells
-				float shoreBand = smoothstep(0.06, 0.30, waterMask) * (1.0 - smoothstep(0.36, 0.74, waterMask));
-				surfFoam = clamp(shoreBand * smoothstep(0.35, 0.72, texH) * 0.42 * waveBlend + whitecap, 0.0, 0.92);
+				// Soft organic coastal foam on breaking swells (fades to zero right at the water's edge)
+				float shoreBand = smoothstep(0.08, 0.55, waterDepthM) * (1.0 - smoothstep(1.1, 4.2, waterDepthM)) * slopeTaper;
+				float surfDetail = smoothstep(0.46, 0.76, texH * 0.65 + (rgeoNoise3D(worldM * (1.0 / 18.0)) - 0.5) * 0.35 + 0.18);
+				surfFoam = clamp(shoreBand * surfDetail * (0.18 + 0.30 * closeFade) * midFade * waveBlend + whitecap, 0.0, 0.92);
 			}
 		}
 #endif
@@ -811,14 +825,14 @@ void main(void)
 		vec3 lTan = vec3(1.0, 0.0, 0.0);
 		vec3 lBitan = vec3(0.0, 1.0, 0.0);
 		float texNormFade = smoothstep(0.002, 0.025, abs(dot(tnorm, -eyenorm)));
-		if (iceMask > 0.015 || (rawWater < 0.985 && (abs(texLandN.x) + abs(texLandN.y)) > 0.002)) {
+		if (iceMask > 0.015 || (!pureDeepOcean && (abs(texLandN.x) + abs(texLandN.y)) > 0.002)) {
 			vec3 lTanRaw = varyingObjY * triW.x + varyingObjX * triW.y + varyingObjX * triW.z;
 			vec3 lTanOrtho = lTanRaw - tnorm * dot(lTanRaw, tnorm);
 			lTan = (dot(lTanOrtho, lTanOrtho) > 1e-4) ? normalize(lTanOrtho) : normalize(cross(vec3(0.0, 1.0, 0.0), tnorm + vec3(0.0, 0.0, 1e-4)));
 			vec3 lBitanRaw = varyingObjZ * (triW.x + triW.y) + varyingObjY * triW.z;
 			vec3 lBitanOrtho = lBitanRaw - tnorm * dot(lBitanRaw, tnorm) - lTan * dot(lBitanRaw, lTan);
 			lBitan = (dot(lBitanOrtho, lBitanOrtho) > 1e-4) ? normalize(lBitanOrtho) : normalize(cross(tnorm, lTan));
-			if (rawWater < 0.985 && (abs(texLandN.x) + abs(texLandN.y)) > 0.002) {
+			if (!pureDeepOcean && (abs(texLandN.x) + abs(texLandN.y)) > 0.002) {
 				landNorm = normalize(landNorm + (lTan * texLandN.x + lBitan * texLandN.y) * (1.10 * texNormFade));
 			}
 		}
@@ -876,14 +890,6 @@ void main(void)
 		float coverFade = (1.0 - iceMask) * (1.0 - waterMask) * midFade;
 		landColor = mix(landColor, dustyEarth, dryCrevice * coverFade * 0.72);
 		landColor = mix(landColor, weatheredStone, gravelFleck * coverFade * 0.65);
-#ifdef TERRAIN_WITH_WATER
-		float shoreBleed = smoothstep(0.02, 0.55, rawWater) * (1.0 - waterMask);
-		if (shoreBleed > 0.005) {
-			float lAvg = dot(landColor, vec3(0.35, 0.45, 0.20));
-			vec3 wetShore = vec3(max(landColor.r, lAvg * 1.05), max(landColor.g * 0.92, lAvg * 0.92), min(landColor.b, lAvg * 0.65)) * 0.80;
-			landColor = mix(landColor, wetShore, shoreBleed * 0.90);
-		}
-#endif
 
 #if (NUM_LIGHTS > 0)
 		// Per-pixel directional micro-relief shading on sunlit land
@@ -918,6 +924,15 @@ void main(void)
 		landColor *= landCloudAtten;
 		vec3 lCol = (dot(LightningColor, LightningColor) > 0.001) ? LightningColor : vec3(0.76, 0.88, 1.0);
 		landColor += lCol * 0.30 * lightningPulse * (0.04 + 0.08 * clamp(dot(landNorm, radialUp), 0.0, 1.0));
+
+		// Soft wet-sand transition along the physical-meter shoreline (used both on beach & shallow seabed)
+		float dampFactor = 0.0;
+#ifdef TERRAIN_WITH_WATER
+		if (!pureDeepOcean) {
+			dampFactor = smoothstep(3.0, -0.25, perturbedDistM) * slopeTaper;
+			landColor = mix(landColor, landColor * vec3(0.58, 0.56, 0.52), dampFactor);
+		}
+#endif
 
 		// Deep ocean color + true reflected sky-dome colors via Rayleigh+Mie LUT along reflect(eyenorm, surfNorm)
 		vec3 oceanColor = vec3(0.0);
@@ -976,17 +991,21 @@ void main(void)
 			float turbidity = clamp((waterTurb - 0.28) * 1.9, 0.0, 1.0);
 			float overcastAtten = 1.0 - cloudShade * (0.62 + 0.18 * stormShade);
 			vec3 oceanBase = mix(deepOcean, crestOcean, turbidity) * (oceanBodyLight * overcastAtten + finalSkyRefl * 0.08 + vec3(0.0008));
-			float reflMix = clamp(waterFresnel * 0.94, 0.03, 0.96);
-			oceanColor = mix(oceanBase, finalSkyRefl, reflMix);
+
+			// Beer-Lambert shallow-water seabed translucency (0..3.5 m) & smooth swash-film Fresnel taper
+			float waterDepthM = max(-perturbedDistM, 0.0);
+			float depthOpacity = 1.0 - exp(-waterDepthM * 0.95);
+			vec3 seabedThroughWater = landColor * mix(vec3(0.92, 0.95, 0.96), vec3(0.45, 0.68, 0.75), depthOpacity);
+			vec3 waterBodyColor = mix(seabedThroughWater, oceanBase, depthOpacity);
+			float filmTaper = smoothstep(0.0, 0.35, waterDepthM);
+			float reflMix = clamp(waterFresnel * (0.28 + 0.72 * filmTaper) * 0.94, 0.03, 0.96);
+
+			oceanColor = mix(waterBodyColor, finalSkyRefl, reflMix);
 			vec3 foamLit = oceanBodyLight * overcastAtten * 0.95 + finalSkyRefl * 0.30 + vec3(0.0012);
 			vec3 foamBase = vec3(0.86, 0.91, 0.95) * foamLit;
 			oceanColor = mix(oceanColor, foamBase, surfFoam * 0.82);
 			oceanColor += lCol * 0.80 * lightningPulse * (0.04 + 0.22 * waterFresnel + 0.10 * surfFoam);
 		}
-
-		// Soft wet-sand transition along the organically perturbed shoreline
-		float wetEdge = waterMask * (1.0 - waterMask) * 4.0;
-		landColor = mix(landColor, landColor * vec3(0.68, 0.65, 0.60), wetEdge * 0.55);
 
 		// Hemispherical sky-dome diffuse bounce so snow stays crisp white under overcast skies while staying dark at night
 		vec3 skyHemiLit = vec3(0.0);
@@ -1132,8 +1151,9 @@ void main(void)
 
 		final.rgb = (waterMask > 0.005) ? mix(landColor, oceanColor, waterMask) : landColor;
 
-		// Matte soil/grass roughness (0.96), scree (0.90), exposed cliff rock (0.68), clear ice (0.06), frost (0.26), snow (0.82), water (0.08)
+		// Matte soil/grass roughness (0.96), damp swash sand (0.18), scree (0.90), exposed cliff rock (0.68), clear ice (0.06), frost (0.26), snow (0.82), water (0.08)
 		float rockRough = mix(0.96, 0.68, cliffMask) - 0.06 * screeMask;
+		rockRough = mix(rockRough, 0.18, dampFactor * smoothstep(-0.6, 0.15, perturbedDistM));
 		float iceSnowRough = mix(mix(0.06, 0.26, frostEdge), 0.82, snowCover);
 		float matRoughness = mix(mix(rockRough, iceSnowRough, iceMask), 0.08, waterMask);
 #ifdef TERRAIN_WITH_LAVA
@@ -1175,9 +1195,9 @@ void main(void)
 			float fresnel = F0 + (max(1.0 - matRoughness, F0) - F0) * (omv2 * omv2 * omv);
 			float ggxSpec = clamp(D * fresnel * 0.35, 0.0, 1.6);
 
-			// Dual-layer clear-ice mirror specular + subsurface internal facet/crack TIR glints + snow diamond-dust sparkle
+			// Dual-layer clear-ice mirror specular + subsurface internal facet/crack TIR glints + snow diamond-dust sparkle + wet sand sheen
 			vec3 rockSpecCol = mix(lightCol, vec3(1.0, 0.95, 0.88), 0.28);
-			float rockSpec = ggxSpec * (cliffMask * 0.24 + screeMask * 0.06) * (0.65 + 0.35 * clamp(triMid * 0.5 + 0.5, 0.0, 1.0));
+			float rockSpec = ggxSpec * (cliffMask * 0.24 + screeMask * 0.06 + dampFactor * 0.35) * (0.65 + 0.35 * clamp(triMid * 0.5 + 0.5, 0.0, 1.0));
 
 			vec3 iceSpecTotal = vec3(0.0);
 			if (iceMask > 0.015) {

@@ -15,7 +15,12 @@ local DebugGalaxySim = {
 		showNewsEffects  = false,
 		showStockDrivers = false,
 		showFleetDebug   = false,
-	}
+		expandAllDrivers = true,
+		onlyStocksWithDrivers = false,
+	},
+	selectedCrisisIdx = 0,
+	spawnStatusMsg = nil,
+	crisisCategoryFilter = "ALL",
 }
 
 local function drawDebugGalaxySim()
@@ -61,7 +66,26 @@ local function drawDebugGalaxySim()
 	if okMacro and MacroEngine and MacroEngine.AdvanceMacroTick then
 		ui.sameLine()
 		if ui.button("Advance Macro Tick (+1 Day)", Vector2(220, 0)) then
+			if MacroEngine.FlushPendingSimulation then
+				MacroEngine.FlushPendingSimulation()
+			end
 			MacroEngine.AdvanceMacroTick(1.0)
+		end
+	end
+
+	if okMacro and MacroEngine and MacroEngine.GetPendingCatchupDays then
+		local pendingDays = MacroEngine.GetPendingCatchupDays()
+		ui.spacing()
+		if pendingDays > 0.02 then
+			ui.textColored(colors.alertYellow, string.format("Macro Sim Clock: Catching up (%.2f days pending)", pendingDays))
+			if MacroEngine.FlushPendingSimulation then
+				ui.sameLine()
+				if ui.button("Flush Macro Catch-up", Vector2(180, 0)) then
+					MacroEngine.FlushPendingSimulation()
+				end
+			end
+		else
+			ui.textColored(colors.econProfit, "Macro Sim Clock: Synced with Game Time")
 		end
 	end
 
@@ -71,8 +95,73 @@ local function drawDebugGalaxySim()
 
 	-- 3. Active Macro Crises & Exact Effects
 	local crises = (okMacro and MacroEngine and MacroEngine.GetActiveCrises) and MacroEngine.GetActiveCrises() or {}
-	if ui.collapsingHeader(string.format("Active Macro Crises (%d)##dbg_crises", #crises)) then
+	local targetCrises = (okMacro and MacroEngine and MacroEngine.GetTargetGalaxyCrises) and MacroEngine.GetTargetGalaxyCrises() or 50
+	local crisisTypes = (okMacro and MacroEngine and MacroEngine.GetCrisisTypes) and MacroEngine.GetCrisisTypes() or {}
+	local distinctTypes = {}
+	local distinctCount = 0
+	for _, c in ipairs(crises) do
+		if c.type and not distinctTypes[c.type] then
+			distinctTypes[c.type] = true
+			distinctCount = distinctCount + 1
+		end
+	end
+	local crisesHeader = (#crisisTypes > 0)
+		and string.format("Active Macro Crises (%d / %d target | %d/%d crisis types)##dbg_crises", #crises, targetCrises, distinctCount, #crisisTypes)
+		or string.format("Active Macro Crises (%d / %d target)##dbg_crises", #crises, targetCrises)
+	if ui.collapsingHeader(crisesHeader) then
+		if okMacro and MacroEngine and MacroEngine.ForceSpawnCrisis and #crisisTypes > 0 then
+			local comboItems = {}
+			for _, ct in ipairs(crisisTypes) do
+				table.insert(comboItems, string.format("[%s] %s", ct.category, ct.type))
+			end
+			if DebugGalaxySim.selectedCrisisIdx >= #comboItems then
+				DebugGalaxySim.selectedCrisisIdx = 0
+			end
+			ui.nextItemWidth(300)
+			local changedIdx, newIdx = ui.combo("##dbg_spawn_crisis_type", DebugGalaxySim.selectedCrisisIdx, comboItems)
+			if changedIdx then
+				DebugGalaxySim.selectedCrisisIdx = newIdx
+			end
+			local chosenType = crisisTypes[DebugGalaxySim.selectedCrisisIdx + 1].type
+			if Game.system and Game.system.name then
+				ui.sameLine()
+				if ui.button("Spawn in Current System", Vector2(190, 0)) then
+					local _, msg = MacroEngine.ForceSpawnCrisis(chosenType, Game.system.name)
+					DebugGalaxySim.spawnStatusMsg = msg
+				end
+			end
+			ui.sameLine()
+			if ui.button("Spawn Random", Vector2(130, 0)) then
+				local _, msg = MacroEngine.ForceSpawnCrisis(chosenType, nil)
+				DebugGalaxySim.spawnStatusMsg = msg
+			end
+			if #crises < targetCrises and MacroEngine.TopUpCrises then
+				ui.sameLine()
+				if ui.button("Top Up Now", Vector2(120, 0)) then
+					local added = MacroEngine.TopUpCrises(targetCrises)
+					DebugGalaxySim.spawnStatusMsg = string.format("Topped up +%d crises (%d/%d active)", added, #MacroEngine.GetActiveCrises(), targetCrises)
+				end
+			end
+			if DebugGalaxySim.spawnStatusMsg then
+				ui.textColored(colors.alertYellow, DebugGalaxySim.spawnStatusMsg)
+			end
+		end
+
+		local catFilters = { "ALL", "FRONTLINE", "HUMANITARIAN", "MARKET", "POLITICS" }
+		for fIdx, fCat in ipairs(catFilters) do
+			if fIdx > 1 then ui.sameLine() end
+			local isSel = (DebugGalaxySim.crisisCategoryFilter == fCat)
+			local style = isSel and { Button = colors.uiPrimaryLight, Text = colors.black } or {}
+			ui.withStyleColors(style, function()
+				if ui.button(fCat .. "##dbg_cf_" .. fCat, Vector2(0, 0)) then
+					DebugGalaxySim.crisisCategoryFilter = fCat
+				end
+			end)
+		end
+		ui.separator()
+
 		for idx, c in ipairs(crises) do
+			if DebugGalaxySim.crisisCategoryFilter == "ALL" or c.category == DebugGalaxySim.crisisCategoryFilter then
 			local header = string.format("%s — %s (Stage %d, %.1f%%, +%.1f%%/day)##dbg_c_%d",
 				c.system or "?", c.type or "?", c.severity or 1, c.progress or 0, c.progressRate or 0, idx)
 			if ui.treeNode(header) then
@@ -105,50 +194,100 @@ local function drawDebugGalaxySim()
 				end
 				ui.treePop()
 			end
+			end
 		end
 	end
 
 	-- 4. Stock Market Live Drivers
 	if okStock and StockExchange and StockExchange.GetStockDebugBreakdown then
 		if ui.collapsingHeader("Stock Market Live Drivers (Megacorps & Local Enterprises)##dbg_stocks") then
-			local list = {}
-			for _, corp in ipairs(StockExchange.GetMegacorps() or {}) do
-				table.insert(list, corp)
-			end
+			local chExp, vExp = ui.checkbox("Expand All Drivers", DebugGalaxySim.flags.expandAllDrivers)
+			if chExp then DebugGalaxySim.flags.expandAllDrivers = vExp end
+			ui.sameLine()
+			local chOnly, vOnly = ui.checkbox("Only Stocks With Drivers", DebugGalaxySim.flags.onlyStocksWithDrivers)
+			if chOnly then DebugGalaxySim.flags.onlyStocksWithDrivers = vOnly end
+			ui.separator()
+
+			local groups = {
+				{ title = "Interstellar Megacorps", items = StockExchange.GetMegacorps() or {} },
+			}
 			if Game.system and Game.system.name and StockExchange.GetLocalEnterprises then
-				for _, ent in ipairs(StockExchange.GetLocalEnterprises(Game.system.name) or {}) do
-					table.insert(list, ent)
-				end
+				table.insert(groups, {
+					title = "Local Enterprises — " .. Game.system.name,
+					items = StockExchange.GetLocalEnterprises(Game.system.name) or {},
+				})
 			end
 
-			if ui.beginTable("##DbgStockDrivers", 6) then
-				ui.tableSetupColumn("Ticker")
-				ui.tableSetupColumn("Price")
-				ui.tableSetupColumn("vs Base")
-				ui.tableSetupColumn("Crisis/d")
-				ui.tableSetupColumn("News/d")
-				ui.tableSetupColumn("Active Drivers")
-				ui.tableHeadersRow()
+			local function drawStockDriverCard(st, idxPrefix)
+				local bd = StockExchange.GetStockDebugBreakdown(st.ticker, crises)
+				if not bd then return end
+				local hasDrivers = bd.drivers and #bd.drivers > 0
+				if DebugGalaxySim.flags.onlyStocksWithDrivers and not hasDrivers then
+					return
+				end
 
-				for _, st in ipairs(list) do
-					local bd = StockExchange.GetStockDebugBreakdown(st.ticker, crises)
-					if bd then
-						ui.tableNextRow()
-						ui.tableNextColumn()
-						ui.text(bd.ticker)
-						ui.tableNextColumn()
-						ui.text(string.format("%.2f", bd.price or 0))
-						ui.tableNextColumn()
-						ui.textColored((bd.pctVsBase >= 0) and colors.econProfit or colors.econLoss, string.format("%+.1f%%", bd.pctVsBase or 0))
-						ui.tableNextColumn()
-						ui.textColored((bd.crisisDriftPct >= 0) and colors.econProfit or colors.econLoss, string.format("%+.2f%%", bd.crisisDriftPct or 0))
-						ui.tableNextColumn()
-						ui.textColored((bd.newsDriftPct >= 0) and colors.econProfit or colors.econLoss, string.format("%+.2f%%", bd.newsDriftPct or 0))
-						ui.tableNextColumn()
-						ui.textWrapped(#bd.drivers > 0 and table.concat(bd.drivers, " | ") or "Baseline random walk")
+				local vsBaseCol = (bd.pctVsBase >= 0) and colors.econProfit or colors.econLoss
+				local crisisCol = (bd.crisisDriftPct >= 0) and colors.econProfit or colors.econLoss
+				local newsCol   = (bd.newsDriftPct >= 0) and colors.econProfit or colors.econLoss
+
+				local function drawMetricsRow()
+					ui.textColored(colors.uiPrimaryLight, string.format("%-8s", bd.ticker))
+					ui.sameLine()
+					ui.textColored(colors.fontDim, bd.name or "")
+					ui.sameLine()
+					ui.text(string.format("  |  Price: %.2f", bd.price or 0))
+					ui.sameLine()
+					ui.textColored(vsBaseCol, string.format(" (%+.1f%%)", bd.pctVsBase or 0))
+					ui.sameLine()
+					ui.textColored(crisisCol, string.format("  Crisis: %+.2f%%/d", bd.crisisDriftPct or 0))
+					ui.sameLine()
+					ui.textColored(newsCol, string.format("  News: %+.2f%%/d", bd.newsDriftPct or 0))
+					ui.sameLine()
+					ui.textColored(colors.fontDim, string.format("  MeanRev: %+.2f%%/d  [%d drivers]", bd.meanReversionPct or 0, hasDrivers and #bd.drivers or 0))
+				end
+
+				local function drawDriversFullWidth()
+					if hasDrivers then
+						for _, drv in ipairs(bd.drivers) do
+							local col = colors.white
+							if drv:find("%+") then
+								col = colors.econProfit
+							elseif drv:find("%-") then
+								col = colors.econLoss
+							end
+							ui.withStyleColors({ Text = col }, function()
+								ui.textWrapped("   • " .. drv)
+							end)
+						end
+					else
+						ui.textColored(colors.fontDim, "   • Baseline random walk")
 					end
 				end
-				ui.endTable()
+
+				if DebugGalaxySim.flags.expandAllDrivers then
+					drawMetricsRow()
+					drawDriversFullWidth()
+					ui.separator()
+				else
+					local nodeLabel = string.format("%s — %s  |  %.2f (%+.1f%%)  |  Crisis %+.2f%%/d  |  News %+.2f%%/d  [%d]##%s_%s",
+						bd.ticker, bd.name or "", bd.price or 0, bd.pctVsBase or 0, bd.crisisDriftPct or 0, bd.newsDriftPct or 0,
+						hasDrivers and #bd.drivers or 0, idxPrefix, bd.ticker)
+					if ui.treeNode(nodeLabel) then
+						drawDriversFullWidth()
+						ui.treePop()
+					end
+				end
+			end
+
+			for gIdx, grp in ipairs(groups) do
+				if #grp.items > 0 then
+					ui.spacing()
+					ui.textColored(colors.alertYellow, grp.title)
+					ui.separator()
+					for _, st in ipairs(grp.items) do
+						drawStockDriverCard(st, "g" .. tostring(gIdx))
+					end
+				end
 			end
 		end
 	end
@@ -161,9 +300,9 @@ local function drawDebugGalaxySim()
 				ui.textColored(colors.fontDim, "No active station saturation imbalances.")
 			else
 				if ui.beginTable("##DbgSatTable", 3) then
-					ui.tableSetupColumn("Station")
-					ui.tableSetupColumn("Commodity")
-					ui.tableSetupColumn("Net Supply Delta")
+					ui.tableSetupColumn("Station", { "WidthStretch" })
+					ui.tableSetupColumn("Commodity", { "WidthStretch" })
+					ui.tableSetupColumn("Net Supply Delta", { "WidthFixed" })
 					ui.tableHeadersRow()
 					for i = 1, math.min(40, #satList) do
 						local rec = satList[i]

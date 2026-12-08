@@ -269,7 +269,8 @@ function SpaceStation:GetCommodityPrice(itemType)
 
 	-- determine the commodity price modifier for the current market conditions
 	local pricemod = Economy.GetCommodityPriceMod(self.path, itemType.name, self:GetCommodityMarket())
-	pricemod = pricemod + Game.system:GetCommodityBasePriceAlterations(itemType.name)
+	local sys = (self.path and self.path:GetStarSystem()) or Game.system
+	pricemod = pricemod + (sys and sys:GetCommodityBasePriceAlterations(itemType.name) or 0)
 
 	return Economy.GetMarketPrice(itemType.price, pricemod)
 end
@@ -293,6 +294,12 @@ function SpaceStation:SetCommodityPrice(itemType, price)
 	assert(self:exists())
 
 	commodityPrice[self][itemType.name] = price
+	Economy.InvalidateSystemTradeSummary(self.path:SystemOnly())
+end
+
+function SpaceStation:GetCommodityPriceOverride(commodityId)
+	assert(self:exists())
+	return commodityPrice[self][commodityId]
 end
 
 --
@@ -345,6 +352,7 @@ function SpaceStation:AddCommodityStock(itemType, amount)
 
 	market.stock[id] = stock + delta
 	market.history[id] = (market.history[id] or 0) + delta
+	Economy.InvalidateSystemTradeSummary(self.path:SystemOnly())
 end
 
 --
@@ -378,6 +386,7 @@ function SpaceStation:SetCommodityStock(itemType, stock, supply, demand)
 	market.stock[id] = stock or market.stock[id]
 	market.supply[id] = supply or market.supply[id]
 	market.demand[id] = demand or market.demand[id]
+	Economy.InvalidateSystemTradeSummary(self.path:SystemOnly())
 end
 
 -- ============================================================================
@@ -849,6 +858,9 @@ local function updateSystem ()
 		systemUpdateTimerActive = false
 		return true
 	end
+	if Game.InHyperspace and Game.InHyperspace() then
+		return false
+	end
 
 	SpaceStation.CleanAllExpiredAdverts()
 	local stations = Space.GetBodies("SpaceStation")
@@ -1015,6 +1027,9 @@ Event.Register("onGameStart", function ()
 			if not Game.player then
 				expiryTimerActive = false
 				return true
+			end
+			if Game.InHyperspace and Game.InHyperspace() then
+				return false
 			end
 			SpaceStation.CleanAllExpiredAdverts()
 			return false

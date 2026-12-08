@@ -18,6 +18,7 @@ local ModalWindow = require 'pigui.libs.modal-win'
 local TableWidget = require 'pigui.libs.table'
 local SortBar     = require 'pigui.libs.sort-bar'
 local EconView    = require 'pigui.modules.system-econ-view'
+local TradeScanner = require 'TradeScanner'
 
 local l = Lang.GetResource("ui-core")
 
@@ -71,66 +72,7 @@ local function getCrisisCommodityMultiplier(commodityName, isBuy)
 end
 
 local function GetStationTradePermissions(station, commodityName)
-	if not station or not commodityName then
-		return true, true, nil, nil
-	end
-
-	-- 1. Penal / Prison Facility check
-	local okPenal, PenalSystem = pcall(require, 'modules.Penal.PenalSystem')
-	if okPenal and PenalSystem and PenalSystem.IsPrisonStation(station) then
-		if PenalSystem.IsPrisonImport(commodityName) then
-			-- Prison strictly consumes and buys these; does not sell back
-			return false, true, "Facility strictly procures this commodity; does not supply public", nil
-		elseif PenalSystem.IsPrisonExport(commodityName) then
-			-- Prison exports these; does not buy them from traders
-			return true, false, nil, "Facility produces this commodity via penal labor; does not purchase from public"
-		else
-			return false, false, "Commodity trade not authorized at correctional facility", "Contraband/unauthorized commodity at correctional facility"
-		end
-	end
-
-	-- 2. Police / Security / Military Outposts
-	local sbody = station.GetSystemBody and station:GetSystemBody()
-	local label = station.label or (station.GetLabel and station:GetLabel()) or (sbody and sbody.name) or ""
-	local stType = (sbody and sbody.spaceStationType) or ""
-	local isPoliceOrSecurity = label:find("Police") ~= nil or
-	                           label:find("Constabulary") ~= nil or
-	                           label:find("Enforcement") ~= nil or
-	                           label:find("Security") ~= nil or
-	                           label:find("Military") ~= nil or
-	                           label:find("Naval") ~= nil or
-	                           stType:find("police") ~= nil
-
-	if isPoliceOrSecurity then
-		-- Police stations consume meats, rations, and medical goods; they do NOT sell food/provisions
-		if commodityName == "animal_meat" or commodityName == "grain" or commodityName == "fruit_and_veg" or commodityName == "water" or commodityName == "medicines" then
-			return false, true, "Enforcement post procures provisions for stationed personnel; does not supply public", nil
-		end
-	end
-
-	-- 3. General Station Economy based on Industry Supply / Demand
-	if sbody then
-		local okEcon, econ = pcall(Economy.GetStationEconomy, sbody)
-		if okEcon and econ and econ.supply and econ.demand then
-			local fS = econ.supply[commodityName] or 0
-			local fD = econ.demand[commodityName] or 0
-
-			-- Pure producer (e.g. Agricultural station for grains/crops, Ice mine / Water plant for water/O2/H2, Ore mine for ores)
-			-- They produce surplus goods and refuse to purchase them back from freighters.
-			if fS > 0 and fD <= 0 then
-				return true, false, nil, "Starport is a primary producer of this commodity; does not purchase local export output"
-			end
-
-			-- Pure consumer / industrial input (e.g. Farm station for fertilizer/machinery, Mine for mining machinery/air processors)
-			-- They consume these goods in local production and do not supply them back to haulers.
-			if fD > 0 and fS <= 0 then
-				return false, true, "Starport consumes this commodity for local operations; does not supply public", nil
-			end
-		end
-	end
-
-	-- Standard commercial starport / diversified trade hub
-	return true, true, nil, nil
+	return Economy.GetStationTradePermissions(station, commodityName)
 end
 
 local CommodityMarketWidget = {}
@@ -202,8 +144,9 @@ function CommodityMarketWidget.New(id, title, config)
 		ui.nextColumn()
 
 		ui.withStyleVars({ItemSpacing = (self.style.itemSpacing / 2)}, function()
-			local market = self.station:GetCommodityMarket()
-			local pricemod = Economy.GetCommodityPriceMod(self.station.path, item.name, market)
+			local sbody = self.station and self.station:GetSystemBody()
+			local pricemod = (sbody and Economy.GetStationTotalPriceMod(sbody, item.name))
+				or Economy.GetCommodityPriceMod(self.station.path, item.name, self.station:GetCommodityMarket())
 
 			ui.text(item:GetProperName())
 
@@ -276,30 +219,13 @@ function CommodityMarketWidget.New(id, title, config)
     -- what do we charge for this item if we are buying
     config.getBuyPrice = config.getBuyPrice or function (self, commodity)
 		if not self.station or (self.station.exists and not self.station:exists()) then return commodity.price end
-		local okPenal, PenalSystem = pcall(require, 'modules.Penal.PenalSystem')
-		if okPenal and PenalSystem and PenalSystem.IsPrisonStation(self.station) then
-			return math.floor(commodity.price * 0.90) -- Convict-extracted materials sold at wholesale rate
-		end
-		local price = self.station:GetCommodityPrice(commodity)
-		local baseCost = price * (1.0 + math.sign(price) * Economy.TradeFeeSplit * 0.01)
-		local mult = getCrisisCommodityMultiplier(commodity.name, true)
-		return math.floor(baseCost * mult * 100) / 100
+		return Economy.GetStationBuyPrice(self.station, commodity.name, true) or commodity.price
     end
 
     -- what do we get for this item if we are selling
     config.getSellPrice = config.getSellPrice or function (self, commodity)
 		if not self.station or (self.station.exists and not self.station:exists()) then return commodity.price end
-		local okPenal, PenalSystem = pcall(require, 'modules.Penal.PenalSystem')
-		if okPenal and PenalSystem and PenalSystem.IsPrisonStation(self.station) then
-			if PenalSystem.IsPrisonImport(commodity.name) then
-				return math.floor(commodity.price * 1.05) -- Statutory government procurement rate (105% base)
-			end
-			return math.floor(commodity.price * 0.80)
-		end
-        local price = self.station:GetCommodityPrice(commodity)
-		local baseCost = price * (1.0 - math.sign(price) * Economy.TradeFeeSplit * 0.01)
-		local mult = getCrisisCommodityMultiplier(commodity.name, false)
-		return math.floor(baseCost * mult * 100) / 100
+		return Economy.GetStationSellPrice(self.station, commodity.name, true) or commodity.price
     end
 
 	config.onClickBuy = config.onClickBuy or function(self, commodity)
@@ -625,8 +551,9 @@ function CommodityMarketWidget:TradeMenu()
 		ui.spacing()
 
 		-- Crisis / Price Trend alerts
-		local price = self.station:GetCommodityPrice(item)
-		local pricemod = get_pricemod(item, price)
+		local sbody = self.station and self.station:GetSystemBody()
+		local pricemod = (sbody and Economy.GetStationTotalPriceMod(sbody, item.name))
+			or get_pricemod(item, self.station:GetCommodityPrice(item))
 		local cls = EconView.ClassifyPrice(pricemod)
 		if cls and self.tradeComputer > 0 then
 			ui.textColored(ui.theme.colors.fontDim, l.INTERSTELLAR_TRADE_AVG .. ": ")
@@ -634,6 +561,67 @@ function CommodityMarketWidget:TradeMenu()
 			ui.icon(cls[1], Vector2(ui.getTextLineHeight()), cls[2])
 			ui.sameLine()
 			ui.textColored(cls[2], string.format("%s (%+.1f%% avg)", cls[3], pricemod))
+		end
+
+		if self.tradeComputer >= 2 and (item.price or 0) > 0 then
+			if not self.regionalScan then
+				self.regionalScan = TradeScanner.StartRegionalScan({
+					tier = self.tradeComputer,
+					includeCurrentSystem = true,
+				})
+			end
+			if self.regionalScan and not self.regionalScan.done then
+				TradeScanner.StepScan(self.regionalScan, 3)
+				ui.withFont(pionillium.details, function()
+					ui.textColored(ui.theme.colors.fontDim, "Scanning regional markets...")
+				end)
+			elseif self.regionalScan and self.regionalScan.done then
+				ui.withFont(pionillium.details, function()
+					if self.tradeComputer == 2 then
+						local leads = TradeScanner.QueryMk2CommodityLeads(self.regionalScan, item.name, {
+							includeIllegal = false,
+							excludeCurrent = true,
+							maxResults = 2,
+							minMod = 4.0,
+						})
+						if #leads > 0 then
+							local parts = {}
+							for _, lead in ipairs(leads) do
+								local tag = (lead.maxMod or lead.avgMod or 0) >= 10 and "Major Import" or "Minor Import"
+								table.insert(parts, string.format("%s (%.1f ly, %s)", lead.name, lead.dist, tag))
+							end
+							ui.textColored(ui.theme.colors.econMinorImport, "Regional Lead (Mk 2): " .. table.concat(parts, " | "))
+						else
+							ui.textColored(ui.theme.colors.fontDim, "Regional Lead (Mk 2): No strong regional buyers within 20 ly")
+						end
+					elseif self.tradeComputer >= 3 then
+						local best = TradeScanner.QueryMk3BestBuyerForCommodity(
+							self.regionalScan, item.name, canSellToPlayer and buyPrice or nil, {
+								includeIllegal = false,
+								includeSurface = true,
+							})
+						if best then
+							local distStr = best.isSameSystem and "In-System" or string.format("%.1f ly", best.dist)
+							local profitStr = canSellToPlayer and buyPrice
+								and string.format(" (%s%s/t)", best.unitProfit >= 0 and "+" or "", Format.Money(best.unitProfit))
+								or ""
+							ui.textColored(ui.theme.colors.econProfit, string.format("Best Buyer (Mk 3): %s (%s, %s) @ %s%s",
+								best.stationName, best.systemName, distStr, Format.Money(best.sellPrice), profitStr))
+							ui.sameLine()
+							if ui.button("Plot Sell Route##mktPlotBtn") then
+								local ok, msg = TradeScanner.PlotRouteToStation(best.stationPath, { switchMap = false })
+								self.plotStatusMsg = msg
+								self.plotStatusColor = ok and ui.theme.colors.econProfit or ui.theme.colors.alertRed
+							end
+							if self.plotStatusMsg then
+								ui.textColored(self.plotStatusColor or ui.theme.colors.font, self.plotStatusMsg)
+							end
+						else
+							ui.textColored(ui.theme.colors.fontDim, "Best Buyer (Mk 3): No legal buyer within 30 ly")
+						end
+					end
+				end)
+			end
 		end
 
 		local okMacro, MacroEngine = pcall(require, 'modules.MacroGalaxy.MacroGalaxyEngine')
@@ -974,7 +962,21 @@ function CommodityMarketWidget:Refresh()
 	---@type CargoManager
 	self.cargoMgr = Game.player:GetComponent('CargoManager')
 	self.station = Game.player:GetDockedWith()
-	self.tradeComputer = Game.player["trade_computer_cap"] or 0
+	self.tradeComputer = TradeScanner.GetTier(Game.player)
+	self.plotStatusMsg = nil
+
+	local stationPath = self.station and self.station.path or nil
+	if self.tradeComputer < 2 then
+		self.regionalScan = nil
+	elseif not self.regionalScan
+		or self.regionalScan.tier ~= self.tradeComputer
+		or self.regionalScan.originStationPath ~= stationPath
+	then
+		self.regionalScan = TradeScanner.StartRegionalScan({
+			tier = self.tradeComputer,
+			includeCurrentSystem = true,
+		})
+	end
 
 	self.items = {}
 

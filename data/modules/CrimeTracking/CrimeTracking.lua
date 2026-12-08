@@ -79,6 +79,9 @@ local onGameStart = function ()
 				crimeTimerActive = false
 				return true
 			end
+			if Game.InHyperspace and Game.InHyperspace() then
+				return false
+			end
 			doLawAndOrder()
 			return false
 		end)

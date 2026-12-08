@@ -90,6 +90,10 @@ Economy.TradeFeeSplit = 2
 -- Total trade fee percentage applied to a buy->sell transaction
 Economy.TotalTradeFees = 2 * Economy.TradeFeeSplit
 
+-- Price modifier threshold (%) at or above which a station is a Major Import
+-- and reserves local supply instead of selling to the public
+Economy.MajorImportThreshold = 10.0
+
 -- Scalar multiplier applied when reselling "used" equipment items back onto the market
 Economy.BaseResellPriceModifier = 0.8
 
@@ -132,6 +136,49 @@ local supplyGroupCache = utils.automagic()
 -- persistent cache of station economies
 ---@type table<SystemPath, Economy.StationMarket>
 local persistentMarket = {}
+
+-- Bounded cache of remote systems precached for Sector View / System Trade Stats
+local MAX_REMOTE_PRECACHED_SYSTEMS = 32
+local remotePrecachedQueue = {}
+local remotePrecachedSet = {}
+local tradeSummaryCache = {}
+
+---@param system StarSystem
+local function ensureSystemPrecached(system)
+	if not system then return end
+	if Game.system and system.path == Game.system.path then
+		local paths = system:GetStationPaths()
+		if #paths > 0 and not economyCache[paths[1]] then
+			Economy.PrecacheSystem(system)
+		end
+		return
+	end
+
+	if remotePrecachedSet[system.path] then
+		return
+	end
+
+	Economy.PrecacheSystem(system)
+	remotePrecachedSet[system.path] = true
+	table.insert(remotePrecachedQueue, system)
+
+	while #remotePrecachedQueue > MAX_REMOTE_PRECACHED_SYSTEMS do
+		local oldSys = table.remove(remotePrecachedQueue, 1)
+		remotePrecachedSet[oldSys.path] = nil
+		if not Game.system or oldSys.path ~= Game.system.path then
+			Economy.ReleaseCachedSystem(oldSys)
+		end
+	end
+end
+
+---@param systemPath SystemPath?
+function Economy.InvalidateSystemTradeSummary(systemPath)
+	if systemPath then
+		tradeSummaryCache[systemPath] = nil
+	else
+		tradeSummaryCache = {}
+	end
+end
 
 local sEmptyMarket = {
 	supply = {},
@@ -201,6 +248,7 @@ function Economy.ReleaseCachedSystem(system)
 	end
 
 	supplyGroupCache[system.path] = nil
+	tradeSummaryCache[system.path] = nil
 
 end
 
@@ -281,6 +329,7 @@ end
 ---@param sbody SystemBody
 function Economy.GetStationSizeClass(sbody)
 	local popThousands = sbody.population * 1000000
+	if popThousands <= 0 then return 1 end
 	return math.max(1, math.ceil(math.log(popThousands, 10)))
 end
 
@@ -529,6 +578,424 @@ function Economy.GetCommodityPriceMod(path, commodityId, market)
 	end
 end
 
+---@param sbody SystemBody
+local function isPrisonSbody(sbody)
+	local stType = sbody.spaceStationType or ""
+	if stType == "orbital_station_penal" then return true end
+	local name = sbody.name or ""
+	return name:find("Prison") ~= nil or
+		name:find("Penal") ~= nil or
+		name:find("Correctional") ~= nil or
+		name:find("Penitentiary") ~= nil or
+		name:find("Detention") ~= nil
+end
+
+---@param systemName string?
+---@param commodityId string
+local function getCrisisAverageMultiplier(systemName, commodityId)
+	if not systemName or not commodityId then return 1.0 end
+	local okMacro, MacroEngine = pcall(require, 'modules.MacroGalaxy.MacroGalaxyEngine')
+	if okMacro and MacroEngine and MacroEngine.GetCommodityMultiplier then
+		local buyMult = MacroEngine.GetCommodityMultiplier(systemName, commodityId, true) or 1.0
+		local sellMult = MacroEngine.GetCommodityMultiplier(systemName, commodityId, false) or 1.0
+		return (buyMult + sellMult) * 0.5
+	end
+	return 1.0
+end
+
+---@param systemName string?
+---@param commodityId string
+---@param isBuy boolean
+local function getCrisisDirectionalMultiplier(systemName, commodityId, isBuy)
+	if not systemName or not commodityId then return 1.0 end
+	local okMacro, MacroEngine = pcall(require, 'modules.MacroGalaxy.MacroGalaxyEngine')
+	if okMacro and MacroEngine and MacroEngine.GetCommodityMultiplier then
+		return MacroEngine.GetCommodityMultiplier(systemName, commodityId, isBuy) or 1.0
+	end
+	return 1.0
+end
+
+local function resolveStationAndSbody(stationOrSbody)
+	if not stationOrSbody then return nil, nil end
+	if stationOrSbody.GetSystemBody then
+		local ok, sb = pcall(function() return stationOrSbody:GetSystemBody() end)
+		return stationOrSbody, (ok and sb or nil)
+	elseif stationOrSbody.IsBodyPath and stationOrSbody:IsBodyPath() then
+		local sb = stationOrSbody:GetSystemBody()
+		return (sb and sb.body or nil), sb
+	else
+		return stationOrSbody.body, stationOrSbody
+	end
+end
+
+---@param sbody SystemBody
+---@param commodityId string
+local function computeEquilibriumPriceMod(sbody, commodityId)
+	local fS, fD = Economy.GetCommodityFlowParams(sbody, commodityId)
+	local supply = flowToAmount(fS)
+	local demand = flowToAmount(fD)
+	local local_supply = Economy.GetLocalSupply(sbody.path, commodityId)
+	local imported = math.max(demand - supply, 0)
+	local nearby_import = math.min(imported, flowToAmount(local_supply))
+	local est_max_flow = Economy.GetMaxFlowForPrice(Commodities[commodityId].price)
+
+	if supply >= demand then
+		return math.clamp(invFlow(supply - demand) / est_max_flow, 0, 2) * -kMaxCommodityVariance
+	else
+		local pricemod = math.clamp(invFlow(imported) / est_max_flow, 0, 2) * kMaxCommodityVariance
+		return pricemod * (1.0 - nearby_import / (imported * 2))
+	end
+end
+
+-- Returns the total effective price modifier percentage for a commodity at a station,
+-- including station supply/demand, system base alteration, price overrides, and active crisis/staging effects.
+---@param sbody SystemBody
+---@param commodityId string
+---@return number?
+function Economy.GetStationTotalPriceMod(sbody, commodityId)
+	if not sbody or not commodityId then return nil end
+
+	if isPrisonSbody(sbody) then
+		local okPenal, PenalSystem = pcall(require, 'modules.Penal.PenalSystem')
+		if okPenal and PenalSystem then
+			if PenalSystem.IsPrisonExport(commodityId) then
+				return -10.0
+			elseif PenalSystem.IsPrisonImport(commodityId) then
+				return 5.0
+			end
+		end
+		return nil
+	end
+
+	local system = sbody.system
+	ensureSystemPrecached(system)
+
+	local totalMod = nil
+	if sbody.body and sbody.body.exists and sbody.body:exists() and sbody.body.GetCommodityPriceOverride then
+		local override = sbody.body:GetCommodityPriceOverride(commodityId)
+		local comm = Commodities[commodityId]
+		if override and comm and comm.price and comm.price ~= 0 then
+			totalMod = (override / comm.price - 1.0) * 100.0
+		end
+	end
+
+	if totalMod == nil then
+		local market = persistentMarket[sbody.path]
+		if not market and sbody.body and sbody.body.exists and sbody.body:exists() and sbody.body.GetCommodityMarket then
+			market = sbody.body:GetCommodityMarket()
+		end
+		local localMod = market and Economy.GetCommodityPriceMod(sbody.path, commodityId, market) or computeEquilibriumPriceMod(sbody, commodityId)
+		totalMod = localMod + system:GetCommodityBasePriceAlterations(commodityId)
+	end
+
+	local mult = getCrisisAverageMultiplier(system.name, commodityId)
+	if mult ~= 1.0 then
+		totalMod = ((1.0 + totalMod * 0.01) * mult - 1.0) * 100.0
+	end
+
+	return totalMod
+end
+
+---Determine whether a station sells a commodity to the player and/or buys it from the player.
+---@param stationOrSbody SpaceStation|SystemBody|SystemPath
+---@param commodityId string
+---@return boolean canSellToPlayer
+---@return boolean canBuyFromPlayer
+---@return string? reasonSellDisabled
+---@return string? reasonBuyDisabled
+function Economy.GetStationTradePermissions(stationOrSbody, commodityId)
+	if not stationOrSbody or not commodityId then
+		return true, true, nil, nil
+	end
+
+	local station, sbody = resolveStationAndSbody(stationOrSbody)
+
+	-- 1. Penal / Prison Facility check
+	local okPenal, PenalSystem = pcall(require, 'modules.Penal.PenalSystem')
+	local isPrison = (station and okPenal and PenalSystem and PenalSystem.IsPrisonStation and PenalSystem.IsPrisonStation(station))
+		or (sbody and isPrisonSbody(sbody))
+	if isPrison and okPenal and PenalSystem then
+		if PenalSystem.IsPrisonImport(commodityId) then
+			return false, true, "Facility strictly procures this commodity; does not supply public", nil
+		elseif PenalSystem.IsPrisonExport(commodityId) then
+			return true, false, nil, "Facility produces this commodity via penal labor; does not purchase from public"
+		else
+			return false, false, "Commodity trade not authorized at correctional facility", "Contraband/unauthorized commodity at correctional facility"
+		end
+	end
+
+	-- 2. Police / Security / Military Outposts
+	local label = (station and (station.label or (station.GetLabel and station:GetLabel()))) or (sbody and sbody.name) or ""
+	local stType = (sbody and sbody.spaceStationType) or ""
+	local isPoliceOrSecurity = label:find("Police") ~= nil or
+		label:find("Constabulary") ~= nil or
+		label:find("Enforcement") ~= nil or
+		label:find("Security") ~= nil or
+		label:find("Military") ~= nil or
+		label:find("Naval") ~= nil or
+		stType:find("police") ~= nil
+
+	if isPoliceOrSecurity then
+		if commodityId == "animal_meat" or commodityId == "grain" or commodityId == "fruit_and_veg" or commodityId == "water" or commodityId == "medicines" then
+			return false, true, "Enforcement post procures provisions for stationed personnel; does not supply public", nil
+		end
+	end
+
+	-- 3. General Station Economy based on Industry Supply / Demand & Major Import status
+	if sbody then
+		ensureSystemPrecached(sbody.system)
+		local okEcon, econ = pcall(Economy.GetStationEconomy, sbody)
+		if okEcon and econ and econ.supply and econ.demand then
+			local fS = econ.supply[commodityId] or 0
+			local fD = econ.demand[commodityId] or 0
+
+			-- Pure producer: produces surplus and does not purchase from freighters
+			if fS > 0 and fD <= 0 then
+				return true, false, nil, "Starport is a primary producer of this commodity; does not purchase local export output"
+			end
+
+			-- Pure consumer: consumes in local production and does not supply to haulers
+			if fD > 0 and fS <= 0 then
+				return false, true, "Starport consumes this commodity for local operations; does not supply public", nil
+			end
+
+			-- Major Import deficit (>= +10%): station reserves local supply and does not sell to public
+			local totalMod = Economy.GetStationTotalPriceMod(sbody, commodityId)
+			if totalMod and totalMod >= Economy.MajorImportThreshold then
+				return false, true, "Starport has a major import deficit for this commodity; local supply is reserved and not sold", nil
+			end
+		end
+	end
+
+	return true, true, nil, nil
+end
+
+local function getStationRawMarketPrice(station, sbody, commodityId)
+	local comm = Commodities[commodityId]
+	if not comm then return nil end
+
+	if station and station.exists and station:exists() and station.GetCommodityPriceOverride then
+		local override = station:GetCommodityPriceOverride(commodityId)
+		if override then return override end
+	end
+
+	local market = sbody and persistentMarket[sbody.path]
+	if not market and station and station.exists and station:exists() and station.GetCommodityMarket then
+		market = station:GetCommodityMarket()
+	end
+	local localMod = (market and sbody and Economy.GetCommodityPriceMod(sbody.path, commodityId, market))
+		or (sbody and computeEquilibriumPriceMod(sbody, commodityId))
+		or 0
+	local sysAlter = (sbody and sbody.system and sbody.system:GetCommodityBasePriceAlterations(commodityId)) or 0
+	return Economy.GetMarketPrice(comm.price, localMod + sysAlter)
+end
+
+---@param stationOrSbody SpaceStation|SystemBody|SystemPath
+---@param commodityId string
+---@param ignorePermissions boolean?
+---@return number?
+function Economy.GetStationBuyPrice(stationOrSbody, commodityId, ignorePermissions)
+	if not stationOrSbody or not commodityId then return nil end
+	local comm = Commodities[commodityId]
+	if not comm then return nil end
+
+	if not ignorePermissions then
+		local canSellToPlayer = Economy.GetStationTradePermissions(stationOrSbody, commodityId)
+		if not canSellToPlayer then return nil end
+	end
+
+	local station, sbody = resolveStationAndSbody(stationOrSbody)
+	local okPenal, PenalSystem = pcall(require, 'modules.Penal.PenalSystem')
+	local isPrison = (station and okPenal and PenalSystem and PenalSystem.IsPrisonStation and PenalSystem.IsPrisonStation(station))
+		or (sbody and isPrisonSbody(sbody))
+	if isPrison then
+		return math.floor(comm.price * 0.90)
+	end
+
+	local price = getStationRawMarketPrice(station, sbody, commodityId)
+	if not price then return nil end
+	local sysName = (sbody and sbody.system and sbody.system.name) or (Game.system and Game.system.name)
+	local baseCost = price * (1.0 + math.sign(price) * Economy.TradeFeeSplit * 0.01)
+	local mult = getCrisisDirectionalMultiplier(sysName, commodityId, true)
+	return math.floor(baseCost * mult * 100) / 100
+end
+
+---@param stationOrSbody SpaceStation|SystemBody|SystemPath
+---@param commodityId string
+---@param ignorePermissions boolean?
+---@return number?
+function Economy.GetStationSellPrice(stationOrSbody, commodityId, ignorePermissions)
+	if not stationOrSbody or not commodityId then return nil end
+	local comm = Commodities[commodityId]
+	if not comm then return nil end
+
+	if not ignorePermissions then
+		local _, canBuyFromPlayer = Economy.GetStationTradePermissions(stationOrSbody, commodityId)
+		if not canBuyFromPlayer then return nil end
+	end
+
+	local station, sbody = resolveStationAndSbody(stationOrSbody)
+	local okPenal, PenalSystem = pcall(require, 'modules.Penal.PenalSystem')
+	local isPrison = (station and okPenal and PenalSystem and PenalSystem.IsPrisonStation and PenalSystem.IsPrisonStation(station))
+		or (sbody and isPrisonSbody(sbody))
+	if isPrison and okPenal and PenalSystem then
+		if PenalSystem.IsPrisonImport(commodityId) then
+			return math.floor(comm.price * 1.05)
+		end
+		return math.floor(comm.price * 0.80)
+	end
+
+	local price = getStationRawMarketPrice(station, sbody, commodityId)
+	if not price then return nil end
+	local sysName = (sbody and sbody.system and sbody.system.name) or (Game.system and Game.system.name)
+	local baseCost = price * (1.0 - math.sign(price) * Economy.TradeFeeSplit * 0.01)
+	local mult = getCrisisDirectionalMultiplier(sysName, commodityId, false)
+	return math.floor(baseCost * mult * 100) / 100
+end
+
+---@param stationOrSbody SpaceStation|SystemBody|SystemPath
+---@param commodityId string
+---@return integer
+function Economy.GetStationAvailableStock(stationOrSbody, commodityId)
+	if not stationOrSbody or not commodityId then return 0 end
+	local canSellToPlayer = Economy.GetStationTradePermissions(stationOrSbody, commodityId)
+	if not canSellToPlayer then return 0 end
+
+	local station, sbody = resolveStationAndSbody(stationOrSbody)
+	local comm = Commodities[commodityId]
+	local stock = 0
+	if station and station.exists and station:exists() and station.GetCommodityStock and comm then
+		stock = station:GetCommodityStock(comm) or 0
+	elseif sbody and persistentMarket[sbody.path] and persistentMarket[sbody.path].stock then
+		stock = persistentMarket[sbody.path].stock[commodityId] or 0
+	elseif sbody then
+		stock = math.max(0, math.ceil(Economy.GetCommodityStockEquilibrium(sbody, commodityId)))
+	end
+
+	local okPenal, PenalSystem = pcall(require, 'modules.Penal.PenalSystem')
+	local isPrison = (station and okPenal and PenalSystem and PenalSystem.IsPrisonStation and PenalSystem.IsPrisonStation(station))
+		or (sbody and isPrisonSbody(sbody))
+	if isPrison and okPenal and PenalSystem and PenalSystem.IsPrisonExport(commodityId) then
+		stock = math.max(30, stock)
+	end
+
+	return math.max(0, math.floor(stock))
+end
+
+-- Compute and cache a system-wide trade summary aggregated across all stations in the system.
+---@param system StarSystem
+---@return table<string, { avgMod: number, minMod: number, maxMod: number, minStation: string?, maxStation: string?, stationCount: integer }>
+function Economy.GetSystemTradeSummary(system)
+	if not system then return {} end
+
+	local cached = tradeSummaryCache[system.path]
+	if cached and math.abs((Game.time or 0) - cached.time) < 30 then
+		return cached.summary
+	end
+
+	ensureSystemPrecached(system)
+
+	local stationPaths = system:GetStationPaths()
+	local stations = {}
+	for _, path in ipairs(stationPaths) do
+		local sbody = path:GetSystemBody()
+		if sbody then
+			table.insert(stations, {
+				sbody = sbody,
+				weight = math.max(1, Economy.GetStationSizeClass(sbody))
+			})
+		end
+	end
+
+	local summary = {}
+	for _, name in ipairs(CommodityList) do
+		local wSum = 0
+		local wTotal = 0
+		local count = 0
+		local minMod, maxMod
+		local minStation, maxStation
+		local bestBuyPrice, bestBuyStation
+		local bestSellPrice, bestSellStation
+
+		for _, st in ipairs(stations) do
+			local mod = Economy.GetStationTotalPriceMod(st.sbody, name)
+			if mod ~= nil then
+				wSum = wSum + mod * st.weight
+				wTotal = wTotal + st.weight
+				count = count + 1
+				if minMod == nil or mod < minMod then
+					minMod = mod
+					minStation = st.sbody.name
+				end
+				if maxMod == nil or mod > maxMod then
+					maxMod = mod
+					maxStation = st.sbody.name
+				end
+			end
+
+			local buyP = Economy.GetStationBuyPrice(st.sbody, name)
+			if buyP ~= nil and Economy.GetStationAvailableStock(st.sbody, name) > 0 then
+				if bestBuyPrice == nil or buyP < bestBuyPrice then
+					bestBuyPrice = buyP
+					bestBuyStation = st.sbody.name
+				end
+			end
+
+			local sellP = Economy.GetStationSellPrice(st.sbody, name)
+			if sellP ~= nil then
+				if bestSellPrice == nil or sellP > bestSellPrice then
+					bestSellPrice = sellP
+					bestSellStation = st.sbody.name
+				end
+			end
+		end
+
+		if count > 0 then
+			summary[name] = {
+				avgMod = wSum / wTotal,
+				minMod = minMod,
+				maxMod = maxMod,
+				minStation = minStation,
+				maxStation = maxStation,
+				bestBuyPrice = bestBuyPrice,
+				bestBuyStation = bestBuyStation,
+				bestSellPrice = bestSellPrice,
+				bestSellStation = bestSellStation,
+				stationCount = count
+			}
+		else
+			local baseMod = system:GetCommodityBasePriceAlterations(name)
+			local mult = getCrisisAverageMultiplier(system.name, name)
+			if mult ~= 1.0 then
+				baseMod = ((1.0 + baseMod * 0.01) * mult - 1.0) * 100.0
+			end
+			summary[name] = {
+				avgMod = baseMod,
+				minMod = baseMod,
+				maxMod = baseMod,
+				minStation = nil,
+				maxStation = nil,
+				stationCount = 0
+			}
+		end
+	end
+
+	tradeSummaryCache[system.path] = {
+		time = Game.time or 0,
+		summary = summary
+	}
+
+	return summary
+end
+
+---@param system StarSystem
+---@param commodityId string
+---@return number
+function Economy.GetSystemCommodityPriceMod(system, commodityId)
+	local summary = Economy.GetSystemTradeSummary(system)
+	return (summary[commodityId] and summary[commodityId].avgMod) or (system and system:GetCommodityBasePriceAlterations(commodityId)) or 0
+end
+
 -- Function: GetMaxFlowForPrice
 --
 -- Returns the maximum "estimated flow" for a commodity based on its price.
@@ -679,6 +1146,8 @@ function Economy.UpdateStationMarket(sbody, market)
 
 	end
 
+	Economy.InvalidateSystemTradeSummary(sbody.system.path)
+
 end
 
 -- Function: CreateStationMarket
@@ -753,6 +1222,9 @@ function Economy.OnGameEnd()
 	supplyGroupCache = utils.automagic()
 
 	persistentMarket = {}
+	remotePrecachedQueue = {}
+	remotePrecachedSet = {}
+	tradeSummaryCache = {}
 end
 
 Serializer:Register("Economy",

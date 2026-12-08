@@ -13,12 +13,15 @@ FrontlineCommon.FRONTLINE_CRISIS_TYPES = {
 	BLOCKADE = true,
 	INSURGENCY = true,
 	PIRATE_RAID = true,
+	PROXY_SKIRMISH = true,
 }
 
 FrontlineCommon.CIVIL_DEFENSE_CRISIS_TYPES = {
 	OUTBREAK = true,
 	FAMINE = true,
 	INDUSTRIAL_DISASTER = true,
+	SOLAR_STORM = true,
+	REFUGEE_INFLUX = true,
 }
 
 -- Cache of lowercased system name -> SystemPath (SystemOnly)

@@ -98,9 +98,25 @@ Equipment.Register("misc.autopilot_mk4", EquipType.New {
 
 Equipment.Register("misc.trade_computer", EquipType.New {
 	l10n_key="TRADE_COMPUTER",
-	price=400, purchasable=true, tech_level=9,
+	price=400, purchasable=true, tech_level=2,
 	slot={ type="computer", size=1 },
 	mass=0.2, volume=0, power_draw=0.1, default_priority=3, capabilities={ trade_computer=1 },
+	icon_name="equip_trade_computer"
+})
+
+Equipment.Register("misc.trade_computer_mk2", EquipType.New {
+	l10n_key="TRADE_COMPUTER_MK2",
+	price=6500, purchasable=true, tech_level=5,
+	slot={ type="computer", size=1 },
+	mass=0.3, volume=0, power_draw=0.2, default_priority=3, capabilities={ trade_computer=2 },
+	icon_name="equip_trade_computer"
+})
+
+Equipment.Register("misc.trade_computer_mk3", EquipType.New {
+	l10n_key="TRADE_COMPUTER_MK3",
+	price=26000, purchasable=true, tech_level=8,
+	slot={ type="computer", size=1 },
+	mass=0.5, volume=0, power_draw=0.35, default_priority=3, capabilities={ trade_computer=3 },
 	icon_name="equip_trade_computer"
 })
 

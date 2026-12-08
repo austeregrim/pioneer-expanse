@@ -525,7 +525,8 @@ function SaveLoadWindow:drawSaveFooter()
 
 	-- Draw load/recover button
 	if self.mode == SaveLoadWindow.Modes.Load then
-		local wantRecovery = ui.ctrlHeld()
+		local okDbg, DebugTools = pcall(require, 'modules.Debug.DebugTools')
+		local wantRecovery = (okDbg and DebugTools and DebugTools.flags and DebugTools.flags.forceSaveRecovery) or false
 
 		if self.selectedFile then
 			wantRecovery = wantRecovery or not self:getSaveEntry(self.selectedFile).compatible

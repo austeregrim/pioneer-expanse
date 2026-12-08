@@ -233,7 +233,9 @@ end
 -- Override to support e.g. custom equipment shops
 ---@return EquipType[]
 function Outfitter:getAvailableEquipment()
-	local shipConfig = self.ship:GetComponent('EquipSet').config
+	local equipSet = self.ship:GetComponent('EquipSet')
+	local shipConfig = equipSet.config
+	local hasNativeHyperdriveSlot = #equipSet:GetAllSlotsOfType("hyperdrive") > 0
 	local slotCount = self.filterSlot and self.filterSlot.count
 
 	return utils.map_table(Equipment.new, function(id, equip)
@@ -243,6 +245,10 @@ function Outfitter:getAvailableEquipment()
 		end
 
 		if not EquipSet.CompatibleWithSlot(equip, self.filterSlot) then
+			return id, nil
+		end
+
+		if hasNativeHyperdriveSlot and equip.slot and EquipSet.SlotTypeMatches(equip.slot.type, "internal.hyperdrive") then
 			return id, nil
 		end
 

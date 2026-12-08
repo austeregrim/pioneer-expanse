@@ -11,6 +11,7 @@
 #include "perlin.h"
 #include "vcacheopt/vcacheopt.h"
 #include <algorithm>
+#include <cstddef>
 #include <deque>
 
 // static instances
@@ -85,4 +86,15 @@ void GeoPatchContext::Init()
 	m_numTris = 2 * (m_edgeLen - 1) * (m_edgeLen - 1);
 
 	GenerateIndices();
+}
+
+Graphics::VertexFormatDesc GeoPatchContext::GetVertexFormatDesc()
+{
+	Graphics::VertexFormatDesc vbd = Graphics::VertexFormatDesc::FromAttribSet(
+		Graphics::ATTRIB_POSITION | Graphics::ATTRIB_NORMAL | Graphics::ATTRIB_DIFFUSE | Graphics::ATTRIB_UV0);
+	// Bind 32-bit signed shoreline distance (meters) to location 4 (a_uv1.x in attributes.glsl)
+	assert(vbd.attribs[4].format == Graphics::ATTRIB_FORMAT_NONE);
+	vbd.attribs[4] = { Graphics::ATTRIB_FORMAT_FLOAT, 4, 0, uint16_t(offsetof(VBOVertex, shoreDist)) };
+	vbd.bindings[0].stride = sizeof(VBOVertex);
+	return vbd;
 }
