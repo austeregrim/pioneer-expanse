@@ -40,6 +40,8 @@
 #include "ship/SupercruiseController.h"
 #include "utils.h"
 
+#include <cstdio>
+
 SpaceStation::SpaceStation(const SystemBody *sbody) :
 	ModelBody(),
 	m_type(nullptr),
@@ -1026,6 +1028,7 @@ bool SpaceStation::LaunchShip(Ship *ship, const int bay)
 		auto p = static_cast<Player*>(ship);
 		p->DoFixspeedTakeoff(this);
 		SwitchToStage(bay, DockStage::LEAVE);
+		EnqueueATCRadio("undock", 4, "atc_undock_approved", 3.0f, 0.25f);
 		return true;
 	}
 
@@ -1043,6 +1046,10 @@ bool SpaceStation::LaunchShip(Ship *ship, const int bay)
 
 	ship->SetFlightState(Ship::UNDOCKING);
 	SwitchToStage(bay, DockStage::UNDOCK_BEGIN);
+
+	if (ship->IsType(ObjectType::PLAYER)) {
+		EnqueueATCRadio("undock", 4, "atc_undock_approved", 3.0f, 0.25f);
+	}
 
 	return true;
 }
@@ -1115,11 +1122,37 @@ int SpaceStation::GetNearbyTraffic(double radius)
 	return shipsNearby - NumShipsDocked();
 }
 
+int SpaceStation::GetATCVoiceIndex() const
+{
+	Uint32 stationHash = m_sbody ? m_sbody->GetSeed() : 0u;
+	if (stationHash == 0u) {
+		for (char c : GetLabel())
+			stationHash = stationHash * 131u + static_cast<unsigned char>(c);
+	}
+	constexpr int NUM_ATC_VOICES = 12;
+	return static_cast<int>(stationHash % NUM_ATC_VOICES) + 1;
+}
+
+void SpaceStation::EnqueueATCRadio(const char *category, int numVariants, const char *cooldownId, float cooldownSec, float preDelaySec) const
+{
+	const int voiceIdx = GetATCVoiceIndex();
+	const int variantIdx = Pi::rng.Int32(1, std::max(1, numVariants));
+	char atcKey[64];
+	std::snprintf(atcKey, sizeof(atcKey), "atc_v%02d_%s_%02d", voiceIdx, category, variantIdx);
+	Sound::CockpitVoice::EnqueueSample(atcKey, cooldownId,
+		Sound::CockpitVoice::Priority::ADVISORY, cooldownSec, preDelaySec);
+}
+
 bool SpaceStation::GetDockingClearance(Ship *s)
 {
 	assert(m_shipDocking.size() == m_type->NumDockingPorts());
 	if (!s)
 		return false;
+
+	const bool isPlayer = s->IsType(ObjectType::PLAYER);
+	const bool alreadyHasPort = isPlayer && (GetMyDockingPort(s) != -1);
+	if (isPlayer && !alreadyHasPort)
+		Sound::CockpitVoice::Enqueue("docking_requested", Sound::CockpitVoice::Priority::ADVISORY, 4.0f);
 
 	if (Pi::game && Pi::game->GetSpace() && Pi::game->GetSpace()->GetStarSystem()) {
 		const StarSystem *sys = Pi::game->GetSpace()->GetStarSystem().Get();
@@ -1131,6 +1164,8 @@ bool SpaceStation::GetDockingClearance(Ship *s)
 		if (transponderRequired && !s->IsTransponderActive()) {
 			LuaEvent::Queue("onDockingClearanceDenied", this, s,
 				EnumStrings::GetString("DockingRefusedReason", int(DockingRefusedReason::TransponderOff)));
+			if (isPlayer)
+				EnqueueATCRadio("denied", 2, "atc_docking_denied", 3.5f, 0.35f);
 			return false;
 		}
 	}
@@ -1139,6 +1174,8 @@ bool SpaceStation::GetDockingClearance(Ship *s)
 		if (m_shipDocking[i].ship == s) {
 			LuaEvent::Queue("onDockingClearanceDenied", this, s,
 				EnumStrings::GetString("DockingRefusedReason", int(DockingRefusedReason::ClearanceAlreadyGranted)));
+			if (isPlayer && m_shipDocking[i].stage == DockStage::CLEARANCE_GRANTED)
+				EnqueueATCRadio("approved", 4, "atc_docking_approved", 2.5f, 0.12f);
 			return (m_shipDocking[i].stage != DockStage::NONE); // grant docking only if the ship is not already docked/undocking
 		}
 	}
@@ -1160,6 +1197,8 @@ bool SpaceStation::GetDockingClearance(Ship *s)
 		if (s->IsType(ObjectType::PLAYER) && shipDist > requestDist) {
 			LuaEvent::Queue("onDockingClearanceDenied", this, s,
 				EnumStrings::GetString("DockingRefusedReason", int(DockingRefusedReason::TooFarFromStation)));
+			if (isPlayer)
+				EnqueueATCRadio("denied", 2, "atc_docking_denied", 3.5f, 0.35f);
 			return false;
 		}
 
@@ -1170,14 +1209,17 @@ bool SpaceStation::GetDockingClearance(Ship *s)
 			sd.maxOffset = calculate_max_offset_squared(pPort->maxShipSize, bboxRad);
 			LuaEvent::Queue("onDockingClearanceGranted", this, s);
 			SwitchToStage(i, DockStage::CLEARANCE_GRANTED);
-			if (s->IsType(ObjectType::PLAYER))
-				Sound::CockpitVoice::Enqueue("docking_granted", Sound::CockpitVoice::Priority::ADVISORY, 4.0f);
+			if (isPlayer) {
+				EnqueueATCRadio("approved", 4, "atc_docking_approved", 4.0f, 0.35f);
+			}
 			return true;
 		}
 	}
 
 	LuaEvent::Queue("onDockingClearanceDenied", this, s,
 		EnumStrings::GetString("DockingRefusedReason", int(DockingRefusedReason::NoBaysAvailable)));
+	if (isPlayer)
+		EnqueueATCRadio("denied", 2, "atc_docking_denied", 3.5f, 0.35f);
 	return false;
 }
 

@@ -149,3 +149,18 @@ void TerrainHeightFractal<TerrainHeightMountainsRivers>::GetHeights(const vector
 		heightsOut[i] = (n > 0.0 ? n : 0.0);
 	}
 }
+
+template <>
+void TerrainHeightFractal<TerrainHeightMountainsRivers>::GetShoreField(const vector3d *vP, double *shoreOut, const size_t count) const
+{
+	for (size_t i = 0; i < count; i++) {
+		const vector3d &p = vP[i];
+		const double continents = octavenoise(m_fracdef[0], 0.7 * ridged_octavenoise(m_fracdef[8], 0.58, p), p) - m_sealevel * 0.65;
+		const double rf = river_function(m_fracdef[9], p) *
+			river_function(m_fracdef[7], p) *
+			river_function(m_fracdef[6], p) *
+			canyon3_normal_function(m_fracdef[1], p);
+		const double effRf = (continents >= 0.0) ? rf : std::max(rf, 0.25);
+		shoreOut[i] = 0.5 * (effRf * continents - (m_fracdef[0].amplitude * m_sealevel * 0.1));
+	}
+}

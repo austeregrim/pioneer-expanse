@@ -42,6 +42,11 @@ local expansionProspects = {}
 local expansionProjects = {}
 local distantOutposts = {}
 local lastSimulationTime = 0
+local catchupPending = false
+local lastParallelSliceClock = 0
+local debugSpawnSeq = 0
+local MAX_DAYS_PER_SLICE = 2.0
+local MIN_SLICE_INTERVAL_REAL_SEC = 0.04
 local frontierExpansionAccum = 0
 local surveyorAccum = 0
 local diplomacyAccum = 0
@@ -60,12 +65,12 @@ end
 
 local function getTargetGalaxyCrises()
 	local mult = UniverseOptions.GetValue("crisisIntensity") or 1.0
-	return math.max(6, math.min(45, math.floor(20 * mult + 0.5)))
+	return math.max(15, math.min(125, math.floor(50 * mult + 0.5)))
 end
 
 local function getMaxTerritorialWars()
 	local mult = UniverseOptions.GetValue("crisisIntensity") or 1.0
-	return math.max(1, math.min(10, math.floor(4 * mult + 0.5)))
+	return math.max(2, math.min(18, math.floor(8 * mult + 0.5)))
 end
 
 -- Core systems in the inhabited bubble that experience dynamic events
@@ -119,7 +124,7 @@ local CRISIS_DEFINITIONS = {
 		stages = {
 			[1] = {
 				name = "Agricultural Crop Failure",
-				headline = "AGRI-CRISIS: GREENHOUSE BLIGHT WIKES OUT HYDRO-YIELDS IN %s",
+				headline = "AGRI-CRISIS: GREENHOUSE BLIGHT WIPES OUT HYDRO-YIELDS IN %s",
 				summary = "Atmospheric fungal mold destroys prime synthetic harvest domes, triggering early food rationing.",
 				body = "Station agricultural monitors in %s confirm a catastrophic loss of grain and legume hydroponic cultures. Colonial authorities have begun drawing upon emergency grain silos and issued urgent tender requests for interstellar food shipments.",
 				urgent = false,
@@ -376,10 +381,253 @@ local CRISIS_DEFINITIONS = {
 			},
 		}
 	},
+
+	PEACE_SUMMIT = {
+		category = "POLITICS",
+		stages = {
+			[1] = {
+				name = "Ceasefire Talks Convened",
+				headline = "DIPLOMATIC SUMMIT: INTERSTELLAR ENVOYS CONVENE FOR PEACE TALKS IN %s",
+				summary = "High-level delegations gather at neutral orbital halls to negotiate de-escalation and trade corridors.",
+				body = "Plenipotentiary envoys have arrived in %s under strict neutral-zone security guarantees. Preliminary agenda items focus on naval stand-downs, mutual customs reductions, and reopening civilian hyperlane transit.",
+				urgent = false,
+			},
+			[2] = {
+				name = "Historic Disarmament & Trade Accord",
+				headline = "PEACE ACCORD SIGNED: %s SUMMIT RATIFIES DISARMAMENT & FREE TRANSIT",
+				summary = "Defense contracts face cancellations while commercial logistics and luxury markets rally.",
+				body = "Delegations in %s have signed a landmark bilateral disarmament and commerce charter. Military procurement orders are being scaled back as regional exchanges price in a sustained peace dividend.",
+				urgent = false,
+			},
+			[3] = {
+				name = "Post-Summit Normalization",
+				headline = "SUMMIT CONCLUDES: DEMOBILIZATION SCHEDULE BEGINS ACROSS %s",
+				summary = "Envoys depart; regional markets digest post-treaty defense cuts and rising consumer trade.",
+				body = "Following ratification of the %s accords, naval garrisons are transitioning to peacetime patrol postures and commercial freight traffic is steadily expanding.",
+				urgent = false,
+			},
+		}
+	},
+
+	FUEL_SHORTAGE = {
+		category = "MARKET",
+		stages = {
+			[1] = {
+				name = "Deuterium Refinery Bottleneck",
+				headline = "FUEL ADVISORY: DEUTERIUM CRACKING BOTTLENECK TIGHTENS SUPPLY IN %s",
+				summary = "Gas-giant scooping outages and refinery maintenance reduce regional propellant reserves.",
+				body = "Orbital fuel depots in %s report tightening hydrogen and liquid oxygen inventories after unscheduled condenser shutdowns at primary scooping platforms. Independent haulers are advised to monitor refueling surcharges.",
+				urgent = false,
+			},
+			[2] = {
+				name = "System-Wide Propellant Rationing",
+				headline = "PROPELLANT CRISIS: STARPORTS ENACT FUEL RATIONING ACROSS %s",
+				summary = "Commercial freighters face steep fuel surcharges; priority tankers dispatched to replenish depots.",
+				body = "Critical fuel deficits have forced %s traffic control to ration deuterium and oxidizer allocations. Energy cartels are commanding record spot margins while logistics carriers absorb sharp operating cost increases.",
+				urgent = true,
+			},
+			[3] = {
+				name = "Scooping Reserves Restored",
+				headline = "FUEL NORMALIZATION: TANKER CONVOYS RESTORE DEPOT RESERVES IN %s",
+				summary = "Automated scooping platforms resume full output; rationing protocols lifted.",
+				body = "Newly repaired condenser arrays and inbound bulk tanker deliveries have replenished orbital fuel silos in %s, easing propellant spot prices back toward galactic averages.",
+				urgent = false,
+			},
+		}
+	},
+
+	SOLAR_STORM = {
+		category = "HUMANITARIAN",
+		stages = {
+			[1] = {
+				name = "Coronal Mass Ejection Warning",
+				headline = "SPACE WEATHER ALERT: MASSIVE CORONAL FLARE DETECTED IN %s",
+				summary = "Solar observatories track high-energy plasma front sweeping toward inhabited orbital lanes.",
+				body = "Astrophysical monitors in %s have issued a Class-X flare advisory. Unshielded stations and surface grids are bracing for severe geomagnetic induction and sensor interference.",
+				urgent = false,
+			},
+			[2] = {
+				name = "Severe Geomagnetic Blackout",
+				headline = "RADIATION EMERGENCY: SOLAR STORM DISRUPTS COMMS & GRIDS IN %s",
+				summary = "Charged particle surges damage avionics, comms relays, and atmospheric scrubbers.",
+				body = "An intense geomagnetic storm has struck %s, knocking out secondary relay satellites and overloading orbital power buses. Starports are paying emergency premiums for replacement computers, robotics, and radiation medicine.",
+				urgent = true,
+			},
+			[3] = {
+				name = "Magnetosphere Recovery",
+				headline = "FLARE SUBSIDING: REPAIR CREWS RESTORE RELAY NETWORKS IN %s",
+				summary = "Radiation flux returns to baseline; orbital communications and power grids stabilize.",
+				body = "Solar particle density in %s has fallen below hazard thresholds. Engineering teams are replacing fried relay transponders and restoring normal traffic telemetry.",
+				urgent = false,
+			},
+		}
+	},
+
+	TECH_BOOM = {
+		category = "MARKET",
+		stages = {
+			[1] = {
+				name = "Prototype Breakthrough Announced",
+				headline = "TECH BREAKTHROUGH: NEXT-GEN AVIONICS & AI PROTOTYPES UNVEILED IN %s",
+				summary = "Research consortia demonstrate high-efficiency neural cores and harmonic shield matrices.",
+				body = "Laboratories in %s have published validated benchmarks for next-generation quantum navigation and autonomous manufacturing systems, sparking intense venture capital inflows.",
+				urgent = false,
+			},
+			[2] = {
+				name = "Hyper-Industrial Investment Frenzy",
+				headline = "INNOVATION SURGE: CAPITAL FLOODS %s TECH & ROBOTICS EXCHANGES",
+				summary = "Manufacturers race to retool orbital assembly lines; rare metals and computers surge.",
+				body = "Industrial expansion across %s has accelerated as shipyards and robotics foundries license the new designs. Demand for computers, precision robotics, and precious metals has driven prices sharply higher.",
+				urgent = false,
+			},
+			[3] = {
+				name = "Sector Maturation",
+				headline = "TECH EXPANSION STABILIZES AS NEW FAB LINES COME ONLINE IN %s",
+				summary = "Mass production catches up with orders; component markets settle into higher output equilibrium.",
+				body = "Expanded fabrication capacity in %s has absorbed the initial order backlog, moderating component spot prices while sustaining elevated regional productivity.",
+				urgent = false,
+			},
+		}
+	},
+
+	FINANCIAL_CRASH = {
+		category = "MARKET",
+		stages = {
+			[1] = {
+				name = "Credit Liquidity Warning",
+				headline = "MARKET TREMORS: INTERSTELLAR CREDIT CLEARINGHOUSE FLAGS DEFAULTS IN %s",
+				summary = "Regional merchant banks tighten margin lending amid rising corporate bond delinquencies.",
+				body = "Financial regulators in %s have opened an emergency liquidity window after several mid-tier shipping syndicates missed debt covenants. Speculative equities and luxury orders are pulling back.",
+				urgent = false,
+			},
+			[2] = {
+				name = "Interstellar Liquidity Crunch",
+				headline = "CREDIT CRASH: BANKING FREEZE HALTS LUXURY & INDUSTRIAL ORDERS IN %s",
+				summary = "Capital flight triggers steep equity sell-offs and safe-haven demand for precious metals.",
+				body = "A severe credit contraction has gripped %s exchanges. Commercial lending has frozen, forcing starports to impose emergency transaction levies while investors flee into hard precious-metal bullion.",
+				urgent = true,
+			},
+			[3] = {
+				name = "Central Bank Stabilization",
+				headline = "CREDIT BACKSTOP: CENTRAL CLEARING RESERVE STABILIZES %s MARKETS",
+				summary = "Emergency liquidity injections restore interbank settlements and commercial trade.",
+				body = "Coordinated central bank guarantees in %s have halted the credit spiral. Merchant clearinghouses have resumed normal trade financing and equity volatility is subsiding.",
+				urgent = false,
+			},
+		}
+	},
+
+	REFUGEE_INFLUX = {
+		category = "HUMANITARIAN",
+		stages = {
+			[1] = {
+				name = "Displaced Convoy Arrivals",
+				headline = "HUMANITARIAN INFLOW: DISPLACED COLONIST CONVOYS ARRIVE IN %s",
+				summary = "Civilian transport flotillas request emergency berthing and life-support provisions.",
+				body = "Traffic control in %s is coordinating docking slots for hundreds of civilian sleeper ships displaced by outer-rim instability. Relief agencies are mobilizing food, water, and atmospheric consumables.",
+				urgent = false,
+			},
+			[2] = {
+				name = "Habitat Overcrowding Emergency",
+				headline = "RELIEF EMERGENCY: %s HABITATS STRAINED BY MASSIVE REFUGEE INFLUX",
+				summary = "Starport life-support and food reserves under acute pressure; top subsidies offered for relief cargo.",
+				body = "Temporary orbital habitats in %s have exceeded rated capacity. Local authorities have enacted a modest relief levy and are paying premium spot rates for grain, meat, water, air processors, and medicine.",
+				urgent = true,
+			},
+			[3] = {
+				name = "Resettlement Integration",
+				headline = "RESETTLEMENT PROGRESS: NEW SURFACE DOMES ABSORB DISPLACED POPULACE IN %s",
+				summary = "Prefabricated colony modules relieve orbital crowding; supply demand eases.",
+				body = "Newly erected surface settlements and expanded orbital rings in %s have successfully housed incoming families, allowing emergency commodity subsidies to wind down.",
+				urgent = false,
+			},
+		}
+	},
+
+	CYBER_WARFARE = {
+		category = "POLITICS",
+		stages = {
+			[1] = {
+				name = "Telemetry Intrusion Detected",
+				headline = "CYBER ALERT: ANOMALOUS INTRUSIONS PROBE %s TRAFFIC & EXCHANGE NODES",
+				summary = "Automated customs and docking relays report spoofed manifests and packet-injection attacks.",
+				body = "Information security teams in %s have isolated compromised hyper-comm buoys after coordinated cyber intrusions targeted automated cargo routing and financial telemetry.",
+				urgent = false,
+			},
+			[2] = {
+				name = "Automated Grid & Exchange Disruption",
+				headline = "CYBER BLACKOUT: WORM DISABLES AUTOMATED ROBOTICS & TRADING IN %s",
+				summary = "Port automation reverts to manual override; severe demand for clean computers and security.",
+				body = "A polymorphic worm has disrupted automated cargo gantries, robotics swarms, and market terminals across %s. Authorities warn of elevated piracy risk under degraded sensor coverage.",
+				urgent = true,
+			},
+			[3] = {
+				name = "Cryptographic Hardening Complete",
+				headline = "NETWORKS PURGED: CLEAN QUANTUM KEYS RESTORE %s PORT SYSTEMS",
+				summary = "Replaced core hardware and patched firmware bring automated systems back online.",
+				body = "Fleet cyber-defense specialists in %s have purged infected nodes and deployed air-gapped cryptographic keys, restoring full automated port and market operations.",
+				urgent = false,
+			},
+		}
+	},
+
+	SMUGGLING_CRACKDOWN = {
+		category = "POLITICS",
+		stages = {
+			[1] = {
+				name = "Customs Inspection Surge",
+				headline = "CUSTOMS SWEEP: SYSTEM AUTHORITIES EXPAND CARGO SCANS IN %s",
+				summary = "Patrol cutters establish mandatory inspection checkpoints along inbound approach vectors.",
+				body = "Revenue and customs enforcement in %s has launched a high-tempo anti-smuggling operation targeting untaxed narcotics, illicit arms, and black-market manifests.",
+				urgent = false,
+			},
+			[2] = {
+				name = "Total Contraband Dragnet",
+				headline = "DRAGNET ACTIVE: HEAVY CUSTOMS BLOCKS & SEIZURES SWEEP %s",
+				summary = "Strict cargo lockdowns drive black-market premiums skyward and raise port inspection delays.",
+				body = "System security in %s has instituted zero-tolerance manifest audits and 6%% customs surcharges. Illicit goods have become scarce across local markets while patrols aggressively interdict suspect hulls.",
+				urgent = true,
+			},
+			[3] = {
+				name = "Routine Patrol Resumption",
+				headline = "DRAGNET CONCLUDES: %s CUSTOMS RETURNS TO STANDARD INSPECTION CADENCE",
+				summary = "Task force stands down following major syndicate seizures; transit queues clear.",
+				body = "Customs command in %s has declared the anti-smuggling sweep a success and stood down emergency checkpoints, normalizing commercial docking times.",
+				urgent = false,
+			},
+		}
+	},
+
+	PROXY_SKIRMISH = {
+		category = "FRONTLINE",
+		stages = {
+			[1] = {
+				name = "Unmarked Gunship Sightings",
+				headline = "BORDER INCIDENT: UNMARKED PRIVATEER WINGS PROBE %s RELAYS",
+				summary = "Denial-plausible mercenary squadrons harass outer mining beacons and sensor buoys.",
+				body = "Defense telemetry in %s has logged repeated incursions by unmarked heavy fighters operating near disputed outer-system relays. Local patrols have been placed on elevated combat readiness.",
+				urgent = false,
+			},
+			[2] = {
+				name = "Contested Outer-Relay Firefights",
+				headline = "PROXY CLASH: MERCENARY PRIVATEERS ENGAGE DEFENSE WINGS IN %s",
+				summary = "Active combat zones erupt around outer beacons; munitions and alloy demand spikes.",
+				body = "Heavily armed privateer squadrons have launched coordinated strikes across %s extraction lanes. Defense forces are requesting volunteer combat pilots and priority munitions resupply.",
+				urgent = true,
+			},
+			[3] = {
+				name = "Mercenary Disengagement",
+				headline = "PRIVATEERS WITHDRAW: PROXY HOSTILITIES COOL ACROSS %s",
+				summary = "Mercenary wings break contact and jump out-system; defense patrols secure relays.",
+				body = "Sustained defensive sorties in %s have forced unmarked privateer formations to abandon their forward staging anchors, restoring security along outer shipping corridors.",
+				urgent = false,
+			},
+		}
+	},
 }
 
-local function formatCurrentDate()
-	local t = Game.time or 0
+local function formatCurrentDate(simTime)
+	local t = simTime or Game.time or 0
 	if Game.GetPartsFromDateTime then
 		local second, minute, hour, day, month, year = Game.GetPartsFromDateTime(t)
 		if year then
@@ -508,6 +756,117 @@ function MacroGalaxyEngine.GetCommodityEffectsForCrisis(crisis)
 				note = isRes and "LANES REOPENING: +5% Residual Transit Premium" or "CORSAIR RAIDS: +35% Escort & Replacement Parts Premium",
 			}
 		}
+	elseif cType == "PEACE_SUMMIT" then
+		return {
+			{
+				label = "Consumer Goods, Computers",
+				patterns = { "CONSUMER", "COMPUTER" },
+				buyMult = isRes and 1.10 or 1.28,
+				sellMult = isRes and 1.10 or 1.28,
+				note = isRes and "POST-SUMMIT COMMERCE: +10% Trade Dividend" or "PEACE ACCORD BOOM: +28% Civil Commerce Demand",
+			},
+			{
+				label = "Weapons",
+				patterns = { "WEAPON" },
+				buyMult = isRes and 0.90 or 0.75,
+				sellMult = isRes and 0.90 or 0.75,
+				note = isRes and "DEMOBILIZATION: -10% Arms Surplus" or "DISARMAMENT ACCORD: -25% Ordnance Surplus",
+			}
+		}
+	elseif cType == "FUEL_SHORTAGE" then
+		local mult = isRes and 1.10 or (1.55 + sev * 0.25)
+		return {
+			{
+				label = "Hydrogen, Liquid Oxygen, Military Fuel, Water",
+				patterns = { "HYDROGEN", "OXYGEN", "FUEL", "WATER" },
+				buyMult = mult,
+				sellMult = mult,
+				note = isRes and "DEPOT RECOVERY: +10% Residual Propellant Tightness" or string.format("PROPELLANT RATIONING: +%.0f%% Fuel & Oxidizer Premium", (mult - 1.0) * 100),
+			}
+		}
+	elseif cType == "SOLAR_STORM" then
+		local mult = isRes and 1.08 or (1.45 + sev * 0.20)
+		return {
+			{
+				label = "Computers, Robotics, Medicines, Air Processors",
+				patterns = { "COMPUTER", "ROBOT", "MEDICINE", "AIR" },
+				buyMult = mult,
+				sellMult = mult,
+				note = isRes and "GRID RECOVERY: +8% Relay Replacement Demand" or string.format("GEOMAGNETIC BLACKOUT: +%.0f%% Avionics & Rad-Med Premium", (mult - 1.0) * 100),
+			}
+		}
+	elseif cType == "TECH_BOOM" then
+		local mult = isRes and 0.90 or (1.40 + sev * 0.20)
+		return {
+			{
+				label = "Computers, Robotics, Machinery, Precious Metals",
+				patterns = { "COMPUTER", "ROBOT", "MACHINERY", "PRECIOUS_METALS" },
+				buyMult = mult,
+				sellMult = mult,
+				note = isRes and "SECTOR MATURATION: -10% Fab Capacity Normalization" or string.format("INNOVATION SURGE: +%.0f%% High-Tech Fab Demand", (mult - 1.0) * 100),
+			}
+		}
+	elseif cType == "FINANCIAL_CRASH" then
+		return {
+			{
+				label = "Consumer Goods, Robotics, Machinery",
+				patterns = { "CONSUMER", "ROBOT", "MACHINERY" },
+				buyMult = isRes and 0.90 or 0.65,
+				sellMult = isRes and 0.90 or 0.65,
+				note = isRes and "CREDIT STABILIZING: -10% Residual Demand Drag" or "LIQUIDITY CRUNCH: -35% Capital & Luxury Demand Slump",
+			},
+			{
+				label = "Precious Metals",
+				patterns = { "PRECIOUS_METALS" },
+				buyMult = isRes and 1.05 or 1.30,
+				sellMult = isRes and 1.05 or 1.30,
+				note = isRes and "SAFE-HAVEN COOLING: +5% Bullion Hold" or "FLIGHT TO SAFETY: +30% Precious Metals Bullion Premium",
+			}
+		}
+	elseif cType == "REFUGEE_INFLUX" then
+		local mult = isRes and 1.05 or (1.45 + sev * 0.22)
+		return {
+			{
+				label = "Grain, Animal Meat, Fruit & Veg, Water, Air Processors, Medicines",
+				patterns = { "GRAIN", "MEAT", "FRUIT", "WATER", "AIR", "MEDICINE" },
+				buyMult = mult,
+				sellMult = mult,
+				note = isRes and "RESETTLEMENT EASING: +5% Habitat Provisioning" or string.format("HABITAT OVERCROWDING: +%.0f%% Relief Provisions Premium", (mult - 1.0) * 100),
+			}
+		}
+	elseif cType == "CYBER_WARFARE" then
+		local mult = isRes and 1.08 or (1.45 + sev * 0.20)
+		return {
+			{
+				label = "Computers, Robotics",
+				patterns = { "COMPUTER", "ROBOT" },
+				buyMult = mult,
+				sellMult = mult,
+				note = isRes and "NETWORK HARDENING: +8% Clean Hardware Demand" or string.format("CYBER DISRUPTION: +%.0f%% Air-Gapped Hardware Premium", (mult - 1.0) * 100),
+			}
+		}
+	elseif cType == "SMUGGLING_CRACKDOWN" then
+		local mult = isRes and 1.15 or (1.55 + sev * 0.25)
+		return {
+			{
+				label = "Narcotics, Liquor, Weapons, Slaves",
+				patterns = { "NARCOTIC", "LIQUOR", "WEAPON", "SLAVE" },
+				buyMult = mult,
+				sellMult = mult,
+				note = isRes and "POST-DRAGNET SCARCITY: +15% Black-Market Residual" or string.format("CUSTOMS DRAGNET: +%.0f%% Contraband Scarcity Premium", (mult - 1.0) * 100),
+			}
+		}
+	elseif cType == "PROXY_SKIRMISH" then
+		local mult = isRes and 1.08 or (1.40 + sev * 0.20)
+		return {
+			{
+				label = "Weapons, Military Fuel, Metal Alloys, Medicines",
+				patterns = { "WEAPON", "FUEL", "ALLOY", "MEDICINE" },
+				buyMult = mult,
+				sellMult = mult,
+				note = isRes and "POST-SKIRMISH REPAIRS: +8% Hull & Munition Restock" or string.format("PROXY CLASH: +%.0f%% Ordnance & Hull Repair Premium", (mult - 1.0) * 100),
+			}
+		}
 	end
 	return {}
 end
@@ -556,6 +915,20 @@ function MacroGalaxyEngine.GetTaxEffectForCrisis(crisis)
 		return { rateDeltaPct = 5.0, note = "Emergency Naval Blockade Defense Levy (+5.0% system tax)" }
 	elseif crisis.type == "SUPPLY_GLUT" then
 		return { rateDeltaPct = -2.0, note = "Emergency Trade Stimulus Tax Rebate (-2.0% system tax)" }
+	elseif crisis.type == "PEACE_SUMMIT" then
+		return { rateDeltaPct = -1.5, note = "Peace Accord Customs Duty Reduction (-1.5% system tax)" }
+	elseif crisis.type == "FUEL_SHORTAGE" then
+		return { rateDeltaPct = 3.0, note = "Propellant Reserve Conservation Levy (+3.0% system tax)" }
+	elseif crisis.type == "TECH_BOOM" then
+		return { rateDeltaPct = -1.5, note = "High-Tech Industrial Investment Tax Credit (-1.5% system tax)" }
+	elseif crisis.type == "FINANCIAL_CRASH" then
+		return { rateDeltaPct = 4.0, note = "Emergency Clearinghouse Stabilization Levy (+4.0% system tax)" }
+	elseif crisis.type == "REFUGEE_INFLUX" then
+		return { rateDeltaPct = 2.5, note = "Humanitarian Habitat Relief Surcharge (+2.5% system tax)" }
+	elseif crisis.type == "SMUGGLING_CRACKDOWN" then
+		return { rateDeltaPct = 6.0, note = "Customs Dragnet Inspection Surcharge (+6.0% system tax)" }
+	elseif crisis.type == "PROXY_SKIRMISH" then
+		return { rateDeltaPct = 3.5, note = "Sector Defense Mercenary Deterrence Levy (+3.5% system tax)" }
 	end
 	return nil
 end
@@ -569,6 +942,14 @@ function MacroGalaxyEngine.GetPiracyEffectForCrisis(crisis)
 		base = { threatDeltaPct = 6.0, note = "Contested Exclusion Zone (+6% interdiction & hostile patrol risk)" }
 	elseif crisis.type == "PIRATE_RAID" then
 		base = { threatDeltaPct = 8.0, note = "Active Pirate Cartel Raids (+8% interdiction & hostile patrol risk)" }
+	elseif crisis.type == "PROXY_SKIRMISH" then
+		base = { threatDeltaPct = 7.0, note = "Privateer Mercenary Raids (+7% interdiction & hostile patrol risk)" }
+	elseif crisis.type == "CYBER_WARFARE" then
+		base = { threatDeltaPct = 5.0, note = "Degraded Sensor Telemetry (+5% interdiction & hostile patrol risk)" }
+	elseif crisis.type == "FINANCIAL_CRASH" then
+		base = { threatDeltaPct = 4.0, note = "Economic Desperation Piracy (+4% interdiction & hostile patrol risk)" }
+	elseif crisis.type == "SMUGGLING_CRACKDOWN" then
+		base = { threatDeltaPct = 4.0, note = "Aggressive Customs & Syndicate Skirmishes (+4% interdiction risk)" }
 	end
 	if not base then return nil end
 	local mod = crisis.factionName and MacroGalaxyEngine.GetRegionalCampaignModifier(crisis.factionName) or nil
@@ -603,28 +984,40 @@ local function buildCrisisArticleEffects(crisis)
 	}
 end
 
-local TARGET_GALAXY_CRISES = 20
+local TARGET_GALAXY_CRISES = 50
 
 local ALL_CRISIS_TYPES = {
 	"OUTBREAK", "FAMINE", "BLOCKADE", "INSURGENCY", "PIRATE_RAID",
 	"MINERAL_RUSH", "LABOR_STRIKE", "SUPPLY_GLUT", "ANTITRUST_PROBE",
-	"INDUSTRIAL_DISASTER", "TARIFF_WAR"
+	"INDUSTRIAL_DISASTER", "TARIFF_WAR",
+	"PEACE_SUMMIT", "FUEL_SHORTAGE", "SOLAR_STORM", "TECH_BOOM",
+	"FINANCIAL_CRASH", "REFUGEE_INFLUX", "CYBER_WARFARE",
+	"SMUGGLING_CRACKDOWN", "PROXY_SKIRMISH"
 }
 
-local FRONTLINE_CRISIS_TYPES = { "BLOCKADE", "INSURGENCY", "PIRATE_RAID" }
+local FRONTLINE_CRISIS_TYPES = { "BLOCKADE", "INSURGENCY", "PIRATE_RAID", "PROXY_SKIRMISH" }
 
 local CONFLICT_REASON_MAP = {
 	BLOCKADE = "BORDER_WAR",
+	PROXY_SKIRMISH = "BORDER_WAR",
 	PIRATE_RAID = "PIRATE_RAID",
 	INSURGENCY = "INSURGENCY",
 	OUTBREAK = "CIVIL_EMERGENCY",
 	FAMINE = "CIVIL_EMERGENCY",
 	INDUSTRIAL_DISASTER = "CIVIL_EMERGENCY",
+	SOLAR_STORM = "CIVIL_EMERGENCY",
+	REFUGEE_INFLUX = "CIVIL_EMERGENCY",
 	MINERAL_RUSH = "ECONOMIC",
 	SUPPLY_GLUT = "ECONOMIC",
+	FUEL_SHORTAGE = "ECONOMIC",
+	TECH_BOOM = "ECONOMIC",
+	FINANCIAL_CRASH = "ECONOMIC",
 	LABOR_STRIKE = "POLITICAL",
 	ANTITRUST_PROBE = "POLITICAL",
 	TARIFF_WAR = "POLITICAL",
+	PEACE_SUMMIT = "POLITICAL",
+	CYBER_WARFARE = "POLITICAL",
+	SMUGGLING_CRACKDOWN = "POLITICAL",
 }
 
 local function getFactionRoles()
@@ -1019,18 +1412,45 @@ local function chooseCrisisTypeForCandidate(cand, rand, preferFrontline)
 		return piratesAllowed and "PIRATE_RAID" or fallback
 	end
 
+	local function pickDiverseFromPool(pool)
+		local counts = {}
+		for _, cr in ipairs(activeCrises) do
+			if cr.type then
+				counts[cr.type] = (counts[cr.type] or 0) + 1
+			end
+		end
+		local minCount = math.huge
+		for _, t in ipairs(pool) do
+			local c = counts[t] or 0
+			if c < minCount then minCount = c end
+		end
+		local leastUsed = {}
+		for _, t in ipairs(pool) do
+			if (counts[t] or 0) <= minCount then
+				table.insert(leastUsed, t)
+			end
+		end
+		if #leastUsed > 0 and rand:Number(0, 1) < 0.78 then
+			return leastUsed[rand:Integer(1, #leastUsed)]
+		end
+		return pool[rand:Integer(1, #pool)]
+	end
+
 	if preferFrontline then
 		local roll = rand:Number(0, 1)
 		if cand.isBorder and cand.neighborFaction and not truceBlocked then
-			if roll < 0.50 then return "BLOCKADE"
-			elseif roll < 0.75 then return pickNonPirate("INSURGENCY")
+			if roll < 0.42 then return "BLOCKADE"
+			elseif roll < 0.62 then return "PROXY_SKIRMISH"
+			elseif roll < 0.82 then return pickNonPirate("INSURGENCY")
 			else return "INSURGENCY" end
 		elseif (cand.lawlessness or 0) >= 0.30 then
-			if roll < 0.55 then return pickNonPirate("INSURGENCY")
+			if roll < 0.45 then return pickNonPirate("INSURGENCY")
+			elseif roll < 0.72 then return "PROXY_SKIRMISH"
 			else return "INSURGENCY" end
 		else
-			if roll < 0.45 then return pickNonPirate("INSURGENCY")
-			elseif roll < 0.75 then return "INSURGENCY"
+			if roll < 0.35 then return pickNonPirate("INSURGENCY")
+			elseif roll < 0.60 then return "INSURGENCY"
+			elseif roll < 0.80 then return "PROXY_SKIRMISH"
 			elseif cand.neighborFaction and not truceBlocked then return "BLOCKADE"
 			else return pickNonPirate("INSURGENCY") end
 		end
@@ -1038,28 +1458,34 @@ local function chooseCrisisTypeForCandidate(cand, rand, preferFrontline)
 
 	if cand.isBorder and cand.neighborFaction and not truceBlocked then
 		local pool = {
-			"BLOCKADE", "BLOCKADE", pickNonPirate("INSURGENCY"), "INSURGENCY",
-			"TARIFF_WAR", "OUTBREAK", "FAMINE", "MINERAL_RUSH",
-			"LABOR_STRIKE", "SUPPLY_GLUT", "ANTITRUST_PROBE", "INDUSTRIAL_DISASTER"
+			"BLOCKADE", "PROXY_SKIRMISH", pickNonPirate("INSURGENCY"), "INSURGENCY",
+			"TARIFF_WAR", "PEACE_SUMMIT", "OUTBREAK", "FAMINE", "MINERAL_RUSH",
+			"LABOR_STRIKE", "SUPPLY_GLUT", "ANTITRUST_PROBE", "INDUSTRIAL_DISASTER",
+			"FUEL_SHORTAGE", "SOLAR_STORM", "TECH_BOOM", "FINANCIAL_CRASH",
+			"REFUGEE_INFLUX", "CYBER_WARFARE", "SMUGGLING_CRACKDOWN"
 		}
-		return pool[rand:Integer(1, #pool)]
+		return pickDiverseFromPool(pool)
 	end
 
 	if (cand.lawlessness or 0) >= 0.30 then
 		local pool = {
-			pickNonPirate("INSURGENCY"), pickNonPirate("OUTBREAK"), "INSURGENCY", "OUTBREAK",
+			pickNonPirate("INSURGENCY"), "PROXY_SKIRMISH", "INSURGENCY", "OUTBREAK",
 			"FAMINE", "MINERAL_RUSH", "LABOR_STRIKE", "SUPPLY_GLUT",
-			"ANTITRUST_PROBE", "INDUSTRIAL_DISASTER", "TARIFF_WAR"
+			"ANTITRUST_PROBE", "INDUSTRIAL_DISASTER", "TARIFF_WAR",
+			"FUEL_SHORTAGE", "SOLAR_STORM", "TECH_BOOM", "FINANCIAL_CRASH",
+			"REFUGEE_INFLUX", "CYBER_WARFARE", "SMUGGLING_CRACKDOWN"
 		}
-		return pool[rand:Integer(1, #pool)]
+		return pickDiverseFromPool(pool)
 	end
 
 	local fallbackPool = truceBlocked and {
-		pickNonPirate("OUTBREAK"), "INSURGENCY", "OUTBREAK", "FAMINE",
+		pickNonPirate("OUTBREAK"), "INSURGENCY", "PROXY_SKIRMISH", "OUTBREAK", "FAMINE",
 		"MINERAL_RUSH", "LABOR_STRIKE", "SUPPLY_GLUT", "ANTITRUST_PROBE",
-		"INDUSTRIAL_DISASTER", "TARIFF_WAR"
+		"INDUSTRIAL_DISASTER", "TARIFF_WAR", "PEACE_SUMMIT",
+		"FUEL_SHORTAGE", "SOLAR_STORM", "TECH_BOOM", "FINANCIAL_CRASH",
+		"REFUGEE_INFLUX", "CYBER_WARFARE", "SMUGGLING_CRACKDOWN"
 	} or ALL_CRISIS_TYPES
-	local picked = fallbackPool[rand:Integer(1, #fallbackPool)]
+	local picked = pickDiverseFromPool(fallbackPool)
 	if picked == "PIRATE_RAID" and not piratesAllowed then
 		return "OUTBREAK"
 	end
@@ -1076,6 +1502,8 @@ end
 local function buildCampaignName(factionName, opponentFaction, crisisType, sysName)
 	if crisisType == "INSURGENCY" and sysName then
 		return string.format("%s Civil War (%s)", sysName, factionName)
+	elseif crisisType == "PROXY_SKIRMISH" then
+		return string.format("%s Privateer Containment (%s)", sysName or factionName, factionName)
 	elseif crisisType == "BLOCKADE" or (opponentFaction and opponentFaction ~= "Pirate Cartel" and opponentFaction ~= "Separatist Insurgents") then
 		return string.format("%s–%s Border Campaign", factionName, opponentFaction)
 	elseif opponentFaction == "Pirate Cartel" then
@@ -1549,6 +1977,8 @@ local function createCrisisFromCandidate(cand, chosenType, rand)
 		opponentFaction = "Pirate Cartel"
 	elseif chosenType == "INSURGENCY" then
 		opponentFaction = "Separatist Insurgents"
+	elseif chosenType == "PROXY_SKIRMISH" then
+		opponentFaction = "Privateer Mercenaries"
 	end
 
 	local summary = formatSystemText(stage1.summary, cand.name)
@@ -1684,6 +2114,7 @@ local function seedEmergentCrisis(preferredSystem, opts)
 				end
 			end
 
+			local maxPerFactionLow = (#activeCrises >= 40) and 3 or 2
 			local lowLoadCandidates = {}
 			for fname, entries in pairs(factionSystemCache) do
 				local cnt = factionCrisisCount[fname] or 0
@@ -1694,7 +2125,7 @@ local function seedEmergentCrisis(preferredSystem, opts)
 							return createCrisisFromCandidate(e, chosenType, rand)
 						end
 						table.insert(candidates, e)
-						if cnt < 2 then
+						if cnt < maxPerFactionLow then
 							table.insert(lowLoadCandidates, e)
 						end
 					end
@@ -1736,6 +2167,52 @@ local function seedEmergentCrisis(preferredSystem, opts)
 		neighborFaction = nil,
 		lawlessness = 0.25,
 	}, chosenType, rand)
+end
+
+function MacroGalaxyEngine.GetCrisisTypes()
+	local out = {}
+	for _, k in ipairs(ALL_CRISIS_TYPES) do
+		local def = CRISIS_DEFINITIONS[k]
+		if def then
+			table.insert(out, {
+				type = k,
+				category = def.category,
+				stages = def.stages and #def.stages or 0,
+			})
+		end
+	end
+	table.sort(out, function(a, b)
+		if a.category ~= b.category then
+			return a.category < b.category
+		end
+		return a.type < b.type
+	end)
+	return out
+end
+
+function MacroGalaxyEngine.ForceSpawnCrisis(crisisType, preferredSystemName)
+	local cType = crisisType or ALL_CRISIS_TYPES[1]
+	if not CRISIS_DEFINITIONS[cType] then
+		return false, "Unknown crisis type: " .. tostring(cType)
+	end
+
+	local sysName = preferredSystemName
+	if sysName and sysName ~= "" then
+		if MacroGalaxyEngine.GetCrisisForSystem(sysName) then
+			return false, string.format("%s already has an active crisis", sysName)
+		end
+	end
+
+	debugSpawnSeq = debugSpawnSeq + 1
+	local created = seedEmergentCrisis(sysName, {
+		forcedType = cType,
+		seedSalt = math.floor(Game.time or 0) % 100000 + #activeCrises * 31 + debugSpawnSeq * 19,
+	})
+	if not created then
+		return false, "No eligible system available to spawn " .. tostring(cType)
+	end
+	syncCampaignsFromCrises()
+	return true, string.format("Spawned %s in %s", created.type, created.system)
 end
 
 function MacroGalaxyEngine.EnsureEnlistedFactionPresence(factionName)
@@ -1808,6 +2285,17 @@ end
 
 function MacroGalaxyEngine.GetActiveCrises()
 	return activeCrises
+end
+
+function MacroGalaxyEngine.GetTargetGalaxyCrises()
+	return getTargetGalaxyCrises()
+end
+
+function MacroGalaxyEngine.TopUpCrises(maxSeed)
+	local before = #activeCrises
+	maintainGalaxyCrises(maxSeed or getTargetGalaxyCrises())
+	syncCampaignsFromCrises()
+	return #activeCrises - before
 end
 
 function MacroGalaxyEngine.GetActiveCampaigns(factionFilter)
@@ -1979,10 +2467,13 @@ local function buildFactionPressureTable()
 	for _, cr in ipairs(activeCrises) do
 		local pf = ensure(cr.factionName)
 		if pf then
-			if cr.type == "PIRATE_RAID" then
+			if cr.type == "PIRATE_RAID" or cr.type == "PROXY_SKIRMISH" then
 				pf.pirateIncursions = pf.pirateIncursions + 1
 			elseif cr.type == "OUTBREAK" or cr.type == "FAMINE"
-				or cr.type == "LABOR_STRIKE" or cr.type == "INDUSTRIAL_DISASTER" then
+				or cr.type == "LABOR_STRIKE" or cr.type == "INDUSTRIAL_DISASTER"
+				or cr.type == "SOLAR_STORM" or cr.type == "REFUGEE_INFLUX"
+				or cr.type == "FUEL_SHORTAGE" or cr.type == "FINANCIAL_CRASH"
+				or cr.type == "CYBER_WARFARE" then
 				pf.domesticCrises = pf.domesticCrises + 1
 			end
 		end
@@ -3509,10 +4000,11 @@ local function tryRunLivingGalaxyEvents(deltaDays, geoScale, now, dateStr)
 	end
 end
 
-function MacroGalaxyEngine.AdvanceMacroTick(deltaDays)
+function MacroGalaxyEngine.AdvanceMacroTick(deltaDays, simTimeOverride)
 	if deltaDays <= 0 then return end
 
-	local dateStr = formatCurrentDate()
+	local now = simTimeOverride or (Game.time or 0)
+	local dateStr = formatCurrentDate(now)
 	local toRemove = {}
 
 	for idx, crisis in ipairs(activeCrises) do
@@ -3574,10 +4066,9 @@ function MacroGalaxyEngine.AdvanceMacroTick(deltaDays)
 	end
 
 	-- Maintain active crises across the populated galaxy & enlisted faction space
-	maintainGalaxyCrises(4)
+	maintainGalaxyCrises(8)
 
 	-- Update theater campaign durations, asymmetric power + multi-front/pirate pressure, tick-rate-independent swings, and exhaustion
-	local now = Game.time or 0
 	local geoScale = UniverseOptions.GetValue("geopoliticsScale") or 1.0
 	local simScale = (geoScale > 0.001) and geoScale or 0.35
 	local pressureTbl = buildFactionPressureTable()
@@ -3642,13 +4133,13 @@ function MacroGalaxyEngine.AdvanceMacroTick(deltaDays)
 	-- Inform Economy & Stock Market of the macro tick
 	local okStock, StockExchange = pcall(require, 'modules.Economy.StockExchange')
 	if okStock and StockExchange and StockExchange.OnMacroTick then
-		StockExchange.OnMacroTick(deltaDays, activeCrises)
+		StockExchange.OnMacroTick(deltaDays, activeCrises, now)
 	end
 
 	-- Inform Nav-Locus 3D Lottery of the macro tick
 	local okLotto, NavLocusLottery = pcall(require, 'modules.Economy.NavLocusLottery')
 	if okLotto and NavLocusLottery and NavLocusLottery.OnMacroTick then
-		NavLocusLottery.OnMacroTick(Game.time or 0)
+		NavLocusLottery.OnMacroTick(now)
 	end
 end
 
@@ -3684,7 +4175,86 @@ function MacroGalaxyEngine.ContributeToCrisis(systemName, amount)
 	return false
 end
 
+local function syncAuxiliaryMacroSystems(curTime)
+	if InterCast and InterCast.UpdateWireToTime then
+		InterCast.UpdateWireToTime(curTime)
+	end
+	local okTax, TaxAuthority = pcall(require, 'modules.Economy.TaxAuthority')
+	if okTax and TaxAuthority and TaxAuthority.ProcessQuarterlyRollover then
+		TaxAuthority.ProcessQuarterlyRollover()
+	end
+end
+
+local function stepMacroSimulationSlice(maxDays)
+	local curTime = Game.time or 0
+	if lastSimulationTime <= 0 or curTime < lastSimulationTime then
+		lastSimulationTime = curTime
+		catchupPending = false
+		return false
+	end
+	local elapsedSeconds = curTime - lastSimulationTime
+	if elapsedSeconds <= 0 then
+		catchupPending = false
+		return false
+	end
+
+	local sliceDays = maxDays or MAX_DAYS_PER_SLICE
+	local maxSliceSec = sliceDays * SECONDS_PER_DAY
+	local stepSec = math.min(elapsedSeconds, maxSliceSec)
+	lastSimulationTime = lastSimulationTime + stepSec
+	MacroGalaxyEngine.AdvanceMacroTick(stepSec / SECONDS_PER_DAY, lastSimulationTime)
+
+	if (curTime - lastSimulationTime) < 1.0 then
+		lastSimulationTime = curTime
+		catchupPending = false
+		syncAuxiliaryMacroSystems(curTime)
+	end
+	return true
+end
+
+function MacroGalaxyEngine.GetSimulationTime()
+	return lastSimulationTime
+end
+
+function MacroGalaxyEngine.GetPendingCatchupDays()
+	local curTime = Game.time or 0
+	if lastSimulationTime <= 0 or curTime <= lastSimulationTime then
+		return 0.0
+	end
+	return (curTime - lastSimulationTime) / SECONDS_PER_DAY
+end
+
+function MacroGalaxyEngine.FlushPendingSimulation()
+	local curTime = Game.time or 0
+	if lastSimulationTime <= 0 or curTime < lastSimulationTime then
+		lastSimulationTime = curTime
+		catchupPending = false
+		return false
+	end
+	local guard = 0
+	local stepped = false
+	while (curTime - lastSimulationTime) >= 1.0 and guard < 200 do
+		guard = guard + 1
+		if not stepMacroSimulationSlice(MAX_DAYS_PER_SLICE) then
+			break
+		end
+		stepped = true
+	end
+	if (curTime - lastSimulationTime) >= 1.0 and guard >= 200 then
+		local remSec = curTime - lastSimulationTime
+		lastSimulationTime = curTime
+		MacroGalaxyEngine.AdvanceMacroTick(remSec / SECONDS_PER_DAY, curTime)
+		syncAuxiliaryMacroSystems(curTime)
+		stepped = true
+	end
+	catchupPending = false
+	return stepped
+end
+
 local function checkMacroSimulation(forceAnyElapsed)
+	if Game.InHyperspace and Game.InHyperspace() then
+		return
+	end
 	local curTime = Game.time or 0
 	if #activeCrises == 0 then
 		maintainGalaxyCrises(getTargetGalaxyCrises())
@@ -3693,19 +4263,72 @@ local function checkMacroSimulation(forceAnyElapsed)
 	end
 	if lastSimulationTime <= 0 or curTime < lastSimulationTime then
 		lastSimulationTime = curTime
+		catchupPending = false
 		return
 	end
 
 	local elapsedSeconds = curTime - lastSimulationTime
 	local minInterval = forceAnyElapsed and 1 or 3600
 	if elapsedSeconds >= minInterval then
-		lastSimulationTime = curTime
-		MacroGalaxyEngine.AdvanceMacroTick(elapsedSeconds / SECONDS_PER_DAY)
+		if elapsedSeconds > MAX_DAYS_PER_SLICE * SECONDS_PER_DAY then
+			catchupPending = true
+			stepMacroSimulationSlice(MAX_DAYS_PER_SLICE)
+		else
+			lastSimulationTime = curTime
+			catchupPending = false
+			MacroGalaxyEngine.AdvanceMacroTick(elapsedSeconds / SECONDS_PER_DAY, curTime)
+		end
 	end
 end
 
 local function onEnterSystem()
-	checkMacroSimulation(true)
+	if #activeCrises == 0 then
+		maintainGalaxyCrises(getTargetGalaxyCrises())
+	else
+		MacroGalaxyEngine.EnsureEnlistedFactionPresence()
+	end
+	local curTime = Game.time or 0
+	if lastSimulationTime <= 0 or curTime < lastSimulationTime then
+		lastSimulationTime = curTime
+		catchupPending = false
+		return
+	end
+	if (curTime - lastSimulationTime) >= 1.0 then
+		catchupPending = true
+	end
+end
+
+local okUi, pigui = pcall(require, 'pigui')
+if okUi and pigui and pigui.registerModule then
+	pigui.registerModule("game", {
+		id = "macro-sim-parallel-stepper",
+		draw = function()
+			if not Game.player or (Game.InHyperspace and Game.InHyperspace()) then return end
+			if Game.IsPaused and Game.IsPaused() then return end
+
+			local curTime = Game.time or 0
+			local hasSimCatchup = (lastSimulationTime > 0 and curTime > lastSimulationTime)
+				and (catchupPending or (curTime - lastSimulationTime) >= 3600)
+			local needsCrisisTopUp = (#activeCrises < getTargetGalaxyCrises())
+			if not hasSimCatchup and not needsCrisisTopUp then
+				if lastSimulationTime > 0 and curTime <= lastSimulationTime then
+					catchupPending = false
+				end
+				return
+			end
+
+			local wallNow = (pigui.getTime and pigui.getTime()) or 0
+			if wallNow > 0 and (wallNow - lastParallelSliceClock) < MIN_SLICE_INTERVAL_REAL_SEC then return end
+			lastParallelSliceClock = wallNow
+
+			if hasSimCatchup then
+				stepMacroSimulationSlice(MAX_DAYS_PER_SLICE)
+			elseif needsCrisisTopUp then
+				maintainGalaxyCrises(3)
+				syncCampaignsFromCrises()
+			end
+		end
+	})
 end
 
 Event.Register("onGameStart", function()
@@ -3716,7 +4339,7 @@ Event.Register("onGameStart", function()
 	if next(treatyMap) == nil then
 		seedMajorPowerTreaties()
 	end
-	maintainGalaxyCrises(getTargetGalaxyCrises())
+	maintainGalaxyCrises(math.min(getTargetGalaxyCrises(), 24))
 	syncCampaignsFromCrises()
 	if #expansionProjects == 0 then
 		local now = Game.time or 0
@@ -3732,10 +4355,22 @@ Event.Register("onGameStart", function()
 	if not macroTimerActive then
 		macroTimerActive = true
 		Timer:CallEvery(300, function()
-			if not Game.player then return false end
+			if not Game.player then
+				macroTimerActive = false
+				return true
+			end
+			if Game.InHyperspace and Game.InHyperspace() then
+				return false
+			end
 			checkMacroSimulation(false)
 			return false
 		end)
+	end
+end)
+
+Event.Register("onPlayerDocked", function()
+	if MacroGalaxyEngine.GetPendingCatchupDays() > 0.01 then
+		MacroGalaxyEngine.FlushPendingSimulation()
 	end
 end)
 
@@ -3761,6 +4396,8 @@ Event.Register("onGameEnd", function()
 	expansionProjects = {}
 	distantOutposts = {}
 	lastSimulationTime = 0
+	catchupPending = false
+	lastParallelSliceClock = 0
 	frontierExpansionAccum = 0
 	surveyorAccum = 0
 	diplomacyAccum = 0
@@ -3770,6 +4407,9 @@ Event.Register("onGameEnd", function()
 end)
 
 local function serialize()
+	if Game.player and not (Game.InHyperspace and Game.InHyperspace()) then
+		MacroGalaxyEngine.FlushPendingSimulation()
+	end
 	return {
 		activeCrises = activeCrises,
 		activeCampaigns = activeCampaigns,

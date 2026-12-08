@@ -175,6 +175,14 @@
     "description": "",
     "message": "Class 1 Hyperdrive"
   },
+  "DRIVE_RETROFIT_CLASS1": {
+    "description": "",
+    "message": "Class 1 Auxiliary Hyperdrive"
+  },
+  "DRIVE_RETROFIT_CLASS1_DESCRIPTION": {
+    "description": "",
+    "message": "Self-contained, bay-mounted Class 1 jump core designed to retrofit short-range hulls lacking a factory hyperdrive cradle. Occupies a Size 1 internal compartment with modest mass, power, and efficiency penalties compared to an integrated drive."
+  },
   "DRIVE_CLASS1_C": {
     "description": "",
     "message": "Class 1 Hyperdrive (Grade C)"
@@ -1233,11 +1241,27 @@
   },
   "TRADE_COMPUTER": {
     "description": "Ship equipment computing profitable commodities to trade between two systems",
-    "message": "Trade Computer"
+    "message": "Trade Computer Mk 1"
   },
   "TRADE_COMPUTER_DESCRIPTION": {
     "description": "",
-    "message": "Shows profitable commodities to trade between selected and current system"
+    "message": "Displays interstellar price averages in station markets and compares commodity profitability between two manually selected systems or stations."
+  },
+  "TRADE_COMPUTER_MK2": {
+    "description": "Mid-tier trade computer providing regional system-level market leads",
+    "message": "Trade Computer Mk 2"
+  },
+  "TRADE_COMPUTER_MK2_DESCRIPTION": {
+    "description": "",
+    "message": "Regional Market Scanner. Scans populated systems within 20 ly to highlight system-level import demand, local export opportunities, and active crises. Station inspection and route plotting remain manual."
+  },
+  "TRADE_COMPUTER_MK3": {
+    "description": "Top-tier trade computer providing station-to-station trade routing and auto-plotting",
+    "message": "Trade Computer Mk 3"
+  },
+  "TRADE_COMPUTER_MK3_DESCRIPTION": {
+    "description": "",
+    "message": "Commercial Trade Router. Scans individual starports within 30 ly for exact single-leg station-to-station profit, factoring in stock, cargo capacity, and credits, with one-click jump route plotting and starport auto-lock."
   },
   "UNIT_HYPERDRIVE_EFFICIENCY": {
     "description": "Fictional unit abbreviation for hyperdrive efficiency",

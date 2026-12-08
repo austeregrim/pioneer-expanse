@@ -8,8 +8,17 @@ loudnorm via ffmpeg, exporting 44.1 kHz mono Ogg Vorbis files into:
 """
 
 from pathlib import Path
+import argparse
+import asyncio
+import os
 import subprocess
 import tempfile
+
+import certifi
+import edge_tts
+
+if os.environ.get("SSL_CERT_FILE"):
+    certifi.where = lambda: os.environ["SSL_CERT_FILE"]
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 OUT_DIR = REPO_ROOT / "data" / "sounds" / "Voice" / "aria"
@@ -19,7 +28,7 @@ VOICE_RATE = "-7%"
 VOICE_PITCH = "-4Hz"
 
 PHRASES = {
-    "fsd_charging": "Frame Shift Drive charging.",
+    "fsd_charging": "Frameshift drive charging.",
     "fsd_engaged": "Supercruise engaged.",
     "fsd_disengaged": "Supercruise disengaged.",
     "fsd_emergency_drop": "Warning. Emergency drop initiated.",
@@ -34,7 +43,7 @@ PHRASES = {
     "wind_shear": "Caution. Severe wind shear ahead.",
     "turbulence": "Caution. Entering severe atmospheric turbulence.",
     "storm_advisory": "Advisory. Severe storm front ahead.",
-    "docking_granted": "Docking clearance granted.",
+    "docking_requested": "Docking clearance requested.",
     "landing_gear_down": "Landing gear deployed.",
     "landing_gear_up": "Landing gear retracted.",
 }
@@ -49,31 +58,31 @@ AUDIO_FILTER = (
 )
 
 
+async def synthesize_clip(text: str, mp3_path: Path) -> None:
+    communicate = edge_tts.Communicate(text, VOICE_NAME, rate=VOICE_RATE, pitch=VOICE_PITCH)
+    await communicate.save(str(mp3_path))
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--only", nargs="+", help="Regenerate only the specified clip IDs")
+    args = parser.parse_args()
+
+    selected = PHRASES
+    if args.only:
+        unknown = [k for k in args.only if k not in PHRASES]
+        if unknown:
+            raise SystemExit(f"Unknown clip IDs: {', '.join(unknown)}")
+        selected = {k: PHRASES[k] for k in args.only}
+
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmpdir:
         tmp = Path(tmpdir)
-        for clip_id, text in PHRASES.items():
+        for clip_id, text in selected.items():
             mp3_path = tmp / f"{clip_id}.mp3"
             ogg_path = OUT_DIR / f"voice_aria_{clip_id}.ogg"
             print(f"Synthesizing {clip_id}: {text!r}")
-            subprocess.run(
-                [
-                    "uvx",
-                    "--from",
-                    "edge-tts",
-                    "edge-tts",
-                    "--voice",
-                    VOICE_NAME,
-                    f"--rate={VOICE_RATE}",
-                    f"--pitch={VOICE_PITCH}",
-                    "--text",
-                    text,
-                    "--write-media",
-                    str(mp3_path),
-                ],
-                check=True,
-            )
+            asyncio.run(synthesize_clip(text, mp3_path))
             subprocess.run(
                 [
                     "ffmpeg",
@@ -96,7 +105,7 @@ def main() -> None:
                 ],
                 check=True,
             )
-    print(f"Generated {len(PHRASES)} voice clips in {OUT_DIR}")
+    print(f"Generated {len(selected)} voice clips in {OUT_DIR}")
 
 
 if __name__ == "__main__":

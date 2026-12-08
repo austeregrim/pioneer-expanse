@@ -290,6 +290,12 @@ local function drawInteractiveStockChart(canvasPos, width, height, history, time
 end
 
 local function drawStockExchange()
+	local okMacro, MacroEngine = pcall(require, 'modules.MacroGalaxy.MacroGalaxyEngine')
+	if okMacro and MacroEngine and MacroEngine.GetPendingCatchupDays and MacroEngine.FlushPendingSimulation then
+		if MacroEngine.GetPendingCatchupDays() > 0.1 then
+			MacroEngine.FlushPendingSimulation()
+		end
+	end
 	StockExchange.UpdateToCurrentTime()
 	ui.withFont(orbiteer.title, function()
 		ui.textColored(colors.uiPrimaryLight, "INTERSTELLAR STOCK & COMMODITY EXCHANGE (ISX)")
@@ -486,9 +492,11 @@ local function drawStockExchange()
 				if okDbg and DebugGalaxySim and DebugGalaxySim.flags and DebugGalaxySim.flags.showStockDrivers and StockExchange.GetStockDebugBreakdown then
 					local bd = StockExchange.GetStockDebugBreakdown(corp.ticker)
 					if bd then
-						ui.textColored(colors.alertYellow, string.format("[DEBUG] Base: %s (%+.1f%%) | Crisis: %+.2f%%/d | News: %+.2f%%/d | MeanRev: %+.2f%%/d | %s",
-							formatMoney(bd.basePrice), bd.pctVsBase or 0, bd.crisisDriftPct or 0, bd.newsDriftPct or 0, bd.meanReversionPct or 0,
-							#bd.drivers > 0 and table.concat(bd.drivers, "; ") or "No active drivers"))
+						ui.withStyleColors({ Text = colors.alertYellow }, function()
+							ui.textWrapped(string.format("[DEBUG] Base: %s (%+.1f%%) | Crisis: %+.2f%%/d | News: %+.2f%%/d | MeanRev: %+.2f%%/d | %s",
+								formatMoney(bd.basePrice), bd.pctVsBase or 0, bd.crisisDriftPct or 0, bd.newsDriftPct or 0, bd.meanReversionPct or 0,
+								#bd.drivers > 0 and table.concat(bd.drivers, "; ") or "No active drivers"))
+						end)
 					end
 				end
 
@@ -794,9 +802,11 @@ local function drawStockExchange()
 				if okDbg and DebugGalaxySim and DebugGalaxySim.flags and DebugGalaxySim.flags.showStockDrivers and StockExchange.GetStockDebugBreakdown then
 					local bd = StockExchange.GetStockDebugBreakdown(selectedLocal.ticker)
 					if bd then
-						ui.textColored(colors.alertYellow, string.format("[DEBUG] Base: %s (%+.1f%%) | Crisis: %+.2f%%/d | News: %+.2f%%/d | MeanRev: %+.2f%%/d | %s",
-							formatMoney(bd.basePrice), bd.pctVsBase or 0, bd.crisisDriftPct or 0, bd.newsDriftPct or 0, bd.meanReversionPct or 0,
-							#bd.drivers > 0 and table.concat(bd.drivers, "; ") or "No active drivers"))
+						ui.withStyleColors({ Text = colors.alertYellow }, function()
+							ui.textWrapped(string.format("[DEBUG] Base: %s (%+.1f%%) | Crisis: %+.2f%%/d | News: %+.2f%%/d | MeanRev: %+.2f%%/d | %s",
+								formatMoney(bd.basePrice), bd.pctVsBase or 0, bd.crisisDriftPct or 0, bd.newsDriftPct or 0, bd.meanReversionPct or 0,
+								#bd.drivers > 0 and table.concat(bd.drivers, "; ") or "No active drivers"))
+						end)
 					end
 				end
 
@@ -1094,9 +1104,11 @@ local function drawStockExchange()
 				if okDbg and DebugGalaxySim and DebugGalaxySim.flags and DebugGalaxySim.flags.showStockDrivers and StockExchange.GetStockDebugBreakdown then
 					local bd = StockExchange.GetStockDebugBreakdown(selectedHolding.ticker)
 					if bd then
-						ui.textColored(colors.alertYellow, string.format("[DEBUG] Base: %s (%+.1f%%) | Crisis: %+.2f%%/d | News: %+.2f%%/d | MeanRev: %+.2f%%/d | %s",
-							formatMoney(bd.basePrice), bd.pctVsBase or 0, bd.crisisDriftPct or 0, bd.newsDriftPct or 0, bd.meanReversionPct or 0,
-							#bd.drivers > 0 and table.concat(bd.drivers, "; ") or "No active drivers"))
+						ui.withStyleColors({ Text = colors.alertYellow }, function()
+							ui.textWrapped(string.format("[DEBUG] Base: %s (%+.1f%%) | Crisis: %+.2f%%/d | News: %+.2f%%/d | MeanRev: %+.2f%%/d | %s",
+								formatMoney(bd.basePrice), bd.pctVsBase or 0, bd.crisisDriftPct or 0, bd.newsDriftPct or 0, bd.meanReversionPct or 0,
+								#bd.drivers > 0 and table.concat(bd.drivers, "; ") or "No active drivers"))
+						end)
 					end
 				end
 

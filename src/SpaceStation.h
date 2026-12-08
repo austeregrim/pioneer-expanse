@@ -121,6 +121,8 @@ private:
 	void LockPort(const int bay, const bool lockIt);
 	double GetDockAnimStageDuration(const int bay, const DockStage stage) const;
 	double GetUndockAnimStageDuration(const int bay, const DockStage stage) const;
+	int GetATCVoiceIndex() const;
+	void EnqueueATCRadio(const char *category, int numVariants, const char *cooldownId, float cooldownSec, float preDelaySec) const;
 
 	struct shipDocking_t {
 		shipDocking_t() :

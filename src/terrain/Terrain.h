@@ -45,12 +45,14 @@ public:
 	}
 
 	virtual void GetHeights(const vector3d *vP, double *heightsOut, const size_t count) const = 0;
+	virtual void GetShoreField(const vector3d *vP, double *shoreOut, const size_t count) const { GetHeights(vP, shoreOut, count); }
 	virtual vector3d GetColor(const vector3d &p, double height, const vector3d &norm) const = 0;
 
 	virtual const char *GetHeightFractalName() const = 0;
 	virtual const char *GetColorFractalName() const = 0;
 
 	double GetMaxHeight() const { return m_maxHeight; }
+	double GetPlanetRadius() const { return m_planetRadius; }
 
 	Uint32 GetSurfaceEffects() const { return m_surfaceEffects; }
 
@@ -128,6 +130,10 @@ class TerrainHeightFractal : virtual public Terrain {
 public:
 	TerrainHeightFractal() = delete;
 	void GetHeights(const vector3d *vP, double *heightsOut, const size_t count) const final;
+	void GetShoreField(const vector3d *vP, double *shoreOut, const size_t count) const override
+	{
+		GetHeights(vP, shoreOut, count);
+	}
 	const char *GetHeightFractalName() const final;
 
 protected:
@@ -252,6 +258,21 @@ class TerrainColorStarWhiteDwarf;
 class TerrainColorTFGood;
 class TerrainColorTFPoor;
 class TerrainColorVolcanic;
+
+template <> void TerrainHeightFractal<TerrainHeightHillsDunes>::GetShoreField(const vector3d *vP, double *shoreOut, const size_t count) const;
+template <> void TerrainHeightFractal<TerrainHeightHillsRidged>::GetShoreField(const vector3d *vP, double *shoreOut, const size_t count) const;
+template <> void TerrainHeightFractal<TerrainHeightHillsRivers>::GetShoreField(const vector3d *vP, double *shoreOut, const size_t count) const;
+template <> void TerrainHeightFractal<TerrainHeightHillsNormal>::GetShoreField(const vector3d *vP, double *shoreOut, const size_t count) const;
+template <> void TerrainHeightFractal<TerrainHeightMountainsNormal>::GetShoreField(const vector3d *vP, double *shoreOut, const size_t count) const;
+template <> void TerrainHeightFractal<TerrainHeightMountainsRidged>::GetShoreField(const vector3d *vP, double *shoreOut, const size_t count) const;
+template <> void TerrainHeightFractal<TerrainHeightMountainsRivers>::GetShoreField(const vector3d *vP, double *shoreOut, const size_t count) const;
+template <> void TerrainHeightFractal<TerrainHeightMountainsVolcano>::GetShoreField(const vector3d *vP, double *shoreOut, const size_t count) const;
+template <> void TerrainHeightFractal<TerrainHeightMountainsRiversVolcano>::GetShoreField(const vector3d *vP, double *shoreOut, const size_t count) const;
+template <> void TerrainHeightFractal<TerrainHeightRuggedDesert>::GetShoreField(const vector3d *vP, double *shoreOut, const size_t count) const;
+template <> void TerrainHeightFractal<TerrainHeightBarrenRock>::GetShoreField(const vector3d *vP, double *shoreOut, const size_t count) const;
+template <> void TerrainHeightFractal<TerrainHeightBarrenRock2>::GetShoreField(const vector3d *vP, double *shoreOut, const size_t count) const;
+template <> void TerrainHeightFractal<TerrainHeightBarrenRock3>::GetShoreField(const vector3d *vP, double *shoreOut, const size_t count) const;
+template <> void TerrainHeightFractal<TerrainHeightMapped>::GetShoreField(const vector3d *vP, double *shoreOut, const size_t count) const;
 
 #ifdef _MSC_VER
 #pragma warning(default : 4250)

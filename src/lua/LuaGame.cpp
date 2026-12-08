@@ -560,6 +560,28 @@ static int l_game_get_date_time(lua_State *l)
 	return 6;
 }
 
+static int l_game_get_interpolated_time(lua_State *l)
+{
+	if (!Pi::game) {
+		LuaPush(l, 0.0);
+		return 1;
+	}
+	double t = Pi::game->GetTime();
+	if (!Pi::game->IsPaused()) {
+		const double step = double(Pi::game->GetTimeStep());
+		if (step > 0.0) {
+			t += double(Pi::GetGameTickAlpha()) * step;
+			if (Pi::game->IsHyperspace()) {
+				const double endTime = Pi::game->GetHyperspaceEndTime();
+				if (endTime > 0.0 && t > endTime)
+					t = endTime;
+			}
+		}
+	}
+	LuaPush(l, t);
+	return 1;
+}
+
 static int l_game_set_view(lua_State *l)
 {
 	if (!Pi::game) {
@@ -1207,6 +1229,7 @@ void LuaGame::Register()
 		{ "SetPlanetInspectorEnabled", l_game_set_planet_inspector_enabled },
 		{ "GetDateTime", l_game_get_date_time },
 		{ "GetPartsFromDateTime", l_game_get_parts_from_date_time },
+		{ "GetInterpolatedTime", l_game_get_interpolated_time },
 		{ "SetTimeAcceleration", l_game_set_time_acceleration },
 		{ "GetTimeAcceleration", l_game_get_time_acceleration },
 		{ "GetRequestedTimeAcceleration", l_game_get_requested_time_acceleration },

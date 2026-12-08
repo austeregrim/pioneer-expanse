@@ -673,9 +673,13 @@ end
 
 -- Hook game events to verify draw timing continuously
 local function checkDrawTick()
+	if Game.InHyperspace and Game.InHyperspace() then
+		return false
+	end
 	if Game.time then
 		NavLocusLottery.CheckDraw(Game.time)
 	end
+	return false
 end
 
 Event.Register("onGameStart", function()

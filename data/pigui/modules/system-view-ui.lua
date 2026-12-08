@@ -576,12 +576,64 @@ local economyView = {
 	icon = icons.money,
 	tooltip = luc.ECONOMY_TRADE,
 	exclusive = true,
+	mode = "compare",
 
 	drawTitle = function()
 		ui.text(luc.ECONOMY_TRADE)
+		local tier = Game.player and (Game.player["trade_computer_cap"] or 0) or 0
+		if tier > 0 then
+			local badge = string.format("Mk %d", tier)
+			local badgeW = ui.calcTextSize(badge).x
+			ui.sameLine(ui.getContentRegion().x - badgeW, 0)
+			ui.textColored(colors.fontDim, badge)
+		end
 	end,
 
-	drawBody = function()
+	drawBody = function(self)
+		local tier = Game.player and (Game.player["trade_computer_cap"] or 0) or 0
+		if self.mode == "stations" and tier < 2 then
+			self.mode = "compare"
+		end
+
+		ui.horizontalGroup(function()
+			local cmpVar = (self.mode == "compare") and ui.theme.buttonColors.selected or ui.theme.buttonColors.default
+			if ui.button("Compare##svEconCmp", Vector2(0, 0), cmpVar, "Manual system/station comparison (Mk 1+)") then
+				self.mode = "compare"
+			end
+
+			local stEnabled = tier >= 2
+			local stVar = not stEnabled and ui.theme.buttonColors.disabled
+				or (self.mode == "stations" and ui.theme.buttonColors.selected or ui.theme.buttonColors.default)
+			local stTip = stEnabled
+				and "Rank all starports in this system by best sell/buy price (Mk 2+)"
+				or "Requires Trade Computer Mk 2+"
+			if ui.button("Stations (Mk 2+)##svEconSt", Vector2(0, 0), stVar, stTip) and stEnabled then
+				self.mode = "stations"
+			end
+		end)
+		ui.separator()
+		ui.spacing()
+
+		if self.mode == "stations" then
+			systemEconView:drawSystemStationFinder(
+				systemView:GetSystem(),
+				function(sbody)
+					systemView:SetSelectedObject(Projectable.OBJECT, Projectable.SYSTEMBODY, sbody)
+				end,
+				function(sbody)
+					if sbody.physicsBody then
+						Game.player:SetNavTarget(sbody.physicsBody)
+						CrossSystemNav.ClearPendingTarget()
+						ui.playSfx("OK")
+					elseif sbody.path then
+						CrossSystemNav.SetPendingTarget(sbody)
+						ui.playSfx("OK")
+					end
+				end
+			)
+			return
+		end
+
 		local selected = systemView:GetSelectedObject().ref ---@type SystemBody?
 		local docked = Game.player:GetDockedWith()
 		local current

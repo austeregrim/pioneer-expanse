@@ -1545,6 +1545,9 @@ local function ensurePoller()
 			pollerActive = false
 			return true
 		end
+		if Game.InHyperspace and Game.InHyperspace() then
+			return false
+		end
 		checkOverdueOrders()
 		for _, entry in pairs(activeOrders) do
 			if entry.order then

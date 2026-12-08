@@ -531,29 +531,35 @@ local function drawInterCastNews()
 
 					-- Regional Commodity & Tax Impact Advisory Card if this system has an active crisis
 					local okMacro, MacroEngine = pcall(require, 'modules.MacroGalaxy.MacroGalaxyEngine')
+					if okMacro and MacroEngine and MacroEngine.GetPendingCatchupDays and MacroEngine.FlushPendingSimulation then
+						if MacroEngine.GetPendingCatchupDays() > 0.1 then
+							MacroEngine.FlushPendingSimulation()
+						end
+					end
 					local sysCrisis = okMacro and MacroEngine and MacroEngine.GetCrisisForSystem(activeArticle.system)
 					if sysCrisis then
 						ui.spacing()
 						ui.spacing()
-						ui.child("CrisisEconCard", Vector2(textWidth, 90), nil, commsChildFlags, function()
+						ui.child("CrisisEconCard", Vector2(textWidth, 0), nil, ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders', 'AutoResizeY' }, function()
 							ui.textColored(colors.alertYellow, string.format("GALACTIC ECONOMIC INTELLIGENCE ADVISORY — %s SYSTEM:", string.upper(activeArticle.system)))
 							ui.separator()
-							if sysCrisis.type == "TARIFF_WAR" then
-								ui.textColored(colors.white, "· Retaliatory Customs Tariffs: +25% to +40% Import Surcharge on High-Tech & Machinery.")
-								ui.textColored(colors.white, "· System Tax Authority: Retaliatory import customs surcharge active (+10.0% system tax rate).")
-							elseif sysCrisis.type == "BLOCKADE" then
-								ui.textColored(colors.white, "· Naval Exclusion Zone: Starports offering +65% to +110% relief bounty to blockade runners.")
-								ui.textColored(colors.white, "· System Tax Authority: Emergency naval blockade defense levy active (+5.0% system tax rate).")
-							elseif sysCrisis.type == "OUTBREAK" then
-								ui.textColored(colors.white, "· Medical Emergency: Vaccines, medicines, and air scrubbers purchasing at 2.2x to 2.8x standard margin.")
-							elseif sysCrisis.type == "FAMINE" then
-								ui.textColored(colors.white, "· Caloric Shortage: Starports paying 2.2x to 2.8x emergency tenders for grain, meat, and fertilizers.")
-							elseif sysCrisis.type == "SUPPLY_GLUT" then
-								ui.textColored(colors.white, "· Inventory Overhang: Spot raw ore and metal prices crushed -55% below baseline.")
-								ui.textColored(colors.white, "· System Tax Authority: Emergency trade stimulus tax rebate (-2.0% tax relief).")
-							elseif sysCrisis.type == "MINERAL_RUSH" then
-								ui.textColored(colors.white, "· Mining Speculation: Mining machinery in surging demand; raw metal refiners actively buying.")
-							else
+							local commFx = MacroEngine.GetCommodityEffectsForCrisis and MacroEngine.GetCommodityEffectsForCrisis(sysCrisis) or {}
+							local taxFx = MacroEngine.GetTaxEffectForCrisis and MacroEngine.GetTaxEffectForCrisis(sysCrisis) or nil
+							local piracyFx = MacroEngine.GetPiracyEffectForCrisis and MacroEngine.GetPiracyEffectForCrisis(sysCrisis) or nil
+							local hasAny = false
+							for _, cf in ipairs(commFx) do
+								hasAny = true
+								ui.textWrapped(string.format("· %s: %s", cf.label or "Commodities", cf.note or ""))
+							end
+							if taxFx and taxFx.note then
+								hasAny = true
+								ui.textWrapped("· System Tax Authority: " .. taxFx.note)
+							end
+							if piracyFx and piracyFx.note then
+								hasAny = true
+								ui.textWrapped("· Security & Transit Risk: " .. piracyFx.note)
+							end
+							if not hasAny then
 								ui.textColored(colors.white, string.format("· Active Regional Crisis: %s (Severity Level %d)", sysCrisis.type, sysCrisis.severity or 1))
 							end
 						end)

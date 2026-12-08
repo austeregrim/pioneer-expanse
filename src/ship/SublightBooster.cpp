@@ -60,7 +60,7 @@ bool SublightBooster::TriggerBoostCell()
 		Player *player = static_cast<Player *>(m_ship);
 		if (!player->GetMaterials().ConsumeConsumable("overdrive_boost_cell", 1))
 			return false;
-		Sound::BodyMakeNoise(m_ship, "Thruster_Medium", 0.9f);
+		Sound::PlaySfx("Booster_Engage", 0.95f, 0.95f, 0);
 	}
 
 	m_heat = 0.0f;
@@ -92,12 +92,20 @@ void SublightBooster::Update(float timeStep)
 	const bool wasActive = m_active;
 	StepState(timeStep, m_inputHeld, canBoost, accelMult);
 
+	if (wasActive && !m_active && m_overheated && m_ship->IsType(ObjectType::PLAYER)) {
+		Sound::PlaySfx("warning", 0.35f, 0.35f, 0);
+	}
+
 	if (!m_active || accelMult <= 0.0 || timeStep <= 0.0f) {
 		return;
 	}
 
 	if (!wasActive) {
-		Sound::BodyMakeNoise(m_ship, "Thruster_Large", 0.7f);
+		if (m_ship->IsType(ObjectType::PLAYER)) {
+			Sound::PlaySfx("Booster_Engage", 0.85f, 0.85f, 0);
+		} else {
+			Sound::BodyMakeNoise(m_ship, "Booster_Engage", 0.85f);
+		}
 	}
 
 	// Scale base booster accel mildly by ship forward thrust-to-mass ratio, clamped cleanly.

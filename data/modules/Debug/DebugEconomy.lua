@@ -237,3 +237,17 @@ debugView.registerTab("debug-economy", {
 		drawIndustries(sbody, econ)
 	end
 })
+
+local debugSystemEconView = nil
+
+debugView.registerTab("debug-trade-finder", {
+	label = "Trade Finder Debug",
+	icon = icons.money,
+	show = function() return Game.player ~= nil end,
+	draw = function(self)
+		if not debugSystemEconView then
+			debugSystemEconView = require 'pigui.modules.system-econ-view'.New()
+		end
+		debugSystemEconView:drawSystemFinder()
+	end
+})

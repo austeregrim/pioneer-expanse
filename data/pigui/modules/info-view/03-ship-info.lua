@@ -26,7 +26,7 @@ local function shipStats()
 	local shipDef       =  ShipDef[player.shipId]
 	local hullConfig    =  HullConfig.GetHullConfig(player.shipId)
 	local shipLabel     =  player:GetLabel()
-	local hyperdrive    =  equipSet:GetInstalledOfType("hyperdrive")[1]
+	local hyperdrive    =  player:GetInstalledHyperdrive()
 	local frontWeapon   =  equipSet:GetInstalledOfType("weapon")[1]
 	local rearWeapon    =  equipSet:GetInstalledOfType("weapon")[2]
 	local cabinEmpty    =  Passengers.CountFreeBerths(player)

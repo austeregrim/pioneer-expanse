@@ -53,7 +53,7 @@ function ComponentIntegrity.ClassifyEquipment(equip, slotId)
 		return "thrusters", "Thrusters", true
 	elseif slotType:match("^reactor") then
 		return "reactor", "Reactor", true
-	elseif slotType:match("^hyperdrive") then
+	elseif slotType:match("^hyperdrive") or slotType:match("^internal%.hyperdrive") then
 		return "hyperdrive", "Hyperdrive", true
 	elseif slotType:match("^shield") then
 		return "shields", "Shield Generator", true

@@ -158,9 +158,12 @@ local CrewRoster = {}
 --
 ---@return Equipment.HyperdriveType? hyperdrive
 function Ship:GetInstalledHyperdrive()
+	local equipSet = self:GetComponent("EquipSet")
 	---@type Equipment.HyperdriveType[]
-	local drives = self:GetComponent("EquipSet"):GetInstalledOfType("hyperdrive")
-	return drives[1]
+	local drives = equipSet:GetInstalledOfType("hyperdrive")
+	if drives[1] then return drives[1] end
+	local retrofitDrives = equipSet:GetInstalledOfType("internal.hyperdrive")
+	return retrofitDrives[1]
 end
 
 

@@ -253,7 +253,7 @@ function PowerBudget.Recalculate(ship)
 
 		if info.isWeapon and gunManager and type(info.slotId) == "string" then
 			gunManager:SetWeaponPowerOffline(info.slotId, info.offline)
-		elseif slotTypeMatches(st, "hyperdrive") then
+		elseif slotTypeMatches(st, "hyperdrive") or slotTypeMatches(st, "internal.hyperdrive") then
 			if info.offline then fsdOff = true end
 		elseif slotTypeMatches(st, "thruster") then
 			thrusterCount = thrusterCount + 1

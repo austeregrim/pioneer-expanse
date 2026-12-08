@@ -71,6 +71,16 @@ Equipment.Register("hyperspace.hyperdrive_7", HyperdriveType.New {
 	icon_name="equip_hyperdrive"
 })
 
+-- Bay-mounted retrofit hyperdrive for short-range hulls without a factory hyperdrive slot
+Equipment.Register("hyperspace.hyperdrive_retrofit_1", HyperdriveType.New {
+	l10n_key = "DRIVE_RETROFIT_CLASS1", fuel = Commodities.hydrogen,
+	slot = { type = "internal.hyperdrive", size = 1 },
+	mass = 2.0, volume = 3.0, power_draw = 0.65, default_priority = 4, capabilities = { hyperclass = 1 },
+	fuel_resv_size = 1, factor_eff = 52, factor_time = 0.85,
+	price = 4200, purchasable = true, tech_level = 3,
+	icon_name = "equip_hyperdrive"
+})
+
 --
 -- Upgraded Civilian Drives (Grade C / B / A)
 --

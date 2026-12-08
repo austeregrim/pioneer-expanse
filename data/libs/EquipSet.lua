@@ -37,6 +37,11 @@ local POWER_EXEMPT_CAPS = {
 	ecm_recharge = true,
 }
 
+-- Capabilities that take the highest installed tier rather than summing across modules
+local MAX_CAPS = {
+	trade_computer = true,
+}
+
 -- Function: SlotTypeMatches
 --
 -- Static helper function that performs filtering of slot type identifiers.
@@ -461,9 +466,34 @@ function EquipSet:CanInstallInSlot(slotHandle, equipment)
 	local equipped = self:GetItemInSlot(slotHandle)
 	local freeVolume = self:GetFreeVolume() + (equipped and equipped.volume or 0)
 
-	return (equipment.slot or false)
+	if not (equipment.slot
 		and EquipSet.CompatibleWithSlot(equipment, slotHandle)
-		and (freeVolume >= equipment.volume)
+		and (freeVolume >= equipment.volume))
+	then
+		return false
+	end
+
+	if equipment.capabilities and (equipment.capabilities.hyperclass or 0) > 0 then
+		if slotTypeMatches(equipment.slot.type, "internal.hyperdrive") and #self:GetAllSlotsOfType("hyperdrive") > 0 then
+			return false
+		end
+
+		for _, item in pairs(self.installed) do
+			if item ~= equipped and item.capabilities and (item.capabilities.hyperclass or 0) > 0 then
+				return false
+			end
+		end
+	end
+
+	if equipment.capabilities and (equipment.capabilities.trade_computer or 0) > 0 then
+		for _, item in pairs(self.installed) do
+			if item ~= equipped and item.capabilities and (item.capabilities.trade_computer or 0) > 0 then
+				return false
+			end
+		end
+	end
+
+	return true
 end
 
 -- Method: CanInstallLoose
@@ -631,7 +661,11 @@ function EquipSet:SyncPoweredCapabilities()
 				if not POWER_EXEMPT_CAPS[k] then
 					self.poweredCapKeys[k] = true
 					if not equip.powerOffline then
-						totals[k] = (totals[k] or 0) + v
+						if MAX_CAPS[k] then
+							totals[k] = math.max(totals[k] or 0, v)
+						else
+							totals[k] = (totals[k] or 0) + v
+						end
 					end
 				end
 			end

@@ -14,7 +14,8 @@ namespace Sound {
 
 	enum {
 		OP_REPEAT = (1 << 0),
-		OP_STOP_AT_TARGET_VOLUME = (1 << 1)
+		OP_STOP_AT_TARGET_VOLUME = (1 << 1),
+		OP_VOICE = (1 << 2)
 	};
 	typedef uint32_t Op;
 

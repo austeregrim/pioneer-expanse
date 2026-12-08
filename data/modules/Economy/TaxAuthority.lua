@@ -289,10 +289,11 @@ local function getSystemModifier(systemName)
 		if crisis.type == "TARIFF_WAR" then
 			local tariffSurcharge = ((crisis.severity or 1) >= 2) and 0.10 or 0.05
 			mod = mod + tariffSurcharge
-		elseif crisis.type == "BLOCKADE" then
-			mod = mod + 0.05
-		elseif crisis.type == "SUPPLY_GLUT" then
-			mod = mod - 0.02
+		elseif MacroEngine.GetTaxEffectForCrisis then
+			local taxFx = MacroEngine.GetTaxEffectForCrisis(crisis)
+			if taxFx and taxFx.rateDeltaPct then
+				mod = mod + (taxFx.rateDeltaPct / 100.0)
+			end
 		end
 	end
 
@@ -1400,6 +1401,9 @@ Event.Register("onGameStart", function()
 			if not Game.player then
 				taxTimerActive = false
 				return true
+			end
+			if Game.InHyperspace and Game.InHyperspace() then
+				return false
 			end
 			TaxAuthority.ProcessQuarterlyRollover()
 			return false

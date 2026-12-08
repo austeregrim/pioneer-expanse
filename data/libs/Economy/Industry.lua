@@ -243,7 +243,7 @@ function Industry.GenerateIndustries(sbody, tags, sizeClass, rand, supply, deman
 
 			if do_build then
 
-				print('building follow-on industry {} after {} at station {}' % { def.id, id, sbody.name })
+				-- print('building follow-on industry {} after {} at station {}' % { def.id, id, sbody.name })
 
 				utils.remove_elem(avail_industries, def.id)
 				table.insert(industries, def.id)

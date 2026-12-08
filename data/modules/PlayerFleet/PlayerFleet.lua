@@ -1319,7 +1319,7 @@ end
 applyOOSHyperjumpWear = function(entry, jumpDurationSec)
 	applyEquipmentWear(entry, function(proto, eq)
 		local slotType = (proto and proto.slot and proto.slot.type) or ""
-		local isHd = slotType:match("^hyperdrive") ~= nil
+		local isHd = (slotType:match("^hyperdrive") ~= nil) or (slotType:match("^internal%.hyperdrive") ~= nil)
 		return ComponentIntegrity.ComputeHyperjumpWear(jumpDurationSec or 3600, isHd, eq.id)
 	end)
 end
@@ -2606,7 +2606,7 @@ end
 
 getSystemCommodityPrice = function(sys, comm)
 	local ok, price = pcall(function()
-		return Economy.GetMarketPrice(comm.price, sys:GetCommodityBasePriceAlterations(comm.name))
+		return Economy.GetMarketPrice(comm.price, Economy.GetSystemCommodityPriceMod(sys, comm.name))
 	end)
 	if ok and price then return math.max(1, math.floor(price)) end
 	return math.max(1, math.floor(comm.price or 10))
@@ -2889,8 +2889,16 @@ local function getEffectiveStationCommodityQuote(sysOrMeta, stationPath, comm, n
 	local sellPrice = math.max(1, math.floor(basePrice * sellSatMult * crisisSellMult + 0.5))
 	local availStock = math.max(0, math.floor(capScale * 0.85 + netSupply))
 
+	-- Respect station trade permissions (Major Imports & pure consumers do not sell to haulers)
+	if Economy and Economy.GetStationTradePermissions and stationPath then
+		local okPerm, canSellToPlayer = pcall(Economy.GetStationTradePermissions, stationPath, comm.name)
+		if okPerm and canSellToPlayer == false then
+			availStock = 0
+		end
+	end
+
 	-- If live Economy persistent market exists for this station, use its actual stock count
-	if preFetchedMarket ~= false then
+	if availStock > 0 and preFetchedMarket ~= false then
 		local mkt = preFetchedMarket
 		if mkt == nil and Economy and Economy.GetStationMarket and stationPath then
 			local okM, resM = pcall(function() return Economy.GetStationMarket(stationPath) end)

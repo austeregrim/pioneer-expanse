@@ -1318,6 +1318,9 @@ Event.Register("onGameStart", function()
 				wireTimerActive = false
 				return true
 			end
+			if Game.InHyperspace and Game.InHyperspace() then
+				return false
+			end
 			InterCast.UpdateWireToTime(Game.time or 0)
 			return false
 		end)

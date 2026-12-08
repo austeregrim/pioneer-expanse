@@ -86,3 +86,20 @@ void TerrainHeightFractal<TerrainHeightMapped>::GetHeights(const vector3d *vP, d
 		heightsOut[i] = (v < 0 ? 0 : (v * m_invPlanetRadius));
 	}
 }
+
+template <>
+void TerrainHeightFractal<TerrainHeightMapped>::GetShoreField(const vector3d *vP, double *shoreOut, const size_t count) const
+{
+	for (size_t i = 0; i < count; i++) {
+		const vector3d &p = vP[i];
+		double v = BiCubicInterpolation(p);
+		if ((m_icyness * 0.5) + (fabs(p.y * p.y * p.y * 0.38)) > 0.6) {
+			const double vPos = std::max(v, 0.0);
+			double h = Clamp(1.0 - (vPos * 10.0), 0.0, 1.0) * voronoiscam_octavenoise(m_fracdef[5], 0.5, p);
+			h *= h * h * 2.0;
+			h -= 3.0;
+			v += h * Clamp((v + 5.0) / 5.0, 0.0, 1.0);
+		}
+		shoreOut[i] = v * m_invPlanetRadius;
+	}
+}

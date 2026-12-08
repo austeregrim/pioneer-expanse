@@ -126,21 +126,24 @@ private:
 
 	struct PatchVBOData {
 		PatchVBOData() = delete;
-		PatchVBOData(double* h, vector3f* n, Color3ub* c)
+		PatchVBOData(double* h, vector3f* n, Color3ub* c, float* sd)
 		{
 			m_heights.reset(h);
 			m_normals.reset(n);
 			m_colors.reset(c);
+			m_shoreDists.reset(sd);
 		}
 		~PatchVBOData() {
 			m_heights.reset();
 			m_normals.reset();
 			m_colors.reset();
+			m_shoreDists.reset();
 			m_patchMesh.reset();
 		}
 		std::unique_ptr<double[]> m_heights;
 		std::unique_ptr<vector3f[]> m_normals;
 		std::unique_ptr<Color3ub[]> m_colors;
+		std::unique_ptr<float[]> m_shoreDists;
 		std::unique_ptr<Graphics::MeshObject> m_patchMesh;
 	};
 

@@ -1941,6 +1941,20 @@ void Ship::DoThrusterSounds() const
 		angThrustSnd.Play("Thruster_Small", 0.0f, 0.0f, Sound::OP_REPEAT);
 		angThrustSnd.VolumeAnimate(angthrust, angthrust, 5.0f, 5.0f);
 	}
+
+	static Sound::Event boosterLoopSnd;
+	const bool boostActive = !IsDead() && (GetFlightState() == FLYING) && m_sublightBooster && m_sublightBooster->IsActive();
+	const bool overdrive = boostActive && (m_sublightBooster->GetOverdriveTimer() > 0.0f);
+	const float boostEnv = Pi::game->GetWorldView()->shipView->IsExteriorView() ? 1.0f : 0.72f;
+	const float targetBoostVol = boostActive ? Clamp((overdrive ? 0.95f : 0.78f) * boostEnv, 0.0f, 1.0f) : 0.0f;
+	if (targetBoostVol > 0.01f) {
+		if (!boosterLoopSnd.IsPlaying()) {
+			boosterLoopSnd.Play("Booster_Loop", 0.05f, 0.05f, Sound::OP_REPEAT);
+		}
+		boosterLoopSnd.VolumeAnimate(targetBoostVol, targetBoostVol, 6.0f, 6.0f);
+	} else if (boosterLoopSnd.IsPlaying()) {
+		boosterLoopSnd.FadeOut(4.5f, Sound::OP_REPEAT);
+	}
 }
 
 // for timestep changes, to stop autopilot overshoot

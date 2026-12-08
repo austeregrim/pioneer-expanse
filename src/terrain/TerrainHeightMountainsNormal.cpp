@@ -139,3 +139,12 @@ void TerrainHeightFractal<TerrainHeightMountainsNormal>::GetHeights(const vector
 		heightsOut[i] = (n > 0.0 ? n : 0.0);
 	}
 }
+
+template <>
+void TerrainHeightFractal<TerrainHeightMountainsNormal>::GetShoreField(const vector3d *vP, double *shoreOut, const size_t count) const
+{
+	for (size_t i = 0; i < count; i++) {
+		const vector3d &p = vP[i];
+		shoreOut[i] = octavenoise(m_fracdef[0], 0.7 * ridged_octavenoise(m_fracdef[8], 0.58, p), p) - m_sealevel * 0.65 - (m_fracdef[0].amplitude * m_sealevel * 0.5);
+	}
+}
