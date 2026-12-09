@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="45%" r="65%">
+      <stop offset="0%" stop-color="#311d13"/>
+      <stop offset="100%" stop-color="#150d09"/>
+    </radialGradient>
+    <linearGradient id="plate" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffa97a"/>
+      <stop offset="100%" stop-color="#b84814"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="10" fill="url(#bg)" stroke="#ff7f3f" stroke-width="2" stroke-opacity="0.75"/>
+  <!-- Fractured angular composite hull plate shards -->
+  <polygon points="15,15 38,13 31,32 13,27" fill="url(#plate)" stroke="#ffd0b5" stroke-width="1.4"/>
+  <polygon points="41,17 52,29 44,47 33,34" fill="#d95f24" stroke="#ffd0b5" stroke-width="1.4"/>
+  <polygon points="15,33 30,36 37,51 17,49" fill="#9c3c0e" stroke="#ff9659" stroke-width="1.4"/>
+</svg>

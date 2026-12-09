@@ -50,6 +50,8 @@ local target = nil
 local patrolTimerActive = false
 local activeEscortShip = nil
 local escortCooldownUntil = 0
+local lastRestrictionsMsgTime = 0
+local lastFiringMsgTime = 0
 
 local function installEquipment(ship, equipId, replaceSlotType)
 	local equipSet = ship:GetComponent("EquipSet")
@@ -112,19 +114,64 @@ local function getPatrolHubCandidates(ship, currentPort)
 	return pool
 end
 
+local THRUSTER_UP = Engine.GetEnumValue('ShipTypeThruster', 'UP')
+
+local function isPortAcceptableForOfficer(port, ship)
+	if not port or not port:exists() or not ship or not ship:exists() then return false end
+	if port.type == 'STARPORT_ORBITAL' then return true end
+	local sbody = port.path and port.path:GetSystemBody()
+	local parent = sbody and sbody.parent
+	if not parent then return false end
+	local bellyThrust = ship.GetThrusterAcceleration and ship:GetThrusterAcceleration(THRUSTER_UP) or 0
+	if bellyThrust <= (parent.gravity or 0) * 1.05 then return false end
+	if parent.hasAtmosphere then
+		if (ship["atmo_shield_cap"] or 0) <= 0 then return false end
+		local pressLimit = ship.GetAtmosphericPressureLimit and ship:GetAtmosphericPressureLimit() or 1.0
+		if (parent.surfacePressure or 0) > pressLimit * 0.98 then return false end
+	end
+	return true
+end
+
+local function findAcceptableRefuelPort(ship)
+	if not Game.system or not ship or not ship:exists() then return nil end
+	local allStations = Game.system:GetStationPaths() or {}
+	local bestOrbital, bestOrbDist
+	local bestSurface, bestSurfDist
+	for _, path in ipairs(allStations) do
+		local body = Space.GetBody(path.bodyIndex)
+		if isPortAcceptableForOfficer(body, ship) then
+			local d = ship:DistanceTo(body)
+			local hasDock = (body.freeDocks or 0) >= 1
+			local scoreDist = hasDock and d or (d + 1.0e12)
+			if body.type == "STARPORT_ORBITAL" then
+				if not bestOrbDist or scoreDist < bestOrbDist then
+					bestOrbital, bestOrbDist = body, scoreDist
+				end
+			else
+				if not bestSurfDist or scoreDist < bestSurfDist then
+					bestSurface, bestSurfDist = body, scoreDist
+				end
+			end
+		end
+	end
+	return bestOrbital or bestSurface
+end
+
 local function assignSupercruiseRoute(ship)
 	if not Game.system or not ship or not ship:exists() then return end
 	local st = patrolState[ship] or { mode = 'lane', lastPort = nil }
 	patrolState[ship] = st
+	st.patrolLegs = (st.patrolLegs or 0) + 1
 
 	local hubs = getPatrolHubCandidates(ship, st.lastPort)
 	local stars = Game.system:GetStars()
 	local primaryStar = stars and stars[1] and stars[1].body
 
-	if st.mode == 'lane' and st.lastPort == nil and Engine.rand:Number(1) < 0.30 then
+	if st.patrolLegs >= 4 and Engine.rand:Number(1) < 0.45 then
 		for _, h in ipairs(hubs) do
-			if h.isOrbital and (h.body.freeDocks or 0) >= 3 and ship:DistanceTo(h.body) < 3.0e9 then
+			if h.isOrbital and (h.body.freeDocks or 0) >= 3 and isPortAcceptableForOfficer(h.body, ship) then
 				st.mode = 'docking'
+				st.patrolLegs = 0
 				st.lastPort = h.body
 				ship:AIDockWith(h.body)
 				return
@@ -189,6 +236,7 @@ local function clearOfficerState(p, st)
 	end
 	st.lockedTarget = nil
 	st.pursuedTarget = nil
+	st.pursuitStartTime = nil
 	st.targetScore = 0
 	st.warnStage = 0
 	st.warnDeadline = 0
@@ -197,13 +245,69 @@ local function clearOfficerState(p, st)
 	st.actionKind = nil
 end
 
+local function sendOfficerToRefuel(officer, st, emergency)
+	if not officer or not officer:exists() or not st then return false end
+	clearOfficerState(officer, st)
+	if officer.SetHardpointsDeployed and officer:AreHardpointsDeployed() then
+		officer:SetHardpointsDeployed(false)
+	end
+	if emergency and not st.emergencyRefuelUsed then
+		officer:SetFuelPercent(15)
+		st.emergencyRefuelUsed = true
+	end
+	local port = findAcceptableRefuelPort(officer)
+	if port and port:exists() then
+		st.mode = 'refueling'
+		st.lastPort = port
+		officer:AIDockWith(port)
+		return true
+	end
+	return false
+end
+
+local function isOfficerCombatReady(officer, st)
+	if not officer or not officer:exists() then return false end
+	if st and (st.mode == 'refueling' or st.mode == 'docked') then return false end
+	local fs = officer:GetFlightState()
+	if fs ~= "FLYING" and fs ~= "SUPERCRUISE" then return false end
+	if officer.GetCurrentAICommand and officer:GetCurrentAICommand() == "CMD_DEPART" then return false end
+	if (officer.hullPercent or 100) < 35 then return false end
+	return true
+end
+
 local attackShip = function(ship)
+	if not ship or not ship:exists() then return false end
+	local tfs = ship:GetFlightState()
+	if tfs == "DOCKED" or tfs == "DOCKING" or tfs == "UNDOCKING" or tfs == "LANDED" or tfs == "HYPERSPACE" then
+		return false
+	end
+	local dispatched = 0
 	for i = 1, #patrol do
-		if patrol[i]:exists() then
-			patrol[i]:AIKill(ship)
+		local p = patrol[i]
+		local st = p and patrolState[p]
+		if isOfficerCombatReady(p, st) then
+			local inRange = (p:DistanceTo(ship) <= lawEnforcedRange) or (st and st.lockedTarget == ship)
+			if inRange then
+				if st then
+					st.lockedTarget = ship
+					st.actionKind = "wanted"
+					st.mode = 'pursue_wanted'
+					st.pursuedTarget = ship
+					st.pursuitStartTime = Game.time
+				end
+				if p:GetFlightState() == "SUPERCRUISE" and p.AcquireSupercruiseLock then
+					p:AcquireSupercruiseLock(ship)
+				end
+				p:AIKill(ship)
+				dispatched = dispatched + 1
+			end
 		end
 	end
-	target = ship
+	if dispatched > 0 then
+		target = ship
+		return true
+	end
+	return false
 end
 
 local function getStandingScanChance(ship)
@@ -261,8 +365,9 @@ local function executeCargoScan(policeShip, suspect)
 			Legal:recordPoliceCitation(suspect, "TRADING_ILLEGAL_GOODS", newfine)
 			local _, totalFine = PlayerState.GetCrimeOutstanding()
 			if totalFine > maxFineTolerated then
-				attackShip(suspect)
-				Comms.ImportantMessage(l["POLICE_TAUNT_" .. Engine.rand:Integer(1, MissionUtils.getNumberOfFlavours(l, "POLICE_TAUNT"))], policeShip.label)
+				if attackShip(suspect) then
+					Comms.ImportantMessage(l["POLICE_TAUNT_" .. Engine.rand:Integer(1, MissionUtils.getNumberOfFlavours(l, "POLICE_TAUNT"))], policeShip.label)
+				end
 			end
 		else
 			Comms.ImportantMessage(l.NOTHING_DETECTED, policeShip.label)
@@ -270,9 +375,10 @@ local function executeCargoScan(policeShip, suspect)
 	elseif detected then
 		local bounty = math.floor(1500 + illegalValue * 0.25)
 		suspect:SetWanted(true, bounty)
-		Comms.ImportantMessage(string.format("Contraband detected aboard %s. Engaging hostile.", suspect:GetLabel()), policeShip.label)
-		piracy = true
-		attackShip(suspect)
+		if attackShip(suspect) then
+			Comms.ImportantMessage(string.format("Contraband detected aboard %s. Engaging hostile.", suspect:GetLabel()), policeShip.label)
+			piracy = true
+		end
 	end
 end
 
@@ -281,7 +387,11 @@ local function evaluateCandidateForOfficer(officer, s, xpRequired, policeId, now
 		return nil, 0
 	end
 	local fs = s:GetFlightState()
-	if fs == "DOCKED" or fs == "LANDED" or fs == "HYPERSPACE" then
+	if fs == "DOCKED" or fs == "DOCKING" or fs == "UNDOCKING" or fs == "LANDED" or fs == "HYPERSPACE" then
+		return nil, 0
+	end
+	local ost = patrolState[officer]
+	if ost and ost.ignoredTargets and ost.ignoredTargets[s] and now < ost.ignoredTargets[s] then
 		return nil, 0
 	end
 
@@ -342,10 +452,32 @@ end
 
 local function processOfficerTick(officer, xpRequired, policeId, now)
 	if not officer or not officer:exists() then return end
-	if officer:GetFlightState() == "DOCKED" or officer:GetFlightState() == "HYPERSPACE" then return end
+	local ofs = officer:GetFlightState()
+	if ofs == "DOCKED" or ofs == "DOCKING" or ofs == "UNDOCKING" or ofs == "LANDED" or ofs == "HYPERSPACE" then return end
+	if officer.GetCurrentAICommand and officer:GetCurrentAICommand() == "CMD_DEPART" then return end
 
 	local st = patrolState[officer] or { mode = 'lane', lastPort = nil }
 	patrolState[officer] = st
+
+	local fuelPct = officer.fuel or 100
+	if fuelPct < 25 and st.mode ~= 'refueling' then
+		if sendOfficerToRefuel(officer, st, fuelPct <= 0.1) then
+			return
+		end
+	end
+	if st.mode == 'refueling' then
+		if officer.GetCurrentAICommand and officer:GetCurrentAICommand() == "CMD_NONE" then
+			local port = (st.lastPort and st.lastPort:exists() and isPortAcceptableForOfficer(st.lastPort, officer))
+				and st.lastPort or findAcceptableRefuelPort(officer)
+			if port then
+				st.lastPort = port
+				officer:AIDockWith(port)
+			else
+				st.mode = 'lane'
+			end
+		end
+		return
+	end
 
 	-- Maintain active escort if assigned
 	if st.mode == 'escort' then
@@ -406,7 +538,8 @@ local function processOfficerTick(officer, xpRequired, policeId, now)
 	-- Drop old lock if current target became invalid/occluded, or a significantly higher-value target appeared (Scenario 5)
 	if st.lockedTarget then
 		local t = st.lockedTarget
-		if not t:exists() or t:IsDocked() or t:GetFlightState() == "HYPERSPACE" or
+		local tfs = t:exists() and t:GetFlightState() or nil
+		if not t:exists() or tfs == "DOCKED" or tfs == "DOCKING" or tfs == "UNDOCKING" or tfs == "LANDED" or tfs == "HYPERSPACE" or
 			(officer.IsOccludedFrom and officer:IsOccludedFrom(t)) then
 			clearOfficerState(officer, st)
 			st.mode = 'lane'
@@ -436,13 +569,44 @@ local function processOfficerTick(officer, xpRequired, policeId, now)
 		local xpOn = t.GetTransponder and t:GetTransponder() or true
 
 		if st.actionKind == "wanted" then
+			if not isOfficerCombatReady(officer, st) then
+				st.ignoredTargets = st.ignoredTargets or {}
+				st.ignoredTargets[t] = now + 60.0
+				clearOfficerState(officer, st)
+				st.mode = 'lane'
+				assignSupercruiseRoute(officer)
+				return
+			end
 			if t:IsPlayer() and not piracy then
 				Comms.ImportantMessage(string.interp(l["OUTLAW_DETECTED_" .. Engine.rand:Integer(1, MissionUtils.getNumberOfFlavours(l, "OUTLAW_DETECTED"))], { ship_label = t.label }), officer.label)
 			end
 			piracy = true
 			target = t
 			st.mode = 'pursue_wanted'
+			st.pursuitStartTime = st.pursuitStartTime or now
+			if (now - st.pursuitStartTime) > 180.0 and not t:IsPlayer() and officer:DistanceTo(t) > 25000.0 then
+				st.ignoredTargets = st.ignoredTargets or {}
+				st.ignoredTargets[t] = now + 90.0
+				clearOfficerState(officer, st)
+				if officer.SetHardpointsDeployed and officer:AreHardpointsDeployed() then
+					officer:SetHardpointsDeployed(false)
+				end
+				st.mode = 'lane'
+				assignSupercruiseRoute(officer)
+				return
+			end
 			if st.pursuedTarget ~= t or (officer.GetCurrentAICommand and officer:GetCurrentAICommand() ~= "CMD_KILL") then
+				if oInSC then
+					if not (officer.CanSeeShip and officer:CanSeeShip(t)) or
+						(officer.AcquireSupercruiseLock and not officer:AcquireSupercruiseLock(t)) then
+						st.ignoredTargets = st.ignoredTargets or {}
+						st.ignoredTargets[t] = now + 30.0
+						clearOfficerState(officer, st)
+						st.mode = 'lane'
+						assignSupercruiseRoute(officer)
+						return
+					end
+				end
 				st.pursuedTarget = t
 				officer:AIKill(t)
 			end
@@ -642,8 +806,11 @@ local function startPatrolHunterTimer()
 			return true
 		end
 
-		if target and (not target:exists() or target:IsDocked()) then
-			target = nil
+		if target then
+			local tfs = target:exists() and target:GetFlightState() or nil
+			if not target:exists() or tfs == "DOCKED" or tfs == "DOCKING" or tfs == "UNDOCKING" or tfs == "LANDED" or tfs == "HYPERSPACE" then
+				target = nil
+			end
 		end
 		if target then
 			local stillPursuing = false
@@ -658,9 +825,7 @@ local function startPatrolHunterTimer()
 			end
 		end
 
-		local playerLabel = (Game.player and Game.player.label) or ""
 		if piracy and not target then
-			Comms.ImportantMessage(string.interp(l["RESTRICTIONS_ESTABLISHED_" .. Engine.rand:Integer(1, MissionUtils.getNumberOfFlavours(l, "RESTRICTIONS_ESTABLISHED"))], { ship_label = playerLabel }), patrol[1].label)
 			piracy = false
 		end
 
@@ -763,6 +928,16 @@ local onShipDestroyed = function (ship, attacker)
 
 	if ship == target then
 		target = nil
+		if piracy then
+			piracy = false
+			local player = Game.player
+			if player and player:exists() and player:GetFlightState() == "FLYING" and
+				ship:DistanceTo(player) <= 50000.0 and #patrol > 0 and patrol[1]:exists() and
+				Game.time >= lastRestrictionsMsgTime + 30.0 then
+				lastRestrictionsMsgTime = Game.time
+				Comms.ImportantMessage(string.interp(l["RESTRICTIONS_ESTABLISHED_" .. Engine.rand:Integer(1, MissionUtils.getNumberOfFlavours(l, "RESTRICTIONS_ESTABLISHED"))], { ship_label = player.label }), patrol[1].label)
+			end
+		end
 	else
 		for i = #patrol, 1, -1 do
 			if patrol[i] == ship then
@@ -804,14 +979,22 @@ end
 
 local onShipFiring = function (ship)
 	if piracy or target then return end
-	if ship:IsPlayer() then return end
+	if not ship or not ship:exists() or ship:IsPlayer() then return end
+	if ship:GetFlightState() ~= "FLYING" then return end
 
 	local policeId = Game.system.faction.policeShip
 	if ship.shipId ~= policeId then
 		for i = 1, #patrol do
 			if patrol[i]:exists() and patrol[i]:CanSeeShip(ship) and ship:DistanceTo(patrol[i]) <= lawEnforcedRange then
-				Comms.ImportantMessage(string.interp(l_ui_core.X_CANNOT_BE_TOLERATED_HERE, { crime = l_ui_core.UNLAWFUL_WEAPONS_DISCHARGE }), patrol[i].label)
-				attackShip(ship)
+				if attackShip(ship) then
+					piracy = true
+					local player = Game.player
+					if player and player:exists() and player:GetFlightState() == "FLYING" and
+						ship:DistanceTo(player) <= 50000.0 and Game.time >= lastFiringMsgTime + 30.0 then
+						lastFiringMsgTime = Game.time
+						Comms.ImportantMessage(string.interp(l_ui_core.X_CANNOT_BE_TOLERATED_HERE, { crime = l_ui_core.UNLAWFUL_WEAPONS_DISCHARGE }), patrol[i].label)
+					end
+				end
 				break
 			end
 		end
@@ -982,6 +1165,8 @@ local onLeaveSystem = function (ship)
 	target = nil
 	patrolTimerActive = false
 	activeEscortShip = nil
+	lastRestrictionsMsgTime = 0
+	lastFiringMsgTime = 0
 	Event.Queue("onPoliceTransponderWarningCleared")
 	Event.Queue("onPoliceEscortStatus", false)
 end
@@ -992,8 +1177,14 @@ local onShipDocked = function (ship, station)
 		if patrolState[ship] then
 			patrolState[ship].mode = 'docked'
 			patrolState[ship].lastPort = station
-			ship:SetFuelPercent()
+			patrolState[ship].patrolLegs = 0
+			patrolState[ship].emergencyRefuelUsed = nil
+			ship:SetFuelPercent(100)
 			ship:SetHullPercent()
+			local drive = ship.GetInstalledHyperdrive and ship:GetInstalledHyperdrive()
+			if drive and drive.SetFuel and drive.GetMaxFuel then
+				drive:SetFuel(ship, drive:GetMaxFuel())
+			end
 			schedulePatrolUndock(ship, station, Engine.rand:Number(35, 85))
 		end
 		return
@@ -1049,6 +1240,9 @@ local onGameStart = function ()
 			patrolState[p] = patrolState[p] or { mode = 'lane', lastPort = nil }
 			if p:GetFlightState() == "DOCKED" then
 				schedulePatrolUndock(p, p:GetDockedWith(), Engine.rand:Number(15, 45))
+			elseif (p.fuel or 100) <= 5 then
+				patrolState[p].emergencyRefuelUsed = nil
+				sendOfficerToRefuel(p, patrolState[p], true)
 			end
 		end
 	end
@@ -1069,6 +1263,8 @@ local onGameEnd = function ()
 	target = nil
 	patrolTimerActive = false
 	activeEscortShip = nil
+	lastRestrictionsMsgTime = 0
+	lastFiringMsgTime = 0
 end
 
 local serialize = function ()
@@ -1077,6 +1273,18 @@ end
 
 local unserialize = function (data)
 	loaded_data = data
+end
+
+local onShipFuelChanged = function (ship, state)
+	if not ship or ship:IsPlayer() or not patrolState[ship] then return end
+	if state == 'WARNING' and patrolState[ship].mode ~= 'docked' and patrolState[ship].mode ~= 'refueling' then
+		sendOfficerToRefuel(ship, patrolState[ship], false)
+	end
+end
+
+local onShipOutOfFuel = function (ship)
+	if not ship or ship:IsPlayer() or not patrolState[ship] then return end
+	sendOfficerToRefuel(ship, patrolState[ship], true)
 end
 
 Event.Register("onEnterSystem", onEnterSystem)
@@ -1091,6 +1299,8 @@ Event.Register("onShipInterdicted", onShipInterdicted)
 Event.Register("onShipFiring", onShipFiring)
 Event.Register("onUnlawfulWeaponsDischarge", onUnlawfulWeaponsDischarge)
 Event.Register("onJettison", onJettison)
+Event.Register("onShipFuelChanged", onShipFuelChanged)
+Event.Register("onShipOutOfFuel", onShipOutOfFuel)
 Event.Register("onGameStart", onGameStart)
 Event.Register("onGameEnd", onGameEnd)
 

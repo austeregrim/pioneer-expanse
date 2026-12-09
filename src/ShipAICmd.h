@@ -89,6 +89,7 @@ public:
 
 	virtual void OnDeleted(const Body *body);
 	SpaceStation *GetTarget() const { return m_target; }
+	bool IsInHoldingQueue() const { return m_state == eDockFlyToStart; }
 
 private:
 	enum EDockingStates {
@@ -106,6 +107,9 @@ private:
 	vector3d m_dockupdir;
 	EDockingStates m_state; // see TimeStepUpdate()
 	int m_targetIndex;		// used during deserialisation
+	double m_queueWaitTimer = 0.0;
+	double m_dockStallTimer = 0.0;
+	double m_lastApproachDist = -1.0;
 
 	void IncrementState()
 	{

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="45%" r="65%">
+      <stop offset="0%" stop-color="#242b33"/>
+      <stop offset="100%" stop-color="#101419"/>
+    </radialGradient>
+    <linearGradient id="steel" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#eef4fa"/>
+      <stop offset="100%" stop-color="#7c8d9e"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="10" fill="url(#bg)" stroke="#c8d6e5" stroke-width="2" stroke-opacity="0.75"/>
+  <!-- Beveled industrial metal ingot bars -->
+  <polygon points="18,17 46,17 51,26 13,26" fill="url(#steel)"/>
+  <rect x="13" y="26" width="38" height="7" fill="#6f8091"/>
+  <polygon points="15,36 49,36 53,44 11,44" fill="url(#steel)"/>
+  <rect x="11" y="44" width="42" height="7" fill="#5b6b7a"/>
+  <line x1="20" y1="21" x2="44" y2="21" stroke="#ffffff" stroke-width="1.4" stroke-opacity="0.6"/>
+</svg>

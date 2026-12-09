@@ -137,6 +137,8 @@ onShipDocked = function (ship, starport)
 	local trader = Core.ships[ship]
 
 	trader.route = nil
+	trader.assignment = nil
+	trader.emergencyRefuelUsed = nil
 	Core.log:add(ship, 'Docked with '..starport.label)
 
 	if trader.status == 'fleeing' then
@@ -291,8 +293,11 @@ local onAICompleted = function (ship, ai_error)
 	elseif trader.status == 'orbit' then
 		trader.ts_error = "wait_redock"
 		Trader.assignTask(ship, Game.time + Engine.rand:Number(45, 75), 'doRedock')
-	elseif trader.status == 'inbound' then
+	elseif trader.status == 'inbound' or trader.status == 'refueling' then
 		if trader.assignment and trader.assignment.type == 'mining' then
+			if trader.assignment.site and trader.assignment.site:exists() and not trader.assignment.site:isa('SpaceStation') then
+				ship:AIEnterLowOrbit(trader.assignment.site)
+			end
 			if trader.fnc ~= 'doReturnFromMining' then
 				Trader.assignTask(ship, Game.time + Engine.rand:Number(30, 60), 'doReturnFromMining')
 			end
@@ -475,9 +480,47 @@ local onShipDestroyed = function (ship, attacker)
 end
 Event.Register("onShipDestroyed", onShipDestroyed)
 
+local function divertTraderToRefuel(ship, trader, grantEmergency)
+	if not ship or not ship:exists() or not trader then return false end
+	if ship.AreHardpointsDeployed and ship:AreHardpointsDeployed() then
+		ship:SetHardpointsDeployed(false)
+	end
+	if grantEmergency then
+		ship:SetFuelPercent(15)
+		trader.emergencyRefuelUsed = true
+	end
+	local port = Trader.getNearestStarport(ship, nil)
+	if port and port:exists() and Trader.isStarportAcceptableForShip(port, ship) then
+		trader.assignment = nil
+		trader.status = 'refueling'
+		trader.starport = port
+		trader.delay = nil
+		trader.fnc = nil
+		ship:CancelAI()
+		ship:AIDockWith(port)
+		Core.log:add(ship, 'Diverting to '..port.label..' to refuel')
+		return true
+	end
+	return false
+end
+
+local onShipFuelChanged = function (ship, state)
+	if not ship or ship:IsPlayer() or not Core.ships or not Core.ships[ship] then return end
+	if state == 'WARNING' then
+		local trader = Core.ships[ship]
+		if trader.status ~= 'docked' and trader.status ~= 'refueling' then
+			divertTraderToRefuel(ship, trader, false)
+		end
+	end
+end
+Event.Register("onShipFuelChanged", onShipFuelChanged)
+
 local onShipOutOfFuel = function (ship)
-	if not Core.ships[ship] then return end
-	-- we don't want to bother yet
+	if not Core.ships or not Core.ships[ship] then return end
+	local trader = Core.ships[ship]
+	if not trader.emergencyRefuelUsed and divertTraderToRefuel(ship, trader, true) then
+		return
+	end
 	Core.ships[ship] = nil
 	ship:Explode()
 end

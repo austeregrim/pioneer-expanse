@@ -69,6 +69,26 @@ end
 
 ---@param ship Ship
 ---@param slot HullConfig.Slot
+function LaserType:RefreshWeaponTuning(ship, slot)
+	if not ship or not slot or not slot.id then return end
+	local gunMgr = ship:GetComponent('GunManager')
+	if not gunMgr then return end
+
+	local wpnData = self.weapon_data
+	local effMult = self.appliedMod and self.appliedMod.statMultipliers and self.appliedMod.statMultipliers.weapon_efficiency
+	if effMult and effMult > 1.0 then
+		wpnData = table.copy(self.weapon_data)
+		wpnData.cooling = (wpnData.cooling or 0.01) * effMult
+		wpnData.heatPerShot = (wpnData.heatPerShot or 0.01) / effMult
+	end
+
+	gunMgr:UnmountWeapon(slot.id)
+	gunMgr:MountWeapon(slot.id, wpnData)
+	gunMgr:SetGroupFireWithoutTargeting(0, true)
+end
+
+---@param ship Ship
+---@param slot HullConfig.Slot
 function LaserType:OnRemove(ship, slot)
 	EquipType.OnRemove(self, ship, slot)
 

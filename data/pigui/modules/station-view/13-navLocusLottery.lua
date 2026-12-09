@@ -6,6 +6,10 @@ local StationView     = require 'pigui.views.station-view'
 local NavLocusLottery = require 'modules.Economy.NavLocusLottery'
 local Game            = require 'Game'
 local Format          = require 'Format'
+local Rand            = require 'Rand'
+local Character       = require 'Character'
+local PiGuiFace       = require 'pigui.libs.face'
+local PageLayout      = require 'pigui.libs.page-layout'
 
 local colors = ui.theme.colors
 local icons = ui.theme.icons
@@ -32,6 +36,21 @@ local customEpoch = 8092
 
 local lastSpinTime = 0
 local spinBurstAngle = 0.0
+local lotteryFace = nil
+local lotteryStationSeed = nil
+
+local function ensureLotteryFace()
+	local station = Game.player and Game.player:GetDockedWith()
+	local seed = station and station.seed or "lottery-default"
+	if not lotteryFace or lotteryStationSeed ~= seed then
+		lotteryStationSeed = seed
+		local rand = Rand.New(tostring(seed) .. "-lottery")
+		lotteryFace = PiGuiFace.New(
+			Character.New({ title = "SWEEPSTAKES REGISTRAR", org = "NAV-LOCUS AUTHORITY", role = "broker" }, rand)
+		)
+	end
+	return lotteryFace
+end
 
 -- True astrophysical spectral colors for the 14 stellar classes
 local STELLAR_COLORS = {
@@ -298,6 +317,8 @@ local function drawNavLocusLottery()
 	local stellarClasses = NavLocusLottery.GetStellarClasses()
 	local activeTickets = NavLocusLottery.GetPlayerTickets()
 	local allPoints = NavLocusLottery.GetAllActivePoints()
+
+	PageLayout.drawSinglePanel("LotteryMainPane", "LotteryContactPane", function()
 
 	ui.withFont(orbiteer.title, function()
 		ui.textColored(colors.compareBetter, "Pan-Galactic Nav-Locus Sweepstakes Authority")
@@ -753,6 +774,28 @@ local function drawNavLocusLottery()
 			ui.textWrapped("3. PROGRESSIVE ROLLOVER: If no grand vector alignment is verified across pan-galactic transponders, 50% of gross ticket sales (+7T–11T+ Credits/week at baseline) compounds directly into the progressive reserve for next Tuesday's draw.")
 		end)
 	end
+	end, function()
+		local f = ensureLotteryFace()
+		if f then f:render() end
+		ui.spacing()
+		ui.separator()
+		ui.spacing()
+		ui.withFont(orbiteer.heading, function()
+			ui.textColored(colors.uiPrimaryLight, "ASTROGATION RELAY UPLINK")
+		end)
+		ui.spacing()
+		ui.withFont(pionillium.body, function()
+			ui.text(string.format("Active Cycle: #%d", drawState.drawNumber))
+			ui.text(string.format("Next Draw: %dD %02dH %02dM",
+				drawState.daysRemaining, drawState.hoursRemaining, drawState.minutesRemaining or 0))
+			ui.text(string.format("Registered Chits: %d", #activeTickets))
+			ui.textColored(colors.econProfit, string.format("Total Won: %s", formatCr(NavLocusLottery.GetTotalWinnings())))
+		end)
+		ui.spacing()
+		ui.withFont(pionillium.details, function()
+			ui.textColored(colors.fontDim, "Pan-Galactic Astrogation Sweepstakes Authority — Tuesday 18:00:00 GST synchronized transponder draw.")
+		end)
+	end)
 end
 
 StationView:registerView({
@@ -762,7 +805,10 @@ StationView:registerView({
 	securityMode = "encryption",
 	showView = true,
 	draw = drawNavLocusLottery,
-	refresh = function(self) end,
+	refresh = function(self)
+		lotteryStationSeed = nil
+		ensureLotteryFace()
+	end,
 	debugReload = function()
 		package.reimport()
 	end

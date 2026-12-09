@@ -242,6 +242,20 @@ TEST_CASE("OrbitalCorridorGuidance")
 		CHECK_FALSE(gReady.resetToApproach1);
 		CHECK(gReady.readyForDockingSequence);
 	}
+
+	SUBCASE("High time acceleration caps forward and lateral step to prevent airlock overshoot")
+	{
+		const double axial = 80.0;
+		const double offAxis = 12.0;
+		for (const double dt : { 16.67, 166.67 }) {
+			const auto gFast = ComputeOrbitalCorridorGuidance(
+				portPos + vector3d(offAxis, 0.0, axial), portPos, corridorDir, zeroLat,
+				50.0, 1.0, 8.0, 8.0, deg2rad(2.0), deg2rad(2.0), false, dt);
+			CHECK_FALSE(gFast.resetToApproach1);
+			CHECK(gFast.fwdSpeed * dt <= axial * 0.5 + 1e-6);
+			CHECK(std::fabs(gFast.desiredVelInStation.x) * dt <= offAxis * 0.5 + 1e-6);
+		}
+	}
 }
 
 TEST_CASE("SupercruiseStationDropIn")
@@ -367,5 +381,71 @@ TEST_CASE("SupercruiseStationDropIn")
 		const auto resPush = ComputeOrbitalStationDropIn(stationPos, tooClosePos, shipOrient, orbitalDropDist, minClear);
 		CHECK((resPush.position - stationPos).Length() == doctest::Approx(minClear));
 		CHECK(resPush.orient.VectorZ().Dot(shipOrient.VectorZ()) == doctest::Approx(1.0));
+	}
+}
+
+TEST_CASE("SupercruiseEngageAndDropParity")
+{
+	SUBCASE("Minimum engage distance matches player drop-in envelopes and engages immediately for SC targets")
+	{
+		CHECK(ComputeSupercruiseMinEngageDist(SupercruiseTargetKind::Station, true) == doctest::Approx(0.0));
+		CHECK(ComputeSupercruiseMinEngageDist(SupercruiseTargetKind::ShipOrCloud, true) == doctest::Approx(0.0));
+		CHECK(ComputeSupercruiseMinEngageDist(SupercruiseTargetKind::TerrainBody, true) == doctest::Approx(0.0));
+		CHECK(ComputeSupercruiseMinEngageDist(SupercruiseTargetKind::Waypoint, true) == doctest::Approx(0.0));
+
+		const double stationMin = ComputeSupercruiseMinEngageDist(SupercruiseTargetKind::Station, false);
+		CHECK(stationMin == doctest::Approx(20000.0));
+		CHECK(stationMin > 16000.0); // above AICmdDock sublight handoff & 12 / 12.8 km drop-in
+
+		const double shipMin = ComputeSupercruiseMinEngageDist(SupercruiseTargetKind::ShipOrCloud, false);
+		CHECK(shipMin == doctest::Approx(12000.0));
+		CHECK(shipMin > 4000.0); // above 4 km ship / 3 km cloud drop-in
+
+		const double bodyMin = ComputeSupercruiseMinEngageDist(SupercruiseTargetKind::TerrainBody, false);
+		CHECK(bodyMin == doctest::Approx(260000.0));
+		CHECK(bodyMin > 250000.0); // above 250 km orbital insertion drop-in
+
+		const double waypointMin = ComputeSupercruiseMinEngageDist(SupercruiseTargetKind::Waypoint, false);
+		CHECK(waypointMin == doctest::Approx(35000.0));
+		CHECK(waypointMin > 25000.0); // above 25 km waypoint drop-in
+	}
+
+	SUBCASE("Station drop alignment matches player Supercruise Assist (dot >= 0.985 or <= 25 km)")
+	{
+		const vector3d toStation(0.0, 0.0, -300000.0);
+		CHECK(IsAlignedForStationSupercruiseDrop(vector3d(0.0, 0.0, -1.0), toStation, 300000.0));
+
+		// ~8 degrees off-axis (cos(8 deg) ~= 0.9903 >= 0.985) -> aligned
+		const vector3d slightlyOff = (matrix3x3d::RotateY(0.1396) * vector3d(0.0, 0.0, -1.0)).Normalized();
+		CHECK(IsAlignedForStationSupercruiseDrop(slightlyOff, toStation, 300000.0));
+
+		// ~20 degrees off-axis (cos(20 deg) ~= 0.9397 < 0.985) -> not aligned at 300 km
+		const vector3d off20 = (matrix3x3d::RotateY(0.3491) * vector3d(0.0, 0.0, -1.0)).Normalized();
+		CHECK_FALSE(IsAlignedForStationSupercruiseDrop(off20, toStation, 300000.0));
+
+		// 90 degrees off-axis -> not aligned at 300 km, but allowed within 25 km fallback
+		const vector3d off90(1.0, 0.0, 0.0);
+		CHECK_FALSE(IsAlignedForStationSupercruiseDrop(off90, toStation, 300000.0));
+		CHECK(IsAlignedForStationSupercruiseDrop(off90, vector3d(0.0, 0.0, -24000.0), 24000.0));
+	}
+}
+
+TEST_CASE("CorridorSameDirectionYield")
+{
+	SUBCASE("Holding-ring ships parked laterally off-axis never block centerline corridor traffic")
+	{
+		// Exact _exit deadlock scenario: two dsminers (radius ~60m), one on centerline,
+		// one parked in the holding ring at 158m laterally and 110m ahead.
+		CHECK(ComputeSameDirectionCorridorYield(110.0, 158.0, 60.0, 60.0, true) == doctest::Approx(1.0));
+		// Widened 240m holding ring also never blocks centerline traffic
+		CHECK(ComputeSameDirectionCorridorYield(110.0, 240.0, 60.0, 60.0, true) == doctest::Approx(1.0));
+	}
+
+	SUBCASE("Ships directly ahead in the same corridor lane yield cleanly to avoid rear-end collisions")
+	{
+		// Same lane (lateralSep = 10m <= 25+25+25=75m), minFollowDist = 25+25+65 = 115m
+		CHECK(ComputeSameDirectionCorridorYield(80.0, 10.0, 25.0, 25.0, false) == doctest::Approx(0.0));
+		CHECK(ComputeSameDirectionCorridorYield(150.0, 10.0, 25.0, 25.0, false) == doctest::Approx(0.35));
+		CHECK(ComputeSameDirectionCorridorYield(250.0, 10.0, 25.0, 25.0, false) == doctest::Approx(1.0));
 	}
 }

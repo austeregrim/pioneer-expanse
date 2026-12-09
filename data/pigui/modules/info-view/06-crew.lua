@@ -7,6 +7,8 @@ local Lang		= require 'Lang'
 local ShipDef	= require 'ShipDef'
 local InfoView	= require 'pigui.views.info-view'
 local PiGuiFace = require 'pigui.libs.face'
+local PageLayout = require 'pigui.libs.page-layout'
+local Character = require 'Character'
 local Commodities = require 'Commodities'
 local PlayerState = require 'PlayerState'
 local PlayerFleet = require 'modules.PlayerFleet.PlayerFleet'
@@ -260,8 +262,9 @@ local function makeCrewList()
 	return t
 end
 
+local commanderFace = nil
 local function drawCrewList(crewList)
-	ui.child("CrewListPane", Vector2(0, 0), nil, childFlags, function()
+	PageLayout.drawSinglePanel("CrewListPane", "CommanderCrewContact", function()
 		textTable.drawTable(6, nil, crewList)
 
 		ui.newLine()
@@ -272,6 +275,36 @@ local function drawCrewList(crewList)
 		end
 		ui.newLine()
 		ui.text(lastTaskResult)
+	end, function()
+		commanderFace = commanderFace or PiGuiFace.New(Character.persistent.player, nil, false)
+		commanderFace:render()
+		ui.spacing()
+		ui.separator()
+		ui.spacing()
+		ui.withFont(orbiteer.heading, function()
+			ui.textColored(colors.uiPrimaryLight, "CREW MANIFEST")
+		end)
+		ui.spacing()
+		local totalCrew = 0
+		local totalWage = 0
+		local totalOwed = 0
+		for c in Game.player:EachCrewMember() do
+			totalCrew = totalCrew + 1
+			totalWage = totalWage + (tonumber(c.contract and c.contract.wage) or 0)
+			totalOwed = totalOwed + (tonumber(c.contract and c.contract.outstanding) or 0)
+		end
+		for _, entry in ipairs(PlayerFleet.GetShips() or {}) do
+			if entry.status ~= "DESTROYED" then
+				for _, member in ipairs(entry.crew or {}) do
+					totalCrew = totalCrew + 1
+					totalWage = totalWage + (tonumber(member.fleetWage) or 0)
+					totalOwed = totalOwed + (tonumber(member.fleetOwed) or 0)
+				end
+			end
+		end
+		ui.text(string.format("Active Crew: %d", totalCrew))
+		ui.textColored(colors.econProfit, string.format("Weekly Payroll: %s", ui.Format.Money(totalWage, false)))
+		ui.textColored(totalOwed > 0 and colors.econLoss or colors.fontDim, string.format("Arrears Owed: %s", ui.Format.Money(totalOwed, false)))
 	end)
 end
 
@@ -283,9 +316,7 @@ local function drawCrewInfo(crew)
 
 	local fleetEntry, isFleetCaptain = PlayerFleet.FindCrewAssignment(crew)
 
-	local region = ui.getContentRegion()
-	local leftWidth = math.floor(region.x * 0.50)
-	ui.child("PlayerInfoDetails", Vector2(leftWidth, 0), nil, childFlags, function()
+	PageLayout.drawSinglePanel("PlayerInfoDetails", "PlayerView", function()
 		ui.withFont(orbiteer.heading, function() ui.text(crew.name) end)
 		ui.newLine()
 
@@ -409,11 +440,7 @@ local function drawCrewInfo(crew)
 
 		ui.newLine()
 		if ui.button(lcrew.GO_BACK, Vector2(0, 0)) then inspectingCrewMember = nil end
-	end)
-
-	ui.sameLine()
-
-	ui.child("PlayerView", Vector2(0, 0), nil, childFlags, function()
+	end, function()
 		crewFace:render()
 	end)
 end
@@ -422,6 +449,8 @@ require 'Event'.Register('onGameEnd', function()
 	cachedCrewList = nil
 	inspectingCrewMember = nil
 	lastTaskResult = ""
+	commanderFace = nil
+	crewFace = nil
 end)
 
 InfoView:registerView({

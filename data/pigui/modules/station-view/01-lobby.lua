@@ -19,6 +19,7 @@ local Comms = require 'Comms'
 local Space = require 'Space'
 
 local PiGuiFace = require 'pigui.libs.face'
+local PageLayout = require 'pigui.libs.page-layout'
 local textTable = require 'pigui.libs.text-table'
 local ModalWindow = require 'pigui.libs.modal-win'
 
@@ -431,7 +432,7 @@ local function drawCivilAdministrationSection(station)
 		table.insert(taxRows, { "Contracts, Missions & Bounties Tax", Format.Money(assess.breakdown.bbsJobsTax or 0) })
 		table.insert(taxRows, { "Cartographic Survey Tax", Format.Money(assess.breakdown.cartographyTax or 0) })
 		table.insert(taxRows, { "Equities & Dividends Tax", Format.Money(assess.breakdown.investmentTax or 0) })
-		table.insert(taxRows, { "Lottery Windfall Tax Withheld", string.format("%s (30%% Withheld)", Format.Money(assess.breakdown.windfallTaxWithheld or 0)) })
+		table.insert(taxRows, { "Lottery Windfall Tax Withheld", string.format("%s (30%% Net Profit Withheld)", Format.Money(assess.breakdown.windfallTaxWithheld or 0)) })
 		table.insert(taxRows, { "Crew & Captain Salaries Deducted", Format.Money(assess.breakdown.crewPayrollDeducted or 0) })
 		table.insert(taxRows, { "Deductible Operating Expenses", string.format("%s (Pool: %s)", Format.Money(assess.breakdown.operatingExpensesDeducted or 0), Format.Money(assess.deductibleExpensePool or 0)) })
 		table.insert(taxRows, { "Total Taxes Paid to Date", Format.Money(assess.stats.totalTaxPaid or 0) })
@@ -643,86 +644,74 @@ local function drawPlayerInfo()
 
 	ui.withFont(pionillium.body, function()
 		ui.withStyleVars({ItemSpacing = widgetSizes.itemSpacing}, function()
-			local buttonSizeSpacing = widgetSizes.buttonLaunchSize.y + widgetSizes.itemSpacing.y
+			PageLayout.drawSinglePanel("StationCivilInfo", "StationLobbyContact", function()
+				local stationRows = {
+					{ tech_certified, "" },
+					{ station_docks, "" },
+				}
+				if station_orbit_info ~= "" then
+					table.insert(stationRows, { station_orbit_info, "" })
+				end
+				if local_gravity_pressure ~= "" then
+					table.insert(stationRows, { local_gravity_pressure, "" })
+				end
+				textTable.withHeading(station.label, orbiteer.heading, stationRows)
 
-			ui.child("Wrapper", Vector2(0, 0), function()
-				-- face display has 1:1 aspect ratio, and we need size for a launch button underneath
-				local infoColumnWidth = -math.min(ui.getContentRegion().y - buttonSizeSpacing, widgetSizes.faceSize.x) - widgetSizes.itemSpacing.x
-				ui.child("StationCivilInfo", Vector2(infoColumnWidth, 0), nil, commsChildFlags, function()
-					local stationRows = {
-						{ tech_certified, "" },
-						{ station_docks, "" },
-					}
-					if station_orbit_info ~= "" then
-						table.insert(stationRows, { station_orbit_info, "" })
-					end
-					if local_gravity_pressure ~= "" then
-						table.insert(stationRows, { local_gravity_pressure, "" })
-					end
-					textTable.withHeading(station.label, orbiteer.heading, stationRows)
+				drawCivilAdministrationSection(station)
+			end, function()
+				if(face ~= nil) then face:render() end
 
-					drawCivilAdministrationSection(station)
-				end)
-
-				ui.sameLine()
-
-				ui.child("StationLobbyContact", Vector2(0, 0), nil, commsChildFlags, function()
-					if(face ~= nil) then face:render() end
-
-					local now = ui.getTime()
-					ui.spacing()
-					ui.separator()
-					ui.spacing()
-					ui.withFont(pionillium.details, function()
-						local lineH = ui.getTextLineHeight()
-						ui.icon(icons.comms, Vector2(lineH), colors.uiPrimaryLight)
-						ui.sameLine()
-						ui.textColored(colors.uiPrimaryLight, "PORT-OPS // TRAFFIC-CTRL")
-						local rightText = "STARPORT FLIGHT OPERATIONS // TELEMETRY LINK"
-						local rw = ui.calcTextSize(rightText).x
-						ui.sameLine()
-						local avail = ui.getContentRegion().x
-						if avail > rw + 8 then
-							ui.addCursorPos(Vector2(avail - rw, 0))
-							ui.textColored(colors.fontDim, rightText)
-						else
-							ui.newLine()
-							ui.textColored(colors.fontDim, rightText)
-						end
-					end)
-					ui.separator()
-					ui.spacing()
-					ui.withFont(pionillium.body, function()
-						ui.textWrapped("Starport Flight Operations telemetry link verified. Docking bay clearance and orbital traffic monitoring standing by. Request departure clearance when pre-flight checks are complete.")
-					end)
-					ui.spacing()
-
-					local size = Vector2(ui.getContentRegion().x, widgetSizes.buttonLaunchSize.y)
-					local claim = Insurance.GetActiveClaim()
-					if claim and not claim.resolved then
-						ui.withFont(pionillium.body, function()
-							local claimShipDef = ShipDef[claim.hullId]
-							local name = claim.shipName or (claimShipDef and claimShipDef.name) or "destroyed vessel"
-							ui.textColored(colors.alertRed, string.format("LAUNCH LOCKED: Open insurance claim pending for %s. Rebuy your ship or claim payout at the Insurance & SAR office.", name))
-						end)
-						ui.spacing()
-						ui.withFont(orbiteer.medlarge, function()
-							ui.withStyleColors({ Button = colors.alertRed }, function()
-								if ui.button("SETTLE INSURANCE CLAIM TO LAUNCH##lobbyInsurance", size) then
-									StationView:SwitchTo("insurance")
-								end
-							end)
-						end)
+				ui.spacing()
+				ui.separator()
+				ui.spacing()
+				ui.withFont(pionillium.details, function()
+					local lineH = ui.getTextLineHeight()
+					ui.icon(icons.comms, Vector2(lineH), colors.uiPrimaryLight)
+					ui.sameLine()
+					ui.textColored(colors.uiPrimaryLight, "PORT-OPS // TRAFFIC-CTRL")
+					local rightText = "STARPORT FLIGHT OPERATIONS // TELEMETRY LINK"
+					local rw = ui.calcTextSize(rightText).x
+					ui.sameLine()
+					local avail = ui.getContentRegion().x
+					if avail > rw + 8 then
+						ui.addCursorPos(Vector2(avail - rw, 0))
+						ui.textColored(colors.fontDim, rightText)
 					else
-						ui.withFont(orbiteer.title, function()
-							if ui.button(l.REQUEST_LAUNCH, size) then
-								requestLaunch(station)
+						ui.newLine()
+						ui.textColored(colors.fontDim, rightText)
+					end
+				end)
+				ui.separator()
+				ui.spacing()
+				ui.withFont(pionillium.body, function()
+					ui.textWrapped("Starport Flight Operations telemetry link verified. Docking bay clearance and orbital traffic monitoring standing by. Request departure clearance when pre-flight checks are complete.")
+				end)
+				ui.spacing()
+
+				local size = Vector2(ui.getContentRegion().x, widgetSizes.buttonLaunchSize.y)
+				local claim = Insurance.GetActiveClaim()
+				if claim and not claim.resolved then
+					ui.withFont(pionillium.body, function()
+						local claimShipDef = ShipDef[claim.hullId]
+						local name = claim.shipName or (claimShipDef and claimShipDef.name) or "destroyed vessel"
+						ui.textColored(colors.alertRed, string.format("LAUNCH LOCKED: Open insurance claim pending for %s. Rebuy your ship or claim payout at the Insurance & SAR office.", name))
+					end)
+					ui.spacing()
+					ui.withFont(orbiteer.medlarge, function()
+						ui.withStyleColors({ Button = colors.alertRed }, function()
+							if ui.button("SETTLE INSURANCE CLAIM TO LAUNCH##lobbyInsurance", size) then
+								StationView:SwitchTo("insurance")
 							end
 						end)
-					end
-				end)
+					end)
+				else
+					ui.withFont(orbiteer.title, function()
+						if ui.button(l.REQUEST_LAUNCH, size) then
+							requestLaunch(station)
+						end
+					end)
+				end
 			end)
-
 		end)
 	end)
 end

@@ -11,6 +11,7 @@
 
 #define MAX_DOCKING_PORTS 240 //256-(0x10), 0x10 is used because the collision surfaces use it as an identifying flag
 #define DOCKING_CLEARANCE_TIMEOUT (20.0 * 60.0)  // (20 min approach clearance window)
+#define NPC_DOCKING_CLEARANCE_TIMEOUT (3.0 * 60.0) // (3 min NPC approach clearance window)
 
 class Body;
 class Camera;
@@ -77,11 +78,13 @@ public:
 	double GetCorridorLaneOffset(const Ship *ship, bool isInbound) const;
 	double EvaluateCorridorTrafficAvoidance(Ship *ship, bool isInbound, const vector3d &corridorDir, const vector3d &laneDir, double axialDist, vector3d &outDesiredLateralOffset) const;
 	bool BeginOrbitalDockingSequence(Ship *s);
+	bool BeginGroundDockingSequence(Ship *s);
 
 	int GetNearbyTraffic(double radius);
 
 	bool GetDockingClearance(Ship *s);
 	void RefreshDockingClearance(const Ship *s);
+	void CancelDockingClearance(const Ship *s);
 	int GetDockingPortCount() const { return m_type->NumDockingPorts(); }
 	int GetFreeDockingPort(const Ship *s) const; // returns -1 if none free
 	int GetFreeDockingPortCount() const;

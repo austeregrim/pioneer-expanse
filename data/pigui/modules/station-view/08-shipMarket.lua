@@ -10,6 +10,7 @@ local StationView = require 'pigui.views.station-view'
 local Table = require 'pigui.libs.table'
 local SortBar = require 'pigui.libs.sort-bar'
 local PiImage = require 'pigui.libs.image'
+local PageLayout = require 'pigui.libs.page-layout'
 local ModelSpinner = require 'PiGui.Modules.ModelSpinner'
 local EquipSet = require 'EquipSet'
 local HullConfig = require 'HullConfig'
@@ -500,60 +501,48 @@ end
 local function drawDealershipHeader()
 	if not dealership then return end
 
-	ui.child("DealershipHeader", Vector2(0, widgetSizes.headerHeight), nil, commsChildFlags, function()
-		if dealership.kind == "FRANCHISE" and dealership.manufacturerId then
-			manufacturerIcon(dealership.manufacturerId, widgetSizes.dealerIconSize)
-		else
-			ui.icon(ui.theme.icons.ship, widgetSizes.dealerIconSize, colors.alertYellow)
-		end
+	if dealership.kind == "FRANCHISE" and dealership.manufacturerId then
+		manufacturerIcon(dealership.manufacturerId, Vector2(28, 28))
+	else
+		ui.icon(ui.theme.icons.ship, Vector2(28, 28), colors.alertYellow)
+	end
 
-		ui.sameLine(0, widgetSizes.itemSpacing.x)
+	ui.sameLine(0, widgetSizes.itemSpacing.x)
 
-		ui.group(function()
-			ui.withFont(orbiteer.heading, function()
-				local titleColor = (dealership.kind == "INDEPENDENT_USED") and colors.alertYellow or colors.uiPrimaryLight
-				ui.textColored(titleColor, dealership.name)
-			end)
-			ui.withFont(pionillium.details, function()
-				ui.textColored(colors.fontDim, dealership.subtitle)
-			end)
+	ui.group(function()
+		ui.withFont(orbiteer.heading, function()
+			local titleColor = (dealership.kind == "INDEPENDENT_USED") and colors.alertYellow or colors.uiPrimaryLight
+			ui.textColored(titleColor, dealership.name)
 		end)
-
-		local filterDefs = {
-			{ id = "ALL",  label = string.format("All (%d)", counts.total) },
-			{ id = "NEW",  label = string.format("New Factory (%d)", counts.newCount) },
-			{ id = "USED", label = string.format("Pre-Owned (%d)", counts.usedCount) },
-		}
-
-		local btnSpacing = 6
-		local btnPadX = ui.theme.styles.ButtonPadding.x * 2
-		local totalBtnW = 0
-		ui.withFont(pionillium.body, function()
-			for i, f in ipairs(filterDefs) do
-				totalBtnW = totalBtnW + ui.calcTextSize(f.label).x + btnPadX
-				if i > 1 then totalBtnW = totalBtnW + btnSpacing end
-			end
-		end)
-
-		local availW = ui.getContentRegion().x
-		local curX = ui.getCursorPos().x
-		local targetX = math.max(curX, availW - totalBtnW)
-		ui.sameLine(targetX)
-
-		ui.withFont(pionillium.body, function()
-			for i, f in ipairs(filterDefs) do
-				if i > 1 then ui.sameLine(nil, btnSpacing) end
-				local active = (filterMode == f.id)
-				local style = active and ui.theme.buttonColors.selected or ui.theme.buttonColors.default
-				if ui.button(f.label .. "##shipFilter_" .. f.id, Vector2(0, 0), style) then
-					if filterMode ~= f.id then
-						filterMode = f.id
-						applyFilter()
-					end
-				end
-			end
+		ui.withFont(pionillium.details, function()
+			ui.textColored(colors.fontDim, dealership.subtitle)
 		end)
 	end)
+
+	ui.spacing()
+
+	local filterDefs = {
+		{ id = "ALL",  label = string.format("All (%d)", counts.total) },
+		{ id = "NEW",  label = string.format("New (%d)", counts.newCount) },
+		{ id = "USED", label = string.format("Pre-Owned (%d)", counts.usedCount) },
+	}
+	local availW = ui.getContentRegion().x
+	local gap = 6
+	local btnW = math.floor((availW - (#filterDefs - 1) * gap) / #filterDefs)
+	ui.withFont(pionillium.details, function()
+		for i, f in ipairs(filterDefs) do
+			if i > 1 then ui.sameLine(0, gap) end
+			local active = (filterMode == f.id)
+			local style = active and ui.theme.buttonColors.selected or ui.theme.buttonColors.dark
+			if ui.button(f.label .. "##shipFilter_" .. f.id, Vector2(btnW, 24), style) then
+				if filterMode ~= f.id then
+					filterMode = f.id
+					applyFilter()
+				end
+			end
+		end
+	end)
+	ui.spacing()
 end
 
 local function drawPreinstalledEquipment(shipData, isUsed)
@@ -591,32 +580,30 @@ end
 local tradeMenu = function()
 	if not selectedItem then
 		ui.withStyleVars({ ItemSpacing = shipMarket.style.itemSpacing }, function()
-			ui.child("TradeMenuEmpty", Vector2(0, 0), nil, commsChildFlags, function()
-				ui.withFont(orbiteer.heading, function()
-					ui.textColored(colors.fontDim, "NO VESSELS MATCH CURRENT FILTER")
-				end)
-				ui.spacing()
-				ui.withFont(pionillium.body, function()
-					if dealership and dealership.kind == "INDEPENDENT_USED" and filterMode == "NEW" then
-						ui.textWrapped("This independent brokerage deals exclusively in pre-owned and aftermarket-refitted spacecraft. Switch the filter to Pre-Owned or All to inspect available inventory.")
-					else
-						ui.textWrapped("No vessels are currently displayed under this category filter.")
-					end
-				end)
-				ui.spacing()
-				if filterMode ~= "ALL" then
-					if ui.button("SHOW ALL LISTINGS##resetShipFilter", Vector2(220, 34)) then
-						filterMode = "ALL"
-						applyFilter()
-					end
+			ui.withFont(orbiteer.heading, function()
+				ui.textColored(colors.fontDim, "NO VESSELS MATCH CURRENT FILTER")
+			end)
+			ui.spacing()
+			ui.withFont(pionillium.body, function()
+				if dealership and dealership.kind == "INDEPENDENT_USED" and filterMode == "NEW" then
+					ui.textWrapped("This independent brokerage deals exclusively in pre-owned and aftermarket-refitted spacecraft. Switch the filter to Pre-Owned or All to inspect available inventory.")
+				else
+					ui.textWrapped("No vessels are currently displayed under this category filter.")
 				end
 			end)
+			ui.spacing()
+			if filterMode ~= "ALL" then
+				if ui.button("SHOW ALL LISTINGS##resetShipFilter", Vector2(220, 34)) then
+					filterMode = "ALL"
+					applyFilter()
+				end
+			end
 		end)
 		return
 	end
 
 	ui.withStyleVars({ ItemSpacing = shipMarket.style.itemSpacing }, function()
-		ui.child("TradeMenu", Vector2(0,0), nil, commsChildFlags, function()
+		do
 			local colHeadingWidth = ui.getContentRegion().x - widgetSizes.buyButton.x
 			local def = selectedItem.def
 			local isUsed = (selectedItem.condition == "USED")
@@ -738,12 +725,12 @@ local tradeMenu = function()
 				end)
 			end)
 
-		end)
+		end
 	end)
 end
 
 shipMarket = Table.New("shipMarketWidget", false, {
-	borders = true,
+	borders = false,
 	columnCount = 4,
 	iterator = ipairs,
 	initTable = function(self)
@@ -828,13 +815,11 @@ StationView:registerView({
 	name = l.SHIP_MARKET,
 	icon = ui.theme.icons.ship,
 	securityMode = "encryption",
+	tabAlign = "right",
 	showView = true,
 	draw = function()
-		drawDealershipHeader()
-		local region = ui.getContentRegion()
-		local leftWidth = math.floor(region.x * 0.45)
-
-		ui.child("ShipMarketLeftPane", Vector2(leftWidth, region.y), ui.WindowFlags { 'NoScrollbar', 'NoScrollWithMouse' }, nil, function()
+		PageLayout.drawTwoPanel("ShipMarketLeftPane", "ShipMarketRightPane", function()
+			drawDealershipHeader()
 			local newId, newDir, changed = SortBar.draw("ShipMarketSort", SHIP_SORT_KEYS, sortId, sortDir)
 			if changed then
 				sortId = newId
@@ -847,10 +832,9 @@ StationView:registerView({
 			ui.withFont(pionillium.body, function()
 				shipMarket:render()
 			end)
-		end)
-
-		ui.sameLine(0, widgetSizes.itemSpacing.x)
-		tradeMenu()
+		end, function()
+			tradeMenu()
+		end, { leftWinFlags = PageLayout.NO_SCROLL_FLAGS })
 	end,
 	refresh = function()
 		filterMode = "ALL"

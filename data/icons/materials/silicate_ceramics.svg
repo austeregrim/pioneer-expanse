@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="45%" r="65%">
+      <stop offset="0%" stop-color="#2e2214"/>
+      <stop offset="100%" stop-color="#14100b"/>
+    </radialGradient>
+    <linearGradient id="tile" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffd07b"/>
+      <stop offset="100%" stop-color="#c47616"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="10" fill="url(#bg)" stroke="#ffb43c" stroke-width="2" stroke-opacity="0.7"/>
+  <!-- Layered thermal ceramic tile prism -->
+  <polygon points="32,12 52,22 32,32 12,22" fill="url(#tile)"/>
+  <polygon points="12,28 32,38 52,28 52,35 32,45 12,35" fill="#d98b26" fill-opacity="0.9"/>
+  <polygon points="12,41 32,51 52,41 52,47 32,57 12,47" fill="#9c5b10" fill-opacity="0.95"/>
+</svg>

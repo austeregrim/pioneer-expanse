@@ -256,6 +256,7 @@ InfoView:registerView({
 	id = "shipInfo",
 	name = l.SHIP_INFORMATION,
 	icon = ui.theme.icons.info,
+	tabAlign = "right",
 	showView = true,
 	draw = function()
 		equipmentWidget:draw()

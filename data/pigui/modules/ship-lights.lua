@@ -6,6 +6,7 @@ local Game = require 'Game'
 local Vector2 = _G.Vector2
 
 local ui = require 'pigui'
+local gameView = require 'pigui.views.game'
 
 local icons = ui.theme.icons
 local sc = ui.theme.styleColors
@@ -59,7 +60,7 @@ end)
 
 local function displayShipLights()
 	if Game.CurrentView() ~= "WorldView" or not ui.shouldDrawUI() then return end
-	if Game.InHyperspace() then return end
+	if Game.InHyperspace() or ui.optionsWindow.isOpen then return end
 
 	local player = Game.player
 	if not player or not player.GetBeaconsEnabled then return end
@@ -138,6 +139,13 @@ local function displayShipLights()
 	end)
 end
 
-ui.registerModule("world-view", { id = "ship-lights", draw = displayShipLights, debugReload = true })
+gameView.registerHudModule("ship-lights", {
+	side = "right",
+	showInHyperspace = false,
+	debugReload = function() package.reimport() end,
+	draw = function()
+		displayShipLights()
+	end
+})
 
 return {}

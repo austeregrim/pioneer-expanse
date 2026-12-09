@@ -11,7 +11,8 @@ function Player:SpawnMiningContainer(body)
 	-- return value needs to be a valid CommodityType object
 
 	local r = Engine.rand:Number()
-	local m = body.metallicity
+	local miningMult = math.max(1.0, tonumber(self["mining_tuning_mult"]) or 1.0)
+	local m = math.min(1.0, body.metallicity * miningMult)
 
 	if (r*20 < m) then
 		return Commodities.precious_metals
@@ -33,7 +34,8 @@ function Player:SpawnRingMiningContainer(body, composition, reserveGrade)
 		Major = 1.6,
 		Pristine = 2.4,
 	}
-	local mult = gradeBias[reserveGrade] or 1.0
+	local miningMult = math.max(1.0, tonumber(self["mining_tuning_mult"]) or 1.0)
+	local mult = (gradeBias[reserveGrade] or 1.0) * miningMult
 	local r = Engine.rand:Number(0, 1)
 
 	if composition == "Icy (Water)" then

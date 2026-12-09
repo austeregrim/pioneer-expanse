@@ -261,98 +261,118 @@ function PiGuiTabView.renderTabView(self, refresh)
 			prevTabW = ui.calcTextSize(self.tabs[self.prevTab].name).x + 18 * rescaleVector.x
 		end)
 	end
-	local visibleTabs = {}
+	local leftTabs = {}
+	local rightTabs = {}
 	for i, v in ipairs(self.tabs) do
 		if not isPrison or PRISON_ALLOWED_TABS[v.id] then
-			table.insert(visibleTabs, { index = i, tab = v })
+			local entry = { index = i, tab = v }
+			if v.tabAlign == "right" then
+				table.insert(rightTabs, entry)
+			else
+				table.insert(leftTabs, entry)
+			end
 		end
 	end
 
-	local animatedExpansion = currentTabW * ease + prevTabW * (1 - ease)
-	local buttonBarWidth = bigButtonSize.x * #visibleTabs + bigButtonItemSpacing.x * math.max(0, #visibleTabs - 1) + bigButtonWindowPadding.x * 2 + animatedExpansion
 	local buttonH = bigButtonSize.y + bigButtonWindowPadding.y * 2.0
 
-	ui.setNextWindowSize(Vector2(buttonBarWidth, buttonH), "Always")
-	ui.setNextWindowPos(self.buttonWindowPos or Vector2(viewWindowPadding.x, 0), "Always")
-	ui.withStyleColorsAndVars({ WindowBg = colors.transparent }, { WindowPadding = bigButtonWindowPadding, ItemSpacing = bigButtonItemSpacing }, function()
-		ui.window(self.name .. "-Buttons", staticButtonFlags, function()
-			for _, entry in ipairs(visibleTabs) do
-				local i = entry.index
-				local v = entry.tab
-				local isActive = (i == self.currentTab)
-				local isPrev = (i == self.prevTab and animProgress < 1)
+	local function drawTabBarGroup(windowName, groupTabs, anchorPos, pivot)
+		if #groupTabs == 0 then return end
 
-				if isActive or isPrev then
-					local iconH = bigButtonSize.y - bigButtonFramePadding.y * 2
-					local textW = 0
-					local textH = 0
-					ui.withFont(pionillium.heading, function()
-						textW = ui.calcTextSize(v.name).x
-						textH = ui.getTextLineHeight()
-					end)
+		local hasCurrent = false
+		local hasPrev = false
+		for _, entry in ipairs(groupTabs) do
+			if entry.index == self.currentTab then hasCurrent = true end
+			if entry.index == self.prevTab then hasPrev = true end
+		end
 
-					local fullW = bigButtonSize.x + textW + 18 * rescaleVector.x
-					fullW = math.max(bigButtonSize.x, fullW)
+		local animatedExpansion = (hasCurrent and (currentTabW * ease) or 0) + (hasPrev and (prevTabW * (1 - ease)) or 0)
+		local buttonBarWidth = bigButtonSize.x * #groupTabs + bigButtonItemSpacing.x * math.max(0, #groupTabs - 1) + bigButtonWindowPadding.x * 2 + animatedExpansion
 
-					local btnW = bigButtonSize.x
-					if isActive then
-						btnW = bigButtonSize.x + (fullW - bigButtonSize.x) * ease
-					elseif isPrev then
-						btnW = bigButtonSize.x + (fullW - bigButtonSize.x) * (1 - ease)
-					end
+		ui.setNextWindowSize(Vector2(buttonBarWidth, buttonH), "Always")
+		ui.setNextWindowPos(anchorPos, "Always", pivot)
+		ui.withStyleColorsAndVars({ WindowBg = colors.transparent }, { WindowPadding = bigButtonWindowPadding, ItemSpacing = bigButtonItemSpacing }, function()
+			ui.window(windowName, staticButtonFlags, function()
+				for idx, entry in ipairs(groupTabs) do
+					local i = entry.index
+					local v = entry.tab
+					local isActive = (i == self.currentTab)
+					local isPrev = (i == self.prevTab and animProgress < 1)
 
-					local textColor = isActive and colors.white or colors.fontDim
-
-					ui.withStyleColors({ Border = activeBorder }, function()
-						ui.withStyleVars({ FrameBorderSize = 1.0, FramePadding = bigButtonFramePadding }, function()
-							if ui.button("##tabBtn_" .. v.id, Vector2(btnW, bigButtonSize.y), activeVariant, v.name) then
-								if isPrev then
-									self:SwitchTo(v.id)
-								end
-							end
+					if isActive or isPrev then
+						local iconH = bigButtonSize.y - bigButtonFramePadding.y * 2
+						local textW = 0
+						local textH = 0
+						ui.withFont(pionillium.heading, function()
+							textW = ui.calcTextSize(v.name).x
+							textH = ui.getTextLineHeight()
 						end)
-					end)
 
-					local minPos, maxPos = ui.getItemRect()
+						local fullW = bigButtonSize.x + textW + 18 * rescaleVector.x
+						fullW = math.max(bigButtonSize.x, fullW)
 
-					-- 1. Draw the icon on the left in its fixed square
-					local iconBoxSize = Vector2(bigButtonSize.y, bigButtonSize.y)
-					local iconBg = isActive and ui.theme.buttonColors.selected.normal or ui.theme.buttonColors.deselected.normal
-					ui.addRectFilled(minPos, minPos + iconBoxSize, iconBg, 0, ui.RoundCornersNone)
-					local iconPos = Vector2(minPos.x + bigButtonFramePadding.x, minPos.y + bigButtonFramePadding.y)
-					ui.addIconSimple(iconPos, v.icon, Vector2(iconH, iconH), colors.white)
+						local btnW = bigButtonSize.x
+						if isActive then
+							btnW = bigButtonSize.x + (fullW - bigButtonSize.x) * ease
+						elseif isPrev then
+							btnW = bigButtonSize.x + (fullW - bigButtonSize.x) * (1 - ease)
+						end
 
-					-- 2. Draw the text strictly inside a clipping boundary that starts at the right edge of the icon box.
-					-- This ensures text NEVER appears behind or over the icon or adjacent buttons during shrinking or expanding.
-					local textClipMin = Vector2(minPos.x + iconBoxSize.x, minPos.y)
-					local textClipMax = Vector2(maxPos.x, maxPos.y)
-					if textClipMax.x > textClipMin.x + 2 * rescaleVector.x then
-						ui.withClipRect(textClipMin, textClipMax, function()
-							ui.withFont(pionillium.heading, function()
-								local textPos = Vector2(
-									minPos.x + iconBoxSize.x + 8 * rescaleVector.x,
-									minPos.y + (bigButtonSize.y - textH) * 0.5
-								)
-								ui.addText(textPos, textColor, v.name)
+						local textColor = isActive and colors.white or colors.fontDim
+
+						ui.withStyleColors({ Border = activeBorder }, function()
+							ui.withStyleVars({ FrameBorderSize = 1.0, FramePadding = bigButtonFramePadding }, function()
+								if ui.button("##tabBtn_" .. v.id, Vector2(btnW, bigButtonSize.y), activeVariant, v.name) then
+									if isPrev then
+										self:SwitchTo(v.id)
+									end
+								end
 							end)
 						end)
+
+						local minPos, maxPos = ui.getItemRect()
+
+						-- 1. Draw the icon on the left in its fixed square
+						local iconBoxSize = Vector2(bigButtonSize.y, bigButtonSize.y)
+						local iconBg = isActive and ui.theme.buttonColors.selected.normal or ui.theme.buttonColors.deselected.normal
+						ui.addRectFilled(minPos, minPos + iconBoxSize, iconBg, 0, ui.RoundCornersNone)
+						local iconPos = Vector2(minPos.x + bigButtonFramePadding.x, minPos.y + bigButtonFramePadding.y)
+						ui.addIconSimple(iconPos, v.icon, Vector2(iconH, iconH), colors.white)
+
+						-- 2. Draw the text strictly inside a clipping boundary that starts at the right edge of the icon box.
+						local textClipMin = Vector2(minPos.x + iconBoxSize.x, minPos.y)
+						local textClipMax = Vector2(maxPos.x, maxPos.y)
+						if textClipMax.x > textClipMin.x + 2 * rescaleVector.x then
+							ui.withClipRect(textClipMin, textClipMax, function()
+								ui.withFont(pionillium.heading, function()
+									local textPos = Vector2(
+										minPos.x + iconBoxSize.x + 8 * rescaleVector.x,
+										minPos.y + (bigButtonSize.y - textH) * 0.5
+									)
+									ui.addText(textPos, textColor, v.name)
+								end)
+							end)
+						end
+
+						if isActive then
+							ui.addRectFilled(minPos, Vector2(maxPos.x, minPos.y + 2), activeBorder, 0, ui.RoundCornersNone)
+						end
+					else
+						if ui.iconButton(v.id, v.icon, v.name, false, bigButtonSize, bigButtonFramePadding) then
+							self:SwitchTo(v.id)
+						end
 					end
 
-					if isActive then
-						ui.addRectFilled(minPos, Vector2(maxPos.x, minPos.y + 2), activeBorder, 0, ui.RoundCornersNone)
-					end
-				else
-					if ui.iconButton(v.id, v.icon, v.name, false, bigButtonSize, bigButtonFramePadding) then
-						self:SwitchTo(v.id)
+					if idx < #groupTabs then
+						ui.sameLine()
 					end
 				end
-
-				if i < #self.tabs then
-					ui.sameLine()
-				end
-			end
+			end)
 		end)
-	end)
+	end
+
+	drawTabBarGroup(self.name .. "-Buttons", leftTabs, self.buttonWindowPos or Vector2(viewWindowPadding.x, 0), Vector2(0, 0))
+	drawTabBarGroup(self.name .. "-ButtonsRight", rightTabs, Vector2(ui.screenWidth - viewWindowPadding.x, 0), Vector2(1, 0))
 
 	if ui.ctrlHeld() and ui.isKeyReleased(ui.keys.delete) then
 		if tab.debugReload then tab:debugReload() end

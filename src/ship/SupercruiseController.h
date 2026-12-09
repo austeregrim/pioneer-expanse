@@ -22,7 +22,7 @@ public:
 	static constexpr double MIN_SPEED = 30000.0;              // 30 km/s (0.0001c)
 	static constexpr double MIN_ENGAGE_SPEED = 350.0;         // 350 m/s minimum sublight engagement speed
 	static constexpr double MAX_SPEED = 2001.0 * LIGHT_SPEED; // 2,001c in m/s
-	static constexpr double SAFE_DISENGAGE_DIST = 1000000.0;  // 1,000 km
+	static constexpr double SAFE_DISENGAGE_DIST = 350000.0;   // 350 km
 	static constexpr double SAFE_DISENGAGE_SPEED = 1000000.0; // 1,000 km/s
 	static constexpr double SUBLIGHT_AUTOPILOT_MAX_DIST = 2500000.0; // 2,500 km (covers safe drop-in envelope + approach buffer)
 	static constexpr float CHARGE_DURATION = 5.0f;            // 5s FSD charge-up
@@ -97,7 +97,7 @@ public:
 	float GetChargeProgress() const { return m_charging ? (1.0f - m_chargeCountdown / CHARGE_DURATION) : 0.0f; }
 	float GetChargeCountdown() const { return m_chargeCountdown; }
 	float GetCooldown() const { return m_cooldown; }
-	bool IsMassLocked(std::string *outReason = nullptr) const;
+	bool IsMassLocked(std::string *outReason = nullptr, Body **outLockBody = nullptr) const;
 	double GetShipMassLockFactor() const;
 	bool IsFsdOffline() const { return m_fsdOffline; }
 	void SetFsdOffline(bool offline);

@@ -90,9 +90,11 @@ Economy.TradeFeeSplit = 2
 -- Total trade fee percentage applied to a buy->sell transaction
 Economy.TotalTradeFees = 2 * Economy.TradeFeeSplit
 
--- Price modifier threshold (%) at or above which a station is a Major Import
--- and reserves local supply instead of selling to the public
+-- Price modifier thresholds (%) for Import / Flat / Export classifications
 Economy.MajorImportThreshold = 10.0
+Economy.MinorImportThreshold = 4.0
+Economy.MinorExportThreshold = -4.0
+Economy.MajorExportThreshold = -10.0
 
 -- Scalar multiplier applied when reselling "used" equipment items back onto the market
 Economy.BaseResellPriceModifier = 0.8
@@ -647,6 +649,15 @@ local function computeEquilibriumPriceMod(sbody, commodityId)
 	end
 end
 
+function Economy.NormalizeCommodityPriceMod(basePrice, pricemod)
+	if type(pricemod) ~= "number" then return pricemod end
+	if (basePrice or 0) < 0 and pricemod < Economy.MinorImportThreshold then
+		-- Negative-price waste/rubbish are always at least a Minor Export unless actively imported
+		return math.min(pricemod, Economy.MinorExportThreshold)
+	end
+	return pricemod
+end
+
 -- Returns the total effective price modifier percentage for a commodity at a station,
 -- including station supply/demand, system base alteration, price overrides, and active crisis/staging effects.
 ---@param sbody SystemBody
@@ -691,6 +702,11 @@ function Economy.GetStationTotalPriceMod(sbody, commodityId)
 	local mult = getCrisisAverageMultiplier(system.name, commodityId)
 	if mult ~= 1.0 then
 		totalMod = ((1.0 + totalMod * 0.01) * mult - 1.0) * 100.0
+	end
+
+	local comm = Commodities[commodityId]
+	if comm and comm.price then
+		totalMod = Economy.NormalizeCommodityPriceMod(comm.price, totalMod)
 	end
 
 	return totalMod
@@ -741,28 +757,19 @@ function Economy.GetStationTradePermissions(stationOrSbody, commodityId)
 		end
 	end
 
-	-- 3. General Station Economy based on Industry Supply / Demand & Major Import status
+	-- 3. General Station Economy: strict Importer / Flat Market / Exporter permissions
 	if sbody then
 		ensureSystemPrecached(sbody.system)
-		local okEcon, econ = pcall(Economy.GetStationEconomy, sbody)
-		if okEcon and econ and econ.supply and econ.demand then
-			local fS = econ.supply[commodityId] or 0
-			local fD = econ.demand[commodityId] or 0
-
-			-- Pure producer: produces surplus and does not purchase from freighters
-			if fS > 0 and fD <= 0 then
-				return true, false, nil, "Starport is a primary producer of this commodity; does not purchase local export output"
-			end
-
-			-- Pure consumer: consumes in local production and does not supply to haulers
-			if fD > 0 and fS <= 0 then
-				return false, true, "Starport consumes this commodity for local operations; does not supply public", nil
-			end
-
-			-- Major Import deficit (>= +10%): station reserves local supply and does not sell to public
-			local totalMod = Economy.GetStationTotalPriceMod(sbody, commodityId)
-			if totalMod and totalMod >= Economy.MajorImportThreshold then
-				return false, true, "Starport has a major import deficit for this commodity; local supply is reserved and not sold", nil
+		local totalMod = Economy.GetStationTotalPriceMod(sbody, commodityId)
+		if totalMod then
+			if totalMod >= Economy.MajorImportThreshold then
+				return false, true, "Starport is a major importer of this commodity; local supply is not sold", nil
+			elseif totalMod >= Economy.MinorImportThreshold then
+				return false, true, "Starport imports this commodity; local supply is not sold", nil
+			elseif totalMod <= Economy.MajorExportThreshold then
+				return true, false, nil, "Starport is a major exporter of this commodity; does not purchase from haulers"
+			elseif totalMod <= Economy.MinorExportThreshold then
+				return true, false, nil, "Starport exports this commodity; does not purchase from haulers"
 			end
 		end
 	end
@@ -968,6 +975,10 @@ function Economy.GetSystemTradeSummary(system)
 			local mult = getCrisisAverageMultiplier(system.name, name)
 			if mult ~= 1.0 then
 				baseMod = ((1.0 + baseMod * 0.01) * mult - 1.0) * 100.0
+			end
+			local comm = Commodities[name]
+			if comm and comm.price then
+				baseMod = Economy.NormalizeCommodityPriceMod(comm.price, baseMod)
 			end
 			summary[name] = {
 				avgMod = baseMod,
@@ -1213,7 +1224,25 @@ end
 --
 -- Return a modified price according to the given price modifier factor
 function Economy.GetMarketPrice(price, pricemod)
-	return price * (1 + pricemod * 0.01)
+	if (price or 0) >= 0 then
+		return price * (1 + pricemod * 0.01)
+	end
+
+	local effMod = Economy.NormalizeCommodityPriceMod(price, pricemod)
+	local absBase = math.abs(price)
+	if effMod >= Economy.MajorImportThreshold then
+		-- Major Import: station actively pays positive credits on delivery
+		local excess = (effMod - Economy.MajorImportThreshold) * 0.01
+		return absBase * math.min(0.80, 0.15 + excess * 1.5)
+	elseif effMod >= Economy.MinorImportThreshold then
+		-- Minor Import: near zero, still slightly negative (small disposal fee -> profitable arbitrage)
+		local span = Economy.MajorImportThreshold - Economy.MinorImportThreshold
+		local t = (effMod - Economy.MinorImportThreshold) / span
+		return -absBase * (0.22 - 0.18 * t)
+	else
+		-- Export (effMod <= -4%): larger surplus (more negative effMod) pays a bigger haul-away bounty
+		return price * (1.0 - effMod * 0.01)
+	end
 end
 
 function Economy.OnGameEnd()

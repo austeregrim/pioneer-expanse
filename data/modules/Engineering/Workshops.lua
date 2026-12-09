@@ -301,24 +301,56 @@ local function rebuildStatMultipliers(mod)
 	mod.statMultipliers = mults
 end
 
+Workshops.STAT_LABELS = {
+	booster_longer    = "Booster Burn Duration",
+	booster_quicker   = "Booster Ramp & Cooldown",
+	hull_strength     = "Effective Hull Durability",
+	fsd_range         = "Hyperdrive Jump Range",
+	shield_strength   = "Shield Capacity",
+	sensor_gain       = "Sensor & Radar Range",
+	mining_yield      = "Mining Laser Yield",
+	weapon_efficiency = "Weapon Thermal Efficiency",
+}
+
+function Workshops.FormatStatBonus(statKey, mult)
+	local label = Workshops.STAT_LABELS[statKey] or tostring(statKey)
+	local pct = math.floor(((mult or 1.0) - 1.0) * 100 + 0.5)
+	if pct >= 0 then
+		return string.format("+%d%% %s", pct, label)
+	else
+		return string.format("%d%% %s", pct, label)
+	end
+end
+
 function Workshops.RecalculateShipTuning(ship)
 	if not ship or not ship:exists() then return end
 	local equipSet = ship:GetComponent('EquipSet')
 	if not equipSet then return end
 
 	local totals = {
-		booster_longer = 1.0,
+		booster_longer  = 1.0,
 		booster_quicker = 1.0,
 		shield_strength = 1.0,
+		hull_strength   = 1.0,
+		sensor_gain     = 1.0,
+		mining_yield    = 1.0,
 	}
 
-	for _, equip in pairs(equipSet.installed or {}) do
+	for slotKey, equip in pairs(equipSet.installed or {}) do
 		local mod = equip and rawget(equip, "appliedMod")
 		if mod and mod.statMultipliers then
 			for k, v in pairs(mod.statMultipliers) do
 				if totals[k] ~= nil and type(v) == "number" and v > 1.0 then
 					totals[k] = math.max(totals[k], v)
 				end
+			end
+		end
+		if equip and equip.RefreshWeaponTuning then
+			local slot = (equipSet.config and equipSet.config.slots and equipSet.config.slots[slotKey])
+				or equip.slot
+				or (type(slotKey) == "string" and { id = slotKey } or nil)
+			if slot and slot.id then
+				equip:RefreshWeaponTuning(ship, slot)
 			end
 		end
 	end
@@ -328,6 +360,9 @@ function Workshops.RecalculateShipTuning(ship)
 	end
 	if ship.setprop then
 		ship:setprop("shield_tuning_mult", totals.shield_strength)
+		ship:setprop("hull_tuning_mult", totals.hull_strength)
+		ship:setprop("sensor_tuning_mult", totals.sensor_gain)
+		ship:setprop("mining_tuning_mult", totals.mining_yield)
 	end
 	if ship.UpdateEquipStats then
 		ship:UpdateEquipStats()

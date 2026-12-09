@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="45%" r="65%">
+      <stop offset="0%" stop-color="#251a3a"/>
+      <stop offset="100%" stop-color="#110c1c"/>
+    </radialGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="10" fill="url(#bg)" stroke="#b882ff" stroke-width="2" stroke-opacity="0.75"/>
+  <!-- Targeting reticle with tactical data bars -->
+  <circle cx="28" cy="30" r="14" fill="none" stroke="#b882ff" stroke-width="2.2"/>
+  <circle cx="28" cy="30" r="5" fill="none" stroke="#e4ccff" stroke-width="1.8"/>
+  <line x1="28" y1="11" x2="28" y2="20" stroke="#b882ff" stroke-width="2"/>
+  <line x1="28" y1="40" x2="28" y2="49" stroke="#b882ff" stroke-width="2"/>
+  <line x1="10" y1="30" x2="19" y2="30" stroke="#b882ff" stroke-width="2"/>
+  <line x1="37" y1="30" x2="45" y2="30" stroke="#b882ff" stroke-width="2"/>
+  <rect x="46" y="18" width="8" height="4" rx="1" fill="#d4b3ff"/>
+  <rect x="46" y="26" width="8" height="4" rx="1" fill="#b882ff"/>
+  <rect x="46" y="34" width="8" height="4" rx="1" fill="#7442b8"/>
+  <rect x="46" y="42" width="8" height="4" rx="1" fill="#ffd166"/>
+</svg>

@@ -53,7 +53,8 @@ OrbitalCorridorGuidance ComputeOrbitalCorridorGuidance(
 	double forwardDecel,
 	double noseErrRad,
 	double rollErrRad,
-	bool manualDocking);
+	bool manualDocking,
+	double timeStep = 0.0);
 
 struct SupercruiseDropResult {
 	vector3d position;
@@ -91,5 +92,41 @@ SupercruiseDropResult ComputeSurfaceStationDropIn(
 	const matrix3x3d &shipOrient,
 	double safeDropDist,
 	double minElevationSin = 0.25);
+
+enum class SupercruiseTargetKind {
+	Station,
+	ShipOrCloud,
+	TerrainBody,
+	Waypoint
+};
+
+/**
+ * Minimum distance (m) beyond which AI ships engage Supercruise instead of
+ * remaining in sublight flight, matching player drop-in / docking envelopes.
+ */
+double ComputeSupercruiseMinEngageDist(
+	SupercruiseTargetKind kind,
+	bool targetInSupercruise);
+
+/**
+ * Alignment check for safe Supercruise station drop-in, matching player
+ * Supercruise Assist (within ~10 deg nose alignment or <= 25 km proximity).
+ */
+bool IsAlignedForStationSupercruiseDrop(
+	const vector3d &shipFwd,
+	const vector3d &relToStation,
+	double distToStation);
+
+/**
+ * Compute same-direction corridor follow speed multiplier [0.0, 1.0].
+ * Ships laterally clear of our flight lane (or parked in the outer holding queue)
+ * never block centerline corridor traffic.
+ */
+double ComputeSameDirectionCorridorYield(
+	double axialAheadDist,
+	double lateralSep,
+	double myRadius,
+	double otherRadius,
+	bool otherIsHoldingQueue);
 
 #endif /* _ORBITALDOCKINGGEOMETRY_H */

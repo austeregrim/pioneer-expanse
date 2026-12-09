@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="45%" r="65%">
+      <stop offset="0%" stop-color="#182b3a"/>
+      <stop offset="100%" stop-color="#0d151d"/>
+    </radialGradient>
+    <linearGradient id="icy" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#8be9ff"/>
+      <stop offset="100%" stop-color="#2088b8"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="10" fill="url(#bg)" stroke="#46d2ff" stroke-width="2" stroke-opacity="0.7"/>
+  <!-- Deuterium crystal droplet & triple-node -->
+  <path d="M32 10 C32 10 47 28 47 39 A15 15 0 1 1 17 39 C17 28 32 10 32 10 Z" fill="url(#icy)" fill-opacity="0.28" stroke="#46d2ff" stroke-width="2.2"/>
+  <polygon points="32,19 41,34 32,48 23,34" fill="url(#icy)" fill-opacity="0.85"/>
+  <circle cx="32" cy="34" r="3.5" fill="#e6fbff"/>
+  <line x1="25" y1="34" x2="39" y2="34" stroke="#0d151d" stroke-width="1.6"/>
+</svg>

@@ -56,7 +56,8 @@ namespace Visibility {
 	{
 		if (!observer || observer->AreSensorsDisabled())
 			return 0.0;
-		return GetDarkSensorRangeForLevel(observer->GetStats().sublight_sensor_cap);
+		const double mult = Clamp(double(observer->GetStats().sensor_tuning_mult), 1.0, 3.0);
+		return GetDarkSensorRangeForLevel(observer->GetStats().sublight_sensor_cap) * mult;
 	}
 
 	double GetRadarDisplayRange(const Ship *observer)
@@ -64,7 +65,8 @@ namespace Visibility {
 		if (!observer || observer->AreSensorsDisabled())
 			return 0.0;
 		const shipstats_t &st = observer->GetStats();
-		return GetBaseRadarRangeForLevel(st.radar_cap, st.sublight_sensor_cap);
+		const double mult = Clamp(double(st.sensor_tuning_mult), 1.0, 3.0);
+		return GetBaseRadarRangeForLevel(st.radar_cap, st.sublight_sensor_cap) * mult;
 	}
 
 	bool CanReadShipIdentity(const Ship *observer, const Ship *target)

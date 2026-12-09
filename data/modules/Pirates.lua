@@ -532,7 +532,11 @@ local onAICompleted = function (ship, error)
 		return
 	end
 	if error == 'NONE' then
-		ship:SetFuelPercent()
+		ship:SetFuelPercent(100)
+		local drive = ship.GetInstalledHyperdrive and ship:GetInstalledHyperdrive()
+		if drive and drive.SetFuel and drive.GetMaxFuel then
+			drive:SetFuel(ship, drive:GetMaxFuel())
+		end
 	end
 	s.status = s.isAmbush and 'AMBUSH' or (pirateIsInterested(Game.player) and 'LURK' or 'ORBIT')
 	s.target = nil
@@ -594,6 +598,25 @@ local onGameStart = function ()
 		-- 1. Clean up stale hunts and drive sub-light cargo scan / demand state machine
 		for p, s in pairs(pirates) do
 			if p:exists() then
+				local fuelPct = p.fuel or 100
+				if fuelPct < 20 then
+					if fuelPct <= 0.1 and not s.emergencyRefuelUsed then
+						p:SetFuelPercent(20)
+						s.emergencyRefuelUsed = true
+					end
+					if p.SetHardpointsDeployed and p:AreHardpointsDeployed() then
+						p:SetHardpointsDeployed(false)
+					end
+					if p.ClearSupercruiseLock then p:ClearSupercruiseLock() end
+					if s.status == 'ATTACK' or s.status == 'INTERDICT_PLAYER' or s.status == 'SCAN_CARGO' or s.status == 'DEMAND_CARGO' then
+						p:CancelAI()
+						s.status = 'ORBIT'
+						s.target = nil
+						s.warned = false
+						s.attackStartTime = nil
+						s.planet = assignSupercruisePatrol(p, s.planet)
+					end
+				end
 				if s.status == 'SCAN_CARGO' then
 					local v = s.target
 					if not v or not v:exists() or v:IsDocked() or v:GetFlightState() == "SUPERCRUISE" or p:GetFlightState() == "SUPERCRUISE" or Game.time > (s.demandDeadline or 0) then
@@ -657,14 +680,21 @@ local onGameStart = function ()
 						s.warned = false
 						s.planet = assignSupercruisePatrol(p, s.planet)
 					end
-				elseif s.status == 'ATTACK' and s.target and s.target ~= Game.player and p:GetFlightState() == "SUPERCRUISE" then
+				elseif s.status == 'ATTACK' and s.target and s.target ~= Game.player then
+					s.attackStartTime = s.attackStartTime or Game.time
 					local victimValid = s.target:exists()
 					local victimTethered = victimValid and p.GetInterdictionPeer and (p:GetInterdictionPeer() == s.target)
 					local victimInSC = victimValid and (s.target:GetFlightState() == "SUPERCRUISE")
-					if not victimValid or (not victimTethered and not victimInSC) then
+					local timedOut = (Game.time - s.attackStartTime) > 180.0 and p:DistanceTo(s.target) > 25000.0
+					if not victimValid or timedOut or (p:GetFlightState() == "SUPERCRUISE" and not victimTethered and not victimInSC) then
+						if p.SetHardpointsDeployed and p:AreHardpointsDeployed() then
+							p:SetHardpointsDeployed(false)
+						end
+						p:CancelAI()
 						s.status = 'ORBIT'
 						s.target = nil
 						s.warned = false
+						s.attackStartTime = nil
 						s.planet = assignSupercruisePatrol(p, s.planet)
 					end
 				end

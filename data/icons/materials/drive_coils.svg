@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="45%" r="65%">
+      <stop offset="0%" stop-color="#311d13"/>
+      <stop offset="100%" stop-color="#150d09"/>
+    </radialGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="10" fill="url(#bg)" stroke="#ff7f3f" stroke-width="2" stroke-opacity="0.75"/>
+  <!-- Copper thruster magnetic induction coil rings -->
+  <rect x="12" y="27" width="40" height="10" rx="3" fill="#4f2d1e" stroke="#b84814" stroke-width="1.6"/>
+  <g fill="none" stroke="#ff9659" stroke-width="3">
+    <ellipse cx="20" cy="32" rx="4" ry="15"/>
+    <ellipse cx="28" cy="32" rx="4" ry="15"/>
+    <ellipse cx="36" cy="32" rx="4" ry="15"/>
+    <ellipse cx="44" cy="32" rx="4" ry="15"/>
+  </g>
+</svg>

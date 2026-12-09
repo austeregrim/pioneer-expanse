@@ -107,6 +107,40 @@ local function spawnSmugglers(system)
 	end
 end
 
+local THRUSTER_UP = Engine.GetEnumValue('ShipTypeThruster', 'UP')
+
+local function isPortAcceptable(port, ship)
+	if not port or not port:exists() or not ship or not ship:exists() then return false end
+	if port.type == 'STARPORT_ORBITAL' then return true end
+	local sbody = port.path and port.path:GetSystemBody()
+	local parent = sbody and sbody.parent
+	if not parent then return false end
+	local bellyThrust = ship.GetThrusterAcceleration and ship:GetThrusterAcceleration(THRUSTER_UP) or 0
+	if bellyThrust <= (parent.gravity or 0) * 1.05 then return false end
+	if parent.hasAtmosphere then
+		if (ship["atmo_shield_cap"] or 0) <= 0 then return false end
+		local pressLimit = ship.GetAtmosphericPressureLimit and ship:GetAtmosphericPressureLimit() or 1.0
+		if (parent.surfacePressure or 0) > pressLimit * 0.98 then return false end
+	end
+	return true
+end
+
+local function pickAcceptableStation(ship, excludePort)
+	if not Game.system or not ship or not ship:exists() then return nil end
+	local stations = Game.system:GetStationPaths() or {}
+	local candidates = {}
+	for _, sp in ipairs(stations) do
+		local body = Space.GetBody(sp.bodyIndex)
+		if body and body ~= excludePort and isPortAcceptable(body, ship) then
+			table.insert(candidates, body)
+		end
+	end
+	if #candidates > 0 then
+		return candidates[Engine.rand:Integer(1, #candidates)]
+	end
+	return nil
+end
+
 local function updateSmugglers()
 	if not Game.player then
 		smugglerTimerActive = false
@@ -123,16 +157,38 @@ local function updateSmugglers()
 			smugglers[ship] = nil
 		else
 			local fs = ship:GetFlightState()
+			local fuelPct = ship.fuel or 100
 			if fs == "DOCKED" then
-				-- Reload route to another station or depart dark
-				local stations = Game.system:GetStationPaths()
-				if stations and #stations > 0 then
-					local nextPath = stations[Engine.rand:Integer(1, #stations)]
-					local nextDest = Space.GetBody(nextPath.bodyIndex)
-					if nextDest and nextDest ~= ship:GetDockedWith() then
+				local curPort = ship:GetDockedWith()
+				ship:SetFuelPercent(100)
+				local drive = ship.GetInstalledHyperdrive and ship:GetInstalledHyperdrive()
+				if drive and drive.SetFuel and drive.GetMaxFuel then
+					drive:SetFuel(ship, drive:GetMaxFuel())
+				end
+				st.emergencyRefuelUsed = nil
+				if not st.undockAt then
+					st.undockAt = Game.time + Engine.rand:Number(30, 80)
+					local nextDest = pickAcceptableStation(ship, curPort)
+					if nextDest then
 						st.dest = nextDest
 						st.dockingCleared = false
 					end
+				elseif Game.time >= st.undockAt and curPort and curPort:exists() then
+					if curPort:CanLaunch(ship) and ship:Undock() then
+						st.undockAt = nil
+					end
+				end
+			elseif (fs == "FLYING" or fs == "SUPERCRUISE") and fuelPct < 25 and not st.refueling then
+				if fuelPct <= 0.1 and not st.emergencyRefuelUsed then
+					ship:SetFuelPercent(15)
+					st.emergencyRefuelUsed = true
+				end
+				local refuelPort = pickAcceptableStation(ship, nil)
+				if refuelPort then
+					st.dest = refuelPort
+					st.refueling = true
+					st.dockingCleared = false
+					ship:AIDockWith(refuelPort)
 				end
 			elseif st.dest and st.dest:exists() then
 				local distToDest = ship:DistanceTo(st.dest)
@@ -177,9 +233,49 @@ end)
 
 Event.Register("onShipUndocked", function(ship, station)
 	if smugglers[ship] then
-		smugglers[ship].dockingCleared = false
+		local st = smugglers[ship]
+		st.dockingCleared = false
+		st.undockAt = nil
+		st.refueling = false
+		st.departing = true
 		if ship.SetTransponder then ship:SetTransponder(false) end
 		if ship.SetSupercruiseSpeedCap then ship:SetSupercruiseSpeedCap(SUB_LIGHT_SC_CAP) end
+		ship:AIDepart(station)
+	end
+end)
+
+Event.Register("onAICompleted", function(ship, ai_error)
+	if not ship or not ship:exists() or not smugglers[ship] then return end
+	local st = smugglers[ship]
+	if st.departing then
+		st.departing = false
+		if not (st.dest and st.dest:exists() and isPortAcceptable(st.dest, ship)) then
+			st.dest = pickAcceptableStation(ship, nil)
+		end
+		if st.dest and st.dest:exists() then
+			ship:AIDockWith(st.dest)
+		end
+	elseif ai_error ~= 'NONE' and ship:GetFlightState() ~= 'DOCKED' then
+		local alt = pickAcceptableStation(ship, st.dest)
+		if alt and alt:exists() then
+			st.dest = alt
+			ship:AIDockWith(alt)
+		end
+	end
+end)
+
+Event.Register("onShipOutOfFuel", function(ship)
+	if not ship or ship:IsPlayer() or not smugglers[ship] then return end
+	local st = smugglers[ship]
+	if not st.emergencyRefuelUsed then
+		ship:SetFuelPercent(15)
+		st.emergencyRefuelUsed = true
+		local refuelPort = pickAcceptableStation(ship, nil)
+		if refuelPort then
+			st.dest = refuelPort
+			st.refueling = true
+			ship:AIDockWith(refuelPort)
+		end
 	end
 end)
 

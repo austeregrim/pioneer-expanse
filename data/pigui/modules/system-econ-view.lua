@@ -50,12 +50,12 @@ local profitTab = {
 }
 
 -- break-over price percentage for a commodity to be considered a minor/major export
-local minor_export = -4
-local major_export = -10
+local minor_export = Economy.MinorExportThreshold
+local major_export = Economy.MajorExportThreshold
 
 -- break-over price percentage for a commodity to be considered a minor/major import
-local minor_import = 4
-local major_import = 10
+local minor_import = Economy.MinorImportThreshold
+local major_import = Economy.MajorImportThreshold
 
 -- price percentage difference necessary to make a trade viable
 local viable_trade = 4 + Economy.TotalTradeFees

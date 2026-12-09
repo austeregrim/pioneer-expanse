@@ -1,13 +1,16 @@
-# Technical Implementation Plan: Surface Reconnaissance Vehicles (SRV) & Planetary Surface Operations
+# Technical Implementation Plan: 3D Cockpits, Surface Reconnaissance Vehicles (SRV) & Planetary Operations
 
-**Document Version**: 1.0  
-**Status**: Asset-Gated (Needs SRV 3D Model)  
+**Document Version**: 1.1  
+**Status**: Asset-Gated (Needs 3D Cockpit & SRV Models)  
 **Priority Tier**: Pillar 1 (Priority 2 after Volumetric Rings & Terrain/Audio Foundations)  
 **Parent Roadmap**: [`01_EXPANSE_LONG_TERM_ROADMAP.md`](./01_EXPANSE_LONG_TERM_ROADMAP.md)  
 **Target Files**:
+* `src/ShipCockpit.h`, `src/ShipCockpit.cpp` *(EXISTING — replace legacy free-camera cockpit placeholder with seated pilot framing & diegetic hooks)*
+* `data/models/cockpits/` *(ship-class-appropriate 3D cockpit interiors & SRV cabin meshes)*
+* `data/shaders/opengl/cockpit_glass.vert`, `data/shaders/opengl/cockpit_glass.frag` *(NEW — dynamic canopy glass shader)*
 * `src/GroundVehicle.h`, `src/GroundVehicle.cpp` *(NEW — subclass of `DynamicBody`)*
 * `src/VehicleBay.h`, `src/VehicleBay.cpp` *(NEW — SRV hangar component on `Ship`)*
-* `src/SurfaceScatter.h`, `src/SurfaceScatter.cpp` *(EXISTING from Plan E — extend instanced surface boulders with local Bullet collision hulls)*
+* `src/planet/SurfaceScatter.h`, `src/planet/SurfaceScatter.cpp` *(EXISTING from Plan E — extend instanced surface boulders with local Bullet collision hulls)*
 * `src/DynamicBody.h`, `src/DynamicBody.cpp` *(terrain normal contact / gravity integration)*
 * `src/TerrainBody.h`, `src/Planet.h`, `src/Planet.cpp` *(high-resolution terrain height/normal & liquid ocean surface queries)*
 * `src/Player.h`, `src/Player.cpp` *(active control handoff between `Player` ship and `GroundVehicle`)*
@@ -20,7 +23,7 @@
 
 ## 1. System Overview & Operational Lifecycle
 
-Pioneer currently supports planetary flight and surface starport docking, but once a ship touches down on an uncolonized world, the player cannot disembark or traverse the terrain physically. **Pillar 1** introduces **Surface Reconnaissance Vehicles (SRV)** equipped with multi-wheel Bullet spring-damper physics, amphibious hydrocarbon/water propulsion, orbital ship dismissal/recall automation, an acoustic-spectral wave scanner, and Bullet colliders atop Plan E's instanced `SurfaceScatter` boulders—feeding **Plan C's** 18-material `MaterialsInventory` and operating out of **Plan K's** body-scaled frontier surface outposts.
+Pioneer currently supports planetary flight and surface starport docking, but ships still rely on an incomplete free-camera cockpit placeholder and once a ship touches down on an uncolonized world, the player cannot disembark or traverse the terrain physically. **Plan B** unifies the **seated first-person cockpit and surface vehicle experience**: delivering ship-class-appropriate **3D Cockpit Interiors, Diegetic Avionics & Canopy Glass** (transferred from Plan E's former Milestone 8) alongside **Surface Reconnaissance Vehicles (SRV)** equipped with multi-wheel Bullet spring-damper physics, amphibious hydrocarbon/water propulsion, orbital ship dismissal/recall automation, an acoustic-spectral wave scanner, and Bullet colliders atop Plan E's instanced `SurfaceScatter` boulders—feeding **Plan C's** 18-material `MaterialsInventory` and operating out of **Plan K's** body-scaled frontier surface outposts.
 
 ```mermaid
 graph TD
@@ -50,11 +53,19 @@ graph TD
         S3["Flat-Patch Scan (< 500 m) & Recall Landing"]
     end
 
+    subgraph Cockpit["5. 3D Cockpits & Canopy Glass"]
+        C1["Ship & SRV Seated 3D Interiors"]
+        C2["Diegetic Holographic MFDs"]
+        C3["Dynamic Canopy Glass (Rain/Dust/Frost/Glint)"]
+    end
+
     D1 --> D2 --> D3
     D3 --> L1 --> L2 --> L3
     L1 --> L4
     D3 --> R1 --> R2 --> R3 --> R4
     D3 --> S1 --> S2 --> S3 --> D1
+    C1 --> C2 --> C3
+    C1 --> D3
 ```
 
 ---
@@ -152,7 +163,25 @@ Implement a cockpit/HUD **Acoustic-Spectral Wave Scanner** in `data/pigui/module
 
 ---
 
-## 5. Implementation Milestones
+## 5. Full 3D Cockpit Interiors, Diegetic Avionics & Canopy Glass
+
+### 5.1 3D Cockpit Models & Seated Pilot Framing
+* Replace the incomplete legacy free-camera cockpit placeholder (`ShipCockpit` / `default_cockpit` and legacy `.dae` cockpits in `data/models/cockpits/`) with properly modeled, ship-class-appropriate 3D cockpit interiors—plus an SRV cabin interior sharing the same seated framing pipeline.
+* Provide seated pilot camera framing, subtle G-force / suspension head sway, and unobstructed canopy sightlines across both ships and SRVs.
+
+### 5.2 Diegetic Avionics & Holographic MFDs
+* Integrate diegetic flight instrumentation and holographic cockpit MFDs synchronized with PiGui HUD telemetry:
+  * Velocity, attitude/pitch ladder, Supercruise state, atmospheric weather/wind advisories, SRV Acoustic-Spectral Wave Scanner readout, and master caution annunciators.
+
+### 5.3 Dynamic Canopy Glass (`cockpit_glass.*`)
+* Implement `data/shaders/opengl/cockpit_glass.vert` and `data/shaders/opengl/cockpit_glass.frag` for:
+  * Micro-abrasion starlight glints and Fresnel interior/exterior reflections.
+  * External raindrop and dust streaks coupled live to `WeatherSystem` precipitation state.
+  * Coronal heat shimmer near stars / atmospheric re-entry and cold-running frost crystallization (`< 20%` heat).
+
+---
+
+## 6. Implementation Milestones
 
 ### Milestone 1: `GroundVehicle` Rigid-Body & Multi-Wheel Physics
 * [ ] Implement `GroundVehicle` class, Bullet suspension raycasts, Ackermann steering, gravity-scaled traction, and vernier hop thrusters.
@@ -170,10 +199,16 @@ Implement a cockpit/HUD **Acoustic-Spectral Wave Scanner** in `data/pigui/module
 * [ ] Build the SRV turret gimbal camera mode, dual plasma repeater weapon (`mining` / `combat`), and mineral outcrop destructibles.
 * [ ] Implement the PiGui Waterfall Spectral Display (`±90 deg` directional sweep) and matching procedural WebAudio/OpenAL frequency synthesis.
 
+### Milestone 5: 3D Cockpit Interiors, Diegetic Avionics & Canopy Glass
+* [ ] Replace `ShipCockpit` placeholder with ship-class and SRV 3D cockpit interiors, seated pilot camera framing, and unobstructed canopy sightlines.
+* [ ] Integrate diegetic holographic MFDs synced to PiGui HUD telemetry (flight, Supercruise, weather, and SRV wave scanner).
+* [ ] Implement `cockpit_glass.*` shaders (micro-abrasion starlight glints, storm rain/dust streaks, coronal heat shimmer, and `< 20%` heat frost crystallization).
+
 ---
 
-## 6. Verification Criteria
+## 7. Verification Criteria
 1. **Gravity & Slope Test**: Drive an SRV smoothly across a `0.08g` icy moon, `1.0g` terrestrial world, and `2.5g` super-Earth without physics explosions or infinite sliding.
 2. **Amphibious Transition Test**: Drive off a shoreline into a liquid methane/water lake; verify smooth buoyancy flotation, jet steering, and return back onto dry land.
 3. **Dismissal & Recall Test**: Drive `> 2.5 km` from the landed ship, verify autonomous liftoff into safe holding orbit, then trigger Recall and confirm the ship locates flat ground within `500 m` and lands safely for re-boarding.
-4. **Build & Unit Tests**: `cmake --build build --target pioneer build-data unittest && ./build/unittest` passes with new `GroundVehicle` suspension unit tests.
+4. **3D Cockpit & Canopy Glass Test**: Verify seated pilot framing and canopy sightlines across ship classes and the SRV cabin, confirm diegetic MFD telemetry sync, and validate `cockpit_glass.*` rain/dust streaks in storms and frost crystallization below `20%` heat.
+5. **Build & Unit Tests**: `cmake --build build --target pioneer build-data unittest && ./build/unittest` passes with new `GroundVehicle` suspension unit tests.

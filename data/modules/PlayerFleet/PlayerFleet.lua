@@ -3102,7 +3102,14 @@ local function evaluateSellMarket(scan, sellMarket, distLy)
 				local bq = scan.buyQuotes[cname]
 				local baseSellP = sellMarket.prices[cname]
 				local sellLegal = sellMarket.legal[cname] ~= false
-				if comm and bq and bq.buyStock >= 1 and baseSellP and sellLegal then
+				local canSellHere = true
+				if comm and bq and bq.buyStock >= 1 and baseSellP and sellLegal and Economy and Economy.GetStationTradePermissions and sellPath then
+					local okPerm, _, canBuyFromPlayer = pcall(Economy.GetStationTradePermissions, sellPath, comm.name)
+					if okPerm and canBuyFromPlayer == false then
+						canSellHere = false
+					end
+				end
+				if comm and bq and bq.buyStock >= 1 and baseSellP and sellLegal and canSellHere then
 					local buyPrice = bq.buyPrice
 					local buyStock = bq.buyStock
 					local _, sellPrice, _ = getEffectiveStationCommodityQuote(sellMarket, sellPath, comm, now, baseSellP, false)

@@ -304,8 +304,10 @@ double SupercruiseController::GetExclusionZoneRadiusAtDir(const Body *body, cons
 	return GetExclusionZoneRadius(body);
 }
 
-bool SupercruiseController::IsMassLocked(std::string *outReason) const
+bool SupercruiseController::IsMassLocked(std::string *outReason, Body **outLockBody) const
 {
+	if (outLockBody)
+		*outLockBody = nullptr;
 	if (!m_ship || !Pi::game || !Pi::game->GetSpace())
 		return false;
 
@@ -317,6 +319,8 @@ bool SupercruiseController::IsMassLocked(std::string *outReason) const
 		if (dist < STATION_MASS_LOCK_DIST) {
 			if (outReason)
 				*outReason = "MASS LOCKED BY " + b->GetLabel();
+			if (outLockBody)
+				*outLockBody = b;
 			return true;
 		}
 	}
@@ -341,12 +345,16 @@ bool SupercruiseController::IsMassLocked(std::string *outReason) const
 				if (alt < PLANET_MASS_LOCK_ALT) {
 					if (outReason)
 						*outReason = "MASS LOCKED: SURFACE PROXIMITY (" + b->GetLabel() + ")";
+					if (outLockBody)
+						*outLockBody = b;
 					return true;
 				}
 			}
 		} else if (exclR > 0.0 && dist < exclR * 1.02) {
 			if (outReason)
 				*outReason = "MASS LOCKED: GRAVITY WELL (" + b->GetLabel() + ")";
+			if (outLockBody)
+				*outLockBody = b;
 			return true;
 		}
 	}
@@ -891,7 +899,7 @@ void SupercruiseController::EnterVoidDropoutOnHyperspaceExit(const std::string &
 	}
 }
 
-static void StabilizeNPCAfterSupercruiseDrop(Ship *ship, bool alignNoseAwayFromGravity)
+static void StabilizeNPCAfterSupercruiseDrop(Ship *ship, bool alignNoseAwayFromGravity, bool preserveTargetDrop = false)
 {
 	if (!ship || ship->IsType(ObjectType::PLAYER) || !Pi::game)
 		return;
@@ -901,7 +909,7 @@ static void StabilizeNPCAfterSupercruiseDrop(Ship *ship, bool alignNoseAwayFromG
 	Frame *frame = Frame::GetFrame(ship->GetFrame());
 	Body *fb = frame ? frame->GetBody() : nullptr;
 	Propulsion *prop = ship->GetComponent<Propulsion>();
-	if (fb && fb->IsType(ObjectType::TERRAINBODY) && prop) {
+	if (!preserveTargetDrop && fb && fb->IsType(ObjectType::TERRAINBODY) && prop) {
 		const SystemBody *sb = fb->GetSystemBody();
 		const vector3d pos = ship->GetPosition();
 		const double r = pos.Length();
@@ -989,6 +997,10 @@ void SupercruiseController::DropIntoRing(Planet *planet, const std::string &reas
 	m_ship->CalcExternalForce();
 	StabilizeNPCAfterSupercruiseDrop(m_ship, false);
 	m_trailPositions.clear();
+	if (Pi::game && Pi::game->GetSpace() && Pi::game->GetTimeStep() <= 0.25f) {
+		m_entryFlashRootPos = m_ship->GetPositionRelTo(Pi::game->GetSpace()->GetRootFrame());
+		m_entryFlashTimer = ENTRY_FLASH_DURATION;
+	}
 	ResetFuelScoopState();
 	ClearStaleSupercruiseTarget();
 
@@ -1070,6 +1082,13 @@ void SupercruiseController::EnsureShipAboveTerrainAndSyncFrame()
 void SupercruiseController::SafeDisengage()
 {
 	Body *target = GetActiveTarget();
+	if (!target && m_targetFrame.valid()) {
+		if (Frame *tf = Frame::GetFrame(m_targetFrame)) {
+			if (Body *fb = tf->GetBody(); fb && fb->IsType(ObjectType::SPACESTATION)) {
+				target = fb;
+			}
+		}
+	}
 	Planet *ringPlanet = m_ringDropPlanet;
 	const bool dockAfterDrop = m_dockOnArrival;
 
@@ -1230,8 +1249,13 @@ void SupercruiseController::SafeDisengage()
 	m_ship->SnapInterpTransform();
 	m_ship->ClearThrusterState();
 	m_ship->CalcExternalForce();
-	StabilizeNPCAfterSupercruiseDrop(m_ship, false);
+	const bool preserveTargetDrop = (velRefTarget != nullptr) || orbitalInsertion;
+	StabilizeNPCAfterSupercruiseDrop(m_ship, false, preserveTargetDrop);
 	m_trailPositions.clear();
+	if (Pi::game && Pi::game->GetSpace() && Pi::game->GetTimeStep() <= 0.25f) {
+		m_entryFlashRootPos = m_ship->GetPositionRelTo(Pi::game->GetSpace()->GetRootFrame());
+		m_entryFlashTimer = ENTRY_FLASH_DURATION;
+	}
 	ResetFuelScoopState();
 	ClearStaleSupercruiseTarget();
 	Sound::BodyMakeNoise(m_ship, "Hyperdrive_Abort", 1.0f);
@@ -1300,6 +1324,10 @@ void SupercruiseController::NormalDrop(const std::string &reason)
 	m_ship->CalcExternalForce();
 	StabilizeNPCAfterSupercruiseDrop(m_ship, false);
 	m_trailPositions.clear();
+	if (Pi::game && Pi::game->GetSpace() && Pi::game->GetTimeStep() <= 0.25f) {
+		m_entryFlashRootPos = m_ship->GetPositionRelTo(Pi::game->GetSpace()->GetRootFrame());
+		m_entryFlashTimer = ENTRY_FLASH_DURATION;
+	}
 	ResetFuelScoopState();
 	ClearStaleSupercruiseTarget();
 
@@ -1340,6 +1368,10 @@ void SupercruiseController::EmergencyDrop(const std::string &reason)
 	m_ship->CalcExternalForce();
 	StabilizeNPCAfterSupercruiseDrop(m_ship, true);
 	m_trailPositions.clear();
+	if (Pi::game && Pi::game->GetSpace() && Pi::game->GetTimeStep() <= 0.25f) {
+		m_entryFlashRootPos = m_ship->GetPositionRelTo(Pi::game->GetSpace()->GetRootFrame());
+		m_entryFlashTimer = ENTRY_FLASH_DURATION;
+	}
 	ResetFuelScoopState();
 	ClearStaleSupercruiseTarget();
 
@@ -2050,7 +2082,7 @@ void SupercruiseController::UpdateEnvironmentAndTarget(float timeStep, Body **ou
 					}
 
 					if (rXZ >= innerR && rXZ <= outerR) {
-						if (absY <= 1000000.0 && m_speed <= SAFE_DISENGAGE_SPEED) {
+						if (absY <= SAFE_DISENGAGE_DIST && m_speed <= SAFE_DISENGAGE_SPEED) {
 							ringReadyPlanet = planet;
 						}
 						const double dropSlabY = std::max(halfThick * 2.0, 85000.0);
@@ -2287,9 +2319,8 @@ void SupercruiseController::StaticUpdate(float timeStep)
 				if (activeTarget && activeTarget->IsType(ObjectType::SPACESTATION)) {
 					vector3d targetRel;
 					if (GetActiveTargetPosRelToShip(targetRel)) {
-						const vector3d fwd = -m_ship->GetOrient().VectorZ();
-						const double alignDot = fwd.Dot(targetRel.NormalizedSafe());
-						alignedForDrop = (alignDot >= 0.985) || (m_targetDistance <= 25000.0);
+						alignedForDrop = IsAlignedForStationSupercruiseDrop(
+							-m_ship->GetOrient().VectorZ(), targetRel, m_targetDistance);
 					}
 				}
 				if (alignedForDrop) {
