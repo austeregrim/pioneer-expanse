@@ -10,6 +10,7 @@ local Format      = require 'Format'
 local Rand        = require 'Rand'
 local Character   = require 'Character'
 local PiGuiFace   = require 'pigui.libs.face'
+local PageLayout  = require 'pigui.libs.page-layout'
 local SystemPath  = require 'SystemPath'
 
 local colors = ui.theme.colors
@@ -310,8 +311,6 @@ end
 
 local function drawInterCastNews()
 	ui.withFont(pionillium.body, function()
-		local region = ui.getContentRegion()
-		local leftWidth = region.x * 0.45 -- Exact BBS 45% / 55% panel ratio
 
 		-- Fetch and filter articles
 		local allArticles = InterCast.GetArticles(selectedCategory == "FLAGGED" and "ALL" or selectedCategory)
@@ -375,8 +374,7 @@ local function drawInterCastNews()
 		}
 
 		ui.withStyleColors(panelStyleColors, function()
-			-- Left Column: BBS-matching 45% filter bar & dispatches list
-			ui.child("NewsListLeft", Vector2(leftWidth, 0), nil, commsChildFlags, function()
+			PageLayout.drawTwoPanel("NewsListLeft", "NewsDetailsComms", function()
 				local screenPos = ui.getCursorScreenPos()
 				local font = pionillium.heading
 				local frameSize = font.size + widgetSizes.itemSpacing.y * 2
@@ -408,12 +406,7 @@ local function drawInterCastNews()
 				newsTable.items = filteredArticles
 				newsTable.selectedItem = activeArticle
 				newsTable:render()
-			end)
-
-			ui.sameLine()
-
-			-- Right Column: BBS-matching details child with borders and padding
-			ui.child("NewsDetailsComms", Vector2(0, 0), nil, commsChildFlags, function()
+			end, function()
 				local screenPos = ui.getCursorScreenPos()
 				local font = pionillium.heading
 				local frameSize = font.size + widgetSizes.itemSpacing.y * 2
@@ -644,6 +637,7 @@ StationView:registerView({
 	name = "InterCast News",
 	icon = icons.comms or icons.bbs,
 	securityMode = "signature",
+	tabAlign = "right",
 	showView = true,
 	draw = drawInterCastNews,
 	refresh = function(self)

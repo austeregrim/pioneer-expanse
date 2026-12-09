@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="45%" r="65%">
+      <stop offset="0%" stop-color="#251a3a"/>
+      <stop offset="100%" stop-color="#110c1c"/>
+    </radialGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="10" fill="url(#bg)" stroke="#b882ff" stroke-width="2" stroke-opacity="0.75"/>
+  <!-- Star-chart constellation nodes with plotted route lines -->
+  <polyline points="15,46 25,28 39,36 49,17" fill="none" stroke="#b882ff" stroke-width="2.2" stroke-dasharray="4 2"/>
+  <line x1="25" y1="28" x2="18" y2="17" stroke="#7442b8" stroke-width="1.6"/>
+  <line x1="39" y1="36" x2="48" y2="47" stroke="#7442b8" stroke-width="1.6"/>
+  <circle cx="15" cy="46" r="3.5" fill="#d4b3ff"/>
+  <circle cx="25" cy="28" r="4.2" fill="#ffffff" stroke="#b882ff" stroke-width="1.8"/>
+  <circle cx="39" cy="36" r="3.8" fill="#d4b3ff"/>
+  <circle cx="49" cy="17" r="4.2" fill="#ffd166"/>
+  <circle cx="18" cy="17" r="2.4" fill="#9a6ce0"/>
+  <circle cx="48" cy="47" r="2.4" fill="#9a6ce0"/>
+</svg>

@@ -7,6 +7,7 @@ local StockExchange = require 'modules.Economy.StockExchange'
 local PlayerState   = require 'PlayerState'
 local Game          = require 'Game'
 local SortBar       = require 'pigui.libs.sort-bar'
+local PageLayout    = require 'pigui.libs.page-layout'
 local Color         = _G.Color
 local Vector2       = _G.Vector2
 
@@ -297,85 +298,26 @@ local function drawStockExchange()
 		end
 	end
 	StockExchange.UpdateToCurrentTime()
-	ui.withFont(orbiteer.title, function()
-		ui.textColored(colors.uiPrimaryLight, "INTERSTELLAR STOCK & COMMODITY EXCHANGE (ISX)")
-	end)
-	ui.textColored(colors.fontDim, "Pan-Galactic Equity Clearinghouse & Regional Enterprise Trading Floor")
-	ui.separator()
-	ui.spacing()
 
-	-- Top Bar Market Indices & Portfolio Header
-	local indices = StockExchange.GetFactionIndices()
-	ui.group(function()
-		for _, idx in ipairs(indices) do
-			local chgCol = (idx.change >= 0) and colors.econProfit or colors.econLoss
-			local chgSign = (idx.change >= 0) and "+" or ""
-			ui.text(string.format("%s: %.2f", idx.ticker, idx.price))
-			ui.sameLine()
-			ui.textColored(chgCol, string.format("(%s%.2f)", chgSign, idx.change))
-			ui.sameLine(nil, 24)
-		end
-		ui.newLine()
-	end)
+	-- Pre-compute rows for active tab so Left and Right panels share exact state
+	local megacorpRows, corp = {}, nil
+	local localRows, selectedLocal, sysName = {}, nil, (Game.system and Game.system.name or "Sol")
+	local holdingRows, selectedHolding = {}, nil
 
-	ui.spacing()
+	local function refreshTabState()
+		megacorpRows, corp = {}, nil
+		localRows, selectedLocal = {}, nil
+		sysName = (Game.system and Game.system.name) or "Sol"
+		holdingRows, selectedHolding = {}, nil
 
-	-- Financial Summary Pill Bar
-	local playerCash = PlayerState.GetMoney()
-	local portfolioVal = StockExchange.GetPortfolioNetWorth()
-	local profitLoss = StockExchange.GetTotalUnrealizedProfit()
-	local plCol = (profitLoss >= 0) and colors.econProfit or colors.econLoss
-	local plSign = (profitLoss >= 0) and "+" or ""
-
-	ui.child("##financialSummary", Vector2(ui.getContentRegion().x, 0), noScrollWinFlags, summaryChildFlags, function()
-		ui.text(string.format("CASH ON HAND: %s", formatMoney(playerCash)))
-		ui.sameLine(nil, 32)
-		ui.text(string.format("PORTFOLIO VALUE: %s", formatMoney(portfolioVal)))
-		ui.sameLine(nil, 32)
-		ui.text("UNREALIZED P/L: ")
-		ui.sameLine()
-		ui.textColored(plCol, string.format("%s%s", plSign, formatMoney(profitLoss)))
-		ui.sameLine(nil, 32)
-		ui.text(string.format("DIVIDENDS COLLECTED: %s", formatMoney(StockExchange.GetTotalDividends())))
-	end)
-
-	ui.separator()
-	ui.spacing()
-
-	-- Tab Bar
-	ui.group(function()
-		local tabs = {
-			{ id = "MEGACORPS", label = "GALACTIC MEGACORPORATIONS" },
-			{ id = "LOCAL", label = "LOCAL SYSTEM ENTERPRISES" },
-			{ id = "PORTFOLIO", label = "MY PORTFOLIO & HOLDINGS" },
-		}
-		local totalTabW = ui.getContentRegion().x
-		local tabSp = 8
-		local tabW = math.floor((totalTabW - (#tabs - 1) * tabSp) / #tabs)
-		for i, t in ipairs(tabs) do
-			local isSel = (currentTab == t.id)
-			local tabStyle = isSel and { Button = colors.uiPrimary or colors.white, Text = colors.black } or {}
-			ui.withStyleColors(tabStyle, function()
-				if ui.button(t.label .. "##Tab", Vector2(tabW, 32)) then
-					currentTab = t.id
-				end
-			end)
-			if i < #tabs then ui.sameLine(nil, tabSp) end
-		end
-		ui.newLine()
-	end)
-
-	ui.spacing()
-
-	-- Tab 1: Galactic Megacorporations (Super High Value & Fractional Shares)
-	if currentTab == "MEGACORPS" then
+		if currentTab == "MEGACORPS" then
 		local megacorps = StockExchange.GetMegacorps()
-		local megacorpRows = {}
-		for _, corp in ipairs(megacorps) do
-			local hist = StockExchange.GetStockHistory(corp.ticker)
-			local stats = StockExchange.Get24hStats(corp.ticker)
+		megacorpRows = {}
+		for _, c in ipairs(megacorps) do
+			local hist = StockExchange.GetStockHistory(c.ticker)
+			local stats = StockExchange.Get24hStats(c.ticker)
 			table.insert(megacorpRows, {
-				corp = corp,
+				corp = c,
 				hist = hist,
 				stats = stats,
 				trendPct = getTrendPct(hist, selectedTimeframe),
@@ -400,13 +342,141 @@ local function drawStockExchange()
 			if tie ~= nil then return tie end
 			return false
 		end)
+		corp = StockExchange.GetStock(selectedTicker)
+		if not corp and #megacorps > 0 then
+			corp = megacorps[1]
+			selectedTicker = corp.ticker
+		end
+	elseif currentTab == "LOCAL" then
+		sysName = Game.system and Game.system.name or "Sol"
+		local localCompanies = StockExchange.GetLocalEnterprises(sysName)
+		localRows = {}
+		for _, c in ipairs(localCompanies) do
+			local hist = StockExchange.GetStockHistory(c.ticker)
+			table.insert(localRows, {
+				corp = c,
+				hist = hist,
+				trendPct = getTrendPct(hist, selectedTimeframe),
+			})
+		end
+		table.sort(localRows, function(a, b)
+			local sid, sdir = localSort.id, localSort.dir
+			local cmp
+			if sid == "name" then
+				cmp = SortBar.compareValues(a.corp.name, b.corp.name, sdir)
+			elseif sid == "trend" then
+				cmp = SortBar.compareValues(a.trendPct, b.trendPct, sdir)
+			elseif sid == "price" then
+				cmp = SortBar.compareValues(a.corp.price, b.corp.price, sdir)
+			elseif sid == "parent" then
+				cmp = SortBar.compareValues(a.corp.parent, b.corp.parent, sdir)
+			else
+				cmp = SortBar.compareValues(a.corp.ticker, b.corp.ticker, sdir)
+			end
+			if cmp ~= nil then return cmp end
+			local tie = SortBar.compareValues(a.corp.ticker, b.corp.ticker, 1)
+			if tie ~= nil then return tie end
+			return false
+		end)
+		for _, c in ipairs(localCompanies) do
+			if c.ticker == selectedTicker then selectedLocal = c; break end
+		end
+		if not selectedLocal and #localCompanies > 0 then
+			selectedLocal = localCompanies[1]
+			selectedTicker = selectedLocal.ticker
+		end
+	else
+		local portfolio = StockExchange.GetPlayerPortfolio()
+		holdingRows = {}
+		for _, h in pairs(portfolio) do
+			if h.shares and h.shares > 0.000001 then
+				local stock = StockExchange.GetStock(h.ticker)
+				local curPrice = stock and stock.price or h.avgBuyPrice
+				local curVal = h.shares * curPrice
+				local pnl = curVal - h.totalInvested
+				local pnlPct = (h.totalInvested > 0) and ((pnl / h.totalInvested) * 100) or 0.0
+				local hist = StockExchange.GetStockHistory(h.ticker)
+				table.insert(holdingRows, {
+					holding = h,
+					stock = stock,
+					hist = hist,
+					trendPct = getTrendPct(hist, selectedTimeframe),
+					curVal = curVal,
+					pnl = pnl,
+					pnlPct = pnlPct,
+					name = h.name or h.ticker,
+				})
+			end
+		end
+		table.sort(holdingRows, function(a, b)
+			local sid, sdir = portfolioSort.id, portfolioSort.dir
+			local cmp
+			if sid == "ticker" then
+				cmp = SortBar.compareValues(a.holding.ticker, b.holding.ticker, sdir)
+			elseif sid == "name" then
+				cmp = SortBar.compareValues(a.name, b.name, sdir)
+			elseif sid == "trend" then
+				cmp = SortBar.compareValues(a.trendPct, b.trendPct, sdir)
+			elseif sid == "shares" then
+				cmp = SortBar.compareValues(a.holding.shares, b.holding.shares, sdir)
+			elseif sid == "pnl" then
+				cmp = SortBar.compareValues(a.pnlPct, b.pnlPct, sdir)
+				if cmp == nil then
+					cmp = SortBar.compareValues(a.pnl, b.pnl, sdir)
+				end
+			else
+				cmp = SortBar.compareValues(a.curVal, b.curVal, sdir)
+			end
+			if cmp ~= nil then return cmp end
+			local tie = SortBar.compareValues(a.holding.ticker, b.holding.ticker, 1)
+			if tie ~= nil then return tie end
+			return false
+		end)
+		if #holdingRows > 0 then
+			for _, row in ipairs(holdingRows) do
+				if row.holding.ticker == selectedTicker then
+					selectedHolding = row.holding
+					break
+				end
+			end
+			if not selectedHolding then
+				selectedHolding = holdingRows[1].holding
+				selectedTicker = selectedHolding.ticker
+			end
+		end
+	end
+	end
 
-		local availW = ui.getContentRegion().x
-		local leftW = math.floor(availW * 0.44)
-		local rightW = availW - leftW - 16
+	refreshTabState()
 
-		-- Left list with mini sparklines
-		ui.child("##megacorpList", Vector2(leftW, -1), noScrollWinFlags, childFlags, function()
+	PageLayout.drawTwoPanel("ISXLeftPane", "ISXRightPane", function()
+		ui.withFont(orbiteer.heading, function()
+			ui.textColored(colors.uiPrimaryLight, "ISX EXCHANGE FLOOR")
+		end)
+		ui.spacing()
+
+		local tabs = {
+			{ id = "MEGACORPS", label = "MEGACORPS" },
+			{ id = "LOCAL",     label = "LOCAL" },
+			{ id = "PORTFOLIO", label = "PORTFOLIO" },
+		}
+		local totalTabW = ui.getContentRegion().x
+		local tabSp = 6
+		local tabW = math.floor((totalTabW - (#tabs - 1) * tabSp) / #tabs)
+		for i, t in ipairs(tabs) do
+			local isSel = (currentTab == t.id)
+			local style = isSel and ui.theme.buttonColors.selected or ui.theme.buttonColors.dark
+			if ui.button(t.label .. "##ISXTab", Vector2(tabW, 28), style) then
+				if currentTab ~= t.id then
+					currentTab = t.id
+					refreshTabState()
+				end
+			end
+			if i < #tabs then ui.sameLine(0, tabSp) end
+		end
+		ui.spacing()
+
+		if currentTab == "MEGACORPS" then
 			local newId, newDir, changed = SortBar.draw("SortMegacorps", MEGACORP_SORT_KEYS, megacorpSort.id, megacorpSort.dir)
 			if changed then
 				megacorpSort.id = newId
@@ -424,47 +494,166 @@ local function drawStockExchange()
 				ui.separator()
 
 				for _, row in ipairs(megacorpRows) do
-					local corp = row.corp
-					local isSel = (selectedTicker == corp.ticker)
-					if ui.selectable(corp.ticker .. "##row", isSel, { "SpanAllColumns" }) then
-						selectedTicker = corp.ticker
+					local c = row.corp
+					local stats = row.stats
+					local chgCol = (stats.changePct >= 0) and colors.econProfit or colors.econLoss
+					local chgSign = (stats.changePct >= 0) and "+" or ""
+					local isSel = (selectedTicker == c.ticker)
+
+					if ui.selectable(c.ticker .. "##row", isSel, { "SpanAllColumns" }) then
+						selectedTicker = c.ticker
 					end
 					ui.nextColumn()
 
-					ui.text(corp.name)
+					ui.text(c.name)
 					ui.nextColumn()
 
-					-- Mini Sparkline Trendline
 					local sparkPos = ui.getCursorScreenPos()
 					local sparkW, sparkH = 75, 18
 					ui.dummy(Vector2(sparkW, sparkH))
 					drawMiniSparkline(sparkPos, sparkW, sparkH, row.hist, selectedTimeframe)
 					ui.nextColumn()
 
-					ui.text(formatMoney(corp.price))
+					ui.text(formatMoney(c.price))
 					ui.nextColumn()
 
-					local stats = row.stats
-					local chgCol = (stats.changeCr >= 0) and colors.econProfit or colors.econLoss
-					local chgSign = (stats.changeCr >= 0) and "+" or ""
 					ui.textColored(chgCol, string.format("%s%.1f%%", chgSign, stats.changePct))
 					ui.nextColumn()
 				end
 				ui.columns(1)
 			end)
-		end)
+		elseif currentTab == "LOCAL" then
+			ui.textColored(colors.uiPrimaryLight, string.format("Local Enterprises in %s:", string.upper(sysName)))
+			local newId, newDir, changed = SortBar.draw("SortLocal", LOCAL_SORT_KEYS, localSort.id, localSort.dir)
+			if changed then
+				localSort.id = newId
+				localSort.dir = newDir
+			end
+			ui.separator()
 
-		ui.sameLine(nil, 16)
+			ui.child("##localRows", Vector2(0, 0), nil, nil, function()
+				ui.columns(5, "##localCols", true)
+				ui.text("TICKER") ui.nextColumn()
+				ui.text("ENTERPRISE") ui.nextColumn()
+				ui.text("TREND (" .. selectedTimeframe .. ")") ui.nextColumn()
+				ui.text("PRICE") ui.nextColumn()
+				ui.text("PARENT") ui.nextColumn()
+				ui.separator()
 
-		-- Right detail & interactive Bloomberg chart
-		local corp = StockExchange.GetStock(selectedTicker)
-		if not corp and #megacorps > 0 then
-			corp = megacorps[1]
-			selectedTicker = corp.ticker
+				for _, row in ipairs(localRows) do
+					local c = row.corp
+					local isSel = (selectedTicker == c.ticker)
+					if ui.selectable(c.ticker .. "##localRow", isSel, { "SpanAllColumns" }) then
+						selectedTicker = c.ticker
+					end
+					ui.nextColumn()
+
+					ui.text(c.name)
+					if c.crisisNote then
+						ui.textColored(colors.alertYellow, " " .. c.crisisNote)
+					end
+					ui.nextColumn()
+
+					local sparkPos = ui.getCursorScreenPos()
+					local sparkW, sparkH = 75, 18
+					ui.dummy(Vector2(sparkW, sparkH))
+					drawMiniSparkline(sparkPos, sparkW, sparkH, row.hist, selectedTimeframe)
+					ui.nextColumn()
+
+					ui.text(formatMoney(c.price))
+					ui.nextColumn()
+
+					ui.text(c.parent)
+					ui.nextColumn()
+				end
+				ui.columns(1)
+			end)
+		else
+			ui.textColored(colors.uiPrimaryLight, string.format("Holdings (%d Positions):", #holdingRows))
+			local newId, newDir, changed = SortBar.draw("SortPortfolio", PORTFOLIO_SORT_KEYS, portfolioSort.id, portfolioSort.dir)
+			if changed then
+				portfolioSort.id = newId
+				portfolioSort.dir = newDir
+			end
+			ui.separator()
+
+			if #holdingRows == 0 then
+				ui.textColored(colors.fontDim, "No active holdings in portfolio.")
+			else
+				ui.child("##portfolioRows", Vector2(0, 0), nil, nil, function()
+					ui.columns(6, "##portfolioCols", true)
+					ui.text("TICKER") ui.nextColumn()
+					ui.text("HOLDING") ui.nextColumn()
+					ui.text("TREND") ui.nextColumn()
+					ui.text("SHARES") ui.nextColumn()
+					ui.text("VALUE") ui.nextColumn()
+					ui.text("P/L") ui.nextColumn()
+					ui.separator()
+
+					for _, row in ipairs(holdingRows) do
+						local h = row.holding
+						local isSel = (selectedTicker == h.ticker)
+						if ui.selectable(h.ticker .. "##portRow", isSel, { "SpanAllColumns" }) then
+							selectedTicker = h.ticker
+						end
+						ui.nextColumn()
+
+						ui.text(row.name)
+						ui.nextColumn()
+
+						local sparkPos = ui.getCursorScreenPos()
+						local sparkW, sparkH = 65, 18
+						ui.dummy(Vector2(sparkW, sparkH))
+						drawMiniSparkline(sparkPos, sparkW, sparkH, row.hist, selectedTimeframe)
+						ui.nextColumn()
+
+						local shareStr = h.isMegacorp and string.format("%.3f", h.shares) or string.format("%d", math.floor(h.shares))
+						ui.text(shareStr)
+						ui.nextColumn()
+
+						ui.text(formatMoney(row.curVal))
+						ui.nextColumn()
+
+						local pnlCol = (row.pnl >= 0) and colors.econProfit or colors.econLoss
+						local pnlSign = (row.pnl >= 0) and "+" or ""
+						ui.textColored(pnlCol, string.format("%s%.1f%%", pnlSign, row.pnlPct))
+						ui.nextColumn()
+					end
+					ui.columns(1)
+				end)
+			end
 		end
+	end, function()
+		local rightW = ui.getContentRegion().x
 
-		ui.child("##megacorpDetail", Vector2(rightW, -1), nil, childFlags, function()
-			if corp then
+		-- Compact Market Indices & Portfolio Summary Header
+		local indices = StockExchange.GetFactionIndices()
+		for _, idx in ipairs(indices) do
+			local chgCol = (idx.change >= 0) and colors.econProfit or colors.econLoss
+			local chgSign = (idx.change >= 0) and "+" or ""
+			ui.text(string.format("%s: %.2f", idx.ticker, idx.price))
+			ui.sameLine()
+			ui.textColored(chgCol, string.format("(%s%.2f)", chgSign, idx.change))
+			ui.sameLine(nil, 18)
+		end
+		ui.newLine()
+
+		local playerCash = PlayerState.GetMoney()
+		local portfolioVal = StockExchange.GetPortfolioNetWorth()
+		local profitLoss = StockExchange.GetTotalUnrealizedProfit()
+		local plCol = (profitLoss >= 0) and colors.econProfit or colors.econLoss
+		local plSign = (profitLoss >= 0) and "+" or ""
+		ui.text(string.format("CASH: %s  |  PORTFOLIO: %s  |  P/L: ", formatMoney(playerCash), formatMoney(portfolioVal)))
+		ui.sameLine(0, 0)
+		ui.textColored(plCol, string.format("%s%s", plSign, formatMoney(profitLoss)))
+		ui.sameLine(nil, 16)
+		ui.textColored(colors.fontDim, string.format("DIVIDENDS: %s", formatMoney(StockExchange.GetTotalDividends())))
+		ui.separator()
+		ui.spacing()
+
+		if currentTab == "MEGACORPS" then
+			do
+				if corp then
 				local stats = StockExchange.Get24hStats(corp.ticker)
 				local chgCol = (stats.changeCr >= 0) and colors.econProfit or colors.econLoss
 				local chgSign = (stats.changeCr >= 0) and "+" or ""
@@ -665,114 +854,15 @@ local function drawStockExchange()
 					end
 				end
 
-				-- Order confirmation displayed under buttons so panels never shift
 				if statusMessage and (ui.getTime() - statusTime < 6.0) then
 					ui.spacing()
 					ui.textColored(colors.alertYellow, statusMessage)
 				end
 			end
-		end)
-
-	-- Tab 2: Local System Enterprises (Whole Shares Only, Lower Values)
-	elseif currentTab == "LOCAL" then
-		local sysName = Game.system and Game.system.name or "Sol"
-		local localCompanies = StockExchange.GetLocalEnterprises(sysName)
-		local localRows = {}
-		for _, c in ipairs(localCompanies) do
-			local hist = StockExchange.GetStockHistory(c.ticker)
-			table.insert(localRows, {
-				corp = c,
-				hist = hist,
-				trendPct = getTrendPct(hist, selectedTimeframe),
-			})
 		end
-		table.sort(localRows, function(a, b)
-			local sid, sdir = localSort.id, localSort.dir
-			local cmp
-			if sid == "name" then
-				cmp = SortBar.compareValues(a.corp.name, b.corp.name, sdir)
-			elseif sid == "trend" then
-				cmp = SortBar.compareValues(a.trendPct, b.trendPct, sdir)
-			elseif sid == "price" then
-				cmp = SortBar.compareValues(a.corp.price, b.corp.price, sdir)
-			elseif sid == "parent" then
-				cmp = SortBar.compareValues(a.corp.parent, b.corp.parent, sdir)
-			else
-				cmp = SortBar.compareValues(a.corp.ticker, b.corp.ticker, sdir)
-			end
-			if cmp ~= nil then return cmp end
-			local tie = SortBar.compareValues(a.corp.ticker, b.corp.ticker, 1)
-			if tie ~= nil then return tie end
-			return false
-		end)
-
-		local availW = ui.getContentRegion().x
-		local leftW = math.floor(availW * 0.44)
-		local rightW = availW - leftW - 16
-
-		ui.child("##localCompanyList", Vector2(leftW, -1), noScrollWinFlags, childFlags, function()
-			ui.textColored(colors.uiPrimaryLight, string.format("Local Enterprises in %s System:", string.upper(sysName)))
-			local newId, newDir, changed = SortBar.draw("SortLocal", LOCAL_SORT_KEYS, localSort.id, localSort.dir)
-			if changed then
-				localSort.id = newId
-				localSort.dir = newDir
-			end
-			ui.separator()
-
-			ui.child("##localRows", Vector2(0, 0), nil, nil, function()
-				ui.columns(5, "##localCols", true)
-				ui.text("TICKER") ui.nextColumn()
-				ui.text("ENTERPRISE") ui.nextColumn()
-				ui.text("TREND (" .. selectedTimeframe .. ")") ui.nextColumn()
-				ui.text("PRICE") ui.nextColumn()
-				ui.text("PARENT") ui.nextColumn()
-				ui.separator()
-
-				for _, row in ipairs(localRows) do
-					local c = row.corp
-					local isSel = (selectedTicker == c.ticker)
-					if ui.selectable(c.ticker .. "##localRow", isSel, { "SpanAllColumns" }) then
-						selectedTicker = c.ticker
-					end
-					ui.nextColumn()
-
-					ui.text(c.name)
-					if c.crisisNote then
-						ui.textColored(colors.alertYellow, " " .. c.crisisNote)
-					end
-					ui.nextColumn()
-
-					-- Sparkline
-					local sparkPos = ui.getCursorScreenPos()
-					local sparkW, sparkH = 75, 18
-					ui.dummy(Vector2(sparkW, sparkH))
-					drawMiniSparkline(sparkPos, sparkW, sparkH, row.hist, selectedTimeframe)
-					ui.nextColumn()
-
-					ui.text(formatMoney(c.price))
-					ui.nextColumn()
-
-					ui.text(c.parent)
-					ui.nextColumn()
-				end
-				ui.columns(1)
-			end)
-		end)
-
-		ui.sameLine(nil, 16)
-
-		-- Right detail for local stock
-		local selectedLocal = nil
-		for _, c in ipairs(localCompanies) do
-			if c.ticker == selectedTicker then selectedLocal = c; break end
-		end
-		if not selectedLocal and #localCompanies > 0 then
-			selectedLocal = localCompanies[1]
-			selectedTicker = selectedLocal.ticker
-		end
-
-		ui.child("##localDetail", Vector2(rightW, -1), nil, childFlags, function()
-			if selectedLocal then
+		elseif currentTab == "LOCAL" then
+			do
+				if selectedLocal then
 				local stats = StockExchange.Get24hStats(selectedLocal.ticker)
 				local chgCol = (stats.changeCr >= 0) and colors.econProfit or colors.econLoss
 				local chgSign = (stats.changeCr >= 0) and "+" or ""
@@ -909,155 +999,28 @@ local function drawStockExchange()
 					end
 				end
 
-				-- Order confirmation displayed under buttons so panels never shift
 				if statusMessage and (ui.getTime() - statusTime < 6.0) then
 					ui.spacing()
 					ui.textColored(colors.alertYellow, statusMessage)
 				end
 			end
-		end)
-
-	-- Tab 3: Player Portfolio & Holdings
-	elseif currentTab == "PORTFOLIO" then
-		local portfolio = StockExchange.GetPlayerPortfolio()
-		local holdingRows = {}
-		for ticker, h in pairs(portfolio) do
-			if h.shares and h.shares > 0.000001 then
-				local stock = StockExchange.GetStock(h.ticker)
-				local curPrice = stock and stock.price or h.avgBuyPrice
-				local curVal = h.shares * curPrice
-				local pnl = curVal - h.totalInvested
-				local pnlPct = (h.totalInvested > 0) and ((pnl / h.totalInvested) * 100) or 0.0
-				local hist = StockExchange.GetStockHistory(h.ticker)
-				table.insert(holdingRows, {
-					holding = h,
-					stock = stock,
-					hist = hist,
-					trendPct = getTrendPct(hist, selectedTimeframe),
-					curVal = curVal,
-					pnl = pnl,
-					pnlPct = pnlPct,
-					name = h.name or h.ticker,
-				})
-			end
 		end
-
-		table.sort(holdingRows, function(a, b)
-			local sid, sdir = portfolioSort.id, portfolioSort.dir
-			local cmp
-			if sid == "ticker" then
-				cmp = SortBar.compareValues(a.holding.ticker, b.holding.ticker, sdir)
-			elseif sid == "name" then
-				cmp = SortBar.compareValues(a.name, b.name, sdir)
-			elseif sid == "trend" then
-				cmp = SortBar.compareValues(a.trendPct, b.trendPct, sdir)
-			elseif sid == "shares" then
-				cmp = SortBar.compareValues(a.holding.shares, b.holding.shares, sdir)
-			elseif sid == "pnl" then
-				cmp = SortBar.compareValues(a.pnlPct, b.pnlPct, sdir)
-				if cmp == nil then
-					cmp = SortBar.compareValues(a.pnl, b.pnl, sdir)
-				end
-			else
-				cmp = SortBar.compareValues(a.curVal, b.curVal, sdir)
-			end
-			if cmp ~= nil then return cmp end
-			local tie = SortBar.compareValues(a.holding.ticker, b.holding.ticker, 1)
-			if tie ~= nil then return tie end
-			return false
-		end)
-
-		if #holdingRows == 0 then
-			ui.child("##emptyPortfolio", Vector2(-1, -1), nil, childFlags, function()
+		else
+			if not selectedHolding then
 				ui.withFont(orbiteer.heading, function()
 					ui.textColored(colors.uiPrimaryLight, "NO ACTIVE HOLDINGS IN PORTFOLIO")
 				end)
 				ui.spacing()
 				ui.textColored(colors.fontDim, "You do not currently own any shares or equity holdings.")
 				ui.textWrapped("Browse Galactic Megacorporations or Local System Enterprises on the exchange to invest your commercial profits and earn quarterly dividends.")
-			end)
-		else
-			local availW = ui.getContentRegion().x
-			local leftW = math.floor(availW * 0.44)
-			local rightW = availW - leftW - 16
+			else
+				local stock = StockExchange.GetStock(selectedHolding.ticker)
+				local curPrice = stock and stock.price or selectedHolding.avgBuyPrice
+				local curSys = Game.system and Game.system.name or "Sol"
+				local isRemote = (not selectedHolding.isMegacorp) and (stock and stock.system and stock.system ~= curSys)
+				local canBuy, buyReason = StockExchange.CanBuyStock(stock)
 
-			-- Ensure selectedTicker points to an owned holding
-			local selectedHolding = nil
-			for _, row in ipairs(holdingRows) do
-				if row.holding.ticker == selectedTicker then
-					selectedHolding = row.holding
-					break
-				end
-			end
-			if not selectedHolding then
-				selectedHolding = holdingRows[1].holding
-				selectedTicker = selectedHolding.ticker
-			end
-
-			-- Left holdings list with sparklines
-			ui.child("##portfolioList", Vector2(leftW, -1), noScrollWinFlags, childFlags, function()
-				ui.textColored(colors.uiPrimaryLight, string.format("Securities & Holdings (%d Positions):", #holdingRows))
-				local newId, newDir, changed = SortBar.draw("SortPortfolio", PORTFOLIO_SORT_KEYS, portfolioSort.id, portfolioSort.dir)
-				if changed then
-					portfolioSort.id = newId
-					portfolioSort.dir = newDir
-				end
-				ui.separator()
-
-				ui.child("##portfolioRows", Vector2(0, 0), nil, nil, function()
-					ui.columns(6, "##portfolioCols", true)
-					ui.text("TICKER") ui.nextColumn()
-					ui.text("HOLDING") ui.nextColumn()
-					ui.text("TREND (" .. selectedTimeframe .. ")") ui.nextColumn()
-					ui.text("SHARES") ui.nextColumn()
-					ui.text("MKT VALUE") ui.nextColumn()
-					ui.text("PROFIT/LOSS") ui.nextColumn()
-					ui.separator()
-
-					for _, row in ipairs(holdingRows) do
-						local h = row.holding
-						local isSel = (selectedTicker == h.ticker)
-						if ui.selectable(h.ticker .. "##portRow", isSel, { "SpanAllColumns" }) then
-							selectedTicker = h.ticker
-						end
-						ui.nextColumn()
-
-						ui.text(row.name)
-						ui.nextColumn()
-
-						-- Mini Sparkline Trendline
-						local sparkPos = ui.getCursorScreenPos()
-						local sparkW, sparkH = 75, 18
-						ui.dummy(Vector2(sparkW, sparkH))
-						drawMiniSparkline(sparkPos, sparkW, sparkH, row.hist, selectedTimeframe)
-						ui.nextColumn()
-
-						local shareStr = h.isMegacorp and string.format("%.3f", h.shares) or string.format("%d", math.floor(h.shares))
-						ui.text(shareStr)
-						ui.nextColumn()
-
-						ui.text(formatMoney(row.curVal))
-						ui.nextColumn()
-
-						local pnlCol = (row.pnl >= 0) and colors.econProfit or colors.econLoss
-						local pnlSign = (row.pnl >= 0) and "+" or ""
-						ui.textColored(pnlCol, string.format("%s%.1f%%", pnlSign, row.pnlPct))
-						ui.nextColumn()
-					end
-					ui.columns(1)
-				end)
-			end)
-
-			ui.sameLine(nil, 16)
-
-			-- Right Detail Panel for Selected Holding
-			local stock = StockExchange.GetStock(selectedHolding.ticker)
-			local curPrice = stock and stock.price or selectedHolding.avgBuyPrice
-			local curSys = Game.system and Game.system.name or "Sol"
-			local isRemote = (not selectedHolding.isMegacorp) and (stock and stock.system and stock.system ~= curSys)
-			local canBuy, buyReason = StockExchange.CanBuyStock(stock)
-
-			ui.child("##portfolioDetail", Vector2(rightW, -1), nil, childFlags, function()
+				do
 				local stats = StockExchange.Get24hStats(selectedHolding.ticker)
 				local chgCol = (stats.changeCr >= 0) and colors.econProfit or colors.econLoss
 				local chgSign = (stats.changeCr >= 0) and "+" or ""
@@ -1351,14 +1314,14 @@ local function drawStockExchange()
 						originSys, originSys))
 				end
 
-				-- Order confirmation displayed under buttons so panels never shift
 				if statusMessage and (ui.getTime() - statusTime < 6.0) then
 					ui.spacing()
 					ui.textColored(colors.alertYellow, statusMessage)
 				end
-			end)
+			end
 		end
 	end
+	end, { leftWinFlags = PageLayout.NO_SCROLL_FLAGS })
 end
 
 StationView:registerView({
@@ -1366,6 +1329,7 @@ StationView:registerView({
 	name = "ISX Stock Exchange",
 	icon = icons.money or icons.bbs,
 	securityMode = "encryption",
+	tabAlign = "right",
 	showView = true,
 	draw = drawStockExchange,
 	refresh = function(self) end,

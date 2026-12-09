@@ -8,6 +8,7 @@ local Game = require "Game"
 local Engine = require 'Engine'
 local Rand = require "Rand"
 local PiGuiFace = require 'pigui.libs.face'
+local PageLayout = require 'pigui.libs.page-layout'
 local Format = require "Format"
 local Character = require "Character"
 local ModalWindow = require 'pigui.libs.modal-win'
@@ -345,9 +346,7 @@ local function drawShipRepair()
 	local station = Game.player:GetDockedWith()
 
 	ui.withStyleVars({ItemSpacing = widgetSizes.itemSpacing}, function ()
-		local infoColumnWidth = ui.getContentRegion().x - widgetSizes.faceSize.x - widgetSizes.itemSpacing.x
-
-		ui.child("ShipStatus", Vector2(infoColumnWidth, 0), nil, commsChildFlags, function ()
+		PageLayout.drawSinglePanel("ShipStatus", "RepairsContactPane", function ()
 
 			-- SECTION 1: HULL STRUCTURAL REPAIR
 			ui.withFont(orbiteer.medlarge, function()
@@ -613,11 +612,7 @@ local function drawShipRepair()
 					ui.text(l.PAINTSHOP_NOT_AVAILABLE)
 				end
 			end)
-		end)
-
-		ui.sameLine()
-
-		ui.child("RepairsContactPane", Vector2(0, 0), nil, commsChildFlags, function()
+		end, function()
 			if(face ~= nil) then
 				face:render()
 			end
@@ -637,114 +632,128 @@ local function drawShipRepair()
 end
 
 local function drawPaintshop()
-
-	ui.withFont(pionillium.heading, function()
-		if ui.button("RETURN TO MAINTENANCE SERVICES", Vector2(320 * rescaleVector.x, 36 * rescaleVector.y)) then
-			activeTab = 0
-			return
-		end
-	end)
-
 	local player = Game.player
 	local shipDef = ShipDef[player.shipId]
 	local station = player:GetDockedWith()
 
-	local available = determinePaintshopAvailability()
-	if not available then
-		ui.text(l.PAINTSHOP_NOT_AVAILABLE)
-		return
-	end
-
-	local rand = Rand.New(station.seed)
-
-	local priceColor = textColorDefault
-	if price > PlayerState.GetMoney() then
-		priceColor = textColorWarning
-	end
-
-	local itemSpacing = Vector2(8, 6)
-	local columnWidth = math.floor((ui.getContentRegion().x - itemSpacing.x) / 2)
-	local verticalDummy = Vector2(0, 50)
-	ui.withStyleVars({ ItemSpacing = itemSpacing }, function ()
-		ui.child("PaintshopModelSpinner", Vector2(columnWidth, 0), nil, commsChildFlags, function()
-			modelSpinner:setSize(ui.getContentRegion())
-			modelSpinner:draw()
-		end)
-
-		ui.sameLine()
-
-		ui.child("PaintshopControls", Vector2(0, 0), nil, commsChildFlags, function ()
-			ui.text(l["PAINTSHOP_WELCOME_" .. rand:Integer(NUM_WELCOME_MESSAGES - 1)])
-			ui.dummy(verticalDummy)
-			ui.text(l.PLEASE_DESIGN_NEW_PAINTJOB)
-			local priChanged, secChanged, triChanged
-			priChanged, previewColors[1] = ui.colorEdit((l.COLOR.." 1"), previewColors[1], { "NoAlpha" })
-			secChanged, previewColors[2] = ui.colorEdit((l.COLOR.." 2"), previewColors[2], { "NoAlpha" })
-			triChanged, previewColors[3] = ui.colorEdit((l.COLOR.." 3"), previewColors[3], { "NoAlpha" })
-
-			ui.withFont(pionillium.body, function()
-
-				if ui.button("<", Vector2(20, 36)) then
-					changePattern(-1)
-				end
-				ui.sameLine()
-				ui.text(l.PATTERN.. " " ..previewPattern)
-				ui.sameLine()
-				if ui.button(">", Vector2(20, 36)) then
-					changePattern(1)
-				end
-
-				ui.sameLine()
-				if ui.button(l.RESET_PREVIEW, Vector2(columnWidth/4, 36)) then
-					resetPreview()
-				end
-
-				ui.sameLine()
-				if ui.button(l.RANDOM_COLORS, Vector2(columnWidth/4, 36)) then
-
-					local function randomColor()
-						return Color(Engine.rand:Integer(0,255), Engine.rand:Integer(0,255), Engine.rand:Integer(0,255))
-					end
-
-					previewColors[1] = randomColor()
-					previewColors[2] = randomColor()
-					previewColors[3] = randomColor()
-
-					-- preview colors may be the same
-					if Engine.rand:Integer(0,2) < 1 then
-						local color = Engine.rand:Integer(1,4)
-						if color == 1 then
-							previewColors[2] = previewColors[1]
-						elseif color == 2 then
-							previewColors[3] = previewColors[1]
-						elseif color == 3 then
-							previewColors[3] = previewColors[2]
-						else -- All colors the same
-							previewColors[2] = previewColors[1]
-							previewColors[3] = previewColors[1]
-						end
-					end
-					priChanged = true -- All colors changed but we only need to hint one
-				end
-
-				local colorChanged = (priChanged or secChanged or triChanged)
-				if colorChanged then
-					changesMade = true
-				end
-
-				if colorChanged then
-					changeColor()
-				end
-
-				ui.dummy(verticalDummy)
-
-				ui.withStyleColors({Text = priceColor }, function()
-					ui.text(l.PRICE.. ": " ..Format.Money(price, false))
-				end)
-				if ui.button(l.PURCHASE_PAINTJOB, Vector2(200, 36)) then
-					applyChanges()
+	ui.withStyleVars({ItemSpacing = widgetSizes.itemSpacing}, function ()
+		PageLayout.drawSinglePanel("PaintshopMain", "RepairsContactPane", function()
+			ui.withFont(pionillium.heading, function()
+				if ui.button("RETURN TO MAINTENANCE SERVICES", Vector2(320 * rescaleVector.x, 36 * rescaleVector.y)) then
+					activeTab = 0
+					return
 				end
 			end)
+
+			local available = determinePaintshopAvailability()
+			if not available then
+				ui.text(l.PAINTSHOP_NOT_AVAILABLE)
+				return
+			end
+
+			local rand = Rand.New(station.seed)
+
+			local priceColor = textColorDefault
+			if price > PlayerState.GetMoney() then
+				priceColor = textColorWarning
+			end
+
+			local itemSpacing = Vector2(8, 6)
+			local columnWidth = math.floor((ui.getContentRegion().x - itemSpacing.x) / 2)
+			local verticalDummy = Vector2(0, 50)
+			ui.withStyleVars({ ItemSpacing = itemSpacing }, function ()
+				ui.child("PaintshopModelSpinner", Vector2(columnWidth, 0), nil, commsChildFlags, function()
+					modelSpinner:setSize(ui.getContentRegion())
+					modelSpinner:draw()
+				end)
+
+				ui.sameLine()
+
+				ui.child("PaintshopControls", Vector2(0, 0), nil, commsChildFlags, function ()
+					ui.text(l["PAINTSHOP_WELCOME_" .. rand:Integer(NUM_WELCOME_MESSAGES - 1)])
+					ui.dummy(verticalDummy)
+					ui.text(l.PLEASE_DESIGN_NEW_PAINTJOB)
+					local priChanged, secChanged, triChanged
+					priChanged, previewColors[1] = ui.colorEdit((l.COLOR.." 1"), previewColors[1], { "NoAlpha" })
+					secChanged, previewColors[2] = ui.colorEdit((l.COLOR.." 2"), previewColors[2], { "NoAlpha" })
+					triChanged, previewColors[3] = ui.colorEdit((l.COLOR.." 3"), previewColors[3], { "NoAlpha" })
+
+					ui.withFont(pionillium.body, function()
+
+						if ui.button("<", Vector2(20, 36)) then
+							changePattern(-1)
+						end
+						ui.sameLine()
+						ui.text(l.PATTERN.. " " ..previewPattern)
+						ui.sameLine()
+						if ui.button(">", Vector2(20, 36)) then
+							changePattern(1)
+						end
+
+						ui.sameLine()
+						if ui.button(l.RESET_PREVIEW, Vector2(columnWidth/4, 36)) then
+							resetPreview()
+						end
+
+						ui.sameLine()
+						if ui.button(l.RANDOM_COLORS, Vector2(columnWidth/4, 36)) then
+
+							local function randomColor()
+								return Color(Engine.rand:Integer(0,255), Engine.rand:Integer(0,255), Engine.rand:Integer(0,255))
+							end
+
+							previewColors[1] = randomColor()
+							previewColors[2] = randomColor()
+							previewColors[3] = randomColor()
+
+							if Engine.rand:Integer(0,2) < 1 then
+								local color = Engine.rand:Integer(1,4)
+								if color == 1 then
+									previewColors[2] = previewColors[1]
+								elseif color == 2 then
+									previewColors[3] = previewColors[1]
+								elseif color == 3 then
+									previewColors[3] = previewColors[2]
+								else
+									previewColors[2] = previewColors[1]
+									previewColors[3] = previewColors[1]
+								end
+							end
+							priChanged = true
+						end
+
+						local colorChanged = (priChanged or secChanged or triChanged)
+						if colorChanged then
+							changesMade = true
+							changeColor()
+						end
+
+						ui.dummy(verticalDummy)
+
+						ui.withStyleColors({Text = priceColor }, function()
+							ui.text(l.PRICE.. ": " ..Format.Money(price, false))
+						end)
+						if ui.button(l.PURCHASE_PAINTJOB, Vector2(200, 36)) then
+							applyChanges()
+						end
+					end)
+				end)
+			end)
+		end, function()
+			if(face ~= nil) then
+				face:render()
+			end
+
+			local now = ui.getTime()
+			ui.spacing()
+			ui.separator()
+			ui.spacing()
+			repairsCommsText:renderCommsHeader(now, "DRYDOCK-DIAG // ISO-9001")
+			ui.withFont(orbiteer.medlarge, function()
+				ui.textColored(colors.uiPrimaryLight, "YARDMASTER DIRECTIVE")
+			end)
+			ui.spacing()
+			repairsCommsText:renderTextWrapped(now, pionillium.body)
 		end)
 	end)
 end

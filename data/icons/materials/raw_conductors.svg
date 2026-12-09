@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="45%" r="65%">
+      <stop offset="0%" stop-color="#2e2214"/>
+      <stop offset="100%" stop-color="#14100b"/>
+    </radialGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="10" fill="url(#bg)" stroke="#ffb43c" stroke-width="2" stroke-opacity="0.7"/>
+  <!-- Braided copper/amber wire coil & trace -->
+  <g fill="none" stroke="#ffb43c" stroke-width="2.6" stroke-linecap="round">
+    <path d="M12 24 L20 24 L26 16 L32 48 L38 16 L44 24 L52 24"/>
+    <path d="M12 40 L20 40 L26 48 L32 16 L38 48 L44 40 L52 40" stroke="#ffd88a" stroke-opacity="0.75"/>
+  </g>
+  <circle cx="14" cy="24" r="2.8" fill="#ffe4ad"/>
+  <circle cx="50" cy="24" r="2.8" fill="#ffe4ad"/>
+  <circle cx="14" cy="40" r="2.8" fill="#ffb43c"/>
+  <circle cx="50" cy="40" r="2.8" fill="#ffb43c"/>
+</svg>

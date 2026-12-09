@@ -10,6 +10,7 @@ local ShipDef     = require 'ShipDef'
 local Rand        = require 'Rand'
 local Character   = require 'Character'
 local PiGuiFace   = require 'pigui.libs.face'
+local PageLayout  = require 'pigui.libs.page-layout'
 local textTable   = require 'pigui.libs.text-table'
 local Insurance   = require 'modules.Insurance.Insurance'
 local EncryptedText = require 'pigui.libs.encrypted-text'
@@ -44,12 +45,7 @@ local function drawClaimPending(claim)
 	local starterHullName = (starterDef and starterDef.name) or "Coronatrix"
 
 	ui.withStyleVars({ItemSpacing = widgetSizes.itemSpacing}, function()
-		local padding = ui.getWindowPadding()
-		local infoColumnWidth = ui.getContentRegion().x
-			- widgetSizes.faceSize.x - padding.x * 2
-
-		-- Left Column: Incident Report & Settlement Options
-		ui.child("ClaimMedicalSAR", Vector2(infoColumnWidth, 0), nil, commsChildFlags, function()
+		PageLayout.drawSinglePanel("ClaimMedicalSAR", "InsuranceContactPane", function()
 			ui.withFont(orbiteer.title, function()
 				if claim.isArrest then
 					ui.textColored(colors.alertRed, "DEPARTMENT OF CORRECTIONS // DISCHARGED PILOT INSURANCE CLAIM")
@@ -247,12 +243,7 @@ local function drawClaimPending(claim)
 				ui.spacing()
 				ui.textColored(bannerColor, statusBanner)
 			end
-		end)
-
-		ui.sameLine(0, padding.x * 2)
-
-		-- Right Column: Underwriter / Claims Adjuster Contact & Directive
-		ui.child("InsuranceContactPane", Vector2(0, 0), nil, commsChildFlags, function()
+		end, function()
 			if face ~= nil then
 				face:render()
 			end
@@ -278,12 +269,7 @@ local function drawPolicyPortal()
 	end
 
 	ui.withStyleVars({ItemSpacing = widgetSizes.itemSpacing}, function()
-		local padding = ui.getWindowPadding()
-		local infoColumnWidth = ui.getContentRegion().x
-			- widgetSizes.faceSize.x - padding.x * 2
-
-		-- Left Column: Policy details and guarantees
-		ui.child("PolicySchedulePane", Vector2(infoColumnWidth, 0), nil, commsChildFlags, function()
+		PageLayout.drawSinglePanel("PolicySchedulePane", "PolicyContactPane", function()
 			ui.withFont(orbiteer.title, function()
 				ui.textColored(colors.uiPrimaryLight, "SOLAR MARINE & ASTRAL UNDERWRITERS")
 			end)
@@ -328,12 +314,7 @@ local function drawPolicyPortal()
 			end)
 			ui.spacing()
 			ui.textWrapped(string.format("Under standard interstellar charter laws, pilots recovered via cryogenic stasis are placed into a standard Insurance Starter Ship (Coronatrix) at the nearest regional starport. Upon discharge, you may pay your %d%% deductible to swap the starter ship for a replacement of your destroyed vessel, or keep the starter ship and receive any remaining insured equity in cash after deducting both the deductible and the starter ship's cost.", policy.deductibleRate))
-		end)
-
-		ui.sameLine(0, padding.x * 2)
-
-		-- Right Column: SAR Attendant portrait & Contact
-		ui.child("PolicyContactPane", Vector2(0, 0), nil, commsChildFlags, function()
+		end, function()
 			if face ~= nil then
 				face:render()
 			end

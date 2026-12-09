@@ -81,6 +81,7 @@ struct shipstats_t {
 	int chaff_launcher_cap;
 	int heatsink_launcher_cap;
 	int point_defense_cap;
+	float sensor_tuning_mult = 1.0f;
 };
 
 struct HyperdriveSoundsTable {

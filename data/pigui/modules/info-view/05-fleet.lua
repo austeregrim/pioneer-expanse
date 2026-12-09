@@ -11,6 +11,7 @@ local Commodities = require 'Commodities'
 local InfoView    = require 'pigui.views.info-view'
 local PlayerState = require 'PlayerState'
 local PlayerFleet = require 'modules.PlayerFleet.PlayerFleet'
+local PageLayout  = require 'pigui.libs.page-layout'
 
 local l = Lang.GetResource("ui-core")
 local colors = ui.theme.colors
@@ -88,47 +89,47 @@ local function drawFleetHeaderBar(ships)
 
 	local totalProfit = PlayerFleet.GetTotalProfit()
 
-	ui.child("##FleetCommandTopBar", Vector2(-1, ui.rescaleUI(66, Vector2(1920, 1080))), nil, childFlags, function()
-		ui.withFont(orbiteer.heading, function()
-			ui.textColored(colors.uiPrimaryLight, "FLEET COMMAND & AUTONOMOUS OPERATIONS")
-			local activeScans = PlayerFleet.GetActiveScanCount and PlayerFleet.GetActiveScanCount() or 0
-			if activeScans > 0 then
-				local dotCount = (math.floor((Engine.time or 0) * 3) % 4)
-				local dots = string.rep(".", dotCount)
-				ui.sameLine(0, ui.rescaleUI(24, Vector2(1920, 1080)))
-				ui.withFont(pionillium.body, function()
-					ui.textColored(colors.alertYellow, string.format("• Scanning trade markets (%d active)%s", activeScans, dots))
-				end)
-			elseif statusMsg then
-				ui.sameLine(0, ui.rescaleUI(24, Vector2(1920, 1080)))
-				ui.withFont(pionillium.body, function()
-					ui.textColored(colors.econProfit, "• " .. statusMsg)
-				end)
-			end
-		end)
-		ui.withFont(pionillium.body, function()
-			ui.text(string.format("Owned Fleet Ships: %d   |   Active Orders: %d   |   Cumulative Fleet Net Profit: ", #ships, activeCount))
-			ui.sameLine(0, 0)
-			ui.textColored(totalProfit >= 0 and colors.econProfit or colors.econLoss, Format.Money(totalProfit, false))
-			ui.sameLine(0, ui.rescaleUI(24, Vector2(1920, 1080)))
-			ui.text("Fleet Operating Account: Player Bank (" .. Format.Money(PlayerState.GetMoney(), false) .. ")")
-		end)
+	ui.withFont(orbiteer.heading, function()
+		ui.textColored(colors.uiPrimaryLight, "FLEET COMMAND & AUTONOMOUS OPERATIONS")
+		local activeScans = PlayerFleet.GetActiveScanCount and PlayerFleet.GetActiveScanCount() or 0
+		if activeScans > 0 then
+			local dotCount = (math.floor((Engine.time or 0) * 3) % 4)
+			local dots = string.rep(".", dotCount)
+			ui.sameLine(0, ui.rescaleUI(18, Vector2(1920, 1080)))
+			ui.withFont(pionillium.body, function()
+				ui.textColored(colors.alertYellow, string.format("• Scanning markets (%d)%s", activeScans, dots))
+			end)
+		elseif statusMsg then
+			ui.sameLine(0, ui.rescaleUI(18, Vector2(1920, 1080)))
+			ui.withFont(pionillium.body, function()
+				ui.textColored(colors.econProfit, "• " .. statusMsg)
+			end)
+		end
 	end)
+	ui.withFont(pionillium.details, function()
+		ui.text(string.format("Owned: %d  |  Active Orders: %d  |  Net Profit: ", #ships, activeCount))
+		ui.sameLine(0, 0)
+		ui.textColored(totalProfit >= 0 and colors.econProfit or colors.econLoss, Format.Money(totalProfit, false))
+		ui.sameLine(0, ui.rescaleUI(18, Vector2(1920, 1080)))
+		ui.textColored(colors.fontDim, "Bank: " .. Format.Money(PlayerState.GetMoney(), false))
+	end)
+	ui.separator()
+	ui.spacing()
 end
 
-local function drawFleetRoster(ships, customWidth)
-	ui.child("##FleetRosterPane", Vector2(customWidth or rosterWidth, -1), nil, childFlags, function()
-		ui.withFont(orbiteer.heading, function()
-			ui.textColored(colors.uiPrimaryLight, "Commissioned Vessels")
-		end)
-		ui.separator()
-		ui.spacing()
+local function drawFleetRoster(ships)
+	ui.withFont(orbiteer.heading, function()
+		ui.textColored(colors.uiPrimaryLight, string.format("COMMISSIONED VESSELS (%d)", #ships))
+	end)
+	ui.separator()
+	ui.spacing()
 
-		if #ships == 0 then
-			ui.textWrapped("You currently command only your Flagship.\n\nVisit any Starport's Ship Market and purchase additional hulls ('Buy into Hangar' or 'Buy & Store Current') to organize an autonomous fleet.")
-			return
-		end
+	if #ships == 0 then
+		ui.textWrapped("You currently command only your Flagship.\n\nVisit any Starport's Ship Market and purchase additional hulls ('Buy into Hangar' or 'Buy & Store Current') to organize an autonomous fleet.")
+		return
+	end
 
+	ui.child("##FleetRosterScroll", Vector2(0, 0), nil, nil, function()
 		for _, entry in ipairs(ships) do
 			if not selectedUid then selectedUid = entry.uid end
 			local isSelected = (selectedUid == entry.uid)
@@ -174,7 +175,7 @@ local function drawSkillBar(label, value)
 end
 
 local function drawCommandDeck(entry)
-	ui.child("##FleetCommandDeck", Vector2(-1, -1), nil, childFlags, function()
+	do
 		if not entry then
 			ui.withFont(orbiteer.heading, function()
 				ui.textColored(colors.uiPrimaryLight, "Recent Fleet Operations Log")
@@ -544,13 +545,14 @@ local function drawCommandDeck(entry)
 		end)
 
 		ui.columns(1)
-	end)
+	end
 end
 
 InfoView:registerView({
 	id = "fleet",
 	name = "Fleet Command",
 	icon = icons.heavy_cargo_shuttle or icons.ship,
+	tabAlign = "right",
 	showView = true,
 	draw = function()
 		local ships = PlayerFleet.GetShips() or {}
@@ -559,14 +561,13 @@ InfoView:registerView({
 		end
 
 		ui.withFont(pionillium.body, function()
-			drawFleetHeaderBar(ships)
-			ui.spacing()
-			local region = ui.getContentRegion()
-			local rWidth = math.floor(region.x * 0.45)
-			drawFleetRoster(ships, rWidth)
-			ui.sameLine(0, spacing.x)
-			local selectedEntry = selectedUid and PlayerFleet.GetShipByUid(selectedUid) or nil
-			drawCommandDeck(selectedEntry)
+			PageLayout.drawTwoPanel("FleetRosterPane", "FleetCommandDeck", function()
+				drawFleetRoster(ships)
+			end, function()
+				drawFleetHeaderBar(ships)
+				local selectedEntry = selectedUid and PlayerFleet.GetShipByUid(selectedUid) or nil
+				drawCommandDeck(selectedEntry)
+			end, { leftWinFlags = PageLayout.NO_SCROLL_FLAGS })
 		end)
 	end,
 	refresh = function()

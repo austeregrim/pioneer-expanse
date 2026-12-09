@@ -12,6 +12,7 @@ local Table = require 'pigui.libs.table'
 local SortBar = require 'pigui.libs.sort-bar'
 local ChatForm = require 'pigui.libs.chat-form'
 local PiImage = require 'pigui.libs.image'
+local PageLayout = require 'pigui.libs.page-layout'
 
 local ui = require 'pigui'
 local pionillium = ui.fonts.pionillium
@@ -493,25 +494,23 @@ local function renderBulletinBoard()
 
 	ui.withFont(pionillium.body, function()
 		local region = ui.getContentRegion()
-		local leftWidth = region.x * 0.45
+		local leftRatio = nil
 		if chatForm and chatForm.market then
-			leftWidth = math.max(widgetSizes.minListWidth, math.min(region.x * 0.38, region.x - widgetSizes.marketMinWidth))
+			local marketLeft = math.max(widgetSizes.minListWidth, math.min(region.x * 0.38, region.x - widgetSizes.marketMinWidth))
+			leftRatio = marketLeft / math.max(1, region.x)
 		end
 
-		ui.child("BulletinBoardLeft", Vector2(leftWidth, 0), nil, commsChildFlags, function()
+		PageLayout.drawTwoPanel("BulletinBoardLeft", "BulletinBoardComms", function()
 			renderFilterBar()
 			bulletinBoard.style.size = Vector2(ui.getContentRegion().x, 0)
 			bulletinBoard:render()
-		end)
-		ui.sameLine()
-
-		ui.child("BulletinBoardComms", Vector2(0, 0), nil, commsChildFlags, function()
+		end, function()
 			if chatForm then
 				chatForm:render()
 			else
 				renderCommsStandby()
 			end
-		end)
+		end, { leftRatio = leftRatio })
 	end)
 end
 
@@ -539,6 +538,7 @@ StationView:registerView({
 	name = lui.BULLETIN_BOARD,
 	icon = ui.theme.icons.bbs,
 	securityMode = "encryption",
+	tabAlign = "right",
 	showView = true,
 	draw = renderBulletinBoard,
 	refresh = function ()

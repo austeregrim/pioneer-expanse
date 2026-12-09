@@ -6,6 +6,7 @@ local InfoView = require 'pigui.views.info-view'
 local Lang = require 'Lang'
 local Character = require 'Character'
 local PiGuiFace = require 'pigui.libs.face'
+local PageLayout = require 'pigui.libs.page-layout'
 local Event = require 'Event'
 local PlayerState = require 'PlayerState'
 local FactionStanding = require 'FactionStanding'
@@ -113,16 +114,9 @@ InfoView:registerView({
     icon = icons.personal_info,
     showView = true,
 	draw = function()
-		local region = ui.getContentRegion()
-		local leftWidth = math.floor(region.x * 0.50)
-
 		ui.withStyleVars({ItemSpacing = itemSpacing}, function()
 			ui.withFont(pionillium.body, function()
-				ui.child("PlayerInfoDetails", Vector2(leftWidth, 0), nil, childFlags, drawPlayerInfo)
-
-				ui.sameLine()
-
-				ui.child("PlayerView", Vector2(0, 0), nil, childFlags, function()
+				PageLayout.drawSinglePanel("PlayerInfoDetails", "PlayerView", drawPlayerInfo, function()
 					face = face or PiGuiFace.New(Character.persistent.player, nil, false)
 					face:render()
 				end)

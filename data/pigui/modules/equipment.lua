@@ -10,6 +10,7 @@ local lc = Lang.GetResource("core")
 local lec = Lang.GetResource("equipment-core")
 
 local ui = require 'pigui'
+local gameView = require 'pigui.views.game'
 
 local colors = ui.theme.colors
 local sc = ui.theme.styleColors
@@ -77,7 +78,7 @@ local function tacticalButton(id, icon, tooltip, variant, badge, badgeCol)
 			ui.anchor.right,
 			ui.anchor.bottom,
 			badge,
-			badgeCol or colors.font,
+			(badgeCol or colors.font):opacity(gameView.leftSidebar.hudAlpha),
 			ui.fonts.pionillium.tiny
 		)
 	end
@@ -276,6 +277,13 @@ local function displayEquipment()
 	end)
 end
 
-ui.registerModule("world-view", { id = "tactical-equipment", draw = displayEquipment, debugReload = true })
+gameView.registerHudModule("tactical-equipment", {
+	side = "left",
+	showInHyperspace = false,
+	debugReload = function() package.reimport() end,
+	draw = function()
+		displayEquipment()
+	end
+})
 
 return {}

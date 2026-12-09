@@ -706,7 +706,7 @@ function Outfitter:render()
 		self:refresh()
 	end
 
-	ui.child("##ListPane", Vector2(panelWidth, 0), function()
+	ui.child("##ListPane", Vector2(panelWidth, 0), ui.WindowFlags { 'NoScrollbar', 'NoScrollWithMouse' }, nil, function()
 
 		ui.withStyleVars({ FrameRounding = 4 }, function()
 			ui.withFont(orbiteer.heading, function()
@@ -758,24 +758,26 @@ function Outfitter:render()
 		ui.spacing()
 
 		local buttonLineHeight = 0.0
-		local spacing = ui.getItemSpacing()
+		local btnSpacing = ui.getItemSpacing()
+		local numButtons = 0
 
 		if self.selectedEquip then
-			buttonLineHeight = buttonLineHeight + getCustomButtonHeight() + spacing.y
+			numButtons = numButtons + 1
 		end
 
 		if self.currentEquip then
-			buttonLineHeight = buttonLineHeight + getCustomButtonHeight() + spacing.y
+			numButtons = numButtons + 1
 			if depositAllowed then
-				buttonLineHeight = buttonLineHeight + getCustomButtonHeight() + spacing.y
+				numButtons = numButtons + 1
 			end
 		end
 
-		if buttonLineHeight > 0.0 then
-			buttonLineHeight = buttonLineHeight + spacing.y * 2.0
+		if numButtons > 0 then
+			buttonLineHeight = numButtons * (getCustomButtonHeight() + btnSpacing.y) + btnSpacing.y * 3.0 + 6.0
 		end
 
-		ui.child("##EquipmentList", Vector2(0, -buttonLineHeight), function()
+		local listChildFlags = ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders' }
+		ui.child("##EquipmentList", Vector2(0, -buttonLineHeight), nil, listChildFlags, function()
 			if #self.equipmentList == 0 then
 				ui.spacing()
 				ui.withStyleColors({ Text = colors.fontDim }, function()
@@ -837,7 +839,7 @@ function Outfitter:render()
 	ui.group(function()
 		local scannerSize = Vector2(panelWidth, (ui.getContentRegion().y - ui.getItemSpacing().y) / 2.0)
 
-		ui.child("##EquipmentDetails", Vector2(panelWidth, scannerSize.y), function()
+		ui.child("##EquipmentDetails", Vector2(panelWidth, scannerSize.y), nil, ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders' }, function()
 
 			if self.selectedEquip or self.currentEquip then
 

@@ -12,6 +12,7 @@ local FactionStanding = require "FactionStanding"
 local Event = require 'Event'
 local utils = require "utils"
 local PiGuiFace = require 'pigui.libs.face'
+local PageLayout = require 'pigui.libs.page-layout'
 local Format = require "Format"
 local Character = require "Character"
 local Commodities = require 'Commodities'
@@ -1134,11 +1135,7 @@ local function drawPolice()
 		{ faction_police = Game.system.faction.policeName, faction = Game.system.faction.name})
 
 	ui.withStyleVars({ItemSpacing = widgetSizes.itemSpacing}, function()
-		local padding = ui.getWindowPadding()
-		local infoColumnWidth = ui.getContentRegion().x
-			- widgetSizes.faceSize.x - padding.x * 2
-
-		ui.child("CrimeStats", Vector2(infoColumnWidth, 0), nil, commsChildFlags, function()
+		PageLayout.drawSinglePanel("CrimeStats", "PoliceContactPane", function()
 			commsText:renderCommsHeader(now, "POLICE-SEC // 4096-BIT")
 			ui.withFont(pionillium.heading, function ()
 				ui.textWrapped(commsText:get(now))
@@ -1146,10 +1143,7 @@ local function drawPolice()
 			ui.spacing()
 
 			ui.tabBarFont("tabs", policeTabs, pionillium.heading)
-		end)
-
-		ui.sameLine(0, padding.x * 2)
-		ui.child("PoliceContactPane", Vector2(0, 0), nil, commsChildFlags, function()
+		end, function()
 			if(face ~= nil) then face:render() end
 		end)
 	end)

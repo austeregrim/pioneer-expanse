@@ -14,6 +14,7 @@ local utils = require 'utils'
 
 local Module = require 'pigui.libs.module'
 local Outfitter = require 'pigui.libs.equipment-outfitter'
+local PageLayout = require 'pigui.libs.page-layout'
 
 local Lang = require 'Lang'
 local StationStorage = require 'modules.StationStorage.StationStorage'
@@ -742,18 +743,13 @@ local commsChildFlags = ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders' }
 
 function EquipmentWidget:render()
 	ui.withFont(pionillium.body, function()
-		local leftWidth = math.floor(ui.getContentRegion().x * 0.45)
-		ui.child("ShipInfo", Vector2(leftWidth, 0), noSavedSettings, commsChildFlags, function()
+		PageLayout.drawTwoPanel("ShipInfo", "##container", function()
 			if #self.tabs > 1 then
 				self.activeTab = ui.tabBarFont("##tabs", self.tabs, pionillium.heading, self)
 			else
 				self.tabs[1].draw(self)
 			end
-		end)
-
-		ui.sameLine(0, lineSpacing.x * 2)
-
-		ui.child("##container", Vector2(0, 0), noSavedSettings, commsChildFlags, function()
+		end, function()
 			if self.tabs[self.activeTab] == equipmentInfoTab and self.station and self.selectionActive then
 
 				if self.selectionActive then

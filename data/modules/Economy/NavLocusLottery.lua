@@ -384,6 +384,7 @@ local function executeScheduledDraw(drawTimestamp)
 
 	-- Settle player tickets
 	local playerTotalWon = 0
+	local playerTotalCost = 0
 	local playerWonGrandJackpot = false
 	local settledTickets = {}
 	local remainingTickets = {}
@@ -391,6 +392,7 @@ local function executeScheduledDraw(drawTimestamp)
 
 	for _, t in ipairs(playerTickets) do
 		if t.drawTarget <= drawNumber then
+			playerTotalCost = playerTotalCost + (t.cost or 0)
 			if t.type == "SINGLE" then
 				local payout, tierName, matches, fields = NavLocusLottery.EvaluateSingleLocus(t.locus, winningLocus)
 				t.payout = payout
@@ -423,15 +425,20 @@ local function executeScheduledDraw(drawTimestamp)
 	end
 	playerTickets = remainingTickets
 
-	-- Credit player winnings (with 30% interstellar windfall tax withholding)
+	-- Credit player winnings (30% interstellar windfall tax withheld on net profit only)
+	local windfallTax = 0
+	local netWon = 0
 	if playerTotalWon > 0 then
-		local windfallTax = math.floor(playerTotalWon * 0.30)
-		local netWon = playerTotalWon - windfallTax
+		local taxableProfit = math.max(0, playerTotalWon - playerTotalCost)
+		windfallTax = math.floor(taxableProfit * 0.30)
+		netWon = playerTotalWon - windfallTax
 		PlayerState.AddMoney(netWon)
 		totalWinningsCollected = totalWinningsCollected + netWon
-		local okTax, TaxAuthority = pcall(require, 'modules.Economy.TaxAuthority')
-		if okTax and TaxAuthority and TaxAuthority.RecordWindfall then
-			TaxAuthority.RecordWindfall(playerTotalWon, windfallTax)
+		if windfallTax > 0 then
+			local okTax, TaxAuthority = pcall(require, 'modules.Economy.TaxAuthority')
+			if okTax and TaxAuthority and TaxAuthority.RecordWindfall then
+				TaxAuthority.RecordWindfall(taxableProfit, windfallTax)
+			end
 		end
 
 		local okFlightLog, FlightLog = pcall(require, 'modules.FlightLog.FlightLog')
@@ -447,7 +454,9 @@ local function executeScheduledDraw(drawTimestamp)
 					{ "Draw Cycle", string.format("Draw Cycle #%d", drawNumber) },
 					{ "Winning Coordinate Vector", locusStr },
 					{ "Gross Prize Won", formatMoney(playerTotalWon) },
-					{ "Windfall Tax Withheld (30%)", formatMoney(windfallTax) },
+					{ "Ticket Wager Basis", formatMoney(playerTotalCost) },
+					{ "Taxable Net Profit", formatMoney(taxableProfit) },
+					{ "Windfall Tax Withheld (30% of Profit)", formatMoney(windfallTax) },
 					{ "Net Payout Disbursed", formatMoney(netWon) },
 				},
 				note = string.format("Claimed %s in lottery winnings for Draw #%d (Winning Vector: %s).", formatMoney(netWon), drawNumber, locusStr)
@@ -601,9 +610,12 @@ local function executeScheduledDraw(drawTimestamp)
 	local okComms, Comms = pcall(require, 'Comms')
 	if okComms and Comms and Comms.Message then
 		if playerTotalWon > 0 then
+			local taxNote = windfallTax > 0
+				and string.format("tax withheld: %s", formatCr(windfallTax))
+				or "no tax — within wager basis"
 			Comms.Message(
-				string.format("NAV-LOCUS CYCLE #%d: Winning Vector [%s]. Prize: %s credited to your account!",
-					drawNumber, locusStr, formatCr(playerTotalWon)),
+				string.format("NAV-LOCUS CYCLE #%d: Winning Vector [%s]. Net Payout: %s credited (%s).",
+					drawNumber, locusStr, formatCr(netWon), taxNote),
 				"Sweepstakes Authority"
 			)
 		elseif hadActiveTickets then

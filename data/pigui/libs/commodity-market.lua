@@ -17,6 +17,7 @@ local PiImage = require 'pigui.libs.image'
 local ModalWindow = require 'pigui.libs.modal-win'
 local TableWidget = require 'pigui.libs.table'
 local SortBar     = require 'pigui.libs.sort-bar'
+local PageLayout  = require 'pigui.libs.page-layout'
 local EconView    = require 'pigui.modules.system-econ-view'
 local TradeScanner = require 'TradeScanner'
 
@@ -146,7 +147,7 @@ function CommodityMarketWidget.New(id, title, config)
 		ui.withStyleVars({ItemSpacing = (self.style.itemSpacing / 2)}, function()
 			local sbody = self.station and self.station:GetSystemBody()
 			local pricemod = (sbody and Economy.GetStationTotalPriceMod(sbody, item.name))
-				or Economy.GetCommodityPriceMod(self.station.path, item.name, self.station:GetCommodityMarket())
+				or Economy.NormalizeCommodityPriceMod(item.price, Economy.GetCommodityPriceMod(self.station.path, item.name, self.station:GetCommodityMarket()))
 
 			ui.text(item:GetProperName())
 
@@ -198,7 +199,7 @@ function CommodityMarketWidget.New(id, title, config)
 		end
 		return commodity.purchasable and Game.system:IsCommodityLegal(commodity.name)
 	end
-	config.borders = true
+	config.borders = false
 
 	-- how much of this item do we have in stock?
     config.getStock = config.getStock or function (self, commodity)
@@ -458,6 +459,12 @@ function CommodityMarketWidget:DoSell(customQty)
 	local price = self.funcs.getSellPrice(self, self.selectedItem)
 	local orderamount = price * qty
 
+	if orderamount < 0 and (PlayerState.GetMoney() + orderamount) < 0 then
+		self.popup.msg = l.YOU_NOT_ENOUGH_MONEY
+		self.popup:open()
+		return
+	end
+
 	if not self.funcs.onClickSell(self, self.selectedItem) then
 		return
 	end
@@ -475,7 +482,7 @@ function CommodityMarketWidget:DoSell(customQty)
 	if okFlightLog and FlightLog and FlightLog.RecordTransaction then
 		FlightLog.RecordTransaction({
 			category = "TRADE",
-			title = string.format("Sold %dt %s (+%s)", qty, cName, Format.Money(orderamount)),
+			title = string.format("Sold %dt %s (%s%s)", qty, cName, orderamount >= 0 and "+" or "", Format.Money(orderamount)),
 			amount = orderamount,
 			details = {
 				{ "Commodity Item", cName },
@@ -511,20 +518,17 @@ function CommodityMarketWidget:DoSell(customQty)
 end
 
 function CommodityMarketWidget:TradeMenu()
-	local commsChildFlags = ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders' }
 	if not self.selectedItem then
-		ui.child(self.id .. "TradeMenu", vZero, nil, commsChildFlags, function()
-			ui.withFont(orbiteer.heading, function()
-				ui.textColored(ui.theme.colors.uiPrimaryLight, "COMMODITY TRANSACTION DESK")
-			end)
-			ui.separator()
-			ui.spacing()
-			ui.textColored(ui.theme.colors.fontDim, "Select a commodity from the market exchange list to inspect local demand, unit pricing, and execute trade orders.")
+		ui.withFont(orbiteer.heading, function()
+			ui.textColored(ui.theme.colors.uiPrimaryLight, "COMMODITY TRANSACTION DESK")
 		end)
+		ui.separator()
+		ui.spacing()
+		ui.textColored(ui.theme.colors.fontDim, "Select a commodity from the market exchange list to inspect local demand, unit pricing, and execute trade orders.")
 		return
 	end
 
-	ui.child(self.id .. "TradeMenu", vZero, nil, commsChildFlags, function()
+	do
 		local panelW = ui.getContentRegion().x
 		local item = self.selectedItem
 		local canSellToPlayer, canBuyFromPlayer, reasonSellDisabled, reasonBuyDisabled = GetStationTradePermissions(self.station, item.name)
@@ -563,7 +567,7 @@ function CommodityMarketWidget:TradeMenu()
 			ui.textColored(cls[2], string.format("%s (%+.1f%% avg)", cls[3], pricemod))
 		end
 
-		if self.tradeComputer >= 2 and (item.price or 0) > 0 then
+		if self.tradeComputer >= 2 and (item.price or 0) ~= 0 then
 			if not self.regionalScan then
 				self.regionalScan = TradeScanner.StartRegionalScan({
 					tier = self.tradeComputer,
@@ -670,7 +674,8 @@ function CommodityMarketWidget:TradeMenu()
 		if owned > 0 then
 			if canBuyFromPlayer then
 				local totalVal = owned * sellPrice
-				ui.textColored(ui.theme.colors.econProfit, string.format("%d tons owned (@ %s = %s)", owned, Format.Money(sellPrice), Format.Money(totalVal)))
+				local valCol = totalVal >= 0 and ui.theme.colors.econProfit or ui.theme.colors.alertYellow
+				ui.textColored(valCol, string.format("%d tons owned (@ %s = %s)", owned, Format.Money(sellPrice), Format.Money(totalVal)))
 			else
 				ui.textColored(ui.theme.colors.alertYellow, string.format("%d tons owned (Station does not buy this)", owned))
 				if reasonBuyDisabled then
@@ -705,8 +710,12 @@ function CommodityMarketWidget:TradeMenu()
 					local sQty = math.max(1, math.floor(owned * sb.frac + 0.0001))
 					if sb.frac >= 0.99 then sQty = owned end
 					local sProceeds = sQty * sellPrice
-					local bLabel = string.format("%s (%s)##qSell%d", sb.label, Format.Money(sProceeds), i)
-					if ui.button(bLabel, Vector2(qW, 28)) then
+					local canAffordFee = (sProceeds >= 0) or ((playerMoney + sProceeds) >= 0)
+					local bLabel = canAffordFee
+						and string.format("%s (%s)##qSell%d", sb.label, Format.Money(sProceeds), i)
+						or string.format("%s (INSUFFICIENT FUNDS)##qSell%d", sb.label, i)
+					local qVariant = canAffordFee and ui.theme.buttonColors.default or ui.theme.buttonColors.disabled
+					if ui.button(bLabel, Vector2(qW, 28), qVariant) and canAffordFee then
 						self:DoSell(sQty)
 					end
 					if i < #qSellBtns then ui.sameLine(nil, qSp) end
@@ -862,10 +871,14 @@ function CommodityMarketWidget:TradeMenu()
 					ui.button("NOT PURCHASED##DoSellDis", Vector2(actW, 36), nil, reasonBuyDisabled or "Station does not purchase this commodity")
 				end)
 			else
-				local canSell = (self.tradeAmount > 0 and self.tradeAmount <= owned)
+				local canSell = (self.tradeAmount > 0 and self.tradeAmount <= owned) and (sellTotal >= 0 or (playerMoney + sellTotal) >= 0)
 				local sellText = string.format("SELL %d TONS (%s)##DoSellBtn", self.tradeAmount, Format.Money(sellTotal))
-				if not canSell and self.tradeAmount > 0 then
-					sellText = "EXCEEDS HOLD QUANTITY"
+				if self.tradeAmount > 0 and not canSell then
+					if self.tradeAmount > owned then
+						sellText = "EXCEEDS HOLD QUANTITY"
+					else
+						sellText = "INSUFFICIENT FUNDS"
+					end
 				end
 				local sellVariant = canSell and ui.theme.buttonColors.default or ui.theme.buttonColors.disabled
 				if ui.button(sellText, Vector2(actW, 36), sellVariant) then
@@ -899,7 +912,7 @@ function CommodityMarketWidget:TradeMenu()
 				end
 			end
 		end
-	end)
+	end
 end
 
 function CommodityMarketWidget:SetSize(size)
@@ -992,31 +1005,32 @@ end
 function CommodityMarketWidget:DrawMarketKey()
 	ui.withFont(pionillium.details, function()
 		local iconSize = Vector2(ui.getTextLineHeight())
-		ui.textColored(ui.theme.colors.fontDim, "MARKET DEMAND KEY:")
-		ui.sameLine(0, 10)
-
-		ui.icon(ui.theme.icons.econ_major_import, iconSize, ui.theme.colors.econMajorImport)
-		ui.sameLine(0, 4)
-		ui.textColored(ui.theme.colors.econMajorImport, "Major Import (High Demand)")
-		ui.setItemTooltip("High Demand: Station critically needs this good; pays premium buy price (+10% or more)")
-		ui.sameLine(0, 14)
-
-		ui.icon(ui.theme.icons.econ_minor_import, iconSize, ui.theme.colors.econMinorImport)
-		ui.sameLine(0, 4)
-		ui.textColored(ui.theme.colors.econMinorImport, "Minor Import (In Demand)")
-		ui.setItemTooltip("In Demand: Station consumes this good; above-average buy price (+4% to +10%)")
-		ui.sameLine(0, 14)
-
-		ui.icon(ui.theme.icons.econ_minor_export, iconSize, ui.theme.colors.econMinorExport)
-		ui.sameLine(0, 4)
-		ui.textColored(ui.theme.colors.econMinorExport, "Minor Export (Surplus)")
-		ui.setItemTooltip("Surplus / Production: Station produces this good in volume; below-average sale price (-4% to -10%)")
-		ui.sameLine(0, 14)
-
-		ui.icon(ui.theme.icons.econ_major_export, iconSize, ui.theme.colors.econMajorExport)
-		ui.sameLine(0, 4)
-		ui.textColored(ui.theme.colors.econMajorExport, "Major Export (High Production)")
-		ui.setItemTooltip("High Production: Station primary export output; discount buy price for haulers (-10% or lower)")
+		local keys = {
+			{ ui.theme.icons.econ_major_import, ui.theme.colors.econMajorImport, "Major Import",
+				"High Demand (+10% or more): Station buys at premium prices; does not sell to haulers" },
+			{ ui.theme.icons.econ_minor_import, ui.theme.colors.econMinorImport, "Minor Import",
+				"In Demand (+4% to +10%): Station buys at above-average prices; does not sell to haulers" },
+			{ ui.theme.icons.econ_minor_export, ui.theme.colors.econMinorExport, "Minor Export",
+				"Surplus / Production (-4% to -10%): Station sells at below-average prices; does not buy from haulers" },
+			{ ui.theme.icons.econ_major_export, ui.theme.colors.econMajorExport, "Major Export",
+				"High Production (-10% or lower): Station sells at discount prices; does not buy from haulers" },
+		}
+		local availW = ui.getContentRegion().x
+		local curX = 0
+		for i, k in ipairs(keys) do
+			local itemW = iconSize.x + 4 + ui.calcTextSize(k[3]).x + 12
+			if curX > 0 and (curX + itemW) > availW then
+				ui.newLine()
+				curX = 0
+			elseif i > 1 and curX > 0 then
+				ui.sameLine(0, 10)
+			end
+			ui.icon(k[1], iconSize, k[2])
+			ui.sameLine(0, 4)
+			ui.textColored(k[2], k[3])
+			ui.setItemTooltip(k[4])
+			curX = curX + itemW
+		end
 	end)
 end
 
@@ -1027,15 +1041,12 @@ function CommodityMarketWidget:Render(size)
 	end
 
 	local fullSize = size or ui.getContentRegion()
-	self:DrawMarketKey()
-	ui.spacing()
-
-	local remainingHeight = ui.getContentRegion().y
-	self:SetSize(Vector2(fullSize.x, remainingHeight))
-	local leftWidth = self.style.size.x
+	self:SetSize(fullSize)
 
 	ui.withStyleVars({ItemSpacing = self.style.itemSpacing}, function()
-		ui.child("MarketListPane##" .. self.id, Vector2(leftWidth, remainingHeight), ui.WindowFlags { 'NoScrollbar', 'NoScrollWithMouse' }, nil, function()
+		PageLayout.drawTwoPanel("MarketListPane##" .. self.id, self.id .. "TradeMenu", function()
+			self:DrawMarketKey()
+			ui.spacing()
 			local newId, newDir, changed = SortBar.draw("CommSort##" .. self.id, COMMODITY_SORT_KEYS, self.sortId, self.sortDir)
 			if changed then
 				self.sortId = newId
@@ -1047,9 +1058,9 @@ function CommodityMarketWidget:Render(size)
 			ui.withFont(pionillium.body, function()
 				TableWidget.render(self)
 			end)
-		end)
-		ui.sameLine(0, self.style.widgetSizes.windowGutter)
-		self:TradeMenu()
+		end, function()
+			self:TradeMenu()
+		end, { leftWinFlags = PageLayout.NO_SCROLL_FLAGS, height = size and size.y or 0 })
 	end)
 end
 

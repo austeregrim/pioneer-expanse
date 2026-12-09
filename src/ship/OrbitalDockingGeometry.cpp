@@ -140,7 +140,8 @@ OrbitalCorridorGuidance ComputeOrbitalCorridorGuidance(
 	double forwardDecel,
 	double noseErrRad,
 	double rollErrRad,
-	bool manualDocking)
+	bool manualDocking,
+	double timeStep)
 {
 	OrbitalCorridorGuidance out;
 	out.desiredVelInStation = vector3d(0.0);
@@ -215,9 +216,18 @@ OrbitalCorridorGuidance ComputeOrbitalCorridorGuidance(
 		fwdSpeed = std::max(fwdSpeed, 14.0 * tMult);
 	}
 
+	// Prevent single-frame tunneling past the airlock or corridor centerline under high time acceleration
+	if (timeStep > 0.05) {
+		const double maxFwdStep = (axialDist > 0.0) ? std::max(0.15, (axialDist * 0.45) / timeStep) : 0.15;
+		fwdSpeed = std::min(fwdSpeed, maxFwdStep);
+	}
+
 	// Critically damped lateral centering (prevents overshoot oscillation on heavy ships)
 	const double safeLatAccel = std::max(0.5, lateralAccel * 0.65);
-	const double dampedLatSpeed = std::min(30.0, std::min(offAxisDist * 1.8, 0.9 * std::sqrt(2.0 * safeLatAccel * offAxisDist)));
+	double dampedLatSpeed = std::min(30.0, std::min(offAxisDist * 1.8, 0.9 * std::sqrt(2.0 * safeLatAccel * offAxisDist)));
+	if (timeStep > 0.05) {
+		dampedLatSpeed = std::min(dampedLatSpeed, std::max(0.01, (offAxisDist * 0.45) / timeStep));
+	}
 	const vector3d lateralVel = -offAxisVec.NormalizedSafe() * dampedLatSpeed;
 
 	out.fwdSpeed = fwdSpeed;
@@ -333,4 +343,62 @@ SupercruiseDropResult ComputeSurfaceStationDropIn(
 		res.preservedApproachVector = false;
 	}
 	return res;
+}
+
+double ComputeSupercruiseMinEngageDist(
+	SupercruiseTargetKind kind,
+	bool targetInSupercruise)
+{
+	if (targetInSupercruise)
+		return 0.0;
+
+	switch (kind) {
+	case SupercruiseTargetKind::Station:
+		return 20000.0;
+	case SupercruiseTargetKind::ShipOrCloud:
+		return 12000.0;
+	case SupercruiseTargetKind::TerrainBody:
+		return 260000.0;
+	case SupercruiseTargetKind::Waypoint:
+	default:
+		return 35000.0;
+	}
+}
+
+bool IsAlignedForStationSupercruiseDrop(
+	const vector3d &shipFwd,
+	const vector3d &relToStation,
+	double distToStation)
+{
+	if (distToStation <= 25000.0)
+		return true;
+
+	if (relToStation.LengthSqr() < 0.25)
+		return true;
+
+	const vector3d toStation = relToStation.NormalizedSafe();
+	return shipFwd.NormalizedSafe().Dot(toStation) >= 0.985;
+}
+
+double ComputeSameDirectionCorridorYield(
+	double axialAheadDist,
+	double lateralSep,
+	double myRadius,
+	double otherRadius,
+	bool otherIsHoldingQueue)
+{
+	if (axialAheadDist <= 1.0 || axialAheadDist > 380.0)
+		return 1.0;
+
+	const double laneConflictSep = myRadius + otherRadius + (otherIsHoldingQueue ? 15.0 : 25.0);
+	if (lateralSep > laneConflictSep)
+		return 1.0;
+
+	const double minFollowDist = myRadius + otherRadius + 65.0;
+	if (axialAheadDist < minFollowDist)
+		return 0.0;
+	if (axialAheadDist < minFollowDist + 100.0)
+		return (axialAheadDist - minFollowDist) / 100.0;
+
+	return 1.0;
 }

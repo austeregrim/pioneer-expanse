@@ -19,6 +19,7 @@ StationView:registerView({
 	name = l.COMMODITY_MARKET,
 	icon = ui.theme.icons.market,
 	securityMode = "encryption",
+	tabAlign = "right",
 	showView = true,
 	draw = render,
 	refresh = function()

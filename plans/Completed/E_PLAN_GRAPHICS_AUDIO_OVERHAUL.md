@@ -1,9 +1,9 @@
 # Technical Implementation Plan: Graphics, Planetary Engine, Weather & Audio Overhaul
 
-**Document Version**: 2.6  
-**Status**: Code & Audio Completed (M1–7 Completed; M8 Asset-Gated)  
-**Priority Tier**: Completed Code/Audio Pillar (M8 Asset-Gated)  
-**Parent Roadmap**: [`01_EXPANSE_LONG_TERM_ROADMAP.md`](./01_EXPANSE_LONG_TERM_ROADMAP.md)  
+**Document Version**: 2.7  
+**Status**: Completed (M1–M7 Shipped; 3D Cockpits Moved to Plan B, Asteroid Belts Spun Out to Plan L)  
+**Priority Tier**: Completed Pillar  
+**Parent Roadmap**: [`01_EXPANSE_LONG_TERM_ROADMAP.md`](../01_EXPANSE_LONG_TERM_ROADMAP.md)  
 
 ---
 
@@ -38,16 +38,10 @@ graph TD
         T3M2["Milestone 7: Situational Hull/Weather Soundscapes, Vacuum Acoustics & Cockpit AI Voice (Completed)"]
     end
 
-    subgraph Track4["Track 4: Full 3D Cockpit Interior Overhaul (Asset-Gated)"]
-        T4M1["Milestone 8: 3D Cockpit Interiors, Diegetic Avionics & Canopy Glass"]
-    end
-
     T1M1 --> T1M2 --> T1M3
     T2M1 --> T2M2
     T1M2 --> T3M1
     T2M2 --> T3M1
-    T1M3 --> T4M1
-    T3M2 --> T4M1
 ```
 
 ---
@@ -92,7 +86,7 @@ graph TD
   * **Surface Naturalization & 3D `SurfaceScatter`** (`src/planet/SurfaceScatter.*`, `src/GeoSphere.cpp`, `src/GeoPatch.cpp`, `geosphere_terrain.frag`, `rayleigh_geosphere_terrain.frag`): quintic 3-octave FBM micro-detail (removing BC1 strips), anisotropic filtering, finer mid-range cliff subdivision, and 3D procedural boulders/outcrops/cobbles with day/night/cloud & ship spotlight shading, plus procedural tangent-space rock bump mapping (`scripts/generate_rock_normal.py` -> `data/textures/rock_normal.png`) on `SurfaceScatter` and `RingField` boulders.
   * **Volcanic Surface & Plume Overhaul** (`src/terrain/TerrainColorVolcanic.cpp`, `src/planet/WeatherEffects.*`, `geosphere_terrain.frag`, `rayleigh_geosphere_terrain.frag`): smooth volcanic strata, organic shorelines, pulsing pahoehoe crust & HDR magma fissures, plus rising atmospheric steam/smoke/ember plumes.
   * **Low → Extreme Graphics Quality Presets & Controls (`GameConfig.cpp`, `LuaEngine.cpp`, `settings-window.lua`, `planet_clouds.frag`, `GeoSphere.cpp`, `WeatherEffects.cpp`)**: Added cohesive `Low`–`Extreme` overall graphics presets plus granular controls for `AtmosphereQuality` (cloud FBM octaves, domain warping, and single vs. dual altitude cloud decks), `SurfaceScatterQuality` (mesh subdivision, bump mapping, draw distance), `SurfaceScatterAmount` (density/budgets), `WeatherEffectsQuality` (precipitation/plume density), and `VolumetricRings`.
-* **Future Follow-Up Note**: Add in-system procedural **asteroid fields / asteroid belts** as localized volumetric/navigable belts without altering existing `StarSystemGenerator` planetary seeds.
+* **Follow-Up Spun Out to Plan L**: In-system procedural **asteroid fields / asteroid belts** (localized volumetric/navigable belts preserving existing `StarSystemGenerator` planetary seeds) have been spun out into [`L_PLAN_ASTEROID_BELTS.md`](../L_PLAN_ASTEROID_BELTS.md).
 
 ---
 
@@ -112,12 +106,11 @@ graph TD
 
 ---
 
-## 4B. Track 4: Full 3D Cockpit Interior Overhaul *(Asset-Gated)*
+## 4B. Scope Transfers & Close-Out Notes
 
-* **Milestone 8 — Full 3D Cockpit Interiors, Diegetic Avionics & Canopy Glass *(Requires 3D Cockpit Models)***:
-  * Replace the current incomplete free-camera cockpit placeholder (`ShipCockpit` / `default_cockpit`) with properly modeled, ship-class-appropriate 3D cockpit interiors with seated pilot framing and unobstructed canopy sightlines.
-  * Integrate diegetic flight instrumentation / holographic cockpit MFDs synchronized with PiGui HUD telemetry (speed, attitude, Supercruise, weather/wind advisories, and master caution annunciators).
-  * Implement dynamic canopy glass (`cockpit_glass.*`) shaders for micro-abrasion starlight glints, external raindrop/dust streaks, coronal heat shimmer, and cold-running frost crystallization (`< 20%` heat).
+Plan E is **closed out** with all Track 1–3 milestones (M1–M7) shipped. Remaining deferred items were cleanly re-homed:
+* **3D Cockpit Interiors, Diegetic Avionics & Canopy Glass (former Milestone 8)** → moved to [`B_PLAN_COCKPITS_AND_SRV_OPERATIONS.md`](../B_PLAN_COCKPITS_AND_SRV_OPERATIONS.md) so all seated first-person cockpit and SRV 3D-asset work lives together.
+* **In-System Procedural Asteroid Belts (Track 2 follow-up)** → spun out into [`L_PLAN_ASTEROID_BELTS.md`](../L_PLAN_ASTEROID_BELTS.md).
 
 ---
 

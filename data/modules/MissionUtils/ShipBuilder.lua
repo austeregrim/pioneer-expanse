@@ -833,6 +833,55 @@ function ShipBuilder.MakePlan(template, shipConfig, threat)
 		end
 	end
 
+	-- 4. Reactor Power Sizing: Ensure NPC loadout does not exceed reactor MW and shed FSD/thrusters
+	local reactorSlot, reactorEquip
+	for _, slot in pairs(shipPlan.slots) do
+		if EquipSet.SlotTypeMatches(slot.type, "reactor") then
+			reactorSlot = slot
+			reactorEquip = shipPlan.filled[slot.id]
+			break
+		end
+	end
+	if reactorSlot and reactorEquip then
+		local retractedDraw = 0.0
+		local deployedDraw = 0.0
+		local hasWeapons = false
+		local function sumEquip(eq)
+			if not eq then return end
+			local draw = tonumber(eq.power_draw) or 0.0
+			local enabled = rawget(eq, "powerEnabled") ~= false
+			if enabled and draw > 0 then
+				deployedDraw = deployedDraw + draw
+				local st = eq.slot and eq.slot.type
+				if st and EquipSet.SlotTypeMatches(st, "weapon") then
+					hasWeapons = true
+				else
+					retractedDraw = retractedDraw + draw
+				end
+			end
+		end
+		for _, eq in pairs(shipPlan.filled) do sumEquip(eq) end
+		for _, eq in ipairs(shipPlan.equip) do sumEquip(eq) end
+
+		local curMW = (reactorEquip.capabilities and reactorEquip.capabilities.reactor_power) or 0.0
+		local neededMW = hasWeapons and deployedDraw or retractedDraw
+		if neededMW > curMW + 1e-6 then
+			local sz = tostring(reactorSlot.size or 1)
+			local candidates = { "reactor.improved_s" .. sz, "reactor.overcharged_s" .. sz }
+			for _, candId in ipairs(candidates) do
+				local proto = Equipment.Get(candId)
+				if proto and EquipSet.CompatibleWithSlot(proto, reactorSlot) then
+					local candMW = (proto.capabilities and proto.capabilities.reactor_power) or 0.0
+					if candMW > curMW then
+						shipPlan.filled[reactorSlot.id] = proto:Instance()
+						curMW = candMW
+						if curMW >= neededMW - 1e-6 then break end
+					end
+				end
+			end
+		end
+	end
+
 	shipPlan.label = template.label or Ship.MakeRandomLabel(shipPlan.shipId)
 
 	return shipPlan
@@ -882,6 +931,11 @@ function ShipBuilder.ApplyPlan(ship, shipPlan)
 
 	if shipPlan.label and shipPlan.label ~= "UNLABELED_SHIP" then
 		ship:SetLabel(shipPlan.label)
+	end
+
+	local okPB, PowerBudget = pcall(require, 'PowerBudget')
+	if okPB and PowerBudget and PowerBudget.Recalculate then
+		PowerBudget.Recalculate(ship)
 	end
 
 end

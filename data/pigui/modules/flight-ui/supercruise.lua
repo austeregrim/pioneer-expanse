@@ -14,7 +14,7 @@ local gameView = require 'pigui.views.game'
 
 local LIGHT_SPEED = 299792458.0
 local LIGHT_YEAR = 9460730472580800.0
-local SAFE_DROP_DIST = 1000000.0  -- 1,000 km
+local SAFE_DROP_DIST = 350000.0   -- 350 km
 local SAFE_DROP_SPEED = 1000000.0 -- 1,000 km/s
 
 local colCyan       = Color(70, 210, 255, 240)
@@ -535,14 +535,14 @@ local function drawSupercruiseTargetPanel(player, center, reticuleRadius)
 	ui.addStyledText(Vector2(panelX + panelW - padX, rowDistY), ui.anchor.right, ui.anchor.top,
 		etaText, etaColor, pionillium.small)
 
-	-- Safe Disengage Alignment Bar 1: DISTANCE (< 1,000 km)
+	-- Safe Disengage Alignment Bar 1: DISTANCE (< 350 km)
 	local barX = panelX + padX
 	local barW = panelW - padX * 2
 	local barH = math.round(8 * s)
 	local safeZoneW = barW * 0.28
 
 	ui.addStyledText(Vector2(barX, panelY + math.round(68 * s)), ui.anchor.left, ui.anchor.top,
-		"DROP DISTANCE (<1,000 km)", (dist <= SAFE_DROP_DIST) and colGreen or colDimText, pionillium.tiny)
+		"DROP DISTANCE (<350 km)", (dist <= SAFE_DROP_DIST) and colGreen or colDimText, pionillium.tiny)
 	local dBarY = panelY + math.round(83 * s)
 	ui.addRectFilled(Vector2(barX, dBarY), Vector2(barX + barW, dBarY + barH), colBarBg, 2, ui.RoundCornersAll)
 	ui.addRectFilled(Vector2(barX, dBarY), Vector2(barX + safeZoneW, dBarY + barH), colCyanDim, 2, ui.RoundCornersAll)
@@ -552,7 +552,7 @@ local function drawSupercruiseTargetPanel(player, center, reticuleRadius)
 	if dist <= SAFE_DROP_DIST then
 		distNorm = (dist / SAFE_DROP_DIST) * 0.28
 	else
-		local logD = math.log(math.max(1.0, dist / SAFE_DROP_DIST)) / math.log(300000.0)
+		local logD = math.log(math.max(1.0, dist / SAFE_DROP_DIST)) / math.log(850000.0)
 		distNorm = 0.28 + 0.72 * math.max(0.0, math.min(1.0, logD))
 	end
 	local dMarkerX = barX + math.max(2.0, math.min(barW - 2.0, distNorm * barW))

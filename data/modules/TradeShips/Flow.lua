@@ -800,8 +800,8 @@ Flow.spawnInitialShips = function()
 		for _ = 1, numMiners do
 			local hull = minerHulls[Engine.rand:Integer(1, #minerHulls)]
 			local site = miningSites[Engine.rand:Integer(1, #miningSites)]
-			local port = port_summary[Engine.rand:Integer(1, #port_summary)].port
-			local rec = Game.system and ShipRegistry.AcquireShipForSystem(Game.system, "MINER", hull, { stationBodyIdx = port.path and port.path.bodyIndex or nil })
+			local fallbackPort = port_summary[Engine.rand:Integer(1, #port_summary)].port
+			local rec = Game.system and ShipRegistry.AcquireShipForSystem(Game.system, "MINER", hull, { stationBodyIdx = fallbackPort.path and fallbackPort.path.bodyIndex or nil })
 			local minerShip = Space.SpawnShip(hull, 5, 8)
 			if minerShip then
 				if rec then
@@ -809,17 +809,29 @@ Flow.spawnInitialShips = function()
 				else
 					minerShip:SetLabel(Ship.MakeRandomLabel(hull, "MINER"))
 				end
-				Core.ships[minerShip] = {
-					ts_error = "OK",
-					status = 'inbound',
-					starport = port,
-					ship_name = hull,
-					assignment = { type = 'mining', site = site, refinery = port }
-				}
 				Trader.addEquip(minerShip)
-				Space.PutShipOnRoute(minerShip, site, Engine.rand:Number(0.2, 0.8))
-				minerShip:AIFlyTo(site)
-				Trader.assignTask(minerShip, Game.time + Engine.rand:Number(70, 140), 'doReturnFromMining')
+				local acceptablePorts = {}
+				for _, ps in ipairs(port_summary) do
+					if ps.port and ps.port:exists() and Trader.isStarportAcceptableForShip(ps.port, minerShip) then
+						table.insert(acceptablePorts, ps.port)
+					end
+				end
+				local port = (#acceptablePorts > 0) and acceptablePorts[Engine.rand:Integer(1, #acceptablePorts)] or nil
+				if port then
+					Core.ships[minerShip] = {
+						ts_error = "OK",
+						status = 'inbound',
+						starport = port,
+						ship_name = hull,
+						assignment = { type = 'mining', site = site, refinery = port }
+					}
+					Space.PutShipOnRoute(minerShip, site, Engine.rand:Number(0.2, 0.8))
+					minerShip:AIFlyTo(site)
+					Trader.assignTask(minerShip, Game.time + Engine.rand:Number(70, 140), 'doReturnFromMining')
+				else
+					if rec then ShipRegistry.ReleaseLive(rec.label) end
+					minerShip:Explode()
+				end
 			elseif rec then
 				ShipRegistry.ReleaseLive(rec.label)
 			end
@@ -845,32 +857,68 @@ Flow.reconcileTrafficOnLoad = function()
 		local ship, trader = entry.ship, entry.trader
 		if type(ship) ~= 'userdata' or not ship:exists() then
 			Core.ships[ship] = nil
-		elseif trader.delay and trader.fnc then
-			local fireAt = math.max(trader.delay, Game.time + Engine.rand:Number(4, 18))
-			if (trader.status == 'docked' or trader.status == 'unstowing') and fireAt > Game.time + 150 then
-				fireAt = Game.time + Engine.rand:Number(18, 120)
-			end
-			Core.log:add(ship, "Resume " .. trader.fnc)
-			Trader.assignTask(ship, fireAt, trader.fnc)
-		elseif trader.status == 'docked' then
-			local port = ship:GetDockedWith() or trader.starport
-			if port and port:exists() then
-				local rec = ShipRegistry.GetRecord(ship:GetLabel())
-				local plan = Trader.computeStationDwellPlan(ship, port, ship.usedCargo or 0, 0, rec, true)
-				if plan.action == 'hangar' then
-					trader.hangarDuration = plan.hangarDuration
-					Trader.assignTask(ship, Game.time + plan.padDuration, 'doStowHangar')
-				else
-					Trader.assignTask(ship, Game.time + plan.padDuration, 'doUndock')
+		else
+			if trader.assignment and trader.assignment.type == 'mining' then
+				local ref = trader.assignment.refinery
+				if not (ref and ref:exists() and Trader.isStarportAcceptableForShip(ref, ship)) then
+					trader.assignment.refinery = Trader.getNearestStarport(ship, nil)
 				end
 			end
-		elseif trader.status == 'outbound' then
-			Trader.assignTask(ship, Game.time + Engine.rand:Number(8, 22), 'hyperjumpAtDistance')
-		elseif trader.status == 'inbound' and ship.GetCurrentAICommand and ship:GetCurrentAICommand() == 'CMD_NONE' then
-			if trader.assignment and trader.assignment.type == 'mining' then
-				Trader.assignTask(ship, Game.time + Engine.rand:Number(10, 25), 'doReturnFromMining')
-			elseif trader.starport and trader.starport:exists() then
-				ship:AIDockWith(trader.starport)
+			local fs = ship.GetFlightState and ship:GetFlightState() or nil
+			local fuelPct = ship.fuel or 100
+			if ship ~= Game.player and (fs == 'FLYING' or fs == 'SUPERCRUISE') and fuelPct < 25 then
+				if fuelPct <= 5 then
+					trader.emergencyRefuelUsed = nil
+				end
+				if fuelPct <= 0.1 and not trader.emergencyRefuelUsed then
+					ship:SetFuelPercent(15)
+					trader.emergencyRefuelUsed = true
+				end
+				if ship.AreHardpointsDeployed and ship:AreHardpointsDeployed() then
+					ship:SetHardpointsDeployed(false)
+				end
+				local port = Trader.getNearestStarport(ship, nil)
+				if port and port:exists() then
+					trader.assignment = nil
+					trader.status = 'refueling'
+					trader.starport = port
+					trader.delay = nil
+					trader.fnc = nil
+					ship:AIDockWith(port)
+				end
+			elseif trader.delay and trader.fnc then
+				local fireAt = math.max(trader.delay, Game.time + Engine.rand:Number(4, 18))
+				if (trader.status == 'docked' or trader.status == 'unstowing') and fireAt > Game.time + 150 then
+					fireAt = Game.time + Engine.rand:Number(18, 120)
+				end
+				Core.log:add(ship, "Resume " .. trader.fnc)
+				Trader.assignTask(ship, fireAt, trader.fnc)
+			elseif trader.status == 'docked' then
+				local port = ship:GetDockedWith() or trader.starport
+				if port and port:exists() then
+					local rec = ShipRegistry.GetRecord(ship:GetLabel())
+					local plan = Trader.computeStationDwellPlan(ship, port, ship.usedCargo or 0, 0, rec, true)
+					if plan.action == 'hangar' then
+						trader.hangarDuration = plan.hangarDuration
+						Trader.assignTask(ship, Game.time + plan.padDuration, 'doStowHangar')
+					else
+						Trader.assignTask(ship, Game.time + plan.padDuration, 'doUndock')
+					end
+				end
+			elseif trader.status == 'outbound' then
+				Trader.assignTask(ship, Game.time + Engine.rand:Number(8, 22), 'hyperjumpAtDistance')
+			elseif (trader.status == 'inbound' or trader.status == 'refueling') and ship.GetCurrentAICommand and ship:GetCurrentAICommand() == 'CMD_NONE' then
+				if trader.assignment and trader.assignment.type == 'mining' then
+					Trader.assignTask(ship, Game.time + Engine.rand:Number(10, 25), 'doReturnFromMining')
+				elseif trader.starport and trader.starport:exists() and Trader.isStarportAcceptableForShip(trader.starport, ship) then
+					ship:AIDockWith(trader.starport)
+				else
+					local altPort = Trader.getNearestStarport(ship, nil)
+					if altPort and altPort:exists() then
+						trader.starport = altPort
+						ship:AIDockWith(altPort)
+					end
+				end
 			end
 		end
 	end
@@ -1029,48 +1077,68 @@ Flow.recoverIdleTraders = function()
 		local ship, trader = entry.ship, entry.trader
 		if type(ship) ~= 'userdata' or not ship:exists() then
 			Core.ships[ship] = nil
-		elseif ship ~= Game.player and trader.fnc == nil and ship.GetCurrentAICommand then
+		elseif ship ~= Game.player then
 			local fs = ship:GetFlightState()
-			if fs ~= 'DOCKED' and fs ~= 'DOCKING' and fs ~= 'UNDOCKING' and fs ~= 'HYPERSPACE' and ship:GetCurrentAICommand() == 'CMD_NONE' then
-				if trader.status == 'inbound' then
-					if trader.assignment and trader.assignment.type == 'mining' then
-						Trader.assignTask(ship, Game.time + Engine.rand:Number(10, 25), 'doReturnFromMining')
-					else
-						local port = trader.starport
-						if not (port and port:exists() and Trader.isStarportAcceptableForShip(port, ship)) then
-							port = Trader.getNearestStarport(ship, port)
+			local fuelPct = ship.fuel or 100
+			if (fs == 'FLYING' or fs == 'SUPERCRUISE') and fuelPct < 25 and trader.status ~= 'refueling' then
+				if fuelPct <= 0.1 and not trader.emergencyRefuelUsed then
+					ship:SetFuelPercent(15)
+					trader.emergencyRefuelUsed = true
+				end
+				if ship.AreHardpointsDeployed and ship:AreHardpointsDeployed() then
+					ship:SetHardpointsDeployed(false)
+				end
+				local port = Trader.getNearestStarport(ship, nil)
+				if port and port:exists() then
+					trader.assignment = nil
+					trader.status = 'refueling'
+					trader.starport = port
+					trader.delay = nil
+					trader.fnc = nil
+					ship:AIDockWith(port)
+				end
+			elseif trader.fnc == nil and ship.GetCurrentAICommand then
+				if fs ~= 'DOCKED' and fs ~= 'DOCKING' and fs ~= 'UNDOCKING' and fs ~= 'HYPERSPACE' and ship:GetCurrentAICommand() == 'CMD_NONE' then
+					if trader.status == 'inbound' or trader.status == 'refueling' then
+						if trader.assignment and trader.assignment.type == 'mining' then
+							Trader.assignTask(ship, Game.time + Engine.rand:Number(10, 25), 'doReturnFromMining')
+						else
+							local port = trader.starport
+							if not (port and port:exists() and Trader.isStarportAcceptableForShip(port, ship)) then
+								port = Trader.getNearestStarport(ship, port)
+							end
+							if port and port:exists() and Trader.isStarportAcceptableForShip(port, ship) then
+								trader.starport = port
+								ship:AIDockWith(port)
+							else
+								trader.status = 'outbound'
+								trader.starport = nil
+							end
 						end
-						if port and port:exists() and Trader.isStarportAcceptableForShip(port, ship) then
-							trader.starport = port
-							ship:AIDockWith(port)
+					elseif trader.status == 'departing' then
+						if trader.assignment and trader.assignment.type == 'mining' and trader.assignment.site and trader.assignment.site:exists() then
+							trader.status = 'inbound'
+							ship:AIFlyTo(trader.assignment.site)
+							Trader.assignTask(ship, Game.time + Engine.rand:Number(60, 120), 'doReturnFromMining')
+						elseif trader.assignment and trader.assignment.type == 'interstation' and trader.assignment.to and trader.assignment.to:exists()
+							and Trader.isStarportAcceptableForShip(trader.assignment.to, ship) then
+							trader.status = 'inbound'
+							trader.starport = trader.assignment.to
+							ship:AIDockWith(trader.assignment.to)
 						else
 							trader.status = 'outbound'
 							trader.starport = nil
 						end
+					elseif trader.status == 'orbit' then
+						Trader.assignTask(ship, Game.time + Engine.rand:Number(10, 25), 'doRedock')
 					end
-				elseif trader.status == 'departing' then
-					if trader.assignment and trader.assignment.type == 'mining' and trader.assignment.site and trader.assignment.site:exists() then
-						trader.status = 'inbound'
-						ship:AIFlyTo(trader.assignment.site)
-						Trader.assignTask(ship, Game.time + Engine.rand:Number(60, 120), 'doReturnFromMining')
-					elseif trader.assignment and trader.assignment.type == 'interstation' and trader.assignment.to and trader.assignment.to:exists()
-						and Trader.isStarportAcceptableForShip(trader.assignment.to, ship) then
-						trader.status = 'inbound'
-						trader.starport = trader.assignment.to
-						ship:AIDockWith(trader.assignment.to)
-					else
-						trader.status = 'outbound'
-						trader.starport = nil
-					end
-				elseif trader.status == 'orbit' then
-					Trader.assignTask(ship, Game.time + Engine.rand:Number(10, 25), 'doRedock')
-				end
 
-				if trader.status == 'outbound' and trader.fnc == nil then
-					if primaryStar and primaryStar:exists() and ship:DistanceTo(primaryStar) > 1.0e8 then
-						ship:AIFlyTo(primaryStar)
+					if trader.status == 'outbound' and trader.fnc == nil then
+						if primaryStar and primaryStar:exists() and ship:DistanceTo(primaryStar) > 1.0e8 then
+							ship:AIFlyTo(primaryStar)
+						end
+						Trader.assignTask(ship, Game.time + Engine.rand:Number(10, 20), 'hyperjumpAtDistance')
 					end
-					Trader.assignTask(ship, Game.time + Engine.rand:Number(10, 20), 'hyperjumpAtDistance')
 				end
 			end
 		end

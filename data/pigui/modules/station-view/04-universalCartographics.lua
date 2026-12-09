@@ -9,6 +9,7 @@ local Lang = require 'Lang'
 local Format = require 'Format'
 local Character = require 'Character'
 local PiGuiFace = require 'pigui.libs.face'
+local PageLayout = require 'pigui.libs.page-layout'
 local EncryptedText = require 'pigui.libs.encrypted-text'
 local Cartography = require 'modules.Cartography.Cartography'
 require 'modules.Cartography.Missions'
@@ -43,10 +44,7 @@ local function drawUniversalCartographics()
 	local displayIntro = commsText:get(now)
 
 	ui.withStyleVars({ ItemSpacing = widgetSizes.itemSpacing }, function()
-		local padding = ui.getWindowPadding()
-		local infoColumnWidth = ui.getContentRegion().x - widgetSizes.faceSize.x - padding.x * 2
-
-		ui.child("CartographyPanel", Vector2(infoColumnWidth, 0), nil, commsChildFlags, function()
+		PageLayout.drawSinglePanel("CartographyPanel", "CartographyContactPane", function()
 			commsText:renderCommsHeader(now, "UC-SIG // AES-512")
 
 			ui.withFont(orbiteer.heading, function()
@@ -224,10 +222,7 @@ local function drawUniversalCartographics()
 					ui.spacing()
 				end
 			end)
-		end)
-
-		ui.sameLine(0, padding.x * 2)
-		ui.child("CartographyContactPane", Vector2(0, 0), nil, commsChildFlags, function()
+		end, function()
 			if face ~= nil then face:render() end
 		end)
 	end)

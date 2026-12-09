@@ -36,6 +36,7 @@
 #include "sound/CockpitVoice.h"
 #include "scenegraph/Model.h"
 #include "scenegraph/ModelSkin.h"
+#include "ship/OrbitalDockingGeometry.h"
 #include "ship/PlayerShipController.h"
 #include "ship/SupercruiseController.h"
 #include "utils.h"
@@ -634,19 +635,23 @@ double SpaceStation::EvaluateCorridorTrafficAvoidance(
 			if (axialAheadDist <= 1.0 || axialAheadDist > 380.0)
 				continue;
 
-			// If identical axial distance within 2m, break tie deterministically by ship size then pointer
+			// If identical axial distance within 3m, break tie deterministically by ship size
 			if (axialAheadDist < 3.0 && mySize > otherSize)
 				continue;
 
-			const double minFollowDist = myRadius + otherRadius + 65.0;
-			if (axialAheadDist < minFollowDist) {
-				speedMultiplier = 0.0;
-			} else if (axialAheadDist < minFollowDist + 100.0) {
-				speedMultiplier = std::min(speedMultiplier, (axialAheadDist - minFollowDist) / 100.0);
-			}
+			const AICommand *otherCmd = other->GetAICommand();
+			const bool otherIsHoldingQueue = otherCmd &&
+				otherCmd->GetType() == AICommand::CMD_DOCK &&
+				static_cast<const AICmdDock *>(otherCmd)->IsInHoldingQueue();
+			const double currentLateralSep = (myCurrentLateral - otherLateralVec).Length();
+			const double followMult = ComputeSameDirectionCorridorYield(
+				axialAheadDist, currentLateralSep, myRadius, otherRadius, otherIsHoldingQueue);
+			speedMultiplier = std::min(speedMultiplier, followMult);
 
-			// If we are smaller and close behind a larger ship, strafe out of its wake
-			if (!myIsLarge && (otherIsLarge || otherSize > mySize * 1.25) && axialAheadDist < 140.0) {
+			// If we are smaller and close behind a larger ship in our lane, strafe out of its wake
+			if (!otherIsHoldingQueue &&
+				currentLateralSep <= (myRadius + otherRadius + 30.0) &&
+				!myIsLarge && (otherIsLarge || otherSize > mySize * 1.25) && axialAheadDist < 140.0) {
 				vector3d diffLat = myCurrentLateral - otherLateralVec;
 				diffLat -= corridorDir * diffLat.Dot(corridorDir);
 				vector3d sDir = (diffLat.LengthSqr() > 4.0) ? diffLat.NormalizedSafe() : (isInbound ? laneDir : -laneDir);
@@ -668,10 +673,16 @@ double SpaceStation::EvaluateCorridorTrafficAvoidance(
 
 		// Determine Right-of-Way Hierarchy:
 		// 1. Player priority (NPCs give way to player)
-		// 2. Larger ships have right of way over smaller ships ("right of way for larger ships, smaller ships need to strafe out of way")
-		// 3. Leaving ships have right of way over entering ships ("right of way for ships leaving")
+		// 2. Departing ships already inside the station or airlock throat (< 80m) have priority to clear the doorway
+		//    against inbound ships still outside (> 120m) regardless of relative size, preventing mutual deadlocks.
+		// 3. Larger ships have right of way over smaller ships
+		// 4. Leaving ships have right of way over entering ships
 		bool weMustYield = false;
 		if (otherIsPlayer) {
+			weMustYield = true;
+		} else if (!isInbound && axialDist < 80.0 && otherAxialDist > 120.0) {
+			weMustYield = false;
+		} else if (isInbound && axialDist > 120.0 && otherIsLeaving && otherAxialDist < 80.0) {
 			weMustYield = true;
 		} else if (otherIsLarge && !myIsLarge) {
 			weMustYield = true;
@@ -831,15 +842,18 @@ bool SpaceStation::IsCorridorOccupied(const Ship *excludeShip) const
 				}
 
 				if (!excludeIsDeparting && otherIsDocking) {
+					const bool otherIsHoldingQueue = static_cast<const AICmdDock *>(other->GetAICommand())->IsInHoldingQueue();
 					// Strict 1-at-a-time inbound corridor queue:
 					// If another inbound ship is already traversing the corridor inside 850m, wait at APPROACH1
-					if (otherAxialDist < 850.0 && otherAxialDist > -200.0 && otherLateralDist < 130.0) {
+					if (!otherIsHoldingQueue && otherAxialDist < 850.0 && otherAxialDist > -200.0 && otherLateralDist < 130.0) {
 						return true;
 					}
 
 					// Priority in the APPROACH1 holding queue: larger ships that are actually holding/ready with valid bay clearance have right of way
 					const double otherDist = other->GetPositionRelTo(this).Length();
-					if (otherDist < 2000.0 && excludeDist > 1200.0 &&
+					if (otherIsHoldingQueue &&
+						otherAxialDist < 1400.0 && otherAxialDist > 200.0 && otherLateralDist < 300.0 &&
+						otherDist < 2000.0 && excludeDist > 1200.0 &&
 						GetMyDockingPort(other) >= 0 &&
 						other->GetVelocityRelTo(this).Length() < 40.0) {
 						const bool otherIsLarge = IsLargeCorridorShip(other);
@@ -1191,7 +1205,7 @@ bool SpaceStation::GetDockingClearance(Ship *s)
 		const SpaceStationType::SPort *const pPort = m_type->FindPortByBay(i);
 		if (!pPort) continue;
 
-		// distance-to-station check (covers 1,000 km Supercruise drop-in range plus buffer)
+		// distance-to-station check (covers 350 km Supercruise drop-in range plus buffer)
 		const double shipDist = s->GetPositionRelTo(this).Length();
 		double requestDist = SupercruiseController::SUBLIGHT_AUTOPILOT_MAX_DIST;
 		if (s->IsType(ObjectType::PLAYER) && shipDist > requestDist) {
@@ -1232,6 +1246,20 @@ void SpaceStation::RefreshDockingClearance(const Ship *s)
 	}
 }
 
+void SpaceStation::CancelDockingClearance(const Ship *s)
+{
+	if (!s) return;
+	if (m_corridorShip == s) {
+		m_corridorShip = nullptr;
+	}
+	const int bay = GetMyDockingPort(s);
+	if (bay >= 0 && m_shipDocking[bay].stage == DockStage::CLEARANCE_GRANTED) {
+		m_shipDocking[bay].ship = nullptr;
+		m_shipDocking[bay].stagePos = 0.0;
+		SwitchToStage(bay, DockStage::NONE);
+	}
+}
+
 bool SpaceStation::BeginOrbitalDockingSequence(Ship *s)
 {
 	if (!s || IsGroundStation() || s->IsDead()) return false;
@@ -1266,6 +1294,43 @@ bool SpaceStation::BeginOrbitalDockingSequence(Ship *s)
 	s->ClearThrusterState();
 
 	SwitchToStage(bay, (m_type->NumUndockStages() == 0) ? DockStage::TOUCHDOWN : DockStage::DOCK_ANIMATION_1);
+	return true;
+}
+
+bool SpaceStation::BeginGroundDockingSequence(Ship *s)
+{
+	if (!s || !IsGroundStation() || s->IsDead() || s->IsType(ObjectType::PLAYER)) return false;
+	if (s->GetFlightState() != Ship::FLYING) return false;
+	const AICommand *cmd = s->GetAICommand();
+	if (!cmd || cmd->GetType() != AICommand::CMD_DOCK ||
+		static_cast<const AICmdDock *>(cmd)->GetTarget() != this) {
+		return false;
+	}
+
+	int bay = -1;
+	for (Uint32 i = 0; i < m_shipDocking.size(); i++) {
+		if (m_shipDocking[i].ship == s) {
+			bay = i;
+			break;
+		}
+	}
+	if (bay == -1 || IsPortLocked(bay) || m_shipDocking[bay].stage != DockStage::CLEARANCE_GRANTED) {
+		return false;
+	}
+
+	shipDocking_t &sd = m_shipDocking[bay];
+	sd.ship = s;
+	sd.stagePos = 0;
+	sd.fromPos = vector3d(0.0);
+	sd.fromRot = Quaterniond();
+
+	s->SetWheelState(true);
+	s->SetFlightState(Ship::DOCKING);
+	s->SetVelocity(vector3d(0.0));
+	s->SetAngVelocity(vector3d(0.0));
+	s->ClearThrusterState();
+
+	SwitchToStage(bay, DockStage::JUST_DOCK);
 	return true;
 }
 
@@ -1535,11 +1600,17 @@ void SpaceStation::DockingUpdate(const double timeStep)
 		case DockStage::CLEARANCE_GRANTED: // waiting for collision
 			if (dt.stagePos >= 1.0) {
 				LuaEvent::Queue("onDockingClearanceExpired", this, dt.ship);
+				if (m_corridorShip == dt.ship)
+					m_corridorShip = nullptr;
 				dt.ship = nullptr;
 				m_doorAnimationStep = -0.3; // close door
 				SwitchToStage(i, DockStage::NONE);
+			} else {
+				const double timeout = (dt.ship && dt.ship->IsType(ObjectType::PLAYER))
+					? DOCKING_CLEARANCE_TIMEOUT
+					: NPC_DOCKING_CLEARANCE_TIMEOUT;
+				dt.stagePos += timeStep / timeout;
 			}
-			dt.stagePos += timeStep / DOCKING_CLEARANCE_TIMEOUT;
 			continue;
 
 		default:

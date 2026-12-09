@@ -14,8 +14,10 @@
 * `data/modules/Engineering/Materials.lua` *(NEW — flat 18-material catalog, sources & reserve-grade multipliers)*
 * `data/modules/Engineering/Synthesis.lua` *(NEW — Onboard Field Fabricator recipes & consumable racks)*
 * `data/modules/Engineering/Workshops.lua` *(NEW — Specialized Industry Workshop blueprints, Tier 1–3 upgrades & Material Exchange)*
-* `data/pigui/modules/engineering-view.lua` *(NEW — Materials Bank, Field Fabricator & Station Workshop UI)*
-* `data/pigui/views/game.lua` *(HUD Boost Capacitor + Heat gauge & Boost Cell rack readout)*
+* `data/pigui/libs/material-icons.lua` *(NEW — 18 NanoSVG material icon loader & cost-chip renderer)*
+* `data/pigui/modules/info-view/08-engineering.lua` *(Commodities-Market-style Materials Bank, Field Fabricator & Material Dossier UI)*
+* `data/pigui/modules/flight-ui/fabricator.lua` *(NEW — right-sidebar compact Flight View Field Fabricator)*
+* `data/pigui/modules/flight-ui/booster.lua` *(HUD Boost Capacitor + Heat gauge & Boost Cell rack readout)*
 
 ---
 
@@ -76,7 +78,7 @@ Mining lasers still chip off standard **1-ton market commodity canisters** (`Car
 | **Metal-Rich / Metallic** | `refractory_alloys` | **Refractory Alloys** | Thruster nozzles, reinforced hull plating, weapon barrels |
 | **Metal-Rich / Metallic** | `rare_isotopes` | **Rare Isotopes** | *High-Impulse Booster Capacitor*, FSD range coils, `+100%` jump charges |
 
-#### B. Ship Wreck Salvage (6 Materials — Single Scoop)
+#### B. Ship Wreck Salvage (7 Materials — Single Scoop)
 When NPC ships are destroyed in normal space (`Ship::Explode`), they drop **1–3 Wreckage Canisters** (`CargoBody` salvage). Scooping a wreckage canister deposits salvaged components directly into `MaterialsInventory` (no cargo hold clutter). Installing an optional internal **Scrap Reclaimer** (`misc.scrap_reclaimer_1`) increases component recovery per canister (`+50%` to `+100%` yield).
 
 | Material ID | Display Name | Primary Crafting Uses |
@@ -87,8 +89,9 @@ When NPC ships are destroyed in normal space (`Ship::Explode`), they drop **1–
 | `shield_emitters` | **Shield Emitters** | Shield generator strength, regen & thermal resistance |
 | `focusing_lenses` | **Focusing Lenses** | Mining laser efficiency, beam thermal control & energy weapons |
 | `fsd_fragments` | **FSD Fragments** | Hyperdrive optimal mass & boot/spool speed upgrades |
+| `encrypted_firmware` | **Encrypted Firmware** | Stealth/low-emission tuning, syndicate mods & future Plan D hacking |
 
-#### C. Passive Scans & Exploration (4 Materials — Automatic)
+#### C. Passive Scans & Exploration (3 Materials — Automatic)
 Earned automatically from passive ship/wake scans (`ScanManager` / Plan I), combat engagement scans, and system exploration (Plan G):
 
 | Material ID | Display Name | Primary Crafting Uses |
@@ -96,7 +99,6 @@ Earned automatically from passive ship/wake scans (`ScanManager` / Plan I), comb
 | `drive_telemetry` | **Drive Telemetry** | Thruster responsiveness, Supercruise & boost control tuning |
 | `combat_logs` | **Combat Logs** | Weapon tracking, kinetic/thermal experimental calibration |
 | `navigational_data` | **Navigational Data** | FSD plotting efficiency, long-range jump optimization |
-| `encrypted_firmware` | **Encrypted Firmware** | Stealth/low-emission tuning, syndicate mods & future Plan D hacking |
 
 ### 2.2 Material Exchange (Mining / Refinery Stations)
 Mining and Refinery starports host a deterministic **Material Exchange** desk allowing players to trade surplus materials within or across pools at fair, transparent conversion rates so rare drops remain accessible without tedious farming.
@@ -197,6 +199,7 @@ Accessible directly from the cockpit Inventory/Systems panel (`engineering-view.
 * [x] Add `AppliedModification` serialization onto `Equipment` instances and ensure modifications persist across ship swaps and Plan A **Resident Station Storage** transfers.
 * [x] Implement `Workshops.lua` routing by starport economy (`industrial`, `high_tech`, `mining`, `military`, `lawless`), deterministic Tier 1–3 blueprints (including *Cryo-Cooled Booster Manifold* and *High-Impulse Booster Capacitor*), trade-off Experimental Mods, and the Mining/Refinery **Material Exchange**.
 * [x] Add the Station Workshop tab in `data/pigui/modules/station-view/14-workshop.lua`.
+* [x] **Closeout Polish Pass:** Author 18 custom vector SVG material icons (`data/icons/materials/*.svg`) + `material-icons.lua`, redesign Engineering (`08-engineering.lua`) to match Commodities Market's sortable/filterable master-detail layout with Material Dossier, add compact right-sidebar Flight View Field Fabricator (`flight-ui/fabricator.lua`), overhaul Station Workshop (`14-workshop.lua`) with Equipment-Market-style module sections/EquipCards, bay status strip, Before/After blueprint cards & 2-list Material Exchange, wire remaining blueprint stats (`hull_strength`, `sensor_gain`, `mining_yield`, live `weapon_efficiency`), add `[T1–T3]` engineering badges/tooltips to `EquipCard`, and fix Equipment Market scrollbar padding (`equipment-outfitter.lua`).
 
 ---
 

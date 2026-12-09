@@ -3,6 +3,7 @@
 
 local ui = require 'pigui'
 local Table = require 'pigui.libs.table'
+local PageLayout = require 'pigui.libs.page-layout'
 local InfoView = require 'pigui.views.info-view'
 local Lang = require 'Lang'
 local Format = require 'Format'
@@ -527,23 +528,14 @@ local function drawScreen()
 		end
 	end
 
-	local region = ui.getContentRegion()
-	local leftWidth = region.x * 0.45
-
-	-- Left Column: BBS/News matching 45% filter bar & log list
-	ui.child("FlightLogListLeft", Vector2(leftWidth, 0), nil, commsChildFlags, function()
+	PageLayout.drawTwoPanel("FlightLogListLeft", "FlightLogDetailsRight", function()
 		renderFilterBar()
 		ui.spacing()
 		logTable.style.size = Vector2(ui.getContentRegion().x, 0)
 		logTable.items = allEntries
 		logTable.selectedItem = activeItem
 		logTable:render()
-	end)
-
-	ui.sameLine()
-
-	-- Right Column: Report Page details
-	ui.child("FlightLogDetailsRight", Vector2(0, 0), nil, commsChildFlags, function()
+	end, function()
 		renderDetailsPanel(activeItem)
 	end)
 end
@@ -552,6 +544,7 @@ InfoView:registerView({
 	id = "captainsLog",
 	name = l.FLIGHT_LOG,
 	icon = ui.theme.icons.bookmark,
+	tabAlign = "right",
 	showView = true,
 	draw = drawScreen,
 	refresh = function() end,

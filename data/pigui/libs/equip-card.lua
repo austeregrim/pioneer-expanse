@@ -93,6 +93,37 @@ function EquipCard:tooltipContents(data, isSelected)
 			self.drawEquipStats(data)
 		end)
 	end
+
+	if data.appliedMod then
+		local mod = data.appliedMod
+		local okWs, Workshops = pcall(require, 'modules.Engineering.Workshops')
+		ui.spacing()
+		ui.separator()
+		ui.spacing()
+		ui.withFont(pionillium.details, function()
+			ui.textColored(colors.econProfit, "ENGINEERED MODIFICATION")
+			if mod.blueprintId and (mod.tier or 0) > 0 then
+				local bp = okWs and Workshops and Workshops.BLUEPRINTS and Workshops.BLUEPRINTS[mod.blueprintId]
+				ui.text(string.format("%s — Tier %d", bp and bp.name or mod.blueprintId, mod.tier))
+			end
+			if mod.experimentalId then
+				local ex = okWs and Workshops and Workshops.EXPERIMENTALS and Workshops.EXPERIMENTALS[mod.experimentalId]
+				ui.textColored(colors.uiPrimaryLight, "Experimental: " .. (ex and ex.name or mod.experimentalId))
+			end
+			if mod.statMultipliers then
+				local statKeys = {}
+				for k, _ in pairs(mod.statMultipliers) do table.insert(statKeys, k) end
+				table.sort(statKeys)
+				for _, k in ipairs(statKeys) do
+					local v = mod.statMultipliers[k]
+					local txt = (okWs and Workshops and Workshops.FormatStatBonus)
+						and Workshops.FormatStatBonus(k, v)
+						or string.format("%s: %.2fx", k, v)
+					ui.textColored(colors.econProfit, "• " .. txt)
+				end
+			end
+		end)
+	end
 end
 
 ---@param data UI.EquipCard.Data
@@ -191,7 +222,18 @@ function EquipCard.getDataForEquip(equip, compare)
 	}
 
 	if equip then
-		out.name = equip:GetName()
+		local mod = rawget(equip, "appliedMod")
+		local baseName = equip:GetName()
+		if mod and ((mod.tier and mod.tier > 0) or mod.experimentalId) then
+			out.appliedMod = mod
+			if mod.tier and mod.tier > 0 then
+				out.name = string.format("%s [T%d%s]", baseName, mod.tier, mod.experimentalId and "+" or "")
+			else
+				out.name = string.format("%s [EXP]", baseName)
+			end
+		else
+			out.name = baseName
+		end
 		out.equip = equip
 		out.size = equip.slot and ("S" .. equip.slot.size) or nil
 		out.count = equip.count

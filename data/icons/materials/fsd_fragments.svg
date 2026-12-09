@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="45%" r="65%">
+      <stop offset="0%" stop-color="#311d13"/>
+      <stop offset="100%" stop-color="#150d09"/>
+    </radialGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="10" fill="url(#bg)" stroke="#ff7f3f" stroke-width="2" stroke-opacity="0.75"/>
+  <!-- Fractured hyperspace torus / spatial ring shard -->
+  <path d="M16 24 A18 18 0 0 1 46 18" fill="none" stroke="#ff9659" stroke-width="4.5" stroke-linecap="round"/>
+  <path d="M49 30 A18 18 0 0 1 26 49" fill="none" stroke="#ff7f3f" stroke-width="4.5" stroke-linecap="round"/>
+  <path d="M18 44 A18 18 0 0 1 14 31" fill="none" stroke="#b84814" stroke-width="4" stroke-linecap="round"/>
+  <polygon points="32,20 40,32 32,44 24,32" fill="#ffd166" fill-opacity="0.9"/>
+  <circle cx="32" cy="32" r="3" fill="#ffffff"/>
+</svg>

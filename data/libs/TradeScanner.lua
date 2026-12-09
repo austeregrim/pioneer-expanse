@@ -40,8 +40,7 @@ function TradeScanner.GetTier(ship)
 	return tonumber(target["trade_computer_cap"]) or 0
 end
 
----Return a sorted array of tradable commodities with positive base prices.
----Excludes negative-price / non-purchasable items (e.g. rubbish) so profit/affordability math stays valid.
+---Return a sorted array of tradable commodities (including negative-price disposal goods).
 ---@return { id: string, name: string, comm: CommodityType }[]
 function TradeScanner.GetTradableCommodities()
 	if tradableCommoditiesCache then
@@ -50,7 +49,7 @@ function TradeScanner.GetTradableCommodities()
 
 	local list = {}
 	for id, comm in pairs(Commodities) do
-		if comm and comm.purchasable ~= false and (comm.price or 0) > 0 then
+		if comm and comm.purchasable ~= false and (comm.price or 0) ~= 0 then
 			table.insert(list, {
 				id = id,
 				name = comm:GetProperName(),
@@ -461,7 +460,7 @@ function TradeScanner.QueryMk3Routes(scan, mode, opts)
 		if seenPairs[pairKey] then return end
 		seenPairs[pairKey] = true
 
-		local affordableTons = math.floor(money / cSrc.buyPrice)
+		local affordableTons = (cSrc.buyPrice > 0) and math.floor(money / cSrc.buyPrice) or cSrc.stock
 		local effectiveHold = math.max(1, freeCargo)
 		local maxHoldTons = math.min(cSrc.stock, effectiveHold)
 		local tradableTons = (freeCargo > 0) and math.min(cSrc.stock, freeCargo, affordableTons) or 0
@@ -508,7 +507,7 @@ function TradeScanner.QueryMk3Routes(scan, mode, opts)
 			if held > 0 then
 				for _, dst in ipairs(eligibleStations) do
 					local cDst = dst.commodities[item.id]
-					if cDst and cDst.canSell and cDst.sellPrice and cDst.sellPrice > 0 and (includeIllegal or cDst.legal) then
+					if cDst and cDst.canSell and cDst.sellPrice ~= nil and ((item.comm.price or 0) < 0 or cDst.sellPrice > 0) and (includeIllegal or cDst.legal) then
 						local isCurrentStation = scan.originStationPath and dst.stationPath == scan.originStationPath
 						if not isCurrentStation then
 							local unitVal = cDst.sellPrice
@@ -567,12 +566,12 @@ function TradeScanner.QueryMk3Routes(scan, mode, opts)
 			for _, item in ipairs(tradable) do
 				local id = item.id
 				local cSrc = src.commodities[id]
-				if cSrc and cSrc.canBuy and cSrc.buyPrice and cSrc.buyPrice > 0
+				if cSrc and cSrc.canBuy and cSrc.buyPrice ~= nil
 					and (cSrc.stock or 0) >= minStock and (includeIllegal or cSrc.legal)
 				then
 					for _, dst in ipairs(eligibleStations) do
 						local cDst = dst.commodities[id]
-						if cDst and cDst.canSell and cDst.sellPrice and (includeIllegal or cDst.legal) then
+						if cDst and cDst.canSell and cDst.sellPrice ~= nil and (includeIllegal or cDst.legal) then
 							emitRoute(src, dst, item, cSrc, cDst)
 						end
 					end
@@ -591,7 +590,7 @@ function TradeScanner.QueryMk3Routes(scan, mode, opts)
 			for _, st in ipairs(eligibleStations) do
 				local c = st.commodities[id]
 				if c and (includeIllegal or c.legal) then
-					if c.canBuy and c.buyPrice and c.buyPrice > 0 and (c.stock or 0) >= minStock then
+					if c.canBuy and c.buyPrice ~= nil and (c.stock or 0) >= minStock then
 						table.insert(buyList, { st = st, c = c })
 						local sb = sysBest[st.systemPath]
 						if not sb then
@@ -602,7 +601,7 @@ function TradeScanner.QueryMk3Routes(scan, mode, opts)
 							sb.cSrc = c
 						end
 					end
-					if c.canSell and c.sellPrice and c.sellPrice > 0 then
+					if c.canSell and c.sellPrice ~= nil then
 						table.insert(sellList, { st = st, c = c })
 						local sb = sysBest[st.systemPath]
 						if not sb then
@@ -708,7 +707,7 @@ function TradeScanner.QueryMk3BestBuyerForCommodity(scan, commodityId, buyPriceH
 		local isCurrent = scan.originStationPath and st.stationPath == scan.originStationPath
 		if not isCurrent and (includeSurface or not st.isSurface) then
 			local c = st.commodities and st.commodities[commodityId]
-			if c and c.canSell and c.sellPrice and c.sellPrice > 0 and (includeIllegal or c.legal) then
+			if c and c.canSell and c.sellPrice ~= nil and (includeIllegal or c.legal) then
 				local unitProfit = buyPriceHere and (c.sellPrice - buyPriceHere) or c.sellPrice
 				if not best or c.sellPrice > best.sellPrice then
 					best = {

@@ -11,6 +11,7 @@ local Commodities    = require 'Commodities'
 local StationView    = require 'pigui.views.station-view'
 local PiImage        = require 'pigui.libs.image'
 local EquipCard      = require 'pigui.libs.equip-card'
+local PageLayout     = require 'pigui.libs.page-layout'
 local PlayerState    = require 'PlayerState'
 local PlayerFleet    = require 'modules.PlayerFleet.PlayerFleet'
 local StationStorage = require 'modules.StationStorage.StationStorage'
@@ -81,43 +82,43 @@ local function drawFlagshipBanner(station)
 	local bannerTitle = customName
 		and string.format("ACTIVE FLAGSHIP: %s — %s [%s]", customName, hullName, reg)
 		or string.format("ACTIVE FLAGSHIP: %s [%s]", hullName, reg)
-	ui.child("##HangarFlagshipHeader", Vector2(-1, ui.rescaleUI(68, Vector2(1920, 1080))), nil, childFlags, function()
-		ui.withFont(orbiteer.heading, function()
-			ui.textColored(colors.uiPrimaryLight, bannerTitle)
-			if statusMsg then
-				ui.sameLine(0, ui.rescaleUI(24, Vector2(1920, 1080)))
-				ui.withFont(pionillium.body, function()
-					ui.textColored(colors.econProfit, "• " .. statusMsg)
-				end)
-			end
-		end)
-		ui.withFont(pionillium.body, function()
-			ui.text(string.format("Docked at: %s   |   Hull: %.0f%%   |   Fuel: %.0f%%   |   Cargo: %dt / %dt   |   Crew: %d / %d",
-				station and station.label or "Deep Space",
-				player.hullPercent or 100,
-				player.fuel or 100,
-				player.usedCargo or 0,
-				player.cargo_cap or (def and def.cargo or 0),
-				player:CrewNumber(),
-				def and def.maxCrew or 1
-			))
-		end)
+	ui.withFont(orbiteer.heading, function()
+		ui.textColored(colors.uiPrimaryLight, bannerTitle)
+		if statusMsg then
+			ui.sameLine(0, ui.rescaleUI(24, Vector2(1920, 1080)))
+			ui.withFont(pionillium.body, function()
+				ui.textColored(colors.econProfit, "• " .. statusMsg)
+			end)
+		end
 	end)
+	ui.withFont(pionillium.details, function()
+		ui.textColored(colors.fontDim, string.format("Docked: %s  |  Hull: %.0f%%  |  Fuel: %.0f%%  |  Cargo: %dt / %dt  |  Crew: %d / %d",
+			station and station.label or "Deep Space",
+			player.hullPercent or 100,
+			player.fuel or 100,
+			player.usedCargo or 0,
+			player.cargo_cap or (def and def.cargo or 0),
+			player:CrewNumber(),
+			def and def.maxCrew or 1
+		))
+	end)
+	ui.separator()
+	ui.spacing()
 end
 
-local function drawFleetShipList(ships, station, customListWidth)
-	ui.child("##HangarShipList", Vector2(customListWidth or listWidth, -1), nil, childFlags, function()
-		ui.withFont(orbiteer.heading, function()
-			ui.textColored(colors.uiPrimaryLight, string.format("OWNED FLEET (%d SHIPS)", #ships))
-		end)
-		ui.separator()
-		ui.spacing()
+local function drawFleetShipList(ships, station)
+	ui.withFont(orbiteer.heading, function()
+		ui.textColored(colors.uiPrimaryLight, string.format("OWNED FLEET (%d SHIPS)", #ships))
+	end)
+	ui.separator()
+	ui.spacing()
 
-		if #ships == 0 then
-			ui.textWrapped("No secondary ships owned yet.\n\nVisit the Ship Market tab to 'Buy & Store Current' or 'Buy into Hangar' to begin building your fleet.")
-			return
-		end
+	if #ships == 0 then
+		ui.textWrapped("No secondary ships owned yet.\n\nVisit the Ship Market tab to 'Buy & Store Current' or 'Buy into Hangar' to begin building your fleet.")
+		return
+	end
 
+	ui.child("##HangarShipListScroll", Vector2(0, 0), nil, nil, function()
 		for _, entry in ipairs(ships) do
 			if not selectedUid then
 				selectedUid = entry.uid
@@ -315,7 +316,7 @@ local function sanitizeShipName(raw)
 end
 
 local function drawFleetShipDetail(entry, station)
-	ui.child("##HangarShipDetails", Vector2(-1, -1), nil, childFlags, function()
+	do
 		if not entry then
 			ui.textColored(colors.fontDim, "Select a vessel from the fleet roster to inspect hangared telemetry, transfer cargo/modules, or swap ship.")
 			return
@@ -538,7 +539,7 @@ local function drawFleetShipDetail(entry, station)
 				drawCargoTransferPane(entry, station)
 			end
 		end
-	end)
+	end
 end
 
 -- Styled like Equipment Market (EquipCard list + Detail & Sell pane)
@@ -838,33 +839,83 @@ local function drawHangarView()
 	end
 
 	ui.withFont(pionillium.body, function()
-		drawFlagshipBanner(station)
-		ui.spacing()
-
 		local depositAllowed = StationStorage.IsDepositAllowed(station)
 		local localVault = station and StationStorage.GetVault(station)
 		local vaultBadge = depositAllowed and " [HOME]"
 			or ((localVault and not StationStorage.IsVaultEmpty(localVault)) and " [WITHDRAW]" or "")
 
-		if ui.button("FLEET HANGAR (" .. #ships .. ")##mode_fleet", Vector2(0, 0), activeViewMode == "FLEET" and ui.theme.buttonColors.selected or ui.theme.buttonColors.card) then
-			activeViewMode = "FLEET"
-		end
-		ui.sameLine()
-		if ui.button("RESIDENT STORAGE VAULT" .. vaultBadge .. "##mode_vault", Vector2(0, 0), activeViewMode == "VAULT" and ui.theme.buttonColors.selected or ui.theme.buttonColors.card) then
-			activeViewMode = "VAULT"
-		end
-		ui.spacing()
+		PageLayout.drawTwoPanel("HangarLeftPane", "HangarRightPane", function()
+			local availW = ui.getContentRegion().x
+			local gap = 6
+			local btnW = math.floor((availW - gap) * 0.5)
+			if ui.button("FLEET HANGAR (" .. #ships .. ")##mode_fleet", Vector2(btnW, 28), activeViewMode == "FLEET" and ui.theme.buttonColors.selected or ui.theme.buttonColors.card) then
+				activeViewMode = "FLEET"
+			end
+			ui.sameLine(0, gap)
+			if ui.button("STORAGE VAULT" .. vaultBadge .. "##mode_vault", Vector2(btnW, 28), activeViewMode == "VAULT" and ui.theme.buttonColors.selected or ui.theme.buttonColors.card) then
+				activeViewMode = "VAULT"
+			end
+			ui.spacing()
 
-		if activeViewMode == "VAULT" then
-			drawResidentVaultView(station)
-		else
-			local region = ui.getContentRegion()
-			local listW = math.floor(region.x * 0.45)
-			local selectedEntry = selectedUid and PlayerFleet.GetShipByUid(selectedUid) or nil
-			drawFleetShipList(ships, station, listW)
-			ui.sameLine(0, spacing.x)
-			drawFleetShipDetail(selectedEntry, station)
-		end
+			if activeViewMode == "VAULT" then
+				local resInfo = StationStorage.GetResidencyInfo()
+				local maxCargo, maxMods = StationStorage.GetLimits()
+				local usedCargo = StationStorage.GetVaultCargoUsed(localVault)
+				local usedMods = StationStorage.GetVaultModuleCount(localVault)
+				local remoteVaults = StationStorage.GetRemoteVaults(station)
+
+				ui.withFont(orbiteer.heading, function()
+					ui.textColored(colors.uiPrimaryLight, "RESIDENT STORAGE STATUS")
+				end)
+				ui.separator()
+				ui.spacing()
+				ui.text(string.format("Cargo Vault: %dt / %dt", usedCargo, maxCargo))
+				ui.text(string.format("Module Locker: %d / %d", usedMods, maxMods))
+				ui.textColored(colors.fontDim, string.format("Home Port: %s", resInfo.isResident and resInfo.homeStationName or "None"))
+				ui.spacing()
+				if depositAllowed or (usedCargo > 0 or usedMods > 0) then
+					if ui.button("Equipment Market (Store/Install)##vault_to_equip_l", Vector2(-1, 26), ui.theme.buttonColors.dark) then
+						StationView:SwitchTo("equipmentMarketView")
+					end
+					if ui.button("Commodity Market (Cargo)##vault_to_comm_l", Vector2(-1, 26), ui.theme.buttonColors.dark) then
+						StationView:SwitchTo("commodityMarket")
+					end
+				else
+					if ui.button("Open Station Lobby (Residency)##vault_to_lobby_l", Vector2(-1, 26), ui.theme.buttonColors.default) then
+						StationView:SwitchTo("lobby")
+					end
+				end
+
+				if #remoteVaults > 0 then
+					ui.spacing()
+					ui.separator()
+					ui.spacing()
+					ui.textColored(colors.uiPrimaryLight, string.format("REMOTE VAULTS (%d)", #remoteVaults))
+					for _, rv in ipairs(remoteVaults) do
+						local rCargo = StationStorage.GetVaultCargoUsed(rv)
+						local rMods = StationStorage.GetVaultModuleCount(rv)
+						ui.textWrapped(string.format("%s (%s) — %dt, %d mods", rv.stationName or "Starport", rv.systemName or "System", rCargo, rMods))
+						if depositAllowed then
+							local fee = StationStorage.EstimateCourierFee(rv.stationKey, station)
+							if ui.button(string.format("Courier Here (%s)##courier_l_%s", Format.Money(fee, false), rv.stationKey), Vector2(-1, 24), ui.theme.buttonColors.selected) then
+								local _, msg = StationStorage.CourierTransferVault(rv.stationKey, station)
+								setStatus(msg)
+							end
+						end
+					end
+				end
+			else
+				drawFleetShipList(ships, station)
+			end
+		end, function()
+			drawFlagshipBanner(station)
+			if activeViewMode == "VAULT" then
+				drawResidentVaultView(station)
+			else
+				local selectedEntry = selectedUid and PlayerFleet.GetShipByUid(selectedUid) or nil
+				drawFleetShipDetail(selectedEntry, station)
+			end
+		end, { leftWinFlags = PageLayout.NO_SCROLL_FLAGS })
 	end)
 end
 
@@ -873,6 +924,7 @@ StationView:registerView({
 	name = "Hangar & Fleet",
 	icon = icons.heavy_cargo_shuttle or icons.ship,
 	securityMode = "encryption",
+	tabAlign = "right",
 	showView = true,
 	draw = drawHangarView,
 	refresh = function()

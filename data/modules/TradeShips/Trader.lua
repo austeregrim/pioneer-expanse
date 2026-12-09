@@ -375,42 +375,61 @@ trader_task.hyperjumpAtDistance = function(ship)
 	if not trader then return end
 	if not ship:exists() or ship.flightState == 'HYPERSPACE' then return end
 	if trader.status == "outbound" and trader.ts_error ~= "HIT" then
+		if ship.AreHardpointsDeployed and ship:AreHardpointsDeployed() then
+			ship:SetHardpointsDeployed(false)
+		end
 		local drive = ship:GetInstalledHyperdrive()
 		if drive and (drive.storedFuel or 0) <= 0 then
 			Trader.addHyperdriveFuel(ship)
 		end
 		if trader.hyperjumpDist == nil then
-			trader.hyperjumpDist = Engine.rand:Number(1.5e9, 1.0e10)
-		end
-		if trader.starport ~= nil and trader.starport:exists() then
-			if Trader.checkDistBetweenStarport(ship) then
-				local status = Trader.getSystemAndJump(ship)
-				if status ~= 'OK' then
-					ship:CancelAI()
-					ship:AIDockWith(trader.starport)
-					trader['status'] = 'inbound'
-					trader.ts_error = 'cnt_jump_aicomp'
+			local rolled = Engine.rand:Number(5.0e7, 2.5e8)
+			local farBody = trader.assignment and trader.assignment.farBody
+			if farBody and farBody:exists() and trader.starport and trader.starport:exists() then
+				local span = farBody:DistanceTo(trader.starport)
+				if span > 1.0e7 then
+					rolled = math.min(rolled, span * 0.8)
 				end
-				trader.hyperjumpDist = nil
-			else
-				Trader.assignTask(ship, Game.time + 10, 'hyperjumpAtDistance')
+			end
+			trader.hyperjumpDist = math.max(5.0e6, rolled)
+		end
+		local readyToJump = false
+		if trader.starport ~= nil and trader.starport:exists() then
+			readyToJump = Trader.checkDistBetweenStarport(ship)
+			if not readyToJump and ship.GetCurrentAICommand and ship:GetCurrentAICommand() == 'CMD_NONE' then
+				if ship:DistanceTo(trader.starport) >= 50000 then
+					readyToJump = true
+				end
 			end
 		else
 			local nearestPort = ship:FindNearestTo("SPACESTATION")
 			local dist = nearestPort and ship:DistanceTo(nearestPort) or 1.0e11
-			if dist >= 1.5e9 then
-				local status = Trader.getSystemAndJump(ship)
-				if status ~= 'OK' and nearestPort and nearestPort:exists() then
-					trader.starport = nearestPort
+			readyToJump = (dist >= 5.0e7) or (ship.GetCurrentAICommand and ship:GetCurrentAICommand() == 'CMD_NONE' and dist >= 50000)
+		end
+
+		if readyToJump then
+			local status = Trader.getSystemAndJump(ship)
+			if status ~= 'OK' then
+				local dockPort = (trader.starport and trader.starport:exists() and Trader.isStarportAcceptableForShip(trader.starport, ship))
+					and trader.starport or Trader.getNearestStarport(ship, nil)
+				if dockPort and dockPort:exists() then
+					trader.starport = dockPort
 					ship:CancelAI()
-					ship:AIDockWith(nearestPort)
+					ship:AIDockWith(dockPort)
 					trader['status'] = 'inbound'
 					trader.ts_error = 'cnt_jump_aicomp'
 				end
-				trader.hyperjumpDist = nil
-			else
-				Trader.assignTask(ship, Game.time + 10, 'hyperjumpAtDistance')
 			end
+			trader.hyperjumpDist = nil
+		else
+			if ship.GetCurrentAICommand and ship:GetCurrentAICommand() == 'CMD_NONE' then
+				local stars = Game.system and Game.system:GetStars()
+				local primaryStar = stars and stars[1] and stars[1].body
+				if primaryStar and primaryStar:exists() and ship:DistanceTo(primaryStar) > 1.0e8 then
+					ship:AIFlyTo(primaryStar)
+				end
+			end
+			Trader.assignTask(ship, Game.time + 10, 'hyperjumpAtDistance')
 		end
 	else
 		trader.hyperjumpDist = nil
@@ -482,16 +501,22 @@ trader_task.doReturnFromMining = function(ship)
 		end
 	end
 
-	-- Return to refinery starport
+	-- Return to refinery starport (clear assignment so onAICompleted handles any docking fallback cleanly)
 	local targetPort = trader.assignment and trader.assignment.refinery
-	if not targetPort or not targetPort:exists() then
-		targetPort = trader.starport
+	trader.assignment = nil
+	if not (targetPort and targetPort:exists() and Trader.isStarportAcceptableForShip(targetPort, ship)) then
+		targetPort = (trader.starport and trader.starport:exists() and Trader.isStarportAcceptableForShip(trader.starport, ship))
+			and trader.starport or Trader.getNearestStarport(ship, nil)
 	end
 
 	if targetPort and targetPort:exists() then
 		trader.status = 'inbound'
 		trader.starport = targetPort
 		ship:AIDockWith(targetPort)
+	else
+		trader.status = 'outbound'
+		trader.starport = nil
+		Trader.assignTask(ship, Game.time + 10, 'hyperjumpAtDistance')
 	end
 end
 

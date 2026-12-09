@@ -9,6 +9,7 @@ local Space		= require 'Space'
 local ui		= require 'pigui'
 local textTable	= require 'pigui.libs.text-table'
 local PiGuiFace	= require 'pigui.libs.face'
+local PageLayout = require 'pigui.libs.page-layout'
 local InfoView	= require 'pigui.views.info-view'
 local PlayerFleet = require 'modules.PlayerFleet.PlayerFleet'
 
@@ -22,6 +23,7 @@ local detailsSpacing = ui.rescaleUI(Vector2(5, 7), Vector2(1920, 1080))
 local framePadding = ui.rescaleUI(Vector2(6, 3), Vector2(1920, 1080))
 local childFlags = ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders' }
 local face = nil
+local commanderFace = nil
 
 local activeMission = nil
 
@@ -52,9 +54,7 @@ local function shouldShowCustomAction(action)
 end
 
 local function drawMissionDescription(missionDesc)
-	local contentRegion = ui.getContentRegion()
-	local leftColWidth = math.floor(contentRegion.x * 0.55)
-	ui.child("MissionDetailsColumn", Vector2(leftColWidth, 0), nil, childFlags, function()
+	PageLayout.drawSinglePanel("MissionDetailsColumn", "MissionGiverFace", function()
 		ui.withFont(orbiteer.heading, function() ui.text(l.MISSION_DETAILS) end)
 		ui.newLine()
 
@@ -137,11 +137,7 @@ local function drawMissionDescription(missionDesc)
 				end
 			end
 		end
-	end)
-
-	ui.sameLine()
-
-	ui.child("MissionGiverFace", Vector2(0, 0), nil, childFlags, function()
+	end, function()
 		if not face or face.character ~= missionDesc.client then
 			face = PiGuiFace.New(missionDesc.client)
 		end
@@ -229,10 +225,29 @@ InfoView:registerView({
 			end
 			makeMissionRows()
 
-			ui.child("MissionsListPane", Vector2(0, 0), nil, childFlags, function()
+			PageLayout.drawSinglePanel("MissionsListPane", "CommanderMissionsContact", function()
 				ui.withStyleVars({ItemSpacing = itemSpacing, FramePadding = framePadding}, function()
 					textTable.drawTable(6, nil, rowCache)
 				end)
+			end, function()
+				commanderFace = commanderFace or PiGuiFace.New(Character.persistent.player, nil, false)
+				commanderFace:render()
+				ui.spacing()
+				ui.separator()
+				ui.spacing()
+				ui.withFont(orbiteer.heading, function()
+					ui.textColored(ui.theme.colors.uiPrimaryLight, "ACTIVE CONTRACTS")
+				end)
+				ui.spacing()
+				local missions = Character.persistent.player.missions or {}
+				local count = 0
+				local totalReward = 0
+				for _, m in pairs(missions) do
+					count = count + 1
+					totalReward = totalReward + (tonumber(m.reward) or 0)
+				end
+				ui.text(string.format("Open Missions: %d", count))
+				ui.textColored(ui.theme.colors.econProfit, string.format("Pending Payouts: %s", ui.Format.Money(totalReward, false)))
 			end)
 		end)
 	end,
@@ -244,3 +259,10 @@ InfoView:registerView({
 		package.reimport()
 	end
 })
+
+require 'Event'.Register("onGameEnd", function()
+	face = nil
+	commanderFace = nil
+	rowCache = nil
+	activeMission = nil
+end)

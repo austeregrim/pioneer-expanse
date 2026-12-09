@@ -911,6 +911,10 @@ bool Ship::OnDamage(Body *attacker, float kgDamage, const CollisionContact &cont
 			}
 		}
 
+		if (dam > 0.0f) {
+			const float hullTuning = Clamp(float(Properties().Get("hull_tuning_mult").get_number(1.0)), 1.0f, 3.0f);
+			dam /= hullTuning;
+		}
 		m_stats.hull_mass_left -= dam;
 		Properties().Set("hullMassLeft", m_stats.hull_mass_left);
 		Properties().Set("hullPercent", 100.0f * (m_stats.hull_mass_left / float(m_type->hullMass)));
@@ -1247,6 +1251,10 @@ bool Ship::DoDamage(float kgDamage)
 			rnd.Double() * 2.0 - 1.0);
 		m_shields->AddHit(randPos * (GetPhysRadius() * 0.75));
 
+		if (dam > 0.0f) {
+			const float hullTuning = Clamp(float(Properties().Get("hull_tuning_mult").get_number(1.0)), 1.0f, 3.0f);
+			dam /= hullTuning;
+		}
 		m_stats.hull_mass_left -= dam;
 		Properties().Set("hullMassLeft", m_stats.hull_mass_left);
 		Properties().Set("hullPercent", 100.0f * (m_stats.hull_mass_left / float(m_type->hullMass)));
@@ -1305,6 +1313,7 @@ void Ship::UpdateEquipStats()
 	m_stats.atmo_shield_cap = p.Get("atmo_shield_cap");
 	m_stats.radar_cap = m_sensorPowerOffline ? 0 : int(p.Get("radar_cap"));
 	m_stats.sublight_sensor_cap = m_sensorPowerOffline ? 0 : int(p.Get("sublight_sensor_cap"));
+	m_stats.sensor_tuning_mult = Clamp(float(p.Get("sensor_tuning_mult").get_number(1.0)), 1.0f, 3.0f);
 	m_stats.warrant_scanner_cap = p.Get("warrant_scanner_cap");
 	m_stats.scan_detector_cap = p.Get("scan_detector_cap");
 	m_stats.wake_tracer_cap = p.Get("wake_tracer_cap");

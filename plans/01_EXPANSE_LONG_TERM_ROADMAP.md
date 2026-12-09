@@ -9,7 +9,7 @@ Transforming **Pioneer: Expanse** into a deep single-player space simulation com
 1. **Standalone Single-Player Depth**: Deliver interconnected systemic gameplay without MMO network latency, forced server wipes, or RNG progression treadmills.
 2. **Deep Simulation with Meaningful Physicality**: Ground mechanics in astrophysics and rigid-body simulation—from planetary Roche rings, Supercruise gravity wells, and Keplerian local frames down to atmospheric weather and hull acoustics.
 3. **Cohesive In-Universe Lore**: Anchor aerospace manufacturers, specialized industry workshops, megastructures, and deep-space non-human encounters inside a serious **Pioneer: Expanse** setting using crisp SVG corporate iconography (`data/icons/logos/`).
-4. **Asset-Smart Sequenced Pillars**: Complete code/audio/shader systems (`Plan J` Frontline Support, `Plan C`/`F`/`G` code pillars) ahead of 3D-asset-gated milestones (`Plan B` SRVs, `Plan E` M8 Cockpits, `Plan D` Megaships, `Plan G` M4 Aliens).
+4. **Asset-Smart Sequenced Pillars**: Complete code/audio/shader systems (`Plan J` Frontline Support, `Plan C`/`F`/`G` code pillars) ahead of 3D-asset-gated milestones (`Plan B` 3D Cockpits & SRVs, `Plan D` Megaships, `Plan G` M4 Aliens).
 
 ---
 
@@ -17,7 +17,7 @@ Transforming **Pioneer: Expanse** into a deep single-player space simulation com
 
 ```mermaid
 graph TD
-    subgraph Completed["Completed Core & Systems (Plans 02-04, A, I, E M1-7, J, C, K)"]
+    subgraph Completed["Completed Core & Systems (Plans 02-04, A, I, E, J, C, K)"]
         F1["FSD Supercruise, Autopilot Mk 2-4 & Dual-Tank Routing"]
         F2["Macro 3D Galactic Map (100k ly), Cross-System Targets & Panning"]
         F3["NPC Supercruise Traffic, ShipRegistry & FSD Interdiction"]
@@ -25,7 +25,7 @@ graph TD
         F5["Dynamic Crises, InterCast, ISX Stocks, Lottery, Taxes & Penal"]
         F6["Plan A: Multi-Ship Hangars, Resident Vaults, Captains & Fleet Autonomy"]
         F7["Plan I: Transponder, Dark Running, Licences & Warrant Scanner"]
-        F8["Plan E (M1-7): PBR, Weather, Terrain, Quality Presets, Vacuum Audio & Aria Voice"]
+        F8["Plan E: PBR, Weather, Terrain, Quality Presets, Vacuum Audio & Aria Voice"]
         F9["Plan J & Plan C: Frontline Support, Deputy, Salvage & 18-Material Crafting"]
         F10["Plan K: Living Galaxy Expansion, Staging Depots, Outposts & Two-Tier Borders"]
     end
@@ -33,11 +33,11 @@ graph TD
     subgraph NextSequence["Active Priority Sequence (Code-First)"]
         PC["1. Plan F (Core): Turrets, Hardpoints & Countermeasures (No Pips)"]
         PG["2. Plan G (M1-M3): FSS/DSS Probes & Crisis Evacuations"]
+        PL["3. Plan L: Procedural In-System Asteroid Belts"]
     end
 
     subgraph AssetGated["3D-Asset & Endgame Pillars"]
-        PB["Plan B: SRV Surface Operations & Wave Scanner"]
-        PE8["Plan E (M8): 3D Cockpits & Canopy Glass"]
+        PB["Plan B: 3D Cockpits, Canopy Glass & SRV Operations"]
         PD["Plan D: Megaships, Hacking & Trespass"]
         PGA["Plan G (M4): Alien Fleets"]
         PH["Plan H: Capital Ships, Fleet Carriers & Station Building"]
@@ -57,13 +57,14 @@ graph TD
 | **Core** | **[`04_NPC_SUPERCRUISE_INTERDICTION_PLAN.md`](./Completed/04_NPC_SUPERCRUISE_INTERDICTION_PLAN.md)** | Universal NPC Supercruise traffic, station occlusion, ambient patrol/pirate spawns, Low Wakes, FSD Interdictor tug-of-war, NPC evasion & security pacing | Plan 02 | **Completed** |
 | **Plan A** | **[`A_PLAN_MULTI_SHIP_AND_CREW_AUTONOMY.md`](./Completed/A_PLAN_MULTI_SHIP_AND_CREW_AUTONOMY.md)** | Multi-ship ownership, hangars, ship swap, cargo/module transfer, Resident Station Storage Vaults (500t/50 modules), captains/5 skills/payroll, `FOLLOW`/`DOCK`/`AUTO_TRADE` Cr/hr/`AUTO_MINE`/`PATROL`/piracy, mission delegation, IS/OOS sim | Plans 02–04 | **Completed** |
 | **Plan I** | **[`I_PLAN_TRANSPONDER_AND_STEALTH.md`](./Completed/I_PLAN_TRANSPONDER_AND_STEALTH.md)** | Transponder on/off, dark running `<1c`, persistent locks, police witness FOV + occlusion, bounty licences, Warrant Scanner, sub-light sensors & smugglers | Plan 04 | **Completed** |
-| **Plan E** | **[`E_PLAN_GRAPHICS_AUDIO_OVERHAUL.md`](./E_PLAN_GRAPHICS_AUDIO_OVERHAUL.md)** | **Completed (M1–7)**: Enhanced Graphics toggle, Low–Extreme quality presets, PBR, terrain-occluded flares, plumes, gas giants, dual clouds, ocean waves, chemistry/weather Rayleigh/Mie, galactic skybox/starfield, dwarf planets, 20m tri-planar terrain, bump-mapped 3D `SurfaceScatter` & ring boulders, volcanic magma/plumes, 3D weather/lightning, ship lights, 4-tier chimes, situational hull/weather soundscapes, OpenAL EFX vacuum low-pass & **Aria** Cockpit AI voice. **Asset-Gated**: **M8** (3D cockpits & canopy glass). | Plan 02 | **Completed (M1–7; M8 Asset-Gated)** |
+| **Plan E** | **[`E_PLAN_GRAPHICS_AUDIO_OVERHAUL.md`](./Completed/E_PLAN_GRAPHICS_AUDIO_OVERHAUL.md)** | Enhanced Graphics toggle, Low–Extreme quality presets, PBR, terrain-occluded flares, plumes, gas giants, dual clouds, ocean waves, chemistry/weather Rayleigh/Mie, galactic skybox/starfield, dwarf planets, 20m tri-planar terrain, bump-mapped 3D `SurfaceScatter` & ring boulders, volcanic magma/plumes, 3D weather/lightning, ship lights, 4-tier chimes, hull/weather soundscapes, OpenAL EFX vacuum low-pass & **Aria** Cockpit AI voice *(3D cockpits moved to Plan B; asteroid belts spun out to Plan L)* | Plan 02 | **Completed** |
 | **Plan J** | **[`J_PLAN_MILITARY_FRONTLINE_AND_DEPUTY.md`](./Completed/J_PLAN_MILITARY_FRONTLINE_AND_DEPUTY.md)** | Military enlistment, non-combat frontline support (blockade running, supply convoys, evacuations, recon, Plan A fleet support), optional combat zones, and high-standing **Faction Deputy Charter** | Plan I & Crises | **Completed** |
 | **Plan K** | **[`K_PLAN_LIVING_GALAXY_EXPANSION.md`](./Completed/K_PLAN_LIVING_GALAXY_EXPANSION.md)** | Cartography-driven prospecting, nearest-station staging depots (~90d NPC / player-accelerated), builder convoy escorts, persistent constructed orbital/surface & distant science outposts (with rare Independent/Pirate takeovers), 80/20 two-tier adaptive borders, Independent takeovers & `FRONTIER` living-galaxy InterCast wire | Plans A, C, G, J | **Completed (`v2026.12.01.1-expanse`)** |
-| **Plan C** | **[`C_PLAN_ENGINEERING_CRAFTING.md`](./C_PLAN_ENGINEERING_CRAFTING.md)** | Flat 18-material zero-mass ledger, single-scoop mining/wreck salvage, standard `0 → 300 km/s` sub-light booster + crafting, onboard Field Fabricator & deterministic Tier 1–3 Specialized Industry Workshops | Plan 03 & Plan I | **Completed** |
+| **Plan C** | **[`C_PLAN_ENGINEERING_CRAFTING.md`](./Completed/C_PLAN_ENGINEERING_CRAFTING.md)** | Flat 18-material zero-mass ledger, single-scoop mining/wreck salvage, standard `0 → 300 km/s` sub-light booster + crafting, onboard Field Fabricator & deterministic Tier 1–3 Specialized Industry Workshops | Plan 03 & Plan I | **Completed** |
 | **Plan F** | **[`F_PLAN_FLEET_MANUFACTURERS.md`](./F_PLAN_FLEET_MANUFACTURERS.md)** | **Completed (M1–M3)**: 6 Manufacturer dealerships (`corp_*.svg`), 8 station profiles, Modular Slots across all 27 ships, Reactor MW Power Budget + Priority 1–4 shedding *(no `SYS/ENG/WEP` pips)*, Fixed/Gimballed/Turreted weapons, deployable hardpoints, Chaff/Heat Sink/Point Defense/ECM countermeasures & v1→v2 save migration. **Asset-Gated**: M4 `.gltf` fleet | Plan 02 | **Completed (M1–M3; M4 Asset-Gated)** |
 | **Plan G** | **[`G_PLAN_EXPLORATION_ALIENS.md`](./G_PLAN_EXPLORATION_ALIENS.md)** | **Completed**: Universal Cartographics, Discovery Scanner & Scan Manager. **Queued**: FSS waveform tuning, DSS orbital probes (surface POIs & ring hotspots), VIP liners & burning-station evacs; **Asset-Gated**: Alien fleets | Plan 03, C, D | **Partially Done (FSS/DSS/Evacs Queued)** |
-| **Plan B** | **[`B_PLAN_SRV_SURFACE_OPERATIONS.md`](./B_PLAN_SRV_SURFACE_OPERATIONS.md)** | `GroundVehicle` suspension physics, amphibious sea mode, SRV vehicle bay deploy/dismiss/recall, boulder colliders & acoustic-spectral wave scanner *(requires Blender/AI SRV 3D model)* | Plan E | **Asset-Gated (Needs SRV Model)** |
+| **Plan B** | **[`B_PLAN_COCKPITS_AND_SRV_OPERATIONS.md`](./B_PLAN_COCKPITS_AND_SRV_OPERATIONS.md)** | Ship & SRV 3D cockpit interiors, seated pilot framing, diegetic holographic MFDs, dynamic canopy glass (`cockpit_glass.*`), `GroundVehicle` suspension physics, amphibious sea mode, SRV bay deploy/dismiss/recall, boulder colliders & acoustic-spectral wave scanner *(requires Blender/AI cockpit & SRV 3D models)* | Plan E | **Asset-Gated (Needs Cockpit & SRV Models)** |
+| **Plan L** | **[`L_PLAN_ASTEROID_BELTS.md`](./L_PLAN_ASTEROID_BELTS.md)** | Seed-safe procedural in-system asteroid belts (inner main belts & outer Kuiper/debris belts), navigable `BeltCluster` beacons, volumetric `AsteroidBeltField` mining & Supercruise drop-in | Plan 03 & Plan E | **Queued** |
 | **Plan D** | **[`D_PLAN_HACKING_INFILTRATION.md`](./D_PLAN_HACKING_INFILTRATION.md)** | Datalink Scanner & two-phase frequency-bypass puzzle, non-dockable orbital Megaships (cargo hatches/uplinks/relays), settlement trespass & Skimmer drones | Plan B & Plan F | **Queued / Asset-Gated** |
 | **Plan H** | **[`H_PLAN_CAPITAL_SHIPS_AND_EMPIRE_BUILDING.md`](./H_PLAN_CAPITAL_SHIPS_AND_EMPIRE_BUILDING.md)** | Playable/AI Capital Ships & Fleet Carriers, multi-turret fire control, modular player station construction, NPC Station Managers, closed-loop industry & sector sovereignty | Plan A, Plan F, Plan G | **Queued (Endgame)** |
 
@@ -76,9 +77,9 @@ graph TD
 2. **Step 2 — Plan K: Living Galaxy Expansion (Completed)**:
    * Implemented cartography-driven prospect queues, nearest-station staging depots, NPC + player/fleet construction logistics, builder convoy escorts/sabotage, persistent constructed orbital/surface/distant science outposts, 80/20 two-tier adaptive border growth, Independent takeovers, and `FRONTIER` living-galaxy InterCast dispatches.
 3. **Step 3 — Code-First Pillars (Next Up)**:
-   * Discuss and implement **Plan F** (turrets, hardpoints, countermeasures—without `SYS/ENG/WEP` pips) and **Plan G M1–M3** (FSS/DSS probes & crisis evacuations, integrated with Plan K prospecting and Distant Outposts).
+   * Discuss and implement **Plan F** (turrets, hardpoints, countermeasures—without `SYS/ENG/WEP` pips), **Plan G M1–M3** (FSS/DSS probes & crisis evacuations, integrated with Plan K prospecting and Distant Outposts), and **Plan L** (seed-safe procedural in-system asteroid belts).
 4. **Step 4 — 3D-Asset & Endgame Pillars**:
-   * Prepare Blender/AI-assisted `.glb` assets for **Plan B** (SRVs), **Plan E M8** (3D Cockpits), **Plan D** (Megaships), **Plan G M4** (Aliens), and **Plan H** (Capital Ships & Empire Building).
+   * Prepare Blender/AI-assisted `.glb` assets for **Plan B** (3D Cockpits & SRVs), **Plan D** (Megaships), **Plan G M4** (Aliens), and **Plan H** (Capital Ships & Empire Building).
 
 ---
 

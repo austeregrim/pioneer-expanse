@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="45%" r="65%">
+      <stop offset="0%" stop-color="#311d13"/>
+      <stop offset="100%" stop-color="#150d09"/>
+    </radialGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="10" fill="url(#bg)" stroke="#ff7f3f" stroke-width="2" stroke-opacity="0.75"/>
+  <!-- Twin cylindrical high-voltage capacitors with lightning bolt -->
+  <rect x="14" y="18" width="14" height="32" rx="3" fill="#3a2318" stroke="#ff7f3f" stroke-width="2"/>
+  <rect x="36" y="18" width="14" height="32" rx="3" fill="#3a2318" stroke="#ff7f3f" stroke-width="2"/>
+  <rect x="18" y="13" width="6" height="5" fill="#ffb085"/>
+  <rect x="40" y="13" width="6" height="5" fill="#ffb085"/>
+  <polygon points="34,15 26,33 32,33 29,49 39,29 33,29" fill="#ffd166"/>
+</svg>

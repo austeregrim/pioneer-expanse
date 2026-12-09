@@ -3,6 +3,7 @@
 
 local ui = require 'pigui'
 local InfoView = require 'pigui.views.info-view'
+local PageLayout = require 'pigui.libs.page-layout'
 local Lang = require 'Lang'
 local Game = require 'Game'
 local ShipDef = require 'ShipDef'
@@ -500,21 +501,15 @@ InfoView:registerView({
 	name = "Fuel and Weight",
 	icon = ui.theme.icons.cargo_manifest,
 	securityMode = "signature",
+	tabAlign = "right",
 	showView = true,
 
 	draw = function()
 		ui.withStyleVars({ItemSpacing = itemSpacing}, function()
 			ui.withFont(pionillium.body, function()
-				local region = ui.getContentRegion()
-				local leftW = math.floor(region.x * 0.50)
-
-				ui.child("leftpanel", Vector2(leftW, 0), nil, childFlags, function()
+				PageLayout.drawTwoPanel("leftpanel", "rightpanel", function()
 					drawEconTrade()
-				end)
-
-				ui.sameLine()
-
-				ui.child("rightpanel", Vector2(0, 0), nil, childFlags, function()
+				end, function()
 					ui.withFont(orbiteer.heading, function() ui.text(l.CARGO) end)
 					gauge_cargo()
 					cargolist()

@@ -21,6 +21,7 @@ StationView:registerView({
 	name = l.EQUIPMENT_MARKET,
 	icon = ui.theme.icons.equipment,
 	securityMode = "encryption",
+	tabAlign = "right",
 	showView = true,
 	draw = function()
 		if Insurance.HasClaim() then

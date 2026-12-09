@@ -21,7 +21,11 @@ end
 
 local onShipDocked = function (ship, station)
 	if not ship:IsPlayer() then
-		ship:SetFuelPercent() -- refuel NPCs for free.
+		ship:SetFuelPercent(100) -- refuel NPCs for free.
+		local drive = ship.GetInstalledHyperdrive and ship:GetInstalledHyperdrive()
+		if drive and drive.SetFuel and drive.GetMaxFuel then
+			drive:SetFuel(ship, drive:GetMaxFuel())
+		end
 		return
 	end
 end

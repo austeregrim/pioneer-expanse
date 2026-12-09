@@ -101,11 +101,36 @@ bool Ship::AITimeStep(float timeStep)
 			return false;
 		}
 
-		// If NPC ship is in active flight with no active command, engage flight assist braking
-		// rather than dead-stick coasting into planetary surfaces or station hulls
-		if (m_flightState == FLYING && m_propulsion && GetVelocity().Length() > 2.0) {
-			m_propulsion->AIMatchVel(vector3d(0.0));
-			return false;
+		// If NPC ship is in active flight with no active command, only engage braking
+		// near a space station or when descending close to a terrain surface; otherwise
+		// clear thrusters so idle ships in orbit/space do not burn fuel hovering against gravity.
+		if (m_flightState == FLYING && m_propulsion) {
+			bool shouldBrake = false;
+			const double speed = GetVelocity().Length();
+			Frame *f = Frame::GetFrame(GetFrame());
+			Body *fb = f ? f->GetBody() : nullptr;
+			if (fb && fb->IsType(ObjectType::SPACESTATION)) {
+				shouldBrake = (speed > 2.0);
+			} else if (speed > 2.0 && Pi::game && Pi::game->GetSpace()) {
+				for (Body *b : Pi::game->GetSpace()->GetStations()) {
+					if (b && GetPositionRelTo(b).Length() < 15000.0) {
+						shouldBrake = true;
+						break;
+					}
+				}
+			}
+			if (!shouldBrake && fb && fb->IsType(ObjectType::TERRAINBODY)) {
+				const double alt = GetPosition().Length() - fb->GetClipRadius();
+				const double radialVel = GetVelocity().Dot(GetPosition().NormalizedSafe());
+				if (alt < 25000.0 && radialVel < -5.0) {
+					shouldBrake = true;
+				}
+			}
+			if (shouldBrake) {
+				m_propulsion->AIMatchVel(vector3d(0.0));
+				return false;
+			}
+			ClearThrusterState();
 		} else {
 			ClearThrusterState();
 		}

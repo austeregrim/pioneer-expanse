@@ -241,13 +241,14 @@ end
 function Materials.ExtractFromMiningScoop(player, sourceTag)
 	if not player or not player:IsPlayer() or type(sourceTag) ~= "string" then return end
 
+	local miningMult = math.max(1.0, tonumber(player["mining_tuning_mult"]) or 1.0)
 	local specs = {}
 	if sourceTag:sub(1, 5) == "ring:" then
 		local rest = sourceTag:sub(6)
 		local sep = rest:match("^.*():")
 		local comp = sep and rest:sub(1, sep - 1) or rest
 		local grade = sep and rest:sub(sep + 1) or "Common"
-		local mult = RESERVE_MULT[grade] or 1.0
+		local mult = (RESERVE_MULT[grade] or 1.0) * miningMult
 		local pool = RING_MATS[comp] or RING_MATS["Rocky"]
 
 		local primaryId = pool[1]
@@ -263,8 +264,9 @@ function Materials.ExtractFromMiningScoop(player, sourceTag)
 		local metal = tonumber(sourceTag:sub(10)) or 0.3
 		local primaryId = (metal >= 0.5) and "refractory_alloys" or "silicate_ceramics"
 		local secondaryId = (metal >= 0.5) and "rare_isotopes" or "raw_conductors"
-		table.insert(specs, { id = primaryId, qty = Engine.rand:Integer(1, 2) })
-		if Engine.rand:Number(0, 1) < 0.45 then
+		local primaryQty = math.max(1, math.floor(Engine.rand:Integer(1, 2) * miningMult + 0.5))
+		table.insert(specs, { id = primaryId, qty = primaryQty })
+		if Engine.rand:Number(0, 1) < (0.45 * miningMult) then
 			table.insert(specs, { id = secondaryId, qty = 1 })
 		end
 		grantMaterials(player, specs, "Asteroid Scoop Extracted")
