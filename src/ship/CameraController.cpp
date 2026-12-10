@@ -246,18 +246,30 @@ void ExternalCameraController::Update()
 	vector3d dir = rotMatrix * vector3d(0, 0, 1); // ship-space camera direction
 
 	const matrix3x3d &shipOrient = GetShip()->GetInterpOrient();
+	Quaternionf frame_quat = Quaternionf::FromMatrix3x3(Frame::GetFrame(GetShip()->GetFrame())->GetInterpOrientRelTo(Pi::game->GetSpace()->GetRootFrame()));
+	const Quaternionf targetShipOrient = (frame_quat * Quaternionf::FromMatrix3x3(shipOrient)).Normalized();
 
-	// This lerping factor feels nice and scales non-linearly with larger (and slower-turning) ships
-	float lerp_factor = (2.5 + GetShip()->GetClipRadius() * 0.05) * Pi::GetFrameTime();
-	if (ship->IsHyperspaceJumpSurging()) {
-		lerp_factor = std::min(1.0f, float(Pi::GetFrameTime() * 18.0));
+	const bool lockToShip =
+		ship->GetFlightState() == Ship::DOCKED ||
+		ship->GetFlightState() == Ship::LANDED ||
+		(Pi::game && Pi::game->GetTimeAccel() > Game::TIMEACCEL_1X);
+
+	matrix3x3d smoothed_m = matrix3x3d::Identity;
+	if (lockToShip) {
+		m_smoothed_ship_orient = targetShipOrient;
+	} else {
+		// This lerping factor feels nice and scales non-linearly with larger (and slower-turning) ships
+		float lerp_factor = (2.5 + GetShip()->GetClipRadius() * 0.05) * Pi::GetFrameTime();
+		if (ship->IsHyperspaceJumpSurging()) {
+			lerp_factor = float(Pi::GetFrameTime() * 18.0);
+		}
+		lerp_factor = Clamp(lerp_factor, 0.0f, 1.0f);
+		// Smooth the ship orientation by lerping toward the current (frame-invariant) orientation
+		m_smoothed_ship_orient = Quaternionf::Slerp(m_smoothed_ship_orient, targetShipOrient, lerp_factor).Normalized();
+		smoothed_m = shipOrient.Transpose() * (~frame_quat * m_smoothed_ship_orient).ToMatrix3x3<double>();
+		// renormalize to remove any artifacts causing jitter
+		smoothed_m.Renormalize();
 	}
-	// Smooth the ship orientation by lerping toward the current (frame-invariant) orientation
-	Quaternionf frame_quat = Quaternionf::FromMatrix3x3(Frame::GetFrame(GetShip()->GetFrame())->GetOrientRelTo(Pi::game->GetSpace()->GetRootFrame()));
-	m_smoothed_ship_orient = Quaternionf::Slerp(m_smoothed_ship_orient, frame_quat * Quaternionf::FromMatrix3x3(shipOrient), lerp_factor).Normalized();
-	matrix3x3d smoothed_m = shipOrient.Transpose() * (~frame_quat * m_smoothed_ship_orient).ToMatrix3x3<double>();
-	// renormalize to remove any artifacts causing jitter
-	smoothed_m.Renormalize();
 
 	// de-penetrate the camera from any world objects it might be clipping into
 	double max_dist = m_distTo;

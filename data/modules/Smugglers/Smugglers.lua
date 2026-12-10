@@ -308,6 +308,13 @@ Event.Register("onGameEnd", function()
 end)
 
 Serializer:Register("Smugglers", function()
+	for ship, st in pairs(smugglers) do
+		if type(ship) ~= 'userdata' or not ship:exists() or type(st) ~= 'table' then
+			smugglers[ship] = nil
+		elseif st.dest ~= nil and (type(st.dest) ~= 'userdata' or not st.dest:exists()) then
+			st.dest = nil
+		end
+	end
 	return { smugglers = smugglers }
 end, function(data)
 	loaded_data = data
