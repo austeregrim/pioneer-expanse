@@ -169,8 +169,10 @@ void LuaSerializer::pickle_json(lua_State *l, int to_serialize, Json &out, const
 				pickle_json(l, -2, out_k, new_key);
 				pickle_json(l, -1, out_v, new_key);
 
-				inner.push_back(out_k);
-				inner.push_back(out_v);
+				if (!out_k.is_null()) {
+					inner.push_back(out_k);
+					inner.push_back(out_v);
+				}
 
 				lua_pop(l, 1);
 			}
@@ -279,7 +281,12 @@ void LuaSerializer::unpickle_json(lua_State *l, const Json &value)
 				for (size_t i = 0; i < inner.size(); i += 2) {
 					unpickle_json(l, inner[i + 0]);
 					unpickle_json(l, inner[i + 1]);
-					lua_rawset(l, -3);
+					if (lua_isnil(l, -2)) {
+						Log::Warning("Lua deserializer skipped table entry with nil key (invalid object key in savefile)\n");
+						lua_pop(l, 2);
+					} else {
+						lua_rawset(l, -3);
+					}
 				}
 
 				LUA_DEBUG_CHECK(l, 1);
