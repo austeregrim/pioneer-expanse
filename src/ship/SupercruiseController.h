@@ -35,6 +35,15 @@ public:
 	static constexpr double DROP_EXIT_FORWARD_SPEED = 380.0;  // m/s forward exit momentum on normal/safe drop
 	static constexpr double EMERGENCY_DROP_FORWARD_SPEED = 520.0; // m/s forward exit momentum on emergency drop
 	static constexpr float DROP_DECEL_DURATION = 2.4f;        // seconds of rapid post-exit deceleration
+	static constexpr double AU_METERS = 149598000000.0;       // 1 AU in meters (matches gameconsts.h AU)
+	static constexpr double GLARE_DIM_START_AU = 500.0;       // Supercruise lights stay full brightness up to 500 AU
+	static constexpr double RING_SAFE_DROP_Y = 30000.0;       // 30 km vertical range for manual ring Safe Disengage (matches volumetric ring visibility)
+	static constexpr double RING_DROP_SLAB_MIN_Y = 6000.0;    // 6 km minimum vertical half-slab for forced ring immersion / emergency drop
+	static constexpr double RING_DRAG_MAX_Y = 25000000.0;     // 25,000 km vertical extent of ring proximity speed regulation
+	static constexpr double RING_APPROACH_MIN_NORMAL = 0.15;  // ~8.6 deg descent toward ring midplane required to trigger slab drop
+	static constexpr double RING_CORE_APPROACH_NORMAL = 0.02; // ~1.1 deg descent when inside physical ring core
+	static constexpr double RING_ASSIST_CLEAR_Y = 15000.0;    // 15 km vertical clearance buffer for Supercruise Assist ring skimming
+	static constexpr float RING_ENTRY_GRACE_DURATION = 2.0f;  // 2s grace on Supercruise entry to climb out of a ring without instant re-drop
 
 	enum Status {
 		SC_READY,
@@ -332,6 +341,179 @@ public:
 		return std::clamp(nextSpeed, minFloor, MAX_SPEED);
 	}
 
+	// Compute glare scale and distance alpha for FTL Supercruise points of light.
+	// Ships stay bright across normal system scales (<= 500 AU) and only begin dimming beyond 500 AU.
+	static inline void ComputeSupercruiseGlareAttenuation(
+		double distMeters, bool isPlayerTarget, float &outProxScale, float &outDistAlpha)
+	{
+		const double clampedDist = std::max(0.0, distMeters);
+		const double distLs = clampedDist / LIGHT_SPEED;
+		const double distAU = clampedDist / AU_METERS;
+
+		float distAlpha = (distAU <= GLARE_DIM_START_AU)
+			? 1.0f
+			: float(std::clamp(1.0 / (1.0 + std::pow((distAU - GLARE_DIM_START_AU) / 1500.0, 1.25)), 0.25, 1.0));
+
+		// Close ships swell slightly (up to 1.35x); ships within 500 AU keep a bright >= 0.75x glare scale
+		// and only ease smaller together with distAlpha beyond 500 AU.
+		float proxScale = float(std::clamp(1.35 - 0.35 * std::log10(1.0 + distLs * 0.2), 0.75, 1.35));
+		if (distAU > GLARE_DIM_START_AU) {
+			proxScale *= (0.55f + 0.45f * distAlpha);
+		}
+
+		if (isPlayerTarget) {
+			proxScale = std::max(proxScale, 0.75f);
+			distAlpha = std::max(distAlpha, 0.70f);
+		}
+
+		outProxScale = proxScale;
+		outDistAlpha = distAlpha;
+	}
+
+	enum RingDropTrigger {
+		RING_DROP_NONE = 0,
+		RING_DROP_SAFE_IMMERSION = 1,
+		RING_DROP_EMERGENCY = 2
+	};
+
+	struct RingProximityResult {
+		bool inRingDrag = false;
+		double maxSpeed = MAX_SPEED;
+		double strain = 0.0;
+		bool safeDisengageReady = false;
+		RingDropTrigger dropTrigger = RING_DROP_NONE;
+	};
+
+	// Pure planar ring proximity evaluation in ring-local coordinates.
+	// Uses dimensionless approachNormal (-sign(y) * fwdRing.y) instead of meter-scaled relRing.y * fwdRing.y.
+	static inline RingProximityResult EvaluateRingProximity(
+		const vector3d &relRing,
+		const vector3d &fwdRingUnit,
+		double speed,
+		bool overActiveBand,
+		double bandHalfThick,
+		bool inRadialEnvelope)
+	{
+		RingProximityResult res;
+		if (!inRadialEnvelope)
+			return res;
+
+		const double absY = std::abs(relRing.y);
+		const double dropSlabY = std::max(bandHalfThick * 8.0, RING_DROP_SLAB_MIN_Y);
+		const double coreSlabY = std::max(bandHalfThick * 3.0, 1500.0);
+
+		const double ringSide = (relRing.y >= 0.0) ? 1.0 : -1.0;
+		const double approachNormal = -ringSide * fwdRingUnit.y;
+		const double escapeNormal = ringSide * fwdRingUnit.y;
+
+		if (absY < RING_DRAG_MAX_Y) {
+			const double yAlt = std::max(absY - dropSlabY, 0.0);
+			double ringVMax = (yAlt <= 40000.0)
+				? (SAFE_DISENGAGE_SPEED * 0.85)
+				: (SAFE_DISENGAGE_SPEED * 0.85 + 0.12 * (yAlt - 40000.0));
+			double ringStrain = 1.0 / (1.0 + std::pow(yAlt / 350000.0, 1.25));
+			if (escapeNormal > 0.05) {
+				ringVMax = std::min(MAX_SPEED, ringVMax * (1.0 + 3.0 * escapeNormal));
+				ringStrain *= (1.0 - 0.65 * escapeNormal);
+			}
+			res.inRingDrag = true;
+			res.maxSpeed = ringVMax;
+			res.strain = ringStrain;
+		}
+
+		if (overActiveBand) {
+			if (absY <= RING_SAFE_DROP_Y && speed <= SAFE_DISENGAGE_SPEED) {
+				res.safeDisengageReady = true;
+			}
+
+			const bool divingIntoSlab = (absY <= dropSlabY) && (approachNormal > RING_APPROACH_MIN_NORMAL);
+			const bool divingIntoCore = (absY <= coreSlabY) && (approachNormal > RING_CORE_APPROACH_NORMAL);
+			if (divingIntoSlab || divingIntoCore) {
+				res.dropTrigger = (speed <= SAFE_DISENGAGE_SPEED) ? RING_DROP_SAFE_IMMERSION : RING_DROP_EMERGENCY;
+			}
+		}
+
+		return res;
+	}
+
+	// Swept check along a single Supercruise timestep in ring-local coordinates to prevent high-speed tunneling
+	// through the tight 6 km drop slab while never dropping ships climbing away from the ring.
+	static inline bool EvaluateRingSweptCrossing(
+		const vector3d &startRing,
+		const vector3d &fwdRingUnit,
+		double stepDist,
+		double dropSlabY,
+		double &outHitDist,
+		vector3d &outHitRingPos)
+	{
+		if (stepDist <= 0.0)
+			return false;
+
+		const double y0 = startRing.y;
+		const double y1 = y0 + fwdRingUnit.y * stepDist;
+
+		// Case 1: Segment crosses ring midplane (y == 0) from one side to the other
+		if ((y0 > 0.0 && y1 <= 0.0) || (y0 < 0.0 && y1 >= 0.0)) {
+			const double absFwdY = std::abs(fwdRingUnit.y);
+			if (absFwdY > 1e-6) {
+				const double tCross = std::clamp(-y0 / fwdRingUnit.y, 0.0, stepDist);
+				const double tFace = std::clamp(tCross - dropSlabY / absFwdY, 0.0, tCross);
+				outHitDist = tFace;
+				outHitRingPos = startRing + fwdRingUnit * tCross;
+				return true;
+			}
+		}
+
+		// Case 2: Starts outside dropSlabY and ends inside dropSlabY while actively descending into the ring
+		const double ringSide = (y0 >= 0.0) ? 1.0 : -1.0;
+		const double approachNormal = -ringSide * fwdRingUnit.y;
+		if (std::abs(y0) > dropSlabY && std::abs(y1) <= dropSlabY && approachNormal > RING_APPROACH_MIN_NORMAL) {
+			const double tFace = std::clamp((std::abs(y0) - dropSlabY) / approachNormal, 0.0, stepDist);
+			outHitDist = tFace;
+			outHitRingPos = startRing + fwdRingUnit * tFace;
+			return true;
+		}
+
+		return false;
+	}
+
+	// Adjust a ring-local desired direction so Supercruise Assist / AI climbs out of or skims above a ring band
+	// instead of diving into the ring drop slab when routing to a non-ring target.
+	static inline vector3d ComputeRingClearanceDir(
+		const vector3d &relRing,
+		const vector3d &desiredRingUnit,
+		double dropSlabY)
+	{
+		const double absY = std::abs(relRing.y);
+		const double ringSide = (relRing.y >= 0.0) ? 1.0 : -1.0;
+		const double climbThresholdY = dropSlabY * 1.35;
+		const double clearY = std::max(RING_ASSIST_CLEAR_Y, dropSlabY * 2.5);
+		if (absY >= clearY)
+			return desiredRingUnit;
+
+		const double towardPlane = -ringSide * desiredRingUnit.y;
+		if (towardPlane <= 0.0 && absY >= climbThresholdY)
+			return desiredRingUnit;
+
+		vector3d horiz(desiredRingUnit.x, 0.0, desiredRingUnit.z);
+		if (horiz.LengthSqr() < 1e-4) {
+			horiz = vector3d(relRing.x, 0.0, relRing.z);
+			if (horiz.LengthSqr() < 1e-4)
+				horiz = vector3d(1.0, 0.0, 0.0);
+		}
+		horiz = horiz.NormalizedSafe();
+
+		if (absY < climbThresholdY) {
+			const double minOutY = 0.30;
+			const double curOutY = ringSide * desiredRingUnit.y;
+			const double outY = std::max(curOutY, minOutY);
+			const double horizScale = std::sqrt(std::max(0.05, 1.0 - outY * outY));
+			return (horiz * horizScale + vector3d(0.0, ringSide * outY, 0.0)).NormalizedSafe();
+		}
+
+		return horiz;
+	}
+
 	// Planetary occlusion queries & great-circle bypass routing
 	const Body *GetTargetObscuredBy(const vector3d &targetPosRelToShip, const Body *targetBody) const;
 	bool IsTargetOccluded(Body **outBlocker = nullptr) const;
@@ -469,7 +651,7 @@ public:
 	}
 
 private:
-	void UpdateEnvironmentAndTarget(float timeStep, Body **outHitExclusionBody);
+	void UpdateEnvironmentAndTarget(float timeStep, Body **outHitExclusionBody = nullptr, bool *outHitRing = nullptr);
 	void UpdateStellarFuelScoop(float timeStep);
 	void ResetFuelScoopState();
 	void UpdateInterdiction(float timeStep);
@@ -550,5 +732,6 @@ private:
 	float m_idleAITimer = 0.0f;
 	float m_dropDecelTimer = 0.0f;
 	vector3d m_dropDecelRefVel = vector3d(0.0);
+	float m_ringEntryGraceTimer = 0.0f;
 };
 
