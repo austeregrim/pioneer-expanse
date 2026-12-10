@@ -117,6 +117,7 @@ void SupercruiseController::LoadFromJson(const Json &jsonObj)
 	m_escapeDirWorld = scObj.count("escape_dir_world") ? scObj["escape_dir_world"].get<vector3d>() : vector3d(0.0, 0.0, -1.0);
 	m_dropDecelTimer = 0.0f;
 	m_dropDecelRefVel = vector3d(0.0);
+	m_ringEntryGraceTimer = 0.0f;
 }
 
 void SupercruiseController::PostLoadFixup(Space *space)
@@ -753,6 +754,7 @@ void SupercruiseController::EnterSupercruise()
 
 	m_trailPositions.clear();
 	m_trailSampleTimer = 0.0f;
+	m_ringEntryGraceTimer = RING_ENTRY_GRACE_DURATION;
 	if (Pi::game && Pi::game->GetSpace()) {
 		const vector3d rootPos = m_ship->GetPositionRelTo(Pi::game->GetSpace()->GetRootFrame());
 		m_entryFlashRootPos = rootPos;
@@ -782,6 +784,7 @@ void SupercruiseController::EnterSupercruiseImmediate(double initialSpeed)
 	m_idleAITimer = 0.0f;
 	m_dropDecelTimer = 0.0f;
 	m_dropDecelRefVel = vector3d(0.0);
+	m_ringEntryGraceTimer = 0.0f;
 	m_ship->ResetLaunchLockTimeout();
 
 	while (Frame *f = Frame::GetFrame(m_ship->GetFrame())) {
@@ -806,6 +809,7 @@ void SupercruiseController::EnterSupercruiseImmediate(double initialSpeed)
 
 	m_trailPositions.clear();
 	m_trailSampleTimer = 0.0f;
+	m_ringEntryGraceTimer = RING_ENTRY_GRACE_DURATION;
 	if (Pi::game && Pi::game->GetSpace() && m_speed >= LIGHT_SPEED) {
 		m_trailPositions.push_front(m_ship->GetPositionRelTo(Pi::game->GetSpace()->GetRootFrame()));
 	}
@@ -837,6 +841,7 @@ void SupercruiseController::EnterSupercruiseOnHyperspaceExit()
 	m_idleAITimer = 0.0f;
 	m_dropDecelTimer = 0.0f;
 	m_dropDecelRefVel = vector3d(0.0);
+	m_ringEntryGraceTimer = 0.0f;
 
 	m_ship->SetFlightState(Ship::SUPERCRUISE);
 	ClearSupercruiseLock();
@@ -849,6 +854,7 @@ void SupercruiseController::EnterSupercruiseOnHyperspaceExit()
 
 	m_trailPositions.clear();
 	m_trailSampleTimer = 0.0f;
+	m_ringEntryGraceTimer = RING_ENTRY_GRACE_DURATION;
 	ClearStaleSupercruiseTarget();
 
 	ShowStatusMessage("HYPERSPACE EXIT — FSD COOLDOWN ACTIVE", 5.0f);
@@ -879,6 +885,7 @@ void SupercruiseController::EnterVoidDropoutOnHyperspaceExit(const std::string &
 	m_idleAITimer = 0.0f;
 	m_dropDecelTimer = 0.0f;
 	m_dropDecelRefVel = vector3d(0.0);
+	m_ringEntryGraceTimer = 0.0f;
 
 	m_ship->SetFlightState(Ship::FLYING);
 	ClearSupercruiseLock();
@@ -888,6 +895,7 @@ void SupercruiseController::EnterVoidDropoutOnHyperspaceExit(const std::string &
 
 	m_trailPositions.clear();
 	m_trailSampleTimer = 0.0f;
+	m_ringEntryGraceTimer = RING_ENTRY_GRACE_DURATION;
 	ClearStaleSupercruiseTarget();
 
 	if (reason == "INSUFFICIENT_FUEL") {
@@ -971,6 +979,7 @@ void SupercruiseController::DropIntoRing(Planet *planet, const std::string &reas
 	m_ringDropPlanet = nullptr;
 	m_ringImmersionPlanet = nullptr;
 	m_idleAITimer = 0.0f;
+	m_ringEntryGraceTimer = 0.0f;
 
 	if (planet && planet->GetSystemBody()) {
 		const SystemBody *sb = planet->GetSystemBody();
@@ -1231,7 +1240,7 @@ void SupercruiseController::SafeDisengage()
 				orbitalInsertion = true;
 			}
 		}
-	} else if (ringPlanet) {
+	} else if (ringPlanet && (!target || target == ringPlanet)) {
 		DropIntoRing(ringPlanet, "DROPPED INTO PLANETARY RING — " + ringPlanet->GetLabel());
 		return;
 	} else if (!target && m_targetFrame.valid() && Frame::GetFrame(m_targetFrame)) {
@@ -1315,6 +1324,7 @@ void SupercruiseController::NormalDrop(const std::string &reason)
 	m_ringDropPlanet = nullptr;
 	m_ringImmersionPlanet = nullptr;
 	m_idleAITimer = 0.0f;
+	m_ringEntryGraceTimer = 0.0f;
 
 	m_ship->SetFlightState(Ship::FLYING);
 	EnsureShipAboveTerrainAndSyncFrame();
@@ -1358,6 +1368,7 @@ void SupercruiseController::EmergencyDrop(const std::string &reason)
 	m_ringDropPlanet = nullptr;
 	m_ringImmersionPlanet = nullptr;
 	m_idleAITimer = 0.0f;
+	m_ringEntryGraceTimer = 0.0f;
 
 	m_ship->SetFlightState(Ship::FLYING);
 	EnsureShipAboveTerrainAndSyncFrame();
@@ -1427,6 +1438,7 @@ void SupercruiseController::Reset()
 	m_idleAITimer = 0.0f;
 	m_dropDecelTimer = 0.0f;
 	m_dropDecelRefVel = vector3d(0.0);
+	m_ringEntryGraceTimer = 0.0f;
 }
 
 void SupercruiseController::OnEnterHyperspace()
@@ -1455,6 +1467,7 @@ void SupercruiseController::OnEnterHyperspace()
 	m_idleAITimer = 0.0f;
 	m_dropDecelTimer = 0.0f;
 	m_dropDecelRefVel = vector3d(0.0);
+	m_ringEntryGraceTimer = 0.0f;
 }
 
 void SupercruiseController::ResetFuelScoopState()
@@ -1895,6 +1908,52 @@ void SupercruiseController::ComputeAISteering(const vector3d &targetPosRelToShip
 		}
 	}
 
+	// 1c. Planetary ring clearance steering: skim above or climb out of active ring bands
+	// when routing to a non-ring target so Autopilot does not dive through the ring drop slab.
+	if (useSmartPathing && Pi::game && Pi::game->GetSpace()) {
+		const FrameId shipFrameId = m_ship->GetFrame();
+		const Frame *shipFrame = Frame::GetFrame(shipFrameId);
+		if (shipFrame) {
+			for (Body *b : Pi::game->GetSpace()->GetTerrainBodies()) {
+				if (!b || !b->IsType(ObjectType::PLANET))
+					continue;
+				const SystemBody *sb = b->GetSystemBody();
+				if (!sb || !sb->HasRings())
+					continue;
+				Planet *planet = static_cast<Planet *>(b);
+				Frame *pf = Frame::GetFrame(planet->GetFrame());
+				FrameId orbFrameId = pf ? pf->GetNonRotFrame() : planet->GetFrame();
+				if (!orbFrameId.valid() || !Frame::GetFrame(orbFrameId))
+					continue;
+
+				const double r = std::max(sb->GetRadius(), 1000.0);
+				const RingStyle &rings = sb->GetRings();
+				const double innerR = rings.minRadius.ToDouble() * r;
+				const double outerR = rings.maxRadius.ToDouble() * r;
+
+				const vector3d relOrb = m_ship->GetPositionRelTo(orbFrameId) - planet->GetPositionRelTo(orbFrameId);
+				const matrix3x3d axialRot = matrix3x3d::RotateX(sb->GetAxialTilt());
+				const vector3d relRing = axialRot.Transpose() * relOrb;
+				const double rXZ = std::hypot(relRing.x, relRing.z);
+				if (rXZ < innerR * 0.99 || rXZ > outerR * 1.01 || std::abs(relRing.y) >= RING_ASSIST_CLEAR_Y)
+					continue;
+
+				RingBand band;
+				if (!rings.TryGetBandAtRadius(rXZ / r, band))
+					continue;
+
+				const matrix3x3d shipToOrb = shipFrame->GetOrientRelTo(orbFrameId);
+				const vector3d desiredOrb = (shipFrameId != orbFrameId) ? (shipToOrb * desiredDir) : desiredDir;
+				const vector3d desiredRing = (axialRot.Transpose() * desiredOrb).NormalizedSafe();
+				const double dropSlabY = std::max(band.thickness.ToDouble() * 8.0, RING_DROP_SLAB_MIN_Y);
+				const vector3d adjRing = ComputeRingClearanceDir(relRing, desiredRing, dropSlabY);
+				const vector3d adjOrb = axialRot * adjRing;
+				desiredDir = ((shipFrameId != orbFrameId) ? (shipToOrb.Transpose() * adjOrb) : adjOrb).NormalizedSafe();
+				break;
+			}
+		}
+	}
+
 	// Convert desired world direction to ship-local coordinates (-Z forward, +X right, +Y up)
 	const vector3d toLocal = desiredDir * m_ship->GetOrient();
 	const double pitchErr = std::atan2(toLocal.y, -toLocal.z);
@@ -1936,10 +1995,12 @@ void SupercruiseController::ComputeAISteering(const vector3d &targetPosRelToShip
 	}
 }
 
-void SupercruiseController::UpdateEnvironmentAndTarget(float timeStep, Body **outHitExclusionBody)
+void SupercruiseController::UpdateEnvironmentAndTarget(float timeStep, Body **outHitExclusionBody, bool *outHitRing)
 {
 	if (outHitExclusionBody)
 		*outHitExclusionBody = nullptr;
+	if (outHitRing)
+		*outHitRing = false;
 
 	m_ringDropPlanet = nullptr;
 	m_ringImmersionPlanet = nullptr;
@@ -2057,41 +2118,37 @@ void SupercruiseController::UpdateEnvironmentAndTarget(float timeStep, Body **ou
 				const matrix3x3d axialRot = matrix3x3d::RotateX(sb->GetAxialTilt());
 				const vector3d relRing = axialRot.Transpose() * relOrb;
 				const double rXZ = std::hypot(relRing.x, relRing.z);
-				const double absY = std::abs(relRing.y);
 
 				const RingStyle &rings = sb->GetRings();
 				const double innerR = rings.minRadius.ToDouble() * r;
 				const double outerR = rings.maxRadius.ToDouble() * r;
-				const double halfThick = rings.thickness.ToDouble();
+				const bool inRadialEnvelope = (rXZ >= innerR * 0.96 && rXZ <= outerR * 1.04);
 
-				if (rXZ >= innerR * 0.96 && rXZ <= outerR * 1.04) {
+				if (inRadialEnvelope) {
 					const vector3d fwdOrb = (shipFrame && shipFrameId != orbFrameId) ? (shipFrame->GetOrientRelTo(orbFrameId) * forwardDir) : forwardDir;
-					const vector3d fwdRing = axialRot.Transpose() * fwdOrb;
-					const double vertSign = relRing.y * fwdRing.y; // < 0: approaching midplane; > 0: escaping plane
+					const vector3d fwdRing = (axialRot.Transpose() * fwdOrb).NormalizedSafe();
 
-					if (absY < 200000000.0) {
-						const double yAlt = std::max(absY - 85000.0, 0.0);
-						double ringVMax = (yAlt <= 250000.0) ? (SAFE_DISENGAGE_SPEED * 0.85) : (SAFE_DISENGAGE_SPEED * 0.85 + 0.08 * yAlt);
-						double ringStrain = 1.0 / (1.0 + std::pow(yAlt / 1200000.0, 1.25));
-						if (vertSign > 0.0 && std::abs(fwdRing.y) > 0.05) {
-							ringVMax = std::min(MAX_SPEED, ringVMax * (1.0 + 3.0 * std::abs(fwdRing.y)));
-							ringStrain *= (1.0 - 0.65 * std::abs(fwdRing.y));
-						}
-						vBody = std::min(vBody, ringVMax);
-						strain = std::max(strain, ringStrain);
+					RingBand band;
+					const bool overActiveBand = (r > 0.0) && rings.TryGetBandAtRadius(rXZ / r, band);
+					const double bandHalfThick = overActiveBand ? band.thickness.ToDouble() : rings.thickness.ToDouble();
+
+					const RingProximityResult ringRes = EvaluateRingProximity(
+						relRing, fwdRing, m_speed, overActiveBand, bandHalfThick, inRadialEnvelope);
+
+					if (ringRes.inRingDrag) {
+						vBody = std::min(vBody, ringRes.maxSpeed);
+						strain = std::max(strain, ringRes.strain);
 					}
-
-					if (rXZ >= innerR && rXZ <= outerR) {
-						if (absY <= SAFE_DISENGAGE_DIST && m_speed <= SAFE_DISENGAGE_SPEED) {
-							ringReadyPlanet = planet;
-						}
-						const double dropSlabY = std::max(halfThick * 2.0, 85000.0);
-						if (absY <= dropSlabY && vertSign < -0.05) {
-							if (m_speed <= SAFE_DISENGAGE_SPEED) {
-								ringImmersionPlanet = planet;
-							} else if (outHitExclusionBody && !*outHitExclusionBody) {
-								*outHitExclusionBody = b;
-							}
+					if (ringRes.safeDisengageReady) {
+						ringReadyPlanet = planet;
+					}
+					if (m_ship->IsType(ObjectType::PLAYER) && m_ringEntryGraceTimer <= 0.0f) {
+						if (ringRes.dropTrigger == RING_DROP_SAFE_IMMERSION) {
+							ringImmersionPlanet = planet;
+						} else if (ringRes.dropTrigger == RING_DROP_EMERGENCY && outHitExclusionBody && !*outHitExclusionBody) {
+							*outHitExclusionBody = b;
+							if (outHitRing)
+								*outHitRing = true;
 						}
 					}
 				}
@@ -2149,7 +2206,8 @@ void SupercruiseController::UpdateEnvironmentAndTarget(float timeStep, Body **ou
 			SetAssistActive(false, false);
 		}
 	}
-	if (m_ringDropPlanet) {
+	if (m_ringDropPlanet && m_ship->IsType(ObjectType::PLAYER) && !m_assistActive &&
+		(!activeTarget || activeTarget == m_ringDropPlanet)) {
 		m_safeDisengageReady = true;
 	}
 }
@@ -2255,8 +2313,13 @@ void SupercruiseController::StaticUpdate(float timeStep)
 		return;
 	}
 
+	if (m_ringEntryGraceTimer > 0.0f) {
+		m_ringEntryGraceTimer = std::max(0.0f, m_ringEntryGraceTimer - timeStep);
+	}
+
 	Body *hitExclBody = nullptr;
-	UpdateEnvironmentAndTarget(timeStep, &hitExclBody);
+	bool hitRing = false;
+	UpdateEnvironmentAndTarget(timeStep, &hitExclBody, &hitRing);
 
 	if (hitExclBody) {
 		if (!m_ship->IsType(ObjectType::PLAYER) && timeStep > 0.25f) {
@@ -2278,7 +2341,9 @@ void SupercruiseController::StaticUpdate(float timeStep)
 			m_ship->SetPosition(bodyPos + safeDir * safeR);
 			m_ship->SnapInterpTransform();
 		} else {
-			EmergencyDrop("EMERGENCY DROP — TOO CLOSE TO " + hitExclBody->GetLabel());
+			EmergencyDrop(hitRing
+					? ("EMERGENCY DROP — RING IMPACT (" + hitExclBody->GetLabel() + ")")
+					: ("EMERGENCY DROP — TOO CLOSE TO " + hitExclBody->GetLabel()));
 			return;
 		}
 	}
@@ -2677,6 +2742,65 @@ void SupercruiseController::TimeStepUpdate(float timeStep, const vector3d &desir
 					hitBody = b;
 				}
 			}
+		}
+
+		// Swept planar ring-crossing check (player-only, after entry grace)
+		Planet *hitRingPlanet = nullptr;
+		double earliestRingHitDist = earliestHitDist;
+		if (m_ship->IsType(ObjectType::PLAYER) && m_ringEntryGraceTimer <= 0.0f) {
+			for (Body *b : Pi::game->GetSpace()->GetTerrainBodies()) {
+				if (!b || !b->IsType(ObjectType::PLANET))
+					continue;
+				const SystemBody *sb = b->GetSystemBody();
+				if (!sb || !sb->HasRings())
+					continue;
+				Planet *planet = static_cast<Planet *>(b);
+				Frame *pf = Frame::GetFrame(planet->GetFrame());
+				FrameId orbFrameId = pf ? pf->GetNonRotFrame() : planet->GetFrame();
+				if (!orbFrameId.valid() || !Frame::GetFrame(orbFrameId))
+					continue;
+
+				const double r = std::max(sb->GetRadius(), 1000.0);
+				const RingStyle &rings = sb->GetRings();
+				const matrix3x3d axialRot = matrix3x3d::RotateX(sb->GetAxialTilt());
+				const vector3d startOrb = m_ship->GetPositionRelTo(orbFrameId) - planet->GetPositionRelTo(orbFrameId);
+				const vector3d startRing = axialRot.Transpose() * startOrb;
+				const vector3d fwdOrb = (shipFrame && m_ship->GetFrame() != orbFrameId)
+					? (shipFrame->GetOrientRelTo(orbFrameId) * forwardDir)
+					: forwardDir;
+				const vector3d fwdRing = (axialRot.Transpose() * fwdOrb).NormalizedSafe();
+
+				double maxHalfThick = rings.thickness.ToDouble();
+				for (const RingBand &rb : rings.bands)
+					maxHalfThick = std::max(maxHalfThick, rb.thickness.ToDouble());
+				const double maxSlabY = std::max(maxHalfThick * 8.0, RING_DROP_SLAB_MIN_Y);
+
+				double candHitDist = 0.0;
+				vector3d candHitRingPos;
+				if (EvaluateRingSweptCrossing(startRing, fwdRing, stepDist, maxSlabY, candHitDist, candHitRingPos) &&
+					candHitDist < earliestRingHitDist) {
+					const double rXZ = std::hypot(candHitRingPos.x, candHitRingPos.z);
+					RingBand band;
+					if (r > 0.0 && rings.TryGetBandAtRadius(rXZ / r, band)) {
+						const double bandSlabY = std::max(band.thickness.ToDouble() * 8.0, RING_DROP_SLAB_MIN_Y);
+						if (EvaluateRingSweptCrossing(startRing, fwdRing, stepDist, bandSlabY, candHitDist, candHitRingPos) &&
+							candHitDist < earliestRingHitDist) {
+							earliestRingHitDist = candHitDist;
+							hitRingPlanet = planet;
+						}
+					}
+				}
+			}
+		}
+
+		if (hitRingPlanet && earliestRingHitDist < earliestHitDist) {
+			m_ship->SetPosition(startPos + forwardDir * std::max(0.0, earliestRingHitDist));
+			if (m_speed <= SAFE_DISENGAGE_SPEED) {
+				DropIntoRing(hitRingPlanet, "RING IMMERSION — DROPPED INTO " + hitRingPlanet->GetLabel() + " RINGS");
+			} else {
+				EmergencyDrop("EMERGENCY DROP — RING IMPACT (" + hitRingPlanet->GetLabel() + ")");
+			}
+			return;
 		}
 
 		if (hitBody) {

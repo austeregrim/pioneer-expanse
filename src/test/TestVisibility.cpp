@@ -384,3 +384,170 @@ TEST_CASE("SupercruiseInterdiction")
 		CHECK(winTime < 11.0);
 	}
 }
+
+TEST_CASE("SupercruiseGlareAttenuation")
+{
+	float proxScale = 0.0f;
+	float distAlpha = 0.0f;
+
+	// Close range (10 Ls): full alpha and boosted proximity scale (> 1.0)
+	SupercruiseController::ComputeSupercruiseGlareAttenuation(
+		10.0 * SupercruiseController::LIGHT_SPEED, false, proxScale, distAlpha);
+	CHECK(distAlpha == doctest::Approx(1.0f));
+	CHECK(proxScale > 1.0f);
+
+	// 1 AU, 50 AU, and 500 AU: remain at full alpha (1.0) and bright 0.75x glare scale
+	for (double au : { 1.0, 50.0, 500.0 }) {
+		SupercruiseController::ComputeSupercruiseGlareAttenuation(
+			au * SupercruiseController::AU_METERS, false, proxScale, distAlpha);
+		CHECK(distAlpha == doctest::Approx(1.0f));
+		CHECK(proxScale == doctest::Approx(0.75f));
+	}
+
+	// Beyond 500 AU (1000 AU and 2000 AU): smooth monotonic dimming above the 0.25 floor
+	float alpha1000 = 0.0f, prox1000 = 0.0f;
+	SupercruiseController::ComputeSupercruiseGlareAttenuation(
+		1000.0 * SupercruiseController::AU_METERS, false, prox1000, alpha1000);
+	CHECK(alpha1000 < 1.0f);
+	CHECK(alpha1000 > 0.25f);
+
+	float alpha2000 = 0.0f, prox2000 = 0.0f;
+	SupercruiseController::ComputeSupercruiseGlareAttenuation(
+		2000.0 * SupercruiseController::AU_METERS, false, prox2000, alpha2000);
+	CHECK(alpha2000 < alpha1000);
+	CHECK(alpha2000 > 0.25f);
+
+	// Extreme distance (20000 AU): clamped at 0.25 alpha floor and eased proxScale
+	SupercruiseController::ComputeSupercruiseGlareAttenuation(
+		20000.0 * SupercruiseController::AU_METERS, false, proxScale, distAlpha);
+	CHECK(distAlpha == doctest::Approx(0.25f));
+	CHECK(proxScale < 0.75f);
+	CHECK(proxScale > 0.45f);
+
+	// Targeted ship at 5000 AU keeps strong target-visibility floor
+	SupercruiseController::ComputeSupercruiseGlareAttenuation(
+		5000.0 * SupercruiseController::AU_METERS, true, proxScale, distAlpha);
+	CHECK(distAlpha >= 0.70f);
+	CHECK(proxScale >= 0.75f);
+}
+
+TEST_CASE("SupercruiseRingProximityAndClearance")
+{
+	SUBCASE("EvaluateRingProximity enforces tight 6km slab and dimensionless approach angle")
+	{
+		const double bandHalfThick = 80.0;
+
+		// At 50 km above an active ring band diving downward: no forced drop and no false safe disengage
+		const auto farAbove = SupercruiseController::EvaluateRingProximity(
+			vector3d(1.0e8, 50000.0, 0.0),
+			vector3d(0.0, -0.5, 0.0).Normalized(),
+			500000.0, true, bandHalfThick, true);
+		CHECK(farAbove.inRingDrag);
+		CHECK(farAbove.dropTrigger == SupercruiseController::RING_DROP_NONE);
+		CHECK_FALSE(farAbove.safeDisengageReady);
+
+		// At 20 km above an active ring band at 500 km/s: manual Safe Disengage is ready, no forced drop
+		const auto safeZone = SupercruiseController::EvaluateRingProximity(
+			vector3d(1.0e8, 20000.0, 0.0),
+			vector3d(0.0, -0.5, 0.0).Normalized(),
+			500000.0, true, bandHalfThick, true);
+		CHECK(safeZone.safeDisengageReady);
+		CHECK(safeZone.dropTrigger == SupercruiseController::RING_DROP_NONE);
+
+		// At 5 km above a ring band flying nearly parallel or climbing away: never drops
+		const auto parallelSkim = SupercruiseController::EvaluateRingProximity(
+			vector3d(1.0e8, 5000.0, 0.0),
+			vector3d(0.995, -0.05, 0.0).Normalized(),
+			500000.0, true, bandHalfThick, true);
+		CHECK(parallelSkim.dropTrigger == SupercruiseController::RING_DROP_NONE);
+
+		const auto climbingOut = SupercruiseController::EvaluateRingProximity(
+			vector3d(1.0e8, 5000.0, 0.0),
+			vector3d(0.9, 0.43, 0.0).Normalized(),
+			500000.0, true, bandHalfThick, true);
+		CHECK(climbingOut.dropTrigger == SupercruiseController::RING_DROP_NONE);
+
+		// At 5 km diving into a ring band: safe immersion at 500 km/s, emergency drop at 2000 km/s
+		const auto divingSlow = SupercruiseController::EvaluateRingProximity(
+			vector3d(1.0e8, 5000.0, 0.0),
+			vector3d(0.8, -0.6, 0.0).Normalized(),
+			500000.0, true, bandHalfThick, true);
+		CHECK(divingSlow.dropTrigger == SupercruiseController::RING_DROP_SAFE_IMMERSION);
+
+		const auto divingFast = SupercruiseController::EvaluateRingProximity(
+			vector3d(1.0e8, 5000.0, 0.0),
+			vector3d(0.8, -0.6, 0.0).Normalized(),
+			2000000.0, true, bandHalfThick, true);
+		CHECK(divingFast.dropTrigger == SupercruiseController::RING_DROP_EMERGENCY);
+
+		// Over a gap (overActiveBand == false) at 500 m diving down: no drop and no safe disengage
+		const auto overGap = SupercruiseController::EvaluateRingProximity(
+			vector3d(1.0e8, 500.0, 0.0),
+			vector3d(0.0, -1.0, 0.0),
+			500000.0, false, bandHalfThick, true);
+		CHECK(overGap.dropTrigger == SupercruiseController::RING_DROP_NONE);
+		CHECK_FALSE(overGap.safeDisengageReady);
+
+		// Inside ring core (550 m) climbing away: no drop
+		const auto coreClimb = SupercruiseController::EvaluateRingProximity(
+			vector3d(1.0e8, 550.0, 0.0),
+			vector3d(0.9, 0.43, 0.0).Normalized(),
+			500000.0, true, bandHalfThick, true);
+		CHECK(coreClimb.dropTrigger == SupercruiseController::RING_DROP_NONE);
+	}
+
+	SUBCASE("EvaluateRingSweptCrossing catches midplane crossings without false positives on climbs/skims")
+	{
+		const double dropSlabY = SupercruiseController::RING_DROP_SLAB_MIN_Y;
+		double hitDist = 0.0;
+		vector3d hitPos;
+
+		// Diving straight through y = 0 from +50 km with 80 km step hits at +6 km face (tFace = 44 km)
+		CHECK(SupercruiseController::EvaluateRingSweptCrossing(
+			vector3d(1.0e8, 50000.0, 0.0),
+			vector3d(0.0, -1.0, 0.0),
+			80000.0, dropSlabY, hitDist, hitPos));
+		CHECK(hitDist == doctest::Approx(44000.0));
+
+		// Starting at +550 m climbing out: no crossing
+		CHECK_FALSE(SupercruiseController::EvaluateRingSweptCrossing(
+			vector3d(1.0e8, 550.0, 0.0),
+			vector3d(0.866, 0.5, 0.0).Normalized(),
+			20000.0, dropSlabY, hitDist, hitPos));
+
+		// At +20 km skimming parallel: no crossing
+		CHECK_FALSE(SupercruiseController::EvaluateRingSweptCrossing(
+			vector3d(1.0e8, 20000.0, 0.0),
+			vector3d(0.9998, -0.02, 0.0).Normalized(),
+			10000.0, dropSlabY, hitDist, hitPos));
+	}
+
+	SUBCASE("ComputeRingClearanceDir climbs out of slab and skims parallel above it")
+	{
+		const double dropSlabY = SupercruiseController::RING_DROP_SLAB_MIN_Y;
+
+		// At +550 m with downward desired vector: steers upward
+		const vector3d climbOut = SupercruiseController::ComputeRingClearanceDir(
+			vector3d(1.0e8, 550.0, 0.0),
+			vector3d(0.95, -0.31, 0.0).Normalized(),
+			dropSlabY);
+		CHECK(climbOut.y >= 0.29);
+
+		// At +10 km with downward desired vector: skims parallel
+		const vector3d skim = SupercruiseController::ComputeRingClearanceDir(
+			vector3d(1.0e8, 10000.0, 0.0),
+			vector3d(0.8, -0.6, 0.0).Normalized(),
+			dropSlabY);
+		CHECK(std::abs(skim.y) < 1e-4);
+
+		// At +10 km with upward desired vector: unchanged
+		const vector3d desiredUp = vector3d(0.8, 0.6, 0.0).Normalized();
+		const vector3d keptUp = SupercruiseController::ComputeRingClearanceDir(
+			vector3d(1.0e8, 10000.0, 0.0),
+			desiredUp,
+			dropSlabY);
+		CHECK(keptUp.x == doctest::Approx(desiredUp.x));
+		CHECK(keptUp.y == doctest::Approx(desiredUp.y));
+		CHECK(keptUp.z == doctest::Approx(desiredUp.z));
+	}
+}

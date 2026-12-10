@@ -1110,7 +1110,7 @@ void WorldView::DrawSupercruiseShips()
 		if (ship->IsDead())
 			continue;
 		const bool isPlayer = (ship == Pi::player);
-		if (isPlayer && !(shipView && shipView->IsExteriorView() && ship->GetFlightState() == Ship::SUPERCRUISE))
+		if (isPlayer && !(shipView && shipView->IsExteriorView()))
 			continue;
 
 		const SupercruiseController *sc = ship->GetSupercruise();
@@ -1150,7 +1150,7 @@ void WorldView::DrawSupercruiseShips()
 			}
 		}
 
-		if (!isPlayer && !SupercruiseController::IsShipFTL(ship))
+		if (!SupercruiseController::IsShipFTL(ship))
 			continue;
 
 		const vector3d shipCamPos = ship->GetInterpPositionRelTo(camFrameId);
@@ -1184,14 +1184,10 @@ void WorldView::DrawSupercruiseShips()
 			std::log10(SupercruiseController::MAX_SPEED / SupercruiseController::MIN_SPEED),
 			0.0, 1.0);
 
-		const double distLs = dist / SupercruiseController::LIGHT_SPEED;
 		const bool isPlayerTarget = !isPlayer && (ship == Pi::player->GetCombatTarget() || ship == Pi::player->GetNavTarget());
-		float proxScale = float(Clamp(1.30 - 0.38 * std::log10(1.0 + distLs * 0.25), 0.28, 1.30));
-		float distAlpha = (distLs <= 600.0) ? 1.0f : float(Clamp(1.0 / (1.0 + std::pow((distLs - 600.0) / 2200.0, 1.35)), 0.14, 1.0));
-		if (isPlayerTarget) {
-			proxScale = std::max(proxScale, 0.55f);
-			distAlpha = std::max(distAlpha, 0.55f);
-		}
+		float proxScale = 1.0f;
+		float distAlpha = 1.0f;
+		SupercruiseController::ComputeSupercruiseGlareAttenuation(dist, isPlayerTarget, proxScale, distAlpha);
 		const float visAlpha = (inAtmosphere ? (bgVis * 0.85f) : Clamp(0.45f + 0.55f * bgVis, 0.45f, 1.0f)) * distAlpha * playerFade;
 		const float glareScale = (inAtmosphere ? 0.65f : 1.0f) * proxScale;
 
