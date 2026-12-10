@@ -391,8 +391,14 @@ local function evaluateCandidateForOfficer(officer, s, xpRequired, policeId, now
 		return nil, 0
 	end
 	local ost = patrolState[officer]
-	if ost and ost.ignoredTargets and ost.ignoredTargets[s] and now < ost.ignoredTargets[s] then
-		return nil, 0
+	local sKey = s.label
+	if ost and ost.ignoredTargets then
+		local exp = (sKey and ost.ignoredTargets[sKey]) or ost.ignoredTargets[s]
+		if exp and now < exp then
+			return nil, 0
+		elseif sKey and ost.ignoredTargets[sKey] and now >= ost.ignoredTargets[sKey] then
+			ost.ignoredTargets[sKey] = nil
+		end
 	end
 
 	local isSC = (fs == "SUPERCRUISE")
@@ -570,8 +576,10 @@ local function processOfficerTick(officer, xpRequired, policeId, now)
 
 		if st.actionKind == "wanted" then
 			if not isOfficerCombatReady(officer, st) then
-				st.ignoredTargets = st.ignoredTargets or {}
-				st.ignoredTargets[t] = now + 60.0
+				if t.label then
+					st.ignoredTargets = st.ignoredTargets or {}
+					st.ignoredTargets[t.label] = now + 60.0
+				end
 				clearOfficerState(officer, st)
 				st.mode = 'lane'
 				assignSupercruiseRoute(officer)
@@ -585,8 +593,10 @@ local function processOfficerTick(officer, xpRequired, policeId, now)
 			st.mode = 'pursue_wanted'
 			st.pursuitStartTime = st.pursuitStartTime or now
 			if (now - st.pursuitStartTime) > 180.0 and not t:IsPlayer() and officer:DistanceTo(t) > 25000.0 then
-				st.ignoredTargets = st.ignoredTargets or {}
-				st.ignoredTargets[t] = now + 90.0
+				if t.label then
+					st.ignoredTargets = st.ignoredTargets or {}
+					st.ignoredTargets[t.label] = now + 90.0
+				end
 				clearOfficerState(officer, st)
 				if officer.SetHardpointsDeployed and officer:AreHardpointsDeployed() then
 					officer:SetHardpointsDeployed(false)
@@ -599,8 +609,10 @@ local function processOfficerTick(officer, xpRequired, policeId, now)
 				if oInSC then
 					if not (officer.CanSeeShip and officer:CanSeeShip(t)) or
 						(officer.AcquireSupercruiseLock and not officer:AcquireSupercruiseLock(t)) then
-						st.ignoredTargets = st.ignoredTargets or {}
-						st.ignoredTargets[t] = now + 30.0
+						if t.label then
+							st.ignoredTargets = st.ignoredTargets or {}
+							st.ignoredTargets[t.label] = now + 30.0
+						end
 						clearOfficerState(officer, st)
 						st.mode = 'lane'
 						assignSupercruiseRoute(officer)
@@ -924,7 +936,7 @@ local onShipUndocked = function (ship, station)
 end
 
 local onShipDestroyed = function (ship, attacker)
-	if ship:IsPlayer() or attacker == nil then return end
+	if not ship or ship:IsPlayer() then return end
 
 	if ship == target then
 		target = nil
@@ -938,19 +950,33 @@ local onShipDestroyed = function (ship, attacker)
 				Comms.ImportantMessage(string.interp(l["RESTRICTIONS_ESTABLISHED_" .. Engine.rand:Integer(1, MissionUtils.getNumberOfFlavours(l, "RESTRICTIONS_ESTABLISHED"))], { ship_label = player.label }), patrol[1].label)
 			end
 		end
-	else
-		for i = #patrol, 1, -1 do
-			if patrol[i] == ship then
-				clearOfficerState(ship, patrolState[ship])
-				table.remove(patrol, i)
-				patrolState[ship] = nil
-				if attacker:isa("Ship") and attacker:IsPlayer() then
-					showMercy = false
-				end
-				break
-			elseif patrol[i] == attacker then
-				Comms.ImportantMessage(l["TARGET_DESTROYED_" .. Engine.rand:Integer(1, MissionUtils.getNumberOfFlavours(l, "TARGET_DESTROYED"))], attacker.label)
-				break
+	end
+
+	for i = #patrol, 1, -1 do
+		if patrol[i] == ship then
+			clearOfficerState(ship, patrolState[ship])
+			table.remove(patrol, i)
+			patrolState[ship] = nil
+			if attacker and attacker:isa("Ship") and attacker:IsPlayer() then
+				showMercy = false
+			end
+		elseif attacker and patrol[i] == attacker then
+			Comms.ImportantMessage(l["TARGET_DESTROYED_" .. Engine.rand:Integer(1, MissionUtils.getNumberOfFlavours(l, "TARGET_DESTROYED"))], attacker.label)
+		end
+	end
+
+	for p, st in pairs(patrolState) do
+		if st.lockedTarget == ship then
+			clearOfficerState(p, st)
+			st.mode = 'lane'
+		else
+			if st.pursuedTarget == ship then st.pursuedTarget = nil end
+			if st.scanTarget == ship then st.scanTarget = nil end
+		end
+		if st.ignoredTargets then
+			st.ignoredTargets[ship] = nil
+			if ship.label then
+				st.ignoredTargets[ship.label] = nil
 			end
 		end
 	end
@@ -1214,6 +1240,50 @@ Event.Register("onPlayerDismissPoliceEscort", function()
 	escortCooldownUntil = Game.time + 300.0
 end)
 
+local function isValidBody(obj)
+	return type(obj) == 'userdata' and obj:exists()
+end
+
+local function sanitizePatrolData()
+	local now = Game.time or 0
+	for i = #patrol, 1, -1 do
+		if not isValidBody(patrol[i]) then
+			table.remove(patrol, i)
+		end
+	end
+	for k, st in pairs(patrolState) do
+		if not isValidBody(k) or type(st) ~= 'table' then
+			patrolState[k] = nil
+		else
+			if st.lockedTarget ~= nil and not isValidBody(st.lockedTarget) then st.lockedTarget = nil end
+			if st.pursuedTarget ~= nil and not isValidBody(st.pursuedTarget) then st.pursuedTarget = nil end
+			if st.scanTarget ~= nil and not isValidBody(st.scanTarget) then st.scanTarget = nil end
+			if st.lastPort ~= nil and not isValidBody(st.lastPort) then st.lastPort = nil end
+			if type(st.ignoredTargets) == 'table' then
+				local cleaned = {}
+				for ik, exp in pairs(st.ignoredTargets) do
+					if type(exp) == 'number' and now < exp then
+						if type(ik) == 'string' then
+							cleaned[ik] = exp
+						elseif isValidBody(ik) and ik.label then
+							cleaned[ik.label] = exp
+						end
+					end
+				end
+				st.ignoredTargets = next(cleaned) and cleaned or nil
+			end
+		end
+	end
+	if target ~= nil and not isValidBody(target) then
+		target = nil
+	end
+	for k, exp in pairs(recentScans) do
+		if type(k) ~= 'string' or type(exp) ~= 'number' or now >= exp then
+			recentScans[k] = nil
+		end
+	end
+end
+
 local loaded_data
 
 local onGameStart = function ()
@@ -1227,23 +1297,14 @@ local onGameStart = function ()
 		target = loaded_data.target
 		loaded_data = nil
 	end
-	for k, _ in pairs(patrolState) do
-		if type(k) ~= 'userdata' or not k:exists() then
-			patrolState[k] = nil
-		end
-	end
-	for i = #patrol, 1, -1 do
-		local p = patrol[i]
-		if type(p) ~= 'userdata' or not p:exists() then
-			table.remove(patrol, i)
-		else
-			patrolState[p] = patrolState[p] or { mode = 'lane', lastPort = nil }
-			if p:GetFlightState() == "DOCKED" then
-				schedulePatrolUndock(p, p:GetDockedWith(), Engine.rand:Number(15, 45))
-			elseif (p.fuel or 100) <= 5 then
-				patrolState[p].emergencyRefuelUsed = nil
-				sendOfficerToRefuel(p, patrolState[p], true)
-			end
+	sanitizePatrolData()
+	for _, p in ipairs(patrol) do
+		patrolState[p] = patrolState[p] or { mode = 'lane', lastPort = nil }
+		if p:GetFlightState() == "DOCKED" then
+			schedulePatrolUndock(p, p:GetDockedWith(), Engine.rand:Number(15, 45))
+		elseif (p.fuel or 100) <= 5 then
+			patrolState[p].emergencyRefuelUsed = nil
+			sendOfficerToRefuel(p, patrolState[p], true)
 		end
 	end
 	if Game.system and ((not wasLoaded and #patrol == 0) or (wasLoaded and #patrol < 2)) then
@@ -1268,6 +1329,7 @@ local onGameEnd = function ()
 end
 
 local serialize = function ()
+	sanitizePatrolData()
 	return { patrol = patrol, patrolState = patrolState, recentScans = recentScans, showMercy = showMercy, piracy = piracy, target = target }
 end
 

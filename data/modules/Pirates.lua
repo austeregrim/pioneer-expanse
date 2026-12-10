@@ -819,6 +819,24 @@ local onGameEnd = function ()
 end
 
 local serialize = function ()
+	for ship, st in pairs(pirates) do
+		if type(ship) ~= 'userdata' or not ship:exists() or type(st) ~= 'table' then
+			pirates[ship] = nil
+		else
+			if st.target ~= nil and (type(st.target) ~= 'userdata' or not st.target:exists()) then
+				st.target = nil
+			end
+			if st.planet ~= nil and (type(st.planet) ~= 'userdata' or not st.planet:exists()) then
+				st.planet = nil
+			end
+		end
+	end
+	for i = #planets, 1, -1 do
+		local p = planets[i]
+		if type(p) ~= 'userdata' or not p:exists() then
+			table.remove(planets, i)
+		end
+	end
 	return { pirates = pirates, planets = planets, nextPlayerInterdictTime = nextPlayerInterdictTime }
 end
 
