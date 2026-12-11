@@ -17,7 +17,24 @@ local onShipFuelChanged = function (ship, state)
 		end
 	else
 		if state == "EMPTY" then
-			print(('{label} ({id}) out of fuel'):interp({label=ship.label,id=ship.shipId}))
+			local fs = "?"
+			if ship.GetFlightState then
+				local ok, val = pcall(function() return ship:GetFlightState() end)
+				if ok and val then fs = val end
+			end
+			local cmd = "?"
+			if ship.GetCurrentAICommand then
+				local ok, val = pcall(function() return ship:GetCurrentAICommand() end)
+				if ok and val then cmd = val end
+			end
+			local nearLbl = ""
+			if ship.FindNearestTo then
+				local ok, body = pcall(function() return ship:FindNearestTo("PLANET") or ship:FindNearestTo("SPACESTATION") end)
+				if ok and body and body.label then
+					nearLbl = ", near " .. body.label
+				end
+			end
+			print(('{label} ({id}) out of fuel [{fs}, {cmd}{near}]'):interp({label=ship.label,id=ship.shipId,fs=fs,cmd=cmd,near=nearLbl}))
 			Event.Queue('onShipOutOfFuel', ship)
 		end
 	end

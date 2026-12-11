@@ -242,11 +242,29 @@ function CommodityMarketWidget.New(id, title, config)
 	config.bought = config.bought or function (self, commodity, tradeamount)
 		local count = tradeamount or 1
         self.station:AddCommodityStock(commodity, -count)
+		local okSE, StockExchange = pcall(require, 'modules.Economy.StockExchange')
+		if okSE and StockExchange and StockExchange.RecordLocalCommerce then
+			StockExchange.RecordLocalCommerce({
+				kind = "PLAYER_TRADE",
+				commodity = commodity and commodity.name,
+				tons = count,
+				signedTons = count,
+			})
+		end
     end
 
     config.sold = config.sold or function (self, commodity, tradeamount)
 		local count = tradeamount or 1
         self.station:AddCommodityStock(commodity, count)
+		local okSE, StockExchange = pcall(require, 'modules.Economy.StockExchange')
+		if okSE and StockExchange and StockExchange.RecordLocalCommerce then
+			StockExchange.RecordLocalCommerce({
+				kind = "PLAYER_TRADE",
+				commodity = commodity and commodity.name,
+				tons = count,
+				signedTons = -count,
+			})
+		end
     end
 
 	config.onClickItem = config.onClickItem or function(s,e,_)

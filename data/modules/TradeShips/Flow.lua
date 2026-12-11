@@ -12,6 +12,7 @@ local Commodities = require 'Commodities'
 local Core            = require 'modules.TradeShips.Core'
 local Trader          = require 'modules.TradeShips.Trader'
 local ShipRegistry    = require 'modules.ShipRegistry.ShipRegistry'
+local ShipBuilder     = require 'modules.MissionUtils.ShipBuilder'
 local UniverseOptions = require 'UniverseOptions'
 
 local Flow = {}
@@ -796,7 +797,7 @@ Flow.spawnInitialShips = function()
 	end
 	if #miningSites > 0 and #port_summary > 0 then
 		local numMiners = math.clamp(#miningSites * 2, 2, 6)
-		local minerHulls = { "dsminer", "kanara" }
+		local minerHulls = { "dsminer", "molamola", "molaramsayi" }
 		for _ = 1, numMiners do
 			local hull = minerHulls[Engine.rand:Integer(1, #minerHulls)]
 			local site = miningSites[Engine.rand:Integer(1, #miningSites)]
@@ -858,6 +859,9 @@ Flow.reconcileTrafficOnLoad = function()
 		if type(ship) ~= 'userdata' or not ship:exists() then
 			Core.ships[ship] = nil
 		else
+			if ShipBuilder and ShipBuilder.EnsureReactorPower then
+				ShipBuilder.EnsureReactorPower(ship)
+			end
 			if trader.assignment and trader.assignment.type == 'mining' then
 				local ref = trader.assignment.refinery
 				if not (ref and ref:exists() and Trader.isStarportAcceptableForShip(ref, ship)) then
@@ -1037,9 +1041,11 @@ Flow.processHangars = function()
 	end
 	shuffleArray(orderedPorts)
 
+	local maxLaunch = 6
+
 	local launched = 0
 	for _, port in ipairs(orderedPorts) do
-		if totalActive >= maxShips or launched >= 6 then break end
+		if totalActive >= maxShips or launched >= maxLaunch then break end
 		if port and port:exists() and (port.freeDocks or 0) >= 2 and port.path then
 			local readyList = ShipRegistry.GetHangarReadyShips(Game.system, port.path.bodyIndex, Game.time)
 			if #readyList > 0 then
@@ -1088,7 +1094,7 @@ Flow.recoverIdleTraders = function()
 				if ship.AreHardpointsDeployed and ship:AreHardpointsDeployed() then
 					ship:SetHardpointsDeployed(false)
 				end
-				local port = Trader.getNearestStarport(ship, nil)
+				local port = Trader.getNearestOrbitalStarport(ship, nil) or Trader.getNearestStarport(ship, nil)
 				if port and port:exists() then
 					trader.assignment = nil
 					trader.status = 'refueling'
@@ -1097,47 +1103,93 @@ Flow.recoverIdleTraders = function()
 					trader.fnc = nil
 					ship:AIDockWith(port)
 				end
-			elseif trader.fnc == nil and ship.GetCurrentAICommand then
-				if fs ~= 'DOCKED' and fs ~= 'DOCKING' and fs ~= 'UNDOCKING' and fs ~= 'HYPERSPACE' and ship:GetCurrentAICommand() == 'CMD_NONE' then
-					if trader.status == 'inbound' or trader.status == 'refueling' then
-						if trader.assignment and trader.assignment.type == 'mining' then
-							Trader.assignTask(ship, Game.time + Engine.rand:Number(10, 25), 'doReturnFromMining')
+			else
+				if fs == 'FLYING' then
+					local refBody = (trader.starport and trader.starport:exists() and trader.starport) or primaryStar
+					local curDist = refBody and ship:DistanceTo(refBody) or 0
+					if trader.watchdogTime == nil or trader.watchdogRef ~= refBody or curDist < (trader.watchdogDist or math.huge) - 2000 then
+						trader.watchdogTime = Game.time
+						trader.watchdogDist = curDist
+						trader.watchdogFuel = fuelPct
+						trader.watchdogRef = refBody
+					elseif (Game.time - trader.watchdogTime) >= 1200 or ((trader.watchdogFuel or fuelPct) - fuelPct) >= 15 then
+						if ship.AreHardpointsDeployed and ship:AreHardpointsDeployed() then
+							ship:SetHardpointsDeployed(false)
+						end
+						ship:CancelAI()
+						trader.watchdogTime = nil
+						trader.watchdogDist = nil
+						trader.watchdogFuel = nil
+						trader.watchdogRef = nil
+						trader.stuckRecoveries = (trader.stuckRecoveries or 0) + 1
+						local altPort = Trader.getNearestOrbitalStarport(ship, trader.starport)
+						if (trader.stuckRecoveries or 0) <= 1 and altPort and altPort:exists() then
+							trader.assignment = nil
+							trader.status = 'inbound'
+							trader.starport = altPort
+							trader.delay = nil
+							trader.fnc = nil
+							ship:AIDockWith(altPort)
 						else
-							local port = trader.starport
-							if not (port and port:exists() and Trader.isStarportAcceptableForShip(port, ship)) then
-								port = Trader.getNearestStarport(ship, port)
+							trader.status = 'outbound'
+							trader.starport = nil
+							trader.assignment = nil
+							trader.delay = nil
+							trader.fnc = nil
+							if primaryStar and primaryStar:exists() and ship:DistanceTo(primaryStar) > 1.0e8 then
+								ship:AIFlyTo(primaryStar)
 							end
-							if port and port:exists() and Trader.isStarportAcceptableForShip(port, ship) then
-								trader.starport = port
-								ship:AIDockWith(port)
+							Trader.assignTask(ship, Game.time + Engine.rand:Number(10, 20), 'hyperjumpAtDistance')
+						end
+					end
+				else
+					trader.watchdogTime = nil
+					trader.watchdogDist = nil
+					trader.watchdogFuel = nil
+					trader.watchdogRef = nil
+				end
+				if trader.fnc == nil and ship.GetCurrentAICommand then
+					if fs ~= 'DOCKED' and fs ~= 'DOCKING' and fs ~= 'UNDOCKING' and fs ~= 'HYPERSPACE' and ship:GetCurrentAICommand() == 'CMD_NONE' then
+						if trader.status == 'inbound' or trader.status == 'refueling' then
+							if trader.assignment and trader.assignment.type == 'mining' then
+								Trader.assignTask(ship, Game.time + Engine.rand:Number(10, 25), 'doReturnFromMining')
+							else
+								local port = trader.starport
+								if not (port and port:exists() and Trader.isStarportAcceptableForShip(port, ship)) then
+									port = Trader.getNearestStarport(ship, port)
+								end
+								if port and port:exists() and Trader.isStarportAcceptableForShip(port, ship) then
+									trader.starport = port
+									ship:AIDockWith(port)
+								else
+									trader.status = 'outbound'
+									trader.starport = nil
+								end
+							end
+						elseif trader.status == 'departing' then
+							if trader.assignment and trader.assignment.type == 'mining' and trader.assignment.site and trader.assignment.site:exists() then
+								trader.status = 'inbound'
+								ship:AIFlyTo(trader.assignment.site)
+								Trader.assignTask(ship, Game.time + Engine.rand:Number(60, 120), 'doReturnFromMining')
+							elseif trader.assignment and trader.assignment.type == 'interstation' and trader.assignment.to and trader.assignment.to:exists()
+								and Trader.isStarportAcceptableForShip(trader.assignment.to, ship) then
+								trader.status = 'inbound'
+								trader.starport = trader.assignment.to
+								ship:AIDockWith(trader.assignment.to)
 							else
 								trader.status = 'outbound'
 								trader.starport = nil
 							end
+						elseif trader.status == 'orbit' then
+							Trader.assignTask(ship, Game.time + Engine.rand:Number(10, 25), 'doRedock')
 						end
-					elseif trader.status == 'departing' then
-						if trader.assignment and trader.assignment.type == 'mining' and trader.assignment.site and trader.assignment.site:exists() then
-							trader.status = 'inbound'
-							ship:AIFlyTo(trader.assignment.site)
-							Trader.assignTask(ship, Game.time + Engine.rand:Number(60, 120), 'doReturnFromMining')
-						elseif trader.assignment and trader.assignment.type == 'interstation' and trader.assignment.to and trader.assignment.to:exists()
-							and Trader.isStarportAcceptableForShip(trader.assignment.to, ship) then
-							trader.status = 'inbound'
-							trader.starport = trader.assignment.to
-							ship:AIDockWith(trader.assignment.to)
-						else
-							trader.status = 'outbound'
-							trader.starport = nil
-						end
-					elseif trader.status == 'orbit' then
-						Trader.assignTask(ship, Game.time + Engine.rand:Number(10, 25), 'doRedock')
-					end
 
-					if trader.status == 'outbound' and trader.fnc == nil then
-						if primaryStar and primaryStar:exists() and ship:DistanceTo(primaryStar) > 1.0e8 then
-							ship:AIFlyTo(primaryStar)
+						if trader.status == 'outbound' and trader.fnc == nil then
+							if primaryStar and primaryStar:exists() and ship:DistanceTo(primaryStar) > 1.0e8 then
+								ship:AIFlyTo(primaryStar)
+							end
+							Trader.assignTask(ship, Game.time + Engine.rand:Number(10, 20), 'hyperjumpAtDistance')
 						end
-						Trader.assignTask(ship, Game.time + Engine.rand:Number(10, 20), 'hyperjumpAtDistance')
 					end
 				end
 			end

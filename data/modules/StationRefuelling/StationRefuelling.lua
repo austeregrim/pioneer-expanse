@@ -26,6 +26,10 @@ local onShipDocked = function (ship, station)
 		if drive and drive.SetFuel and drive.GetMaxFuel then
 			drive:SetFuel(ship, drive:GetMaxFuel())
 		end
+		local okSE, StockExchange = pcall(require, 'modules.Economy.StockExchange')
+		if okSE and StockExchange and StockExchange.RecordLocalCommerce then
+			StockExchange.RecordLocalCommerce({ kind = "REFUEL", tons = 4 })
+		end
 		return
 	end
 end
@@ -50,6 +54,10 @@ local onPlayerDocked = function(player, station)
 		local okTax, TaxAuthority = pcall(require, 'modules.Economy.TaxAuthority')
 		if okTax and TaxAuthority and TaxAuthority.RecordOperatingExpense then
 			TaxAuthority.RecordOperatingExpense(fee, "FUEL", "Flagship Refuelling")
+		end
+		local okSE, StockExchange = pcall(require, 'modules.Economy.StockExchange')
+		if okSE and StockExchange and StockExchange.RecordLocalCommerce then
+			StockExchange.RecordLocalCommerce({ kind = "REFUEL", tons = math.max(2, fee * 2), isPlayer = true })
 		end
 	end
 end

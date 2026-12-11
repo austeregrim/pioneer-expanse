@@ -222,6 +222,20 @@ function PowerBudget.Compute(source, hardpointsDeployed, hullId)
 	}
 end
 
+local function resolveHyperdriveGrade(eq)
+	if not eq then return 0 end
+	if type(eq.fsd_grade) == "number" and eq.fsd_grade > 0 then
+		return math.floor(eq.fsd_grade)
+	end
+	local id = type(eq.id) == "string" and eq.id or ""
+	if id:match("hyperdrive_mil") then return 6 end
+	if id:match("_a$") then return 5 end
+	if id:match("_b$") then return 4 end
+	if id:match("_c$") then return 3 end
+	if id:match("retrofit") then return 1 end
+	return 2
+end
+
 --- Apply computed power budget and offline flags onto a live Ship + GunManager.
 ---@param ship Ship
 function PowerBudget.Recalculate(ship)
@@ -233,6 +247,7 @@ function PowerBudget.Recalculate(ship)
 	local gunManager = ship:GetComponent("GunManager")
 
 	local fsdOff = false
+	local fsdGrade = 0
 	local ecmOff = false
 	local pdOff = false
 	local chaffOff = false
@@ -255,6 +270,7 @@ function PowerBudget.Recalculate(ship)
 			gunManager:SetWeaponPowerOffline(info.slotId, info.offline)
 		elseif slotTypeMatches(st, "hyperdrive") or slotTypeMatches(st, "internal.hyperdrive") then
 			if info.offline then fsdOff = true end
+			fsdGrade = math.max(fsdGrade, resolveHyperdriveGrade(eq))
 		elseif slotTypeMatches(st, "thruster") then
 			thrusterCount = thrusterCount + 1
 			if not info.offline then
@@ -296,8 +312,10 @@ function PowerBudget.Recalculate(ship)
 		equipSet:SyncPoweredCapabilities()
 	end
 
+	ship:setprop("fsd_grade_cap", fsdGrade)
+
 	if ship.SetPowerOfflineState then
-		ship:SetPowerOfflineState(fsdOff, shieldMult, ecmOff, pdOff, chaffOff, hsOff, result.thermalMult or 1.0, thrusterOff, sensorOff)
+		ship:SetPowerOfflineState(fsdOff, shieldMult, ecmOff, pdOff, chaffOff, hsOff, result.thermalMult or 1.0, thrusterOff, sensorOff, result.poweredDrawMW or 0.0)
 	end
 
 	if ship.IsPlayer and ship:IsPlayer() then
@@ -328,8 +346,17 @@ end)
 
 Event.Register("onGameStart", function()
 	local Game = require 'Game'
+	local Space = require 'Space'
 	if Game.player then
 		PowerBudget.Recalculate(Game.player)
+	end
+	local ok, ships = pcall(Space.GetBodies, "Ship")
+	if ok and type(ships) == "table" then
+		for _, s in ipairs(ships) do
+			if s and s:exists() and s ~= Game.player then
+				PowerBudget.Recalculate(s)
+			end
+		end
 	end
 end)
 

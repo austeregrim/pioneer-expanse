@@ -713,7 +713,8 @@ static int l_ship_set_power_offline_state(lua_State *l)
 	float thermalMult = float(luaL_optnumber(l, 8, 1.0));
 	bool thrusterOff = lua_toboolean(l, 9);
 	bool sensorOff = lua_toboolean(l, 10);
-	s->SetPowerOfflineState(fsdOff, shieldMult, ecmOff, pdOff, chaffOff, hsOff, thermalMult, thrusterOff, sensorOff);
+	float poweredDrawMW = float(luaL_optnumber(l, 11, 0.0));
+	s->SetPowerOfflineState(fsdOff, shieldMult, ecmOff, pdOff, chaffOff, hsOff, thermalMult, thrusterOff, sensorOff, poweredDrawMW);
 	return 0;
 }
 
@@ -1931,6 +1932,13 @@ static int l_ship_get_supercruise_speed(lua_State *l)
 	return 1;
 }
 
+static int l_ship_get_supercruise_fuel_burn_rate(lua_State *l)
+{
+	Ship *s = LuaObject<Ship>::CheckFromLua(1);
+	LuaPush(l, s->GetSupercruise() ? s->GetSupercruise()->GetFuelBurnRateTonsPerHour() : 0.0);
+	return 1;
+}
+
 static int l_ship_get_supercruise_max_env_speed(lua_State *l)
 {
 	Ship *s = LuaObject<Ship>::CheckFromLua(1);
@@ -2784,6 +2792,7 @@ void LuaObject<Ship>::RegisterClass()
 		{ "GetSupercruiseThrottle", l_ship_get_supercruise_throttle },
 		{ "SetSupercruiseThrottle", l_ship_set_supercruise_throttle },
 		{ "GetSupercruiseSpeed", l_ship_get_supercruise_speed },
+		{ "GetSupercruiseFuelBurnRate", l_ship_get_supercruise_fuel_burn_rate },
 		{ "GetSupercruiseMaxEnvSpeed", l_ship_get_supercruise_max_env_speed },
 		{ "GetSupercruiseDesiredSpeed", l_ship_get_supercruise_desired_speed },
 		{ "GetSupercruiseGravityStrain", l_ship_get_supercruise_gravity_strain },

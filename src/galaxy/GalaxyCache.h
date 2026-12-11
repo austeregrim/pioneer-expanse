@@ -8,9 +8,11 @@
 #include "RefCounted.h"
 #include "galaxy/SystemPath.h"
 #include <functional>
+#include <list>
 #include <map>
 #include <memory>
 #include <set>
+#include <utility>
 #include <vector>
 
 class GalaxyGenerator;
@@ -85,8 +87,10 @@ public:
 
 private:
 	static const unsigned CACHE_JOB_SIZE = 100;
+	static const size_t PIN_CACHE_SIZE;
 
 	void AddToCache(std::vector<RefCountedPtr<T>> &objects);
+	void PinInCache(const SystemPath &path, const RefCountedPtr<T> &obj);
 	bool HasCached(const SystemPath &path) const;
 	void RemoveFromAttic(const SystemPath &path);
 
@@ -115,6 +119,11 @@ private:
 	AtticMap m_attic; // Those contains non-refcounted pointers which are kept alive by RefCountedPtrs in slave caches
 		// or elsewhere. The Sector destructor ensures that it is removed from here.
 		// This ensures, that there is only ever one object for each Sector.
+
+	using PinEntry = std::pair<SystemPath, RefCountedPtr<T>>;
+	using PinList = std::list<PinEntry>;
+	PinList m_pinList;
+	std::map<SystemPath, typename PinList::iterator, CompareT> m_pinIndex;
 
 	unsigned long long m_cacheHits;
 	unsigned long long m_cacheHitsSlave;

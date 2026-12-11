@@ -677,6 +677,25 @@ function EquipSet:SyncPoweredCapabilities()
 	end
 end
 
+function EquipSet:BeginBatch()
+	self._batchDepth = (self._batchDepth or 0) + 1
+end
+
+function EquipSet:EndBatch()
+	local depth = self._batchDepth or 0
+	if depth <= 0 then return end
+	self._batchDepth = depth - 1
+	if self._batchDepth == 0 and self._batchDirty then
+		self._batchDirty = false
+		self:SyncPoweredCapabilities()
+		self.ship:UpdateEquipStats()
+		local okPB, PowerBudget = pcall(require, 'PowerBudget')
+		if okPB and PowerBudget and PowerBudget.Recalculate then
+			PowerBudget.Recalculate(self.ship)
+		end
+	end
+end
+
 -- Update ship properties after installing an equipment item
 ---@param equipment EquipType
 ---@private
@@ -698,10 +717,6 @@ function EquipSet:_InstallInternal(equipment)
 		end
 	end
 
-	if hasPoweredCaps then
-		self:SyncPoweredCapabilities()
-	end
-
 	if equipment.provides_slots then
 		local baseId = tostring(self.cache[equipment]) .. "##"
 		for _, slot in pairs(equipment.provides_slots) do
@@ -711,6 +726,15 @@ function EquipSet:_InstallInternal(equipment)
 			self.slotCache[slotId] = slot
 			self.idCache[slot] = slotId
 		end
+	end
+
+	if (self._batchDepth or 0) > 0 then
+		self._batchDirty = true
+		return
+	end
+
+	if hasPoweredCaps then
+		self:SyncPoweredCapabilities()
 	end
 
 	self.ship:UpdateEquipStats()
@@ -749,6 +773,11 @@ function EquipSet:_RemoveInternal(equipment)
 				hasPoweredCaps = true
 			end
 		end
+	end
+
+	if (self._batchDepth or 0) > 0 then
+		self._batchDirty = true
+		return
 	end
 
 	if hasPoweredCaps then

@@ -82,6 +82,9 @@ local function equipPoliceLoadout(ship, system)
 	if ship.UpdateEquipStats then
 		ship:UpdateEquipStats()
 	end
+	if ShipBuilder.EnsureReactorPower then
+		ShipBuilder.EnsureReactorPower(ship)
+	end
 end
 
 local function getPatrolHubCandidates(ship, currentPort)
@@ -470,6 +473,56 @@ local function processOfficerTick(officer, xpRequired, policeId, now)
 		if sendOfficerToRefuel(officer, st, fuelPct <= 0.1) then
 			return
 		end
+	end
+	if ofs == "FLYING" then
+		local stars = Game.system and Game.system:GetStars()
+		local primaryStar = stars and stars[1] and stars[1].body
+		local refBody = (st.lastPort and st.lastPort:exists() and st.lastPort) or primaryStar
+		local curDist = refBody and officer:DistanceTo(refBody) or 0
+		if st.watchdogTime == nil or st.watchdogRef ~= refBody or curDist < (st.watchdogDist or math.huge) - 2000 then
+			st.watchdogTime = now
+			st.watchdogDist = curDist
+			st.watchdogFuel = fuelPct
+			st.watchdogRef = refBody
+		elseif (now - st.watchdogTime) >= 1200 or ((st.watchdogFuel or fuelPct) - fuelPct) >= 15 then
+			local badTarget = st.pursuedTarget or st.lockedTarget
+			if badTarget and badTarget:exists() and badTarget.label then
+				st.ignoredTargets = st.ignoredTargets or {}
+				st.ignoredTargets[badTarget.label] = now + 90.0
+			end
+			clearOfficerState(officer, st)
+			st.watchdogTime = nil
+			st.watchdogDist = nil
+			st.watchdogFuel = nil
+			st.watchdogRef = nil
+			if st.mode == 'refueling' then
+				local altPort = findAcceptableRefuelPort(officer)
+				if altPort and altPort == st.lastPort then
+					for _, path in ipairs(Game.system:GetStationPaths() or {}) do
+						local body = Space.GetBody(path.bodyIndex)
+						if body and body ~= st.lastPort and body.type == "STARPORT_ORBITAL" and isPortAcceptableForOfficer(body, officer) then
+							altPort = body
+							break
+						end
+					end
+				end
+				if altPort and altPort:exists() then
+					st.lastPort = altPort
+					officer:AIDockWith(altPort)
+				else
+					st.mode = 'lane'
+					assignSupercruiseRoute(officer)
+				end
+			else
+				sendOfficerToRefuel(officer, st, false)
+			end
+			return
+		end
+	else
+		st.watchdogTime = nil
+		st.watchdogDist = nil
+		st.watchdogFuel = nil
+		st.watchdogRef = nil
 	end
 	if st.mode == 'refueling' then
 		if officer.GetCurrentAICommand and officer:GetCurrentAICommand() == "CMD_NONE" then
@@ -940,6 +993,10 @@ local onShipDestroyed = function (ship, attacker)
 
 	if ship == target then
 		target = nil
+		local okSE, StockExchange = pcall(require, 'modules.Economy.StockExchange')
+		if okSE and StockExchange and StockExchange.RecordLocalCommerce then
+			StockExchange.RecordLocalCommerce({ kind = "SECURITY_KILL", count = 1 })
+		end
 		if piracy then
 			piracy = false
 			local player = Game.player
@@ -1259,6 +1316,7 @@ local function sanitizePatrolData()
 			if st.pursuedTarget ~= nil and not isValidBody(st.pursuedTarget) then st.pursuedTarget = nil end
 			if st.scanTarget ~= nil and not isValidBody(st.scanTarget) then st.scanTarget = nil end
 			if st.lastPort ~= nil and not isValidBody(st.lastPort) then st.lastPort = nil end
+			if st.watchdogRef ~= nil and not isValidBody(st.watchdogRef) then st.watchdogRef = nil end
 			if type(st.ignoredTargets) == 'table' then
 				local cleaned = {}
 				for ik, exp in pairs(st.ignoredTargets) do

@@ -4,8 +4,10 @@
 #include "DynamicBody.h"
 
 #include "Frame.h"
+#include "Game.h"
 #include "GameSaveError.h"
 #include "JsonUtils.h"
+#include "Pi.h"
 #include "Planet.h"
 #include "Space.h"
 #include "collider/CollisionContact.h"
@@ -217,6 +219,15 @@ void DynamicBody::CalcExternalForce()
 			m_atmosForce = f1g;
 		else
 			m_atmosForce = fAtmoForce;
+
+		if (Pi::game && double(Pi::game->GetTimeStep()) > 0.05 && m_atmosForce.LengthSqr() > 1e-12) {
+			const double speed = m_vel.Length();
+			const double dragDv = m_atmosForce.Length() * double(Pi::game->GetTimeStep()) / m_mass;
+			if (dragDv > speed) {
+				const double scale = (speed > 1e-9) ? (speed / dragDv) : 0.0;
+				m_atmosForce *= scale;
+			}
+		}
 
 		m_externalForce += m_atmosForce;
 	} else

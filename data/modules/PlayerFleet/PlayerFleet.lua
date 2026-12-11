@@ -2812,9 +2812,20 @@ local function recordFleetMarketImpact(stationPath, commName, deltaTons, now, st
 	if not stationPath or not commName or not deltaTons or deltaTons == 0 then return end
 	local tNow = now or Game.time or 0
 	local sysPop = nil
+	local sysName = nil
 	local okS, sbody = pcall(function() return stationPath:GetSystemBody() end)
 	if okS and sbody and sbody.system then
 		sysPop = sbody.system.population
+		sysName = sbody.system.name
+	end
+	local okSE, StockExchange = pcall(require, 'modules.Economy.StockExchange')
+	if okSE and StockExchange and StockExchange.RecordLocalCommerce then
+		StockExchange.RecordLocalCommerce({
+			system = sysName,
+			kind = "FLEET_TRADE",
+			commodity = commName,
+			tons = math.abs(deltaTons),
+		})
 	end
 
 	fleetState.marketSaturation = fleetState.marketSaturation or {}

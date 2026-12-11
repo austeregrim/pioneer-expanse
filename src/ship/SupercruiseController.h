@@ -21,7 +21,8 @@ public:
 	static constexpr double LIGHT_SPEED = 299792458.0;        // 1c in m/s
 	static constexpr double MIN_SPEED = 30000.0;              // 30 km/s (0.0001c)
 	static constexpr double MIN_ENGAGE_SPEED = 350.0;         // 350 m/s minimum sublight engagement speed
-	static constexpr double MAX_SPEED = 2001.0 * LIGHT_SPEED; // 2,001c in m/s
+	static constexpr double AGILITY_REF_SPEED = 2001.0 * LIGHT_SPEED; // Reference speed for rotational agility scaling
+	static constexpr double MAX_SPEED = 1000000.0 * LIGHT_SPEED; // 1,000,000c numeric safety ceiling (gravity wells govern speed)
 	static constexpr double SAFE_DISENGAGE_DIST = 350000.0;   // 350 km
 	static constexpr double SAFE_DISENGAGE_SPEED = 1000000.0; // 1,000 km/s
 	static constexpr double SUBLIGHT_AUTOPILOT_MAX_DIST = 2500000.0; // 2,500 km (covers safe drop-in envelope + approach buffer)
@@ -69,6 +70,16 @@ public:
 		ASSIST_ORBIT_SCAN = 1
 	};
 
+	struct AgilityRates {
+		double pitchRate = 0.88;
+		double yawRate = 0.32;
+		double rollRate = 1.95;
+		double hullFactor = 1.0;
+		double fsdFactor = 1.0;
+		double throttleFactor = 1.0;
+		double envFactor = 1.0;
+	};
+
 	SupercruiseController(Ship *ship);
 	~SupercruiseController() = default;
 
@@ -88,7 +99,7 @@ public:
 		m_lockedShipIndex = 0;
 	}
 	Ship *GetLockedShip() const { return m_lockedShip; }
-	void ComputeAISteering(const vector3d &targetPosRelToShip, const Body *targetBody, vector3d &outAngInput, double &outThrottle) const;
+	void ComputeAISteering(const vector3d &targetPosRelToShip, const Body *targetBody, vector3d &outAngInput, double &outThrottle, vector3d *outDesiredDir = nullptr) const;
 
 	// State queries
 	bool IsActive() const;
@@ -123,6 +134,7 @@ public:
 	double GetSpeedCap() const { return m_speedCap; }
 	void SetSpeedCap(double maxSpeed) { m_speedCap = (maxSpeed > 0.0) ? maxSpeed : 0.0; }
 	double GetGravityStrain() const { return m_gravityStrain; }
+	AgilityRates GetCurrentAgilityRates() const;
 
 	// Target telemetry & Safe Disengage
 	bool IsSafeDisengageReady() const { return m_safeDisengageReady; }
@@ -173,6 +185,7 @@ public:
 	bool IsFuelScoopUnscoopable() const { return m_fuelScoopUnscoopable; }
 	double GetFuelScoopRate() const { return m_fuelScoopRate; }
 	double GetFuelScoopProximity() const { return m_fuelScoopProximity; }
+	double GetFuelBurnRateTonsPerHour() const;
 
 	// Recent root-frame trajectory samples for curved FTL motion-blur trails
 	static constexpr size_t MAX_TRAIL_SAMPLES = 12;
@@ -207,6 +220,13 @@ public:
 	// Compute exclusion zone radius (in meters) from body center
 	static double GetExclusionZoneRadius(const Body *body);
 	static double GetExclusionZoneRadiusAtDir(const Body *body, const vector3d &unitDirInBodyFrame);
+
+	static inline double ComputeNpcHighAccelSafeRange(double speedBeforeDrop, double timeStep, bool isPlayer)
+	{
+		if (isPlayer || timeStep <= 0.25)
+			return SAFE_DISENGAGE_DIST;
+		return std::max(SAFE_DISENGAGE_DIST, std::max(0.0, speedBeforeDrop) * timeStep * 1.15);
+	}
 
 	// Pure Supercruise Assist math helpers (inline so unit tests link without Pi/GuiApplication)
 	static inline double ComputeSafeSurveyOrbitRadius(
@@ -317,6 +337,36 @@ public:
 	}
 
 	// Advance Supercruise speed for one timestep, smoothly ramping from sublight entry speed through MIN_SPEED
+	static inline double ComputeSupercruiseFuelBurnRateTonsPerHour(double poweredDrawMW, double hullMassTons)
+	{
+		const double effectiveMW = (poweredDrawMW > 0.1)
+			? poweredDrawMW
+			: std::clamp(4.0 + std::sqrt(std::max(1.0, hullMassTons)) * 1.4, 4.0, 50.0);
+		return std::clamp(0.25 + 0.075 * effectiveMW, 0.30, 6.0);
+	}
+
+	static inline double ComputeStarGravityWellSpeedLimit(double effectiveH_ls)
+	{
+		const double h = std::max(0.0, effectiveH_ls);
+		double v = 100000.0;
+		if (h <= 1.0) {
+			v = 100000.0 + 900000.0 * h;
+		} else if (h <= 8.0) {
+			v = 1000000.0 + (LIGHT_SPEED - 1000000.0) * (h - 1.0) / 7.0;
+		} else if (h <= 50.0) {
+			const double frac = (h - 8.0) / 42.0;
+			v = LIGHT_SPEED + 24.0 * LIGHT_SPEED * frac;
+		} else {
+			const double outerLs = h - 50.0;
+			if (outerLs <= 1000.0) {
+				v = 25.0 * LIGHT_SPEED + LIGHT_SPEED * (0.65 * outerLs);
+			} else {
+				v = 675.0 * LIGHT_SPEED + LIGHT_SPEED * (15.0 * std::pow(outerLs - 1000.0, 0.60));
+			}
+		}
+		return std::clamp(v, 100000.0, MAX_SPEED);
+	}
+
 	static inline double StepSpeed(double currentSpeed, double desiredSpeed, double throttle, double gravityStrain, bool inBlueZoneOrAssist, float timeStep)
 	{
 		const double clampedDesired = std::clamp(desiredSpeed, MIN_SPEED, MAX_SPEED);
@@ -648,6 +698,75 @@ public:
 
 		ioCapture = std::clamp(ioCapture, 0.0, 1.0);
 		ioEscape = std::clamp(ioEscape, 0.0, 1.0);
+	}
+
+	static inline AgilityRates ComputeAgilityRates(
+		double hullMassTons,
+		int installedHyperclass,
+		int fsdGrade,
+		double throttle,
+		double speed,
+		double gravityStrain,
+		bool inInterdiction)
+	{
+		static constexpr double BASE_PITCH_RATE = 0.88; // rad/s (~50.4 deg/s)
+		static constexpr double BASE_YAW_RATE   = 0.32; // rad/s (~18.3 deg/s; roll-into-turn ~2.75x faster)
+		static constexpr double BASE_ROLL_RATE  = 1.95; // rad/s (~111.7 deg/s)
+
+		// 1. Hull warp-bubble inertia (pure hull mass; zero thruster influence)
+		const double clampedMass = std::max(8.0, hullMassTons);
+		const double hullFactor = std::clamp(std::pow(45.0 / clampedMass, 0.24), 0.52, 1.38);
+
+		// 2. FSD grade & class-to-hull-mass margin (pure FSD; zero thruster influence)
+		double gradeMult = 1.00;
+		if (fsdGrade == 1)      gradeMult = 0.96; // Retrofit
+		else if (fsdGrade == 3) gradeMult = 1.07; // Grade C
+		else if (fsdGrade == 4) gradeMult = 1.14; // Grade B
+		else if (fsdGrade == 5) gradeMult = 1.22; // Grade A
+		else if (fsdGrade >= 6) gradeMult = 1.28; // Military
+
+		double classMargin = 0.0;
+		if (installedHyperclass > 0) {
+			const double expectedClass = 1.0 + std::log2(std::max(hullMassTons, 15.0) / 15.0) * 0.72;
+			classMargin = std::clamp((double(installedHyperclass) - expectedClass) * 0.06, -0.05, 0.12);
+		}
+		const double fsdFactor = std::clamp(gradeMult * (1.0 + classMargin), 0.90, 1.40);
+		const double fsdStab = std::clamp((fsdFactor - 1.0) * 1.25, 0.0, 0.50);
+
+		// 3. Elite Dangerous throttle blue-zone curve aligned with HUD [0.65, 0.80]
+		const double thr = std::clamp(throttle, 0.0, 1.0);
+		double throttleFactor = 1.25;
+		if (thr < 0.65) {
+			const double u = thr / 0.65;
+			const double s = 0.5 - 0.5 * std::cos(u * M_PI);
+			throttleFactor = 0.72 + (1.25 - 0.72) * s;
+		} else if (thr > 0.80) {
+			const double u = (thr - 0.80) / 0.20;
+			const double s = 0.5 - 0.5 * std::cos(u * M_PI);
+			throttleFactor = 1.25 - (1.25 - 0.78) * s;
+		}
+		// Keep roll snappy even off the blue zone so rolling into turns stays responsive
+		const double rollThrottleFactor = 0.5 + 0.5 * throttleFactor;
+
+		// 4. Gentle high-FTL & gravity-well warp stiffness (mitigated by upgraded FSD)
+		const double speedNorm = std::clamp(
+			std::log10(std::max(speed, MIN_SPEED) / MIN_SPEED) / std::log10(AGILITY_REF_SPEED / MIN_SPEED),
+			0.0, 1.0);
+		const double speedPenalty = (inInterdiction ? 0.06 : 0.12) * speedNorm;
+		const double clampedStrain = std::clamp(gravityStrain, 0.0, 1.0);
+		const double gravPenalty = (inInterdiction ? 0.07 : 0.14) * clampedStrain * (1.0 - fsdStab);
+		const double envFactor = std::clamp(1.0 - speedPenalty - gravPenalty, 0.72, 1.0);
+
+		const double shipFactor = hullFactor * fsdFactor;
+		AgilityRates out;
+		out.hullFactor = hullFactor;
+		out.fsdFactor = fsdFactor;
+		out.throttleFactor = throttleFactor;
+		out.envFactor = envFactor;
+		out.pitchRate = BASE_PITCH_RATE * shipFactor * throttleFactor * envFactor;
+		out.yawRate   = BASE_YAW_RATE   * shipFactor * throttleFactor * envFactor;
+		out.rollRate  = BASE_ROLL_RATE  * shipFactor * rollThrottleFactor * (0.5 + 0.5 * envFactor);
+		return out;
 	}
 
 private:

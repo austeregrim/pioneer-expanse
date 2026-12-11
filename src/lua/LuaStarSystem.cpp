@@ -427,7 +427,10 @@ static int l_starsystem_get_nearby_system_paths(lua_State *l)
 						continue;
 
 					const Sector::System &secSys = sec->m_systems[idx];
-					if (inhabitableOnly && secSys.GetExplored() != StarSystem::eEXPLORED_AT_START && secSys.GetCustomSystem() == nullptr)
+					if (inhabitableOnly &&
+						secSys.GetPopulation() <= fixed(0) &&
+						secSys.GetExplored() != StarSystem::eEXPLORED_AT_START &&
+						secSys.GetCustomSystem() == nullptr)
 						continue;
 
 					const float dSqr = isVoid

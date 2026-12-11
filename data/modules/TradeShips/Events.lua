@@ -34,6 +34,17 @@ Event.Register("onGameStart", onGameStart)
 
 local function divertOutbound(ship, trader)
 	if not ship or not ship:exists() or not trader then return end
+	if not ship:GetInstalledHyperdrive() then
+		local altPort = Core.params and Trader.getNearestStarport(ship, nil)
+		if altPort and altPort:exists() and Trader.isStarportAcceptableForShip(altPort, ship) then
+			trader.status = 'inbound'
+			trader.starport = altPort
+			trader.assignment = nil
+			ship:CancelAI()
+			ship:AIDockWith(altPort)
+			return
+		end
+	end
 	trader.status = 'outbound'
 	trader.starport = nil
 	trader.assignment = nil
@@ -139,6 +150,11 @@ onShipDocked = function (ship, starport)
 	trader.route = nil
 	trader.assignment = nil
 	trader.emergencyRefuelUsed = nil
+	trader.stuckRecoveries = nil
+	trader.watchdogTime = nil
+	trader.watchdogDist = nil
+	trader.watchdogFuel = nil
+	trader.watchdogRef = nil
 	Core.log:add(ship, 'Docked with '..starport.label)
 
 	if trader.status == 'fleeing' then
@@ -156,9 +172,26 @@ onShipDocked = function (ship, starport)
 	---@type CargoManager
 	local cargoMgr = ship:GetComponent('CargoManager')
 
+	local okSE, StockExchange = pcall(require, 'modules.Economy.StockExchange')
+	local commerceKind = trader.fromMining and "NPC_MINE" or "NPC_TRADE"
+	trader.fromMining = nil
+
+	local recordedAny = false
 	for name, info in pairs(cargoMgr.commodities) do
+		local count = info.count or 0
+		if okSE and StockExchange and StockExchange.RecordLocalCommerce and count > 0 then
+			StockExchange.RecordLocalCommerce({
+				kind = commerceKind,
+				commodity = name,
+				tons = count,
+			})
+			recordedAny = true
+		end
 		local commodity = CommodityType.GetCommodity(name)
-		cargoMgr:RemoveCommodity(commodity, info.count)
+		cargoMgr:RemoveCommodity(commodity, count)
+	end
+	if not recordedAny and okSE and StockExchange and StockExchange.RecordLocalCommerce then
+		StockExchange.RecordLocalCommerce({ kind = "NPC_DOCK", tons = 0 })
 	end
 
 	local hullMax = (ShipDef[trader.ship_name] and ShipDef[trader.ship_name].hullMass) or ship.hullMassLeft or 1
@@ -227,7 +260,7 @@ local onShipUndocked = function (ship, starport)
 	end
 
 	-- 1. Mining extraction runs for dedicated mining hulls or 20% of vessels in systems with ring/asteroid sites
-	local isMinerHull = (trader.ship_name == 'dsminer' or trader.ship_name == 'kanara')
+	local isMinerHull = (trader.ship_name == 'dsminer' or trader.ship_name == 'molamola' or trader.ship_name == 'molaramsayi' or trader.ship_name == 'kanara')
 	if #miningSites > 0 and (isMinerHull or Engine.rand:Number(1) < 0.20) then
 		local site = miningSites[Engine.rand:Integer(1, #miningSites)]
 		trader.assignment = { type = 'mining', site = site, refinery = starport }
@@ -243,9 +276,14 @@ local onShipUndocked = function (ship, starport)
 			end
 		end
 	end
-	if #otherPorts > 0 and Engine.rand:Number(1) < 0.70 then
+	if #otherPorts > 0 and (Engine.rand:Number(1) < 0.70 or not ship:GetInstalledHyperdrive()) then
 		local destPort = otherPorts[Engine.rand:Integer(1, #otherPorts)]
 		trader.assignment = { type = 'interstation', to = destPort }
+		return
+	end
+
+	if not ship:GetInstalledHyperdrive() then
+		trader.assignment = { type = 'interstation', to = starport }
 		return
 	end
 
@@ -489,7 +527,13 @@ local function divertTraderToRefuel(ship, trader, grantEmergency)
 		ship:SetFuelPercent(15)
 		trader.emergencyRefuelUsed = true
 	end
-	local port = Trader.getNearestStarport(ship, nil)
+	local port = nil
+	if grantEmergency or (trader.starport and trader.starport:exists() and trader.starport.type ~= 'STARPORT_ORBITAL') then
+		port = Trader.getNearestOrbitalStarport(ship, nil)
+	end
+	if not port then
+		port = Trader.getNearestStarport(ship, nil)
+	end
 	if port and port:exists() and Trader.isStarportAcceptableForShip(port, ship) then
 		trader.assignment = nil
 		trader.status = 'refueling'
