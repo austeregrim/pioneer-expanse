@@ -129,4 +129,42 @@ double ComputeSameDirectionCorridorYield(
 	double otherRadius,
 	bool otherIsHoldingQueue);
 
+/**
+ * Arrival distance threshold (m) for AICmdFlyTo so high time-accel steps do
+ * not terminate tens of kilometers early while still converging cleanly at 1x.
+ */
+double ComputeFlyToArrivalThreshold(
+	double minAccel,
+	double timestep,
+	bool nearStation);
+
+/**
+ * Scale an AI/docking timeout by timestep during high time-accel so multi-second
+ * simulation steps still allow a reasonable number of frames to elapse.
+ */
+double ComputeHighAccelTimeout(
+	double baseTimeoutSec,
+	double timestep,
+	double minStepCount);
+
+/**
+ * Radial terrain-escape speed (m/s) when a ship is below local terrain/feature
+ * height so high time-accel steps clear terrain in 1-2 steps instead of crawling.
+ */
+double ComputeHighAccelEscapeSpeed(
+	double deficitMeters,
+	double timestep);
+
+/**
+ * Completion condition for AICmdFlyTo when m_endvel > 0.0 (tangent/detour).
+ * At high time-accel, maxStepSpeed prevents overshoot, so also complete when
+ * within 2x arrivalThreshold. Never completes while a station detour is active.
+ */
+bool ShouldCompleteFlyToWithEndVel(
+	bool stationDetourActive,
+	double alignDot,
+	double targdist,
+	double arrivalThreshold,
+	double timestep);
+
 #endif /* _ORBITALDOCKINGGEOMETRY_H */

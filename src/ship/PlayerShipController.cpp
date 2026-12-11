@@ -1047,8 +1047,18 @@ void PlayerShipController::PollControls(const float timeStep, int *mouseMotion, 
 	}
 
 	if (m_mouseActive && !m_disableMouseFacing) {
-		// mouse facing
-		wantAngVel += Util::NeededAngVelocityToFaceDirection(*this, timeStep, GetMouseDir(), outParams.angPower);
+		if (m_ship->GetFlightState() == Ship::SUPERCRUISE) {
+			// Supercruise steering is governed purely by the FSD (no sublight thruster inertia);
+			// directional mouse steers pitch and yaw only while roll remains manual.
+			const vector3d toLocal = GetMouseDir() * m_ship->GetOrient();
+			const double pitchErr = std::atan2(toLocal.y, -toLocal.z);
+			const double yawErr = std::atan2(-toLocal.x, -toLocal.z);
+			wantAngVel.x += Clamp(pitchErr * 2.5, -1.0, 1.0);
+			wantAngVel.y += Clamp(yawErr * 2.5, -1.0, 1.0);
+		} else {
+			// mouse facing
+			wantAngVel += Util::NeededAngVelocityToFaceDirection(*this, timeStep, GetMouseDir(), outParams.angPower);
+		}
 	}
 
 	if (InputBindings.killRot->IsActive() && GetFlightControlState() != CONTROL_FIXSPEED)

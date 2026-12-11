@@ -1565,7 +1565,7 @@ bool Ship::ToggleHardpoints()
 	return m_hardpointsDeployed;
 }
 
-void Ship::SetPowerOfflineState(bool fsdOff, float shieldMult, bool ecmOff, bool pdOff, bool chaffOff, bool hsOff, float thermalMult, bool thrusterOff, bool sensorOff)
+void Ship::SetPowerOfflineState(bool fsdOff, float shieldMult, bool ecmOff, bool pdOff, bool chaffOff, bool hsOff, float thermalMult, bool thrusterOff, bool sensorOff, float poweredDrawMW)
 {
 	m_fsdPowerOffline = fsdOff;
 	m_shieldPowerMult = Clamp(shieldMult, 0.0f, 1.0f);
@@ -1577,6 +1577,7 @@ void Ship::SetPowerOfflineState(bool fsdOff, float shieldMult, bool ecmOff, bool
 	m_reactorThermalMult = Clamp(thermalMult, 0.5f, 2.0f);
 	m_thrusterPowerOffline = thrusterOff;
 	m_sensorPowerOffline = sensorOff;
+	m_poweredDrawMW = std::max(0.0f, poweredDrawMW);
 
 	if (m_supercruise) {
 		m_supercruise->SetFsdOffline(IsHyperdriveOffline());
@@ -2075,6 +2076,18 @@ void Ship::UpdateAlertState()
 		return;
 	}
 
+	// Docked or landed ships do not run active 100 km proximity radar alerts
+	if (m_flightState == DOCKED || m_flightState == LANDED) {
+		if (GetAlertState() != ALERT_NONE) {
+			SetAlertState(ALERT_NONE);
+			LuaEvent::Queue("onShipAlertChanged", this, EnumStrings::GetString("ShipAlertStatus", ALERT_NONE));
+		}
+		m_shipNear = false;
+		m_shipFiring = false;
+		m_missileDetected = false;
+		return;
+	}
+
 	bool ship_is_near = false, ship_is_firing = false, missile_detected = false;
 
 	// sanity check: m_lastAlertUpdate should not be in the future.
@@ -2086,7 +2099,10 @@ void Ship::UpdateAlertState()
 		m_missileDetected = false;
 	}
 
-	if (m_lastAlertUpdate + 1.0 <= Pi::game->GetTime()) {
+	const double alertInterval = (Pi::game && Pi::game->GetTimeStep() > 0.25f)
+		? std::max(1.0, double(Pi::game->GetTimeStep()) * 4.0)
+		: 1.0;
+	if (m_lastAlertUpdate + alertInterval <= Pi::game->GetTime()) {
 		// time to update the list again, once per second should suffice
 		m_lastAlertUpdate = Pi::game->GetTime();
 
@@ -2201,6 +2217,16 @@ void Ship::UpdateFuel(const float timeStep)
 	m_propulsion->UpdateFuel(timeStep);
 	UpdateFuelStats();
 	Properties().Set("fuel", GetFuel() * 100); // XXX to match SetFuelPercent
+
+	if (m_propulsion->IsFuelStateChanged())
+		LuaEvent::Queue("onShipFuelChanged", this, EnumStrings::GetString("PropulsionFuelStatus", m_propulsion->GetFuelState()));
+}
+
+void Ship::ConsumeFuelTons(double tons)
+{
+	m_propulsion->ConsumeFuelTons(tons);
+	UpdateFuelStats();
+	Properties().Set("fuel", GetFuel() * 100);
 
 	if (m_propulsion->IsFuelStateChanged())
 		LuaEvent::Queue("onShipFuelChanged", this, EnumStrings::GetString("PropulsionFuelStatus", m_propulsion->GetFuelState()));

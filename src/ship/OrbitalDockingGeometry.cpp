@@ -402,3 +402,51 @@ double ComputeSameDirectionCorridorYield(
 
 	return 1.0;
 }
+
+double ComputeFlyToArrivalThreshold(
+	double minAccel,
+	double timestep,
+	bool nearStation)
+{
+	const double baseThresh = 0.5 * std::max(0.0, minAccel) * timestep * timestep;
+	if (timestep <= 0.05)
+		return baseThresh;
+
+	return std::min(baseThresh, nearStation ? 35.0 : 120.0);
+}
+
+double ComputeHighAccelTimeout(
+	double baseTimeoutSec,
+	double timestep,
+	double minStepCount)
+{
+	if (timestep <= 0.25)
+		return baseTimeoutSec;
+
+	return std::max(baseTimeoutSec, timestep * minStepCount);
+}
+
+double ComputeHighAccelEscapeSpeed(
+	double deficitMeters,
+	double timestep)
+{
+	if (timestep <= 0.05)
+		return 1000.0;
+
+	const double desired = (std::max(0.0, deficitMeters) + 1000.0) / std::max(0.5, timestep);
+	return std::clamp(desired, 25.0, 1000.0);
+}
+
+bool ShouldCompleteFlyToWithEndVel(
+	bool stationDetourActive,
+	double alignDot,
+	double targdist,
+	double arrivalThreshold,
+	double timestep)
+{
+	if (stationDetourActive)
+		return false;
+	if (alignDot < 0.9)
+		return true;
+	return (timestep > 0.05 && targdist <= arrivalThreshold * 2.0);
+}

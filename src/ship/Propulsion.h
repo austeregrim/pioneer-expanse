@@ -117,6 +117,7 @@ public:
 	inline float FuelTankMassLeft() { return m_fuelTankMass * m_thrusterFuel; }
 	inline void SetFuelTankMass(int fTank) { m_fuelTankMass = fTank; }
 	void UpdateFuel(const float timeStep);
+	void ConsumeFuelTons(double tons);
 	inline bool IsFuelStateChanged() { return m_fuelStateChange; }
 
 	void Render(Graphics::Renderer *r, const Camera *camera, const vector3d &viewCoords, const matrix4x4d &viewTransform);

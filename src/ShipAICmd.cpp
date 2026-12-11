@@ -479,10 +479,23 @@ bool AICmdKill::TimeStepUpdate()
 						m_guns->SetAllGroupsFiring(false);
 						const vector3d awayDir = (-targpos).NormalizedSafe();
 						const double ang = m_prop->AIFaceDirection(awayDir);
-						if (ang < 0.6 || st == SupercruiseController::SC_MASS_LOCKED)
-							m_prop->SetLinThrusterState(vector3d(0.0, 0.0, -1.0));
-						else
-							m_prop->SetLinThrusterState(vector3d(0.0));
+						const double killDt = Pi::game ? double(Pi::game->GetTimeStep()) : 0.0;
+						if (killDt > 0.05) {
+							if ((st == SupercruiseController::SC_CHARGING || st == SupercruiseController::SC_READY) &&
+								ship->GetVelocity().Length() >= SupercruiseController::MIN_ENGAGE_SPEED * 1.1) {
+								m_prop->ClearLinThrusterState();
+							} else if (ang < 0.6 || st == SupercruiseController::SC_MASS_LOCKED) {
+								m_prop->SuspendAISequentialThrusters();
+								m_prop->AIMatchVel(awayDir * std::max(SupercruiseController::MIN_ENGAGE_SPEED * 1.25, 250.0));
+							} else {
+								m_prop->ClearLinThrusterState();
+							}
+						} else {
+							if (ang < 0.6 || st == SupercruiseController::SC_MASS_LOCKED)
+								m_prop->SetLinThrusterState(vector3d(0.0, 0.0, -1.0));
+							else
+								m_prop->SetLinThrusterState(vector3d(0.0));
+						}
 						return false;
 					}
 				}
@@ -582,6 +595,19 @@ bool AICmdKill::TimeStepUpdate()
 	m_leadOffset += m_leadDrift * Pi::game->GetTimeStep();
 	double leadAV = (leaddir - targdir).Dot((leaddir - heading).NormalizedSafe()); // leaddir angvel
 	m_prop->AIFaceDirection((leaddir + m_leadOffset).Normalized(), leadAV);
+
+	const double killDt = Pi::game ? double(Pi::game->GetTimeStep()) : 0.0;
+	if (killDt > 0.05) {
+		const vector3d targVelFrame = m_target->GetVelocityRelTo(m_dBody->GetFrame());
+		const double radSpeed = Clamp(((dist - 600.0) * 0.45) / killDt, -150.0, 150.0);
+		vector3d latDir = targdir.Cross(rot.VectorY()).NormalizedSafe();
+		if (latDir.LengthSqr() < 0.1)
+			latDir = MathUtil::OrthogonalDirection(targdir).NormalizedSafe();
+		const double latSpeed = std::min(25.0, (dist * 0.15) / killDt);
+		m_prop->SuspendAISequentialThrusters();
+		m_prop->AIMatchVel(targVelFrame + targdir * radSpeed + latDir * latSpeed);
+		return false;
+	}
 
 	vector3d evadethrust(0, 0, 0);
 	if (m_evadeTime < Pi::game->GetTime()) // evasion time!
@@ -805,6 +831,24 @@ static double MaxFeatureRad(Body *body)
 		return body->GetPhysRadius();
 }
 
+static double LocalTerrainRad(Body *body, FrameId srcFrameId, const vector3d &posInSrcFrame)
+{
+	if (!body || !body->IsType(ObjectType::TERRAINBODY))
+		return MaxFeatureRad(body);
+	const SystemBody *sb = body->GetSystemBody();
+	if (!sb || sb->GetSuperType() != SystemBody::SUPERTYPE_ROCKY_PLANET || posInSrcFrame.LengthSqr() <= 1.0)
+		return MaxFeatureRad(body);
+	vector3d posInBodyFrame = posInSrcFrame;
+	if (srcFrameId.valid() && body->GetFrame().valid() && srcFrameId != body->GetFrame()) {
+		if (Frame *srcFrame = Frame::GetFrame(srcFrameId)) {
+			posInBodyFrame = srcFrame->GetOrientRelTo(body->GetFrame()) * posInSrcFrame;
+		}
+	}
+	if (posInBodyFrame.LengthSqr() <= 1.0)
+		return MaxFeatureRad(body);
+	return static_cast<const TerrainBody *>(body)->GetTerrainHeight(posInBodyFrame.NormalizedSafe());
+}
+
 double MaxEffectRad(const Body *body, Propulsion *prop)
 {
 	if (!body) return 0.0;
@@ -920,12 +964,15 @@ int CheckCollision(DynamicBody *dBody, const vector3d &pathdir, double pathdist,
 	// if target inside, check if direct entry is safe
 	// no 30 deg aproach anymore as after FlyAround this couses overshoot
 	if (tlen < r) {
+		const double localFr = std::min(fr, LocalTerrainRad(body, dBody->GetFrame(), spos) + 50.0);
+		const double targLocalFr = std::min(fr, LocalTerrainRad(body, dBody->GetFrame(), spos + pathdir * pathdist) + 50.0);
+		const double effFr = std::min(fr, std::max(localFr, targLocalFr));
 
 		vector3d tangent = spos + distToTangent * pathdir;
 
 		//The target is obscured
-		if(distToTangent < pathdist && tangent.LengthSqr() < fr * fr) {
-			if (slen < fr )
+		if(distToTangent < pathdist && tangent.LengthSqr() < effFr * effFr) {
+			if (slen < localFr)
 				return 1;
 
 			return 3;
@@ -937,7 +984,8 @@ int CheckCollision(DynamicBody *dBody, const vector3d &pathdir, double pathdist,
 
 	// if ship inside, target outside, check for max feature height and direct escape (30 degree)
 	if (slen < r) {
-		if (slen < fr)
+		const double localFr = std::min(fr, LocalTerrainRad(body, dBody->GetFrame(), spos) + 50.0);
+		if (slen < localFr)
 			return 1;
 
 		double af = (slen > fr) ? 0.5 * (1 - (slen - fr) / (r - fr)) : 0.5;
@@ -1031,7 +1079,9 @@ static bool CheckSuicide(DynamicBody *dBody, const vector3d &obspos, double obsM
 	//for final apreach the targetAlt must be used for safe speed check
 	Frame *dFrame = Frame::GetFrame(dBody->GetFrame());
 	Body *frameBody = dFrame ? dFrame->GetBody() : nullptr;
-	const double minSurfAlt = frameBody ? (MaxFeatureRad(frameBody) + 2000.0) : 2000.0;
+	const double globalSurfAlt = frameBody ? (MaxFeatureRad(frameBody) + 2000.0) : 2000.0;
+	const double localSurfRad = frameBody ? LocalTerrainRad(frameBody, dBody->GetFrame(), dBody->GetPosition()) : 0.0;
+	const double minSurfAlt = (frameBody && targetAlt < globalSurfAlt) ? (localSurfRad + 300.0) : globalSurfAlt;
 	double zeroSpeedAlt = std::max(minSurfAlt, std::min(safeAlt, targetAlt));
 
 	if(zeroSpeedAlt*zeroSpeedAlt < tangLenSqr) return false;
@@ -1232,9 +1282,10 @@ bool AICmdFlyTo::TimeStepUpdate()
 						: 0.0;
 					const double effectiveDist = std::max(0.0, rawDist - targetExclR);
 					const double stepDist = sc->GetSpeed() * timestep;
+					const double highAccelSafeRange = SupercruiseController::ComputeNpcHighAccelSafeRange(sc->GetSpeed(), timestep, false);
 					if (timestep > 0.25 && m_target &&
 						(m_target->IsType(ObjectType::TERRAINBODY) || m_target->IsType(ObjectType::SPACESTATION)) &&
-						effectiveDist <= std::max(SupercruiseController::SAFE_DISENGAGE_DIST, stepDist * 1.15) &&
+						effectiveDist <= highAccelSafeRange &&
 						!sc->GetTargetObscuredBy(rawRel, m_target)) {
 						sc->SafeDisengage();
 						return true;
@@ -1332,7 +1383,25 @@ bool AICmdFlyTo::TimeStepUpdate()
 				}
 
 				const SupercruiseController::Status st = sc->GetStatus();
-				if (st != SupercruiseController::SC_COOLDOWN && st != SupercruiseController::SC_NOT_FLYING && st != SupercruiseController::SC_FSD_OFFLINE) {
+				if (st == SupercruiseController::SC_COOLDOWN) {
+					m_prop->ClearLinThrusterState();
+					if (timestep <= 0.25) {
+						Frame *curFrame = Frame::GetFrame(ship->GetFrame());
+						Body *frameBody = curFrame ? curFrame->GetBody() : nullptr;
+						if (frameBody && frameBody->IsType(ObjectType::TERRAINBODY)) {
+							const vector3d radialUp = ship->GetPosition().NormalizedSafe();
+							const double alt = ship->GetPosition().Length() - MaxFeatureRad(frameBody);
+							const vector3d myVel = ship->GetVelocityRelTo(ship->GetFrame());
+							const double inward = -myVel.Dot(radialUp);
+							if (alt < SupercruiseController::PLANET_MASS_LOCK_ALT * 2.0 && inward > 0.0) {
+								m_prop->SuspendAISequentialThrusters();
+								m_prop->AIMatchVel(myVel + radialUp * inward);
+							}
+						}
+					}
+					return false;
+				}
+				if (st != SupercruiseController::SC_NOT_FLYING && st != SupercruiseController::SC_FSD_OFFLINE) {
 					Frame *curFrame = Frame::GetFrame(ship->GetFrame());
 					Body *frameBody = curFrame ? curFrame->GetBody() : nullptr;
 
@@ -1420,6 +1489,47 @@ bool AICmdFlyTo::TimeStepUpdate()
 					}
 
 					const double ang = m_prop->AIFaceDirection(escapeDir);
+					if (timestep > 0.25 && ship->GetFuel() > 0.0 && !obstacleAhead) {
+						if (st == SupercruiseController::SC_MASS_LOCKED && massLockBody) {
+							if (massLockBody->IsType(ObjectType::SPACESTATION) && !static_cast<const SpaceStation *>(massLockBody)->IsGroundStation()) {
+								const vector3d stPos = massLockBody->GetPositionRelTo(ship->GetFrame());
+								const double clearDist = SupercruiseController::STATION_MASS_LOCK_DIST + 600.0;
+								ship->SetPosition(stPos + escapeDir * clearDist);
+							} else {
+								Body *planetBody = massLockBody->IsType(ObjectType::TERRAINBODY)
+									? massLockBody
+									: (frameBody && frameBody->IsType(ObjectType::TERRAINBODY) ? frameBody : nullptr);
+								if (planetBody) {
+									const vector3d pPos = planetBody->GetPositionRelTo(ship->GetFrame());
+									const vector3d relFromP = ship->GetPosition() - pPos;
+									const vector3d radialDir = (relFromP.LengthSqr() > 1.0) ? relFromP.Normalized() : escapeDir;
+									double baseR = planetBody->GetPhysRadius();
+									const SystemBody *fsb = planetBody->GetSystemBody();
+									if (fsb && fsb->GetSuperType() == SystemBody::SUPERTYPE_ROCKY_PLANET) {
+										baseR = static_cast<const Planet *>(planetBody)->GetTerrainHeight((ship->GetPositionRelTo(planetBody)).NormalizedSafe());
+									}
+									const double clearR = baseR + SupercruiseController::PLANET_MASS_LOCK_ALT + 1200.0;
+									if (relFromP.Length() < clearR) {
+										ship->SetPosition(pPos + radialDir * clearR);
+									}
+								}
+							}
+						}
+						const float climbBurnSec = std::min(float(timestep), (st == SupercruiseController::SC_MASS_LOCKED) ? 20.0f : 8.0f);
+						m_prop->SetLinThrusterState(vector3d(0.0, 0.0, -0.5));
+						m_prop->UpdateFuel(climbBurnSec);
+						ship->UpdateFuelStats();
+						m_prop->ClearLinThrusterState();
+
+						const vector3d zAxis = -escapeDir.NormalizedSafe();
+						const vector3d right = MathUtil::OrthogonalDirection(zAxis).NormalizedSafe();
+						const vector3d up = zAxis.Cross(right).NormalizedSafe();
+						ship->SetOrient(matrix3x3d::FromVectors(right, up, zAxis));
+						ship->SetAngVelocity(vector3d(0.0));
+						ship->SnapInterpTransform();
+						sc->EnterSupercruiseImmediate(SupercruiseController::MIN_SPEED);
+						return false;
+					}
 					if (obstacleAhead) {
 						// Convert lateral evasion to a bounded ship-frame velocity target
 						const vector3d evasiveVel = evasiveStrafe.NormalizedSafe() * 40.0 + (mySpeed > 40.0 ? vector3d(0.0) : myVel * 0.5);
@@ -1428,8 +1538,23 @@ bool AICmdFlyTo::TimeStepUpdate()
 					} else if (ang < 0.35) {
 						if (timestep > 0.05) {
 							m_prop->SuspendAISequentialThrusters();
-							const double targetEscSpeed = std::max(SupercruiseController::MIN_ENGAGE_SPEED * 1.25, mySpeed + 50.0);
-							m_prop->AIMatchVel(escapeDir * targetEscSpeed);
+							if ((st == SupercruiseController::SC_CHARGING || st == SupercruiseController::SC_READY) &&
+								mySpeed >= SupercruiseController::MIN_ENGAGE_SPEED * 1.1) {
+								m_prop->ClearLinThrusterState();
+							} else if (st == SupercruiseController::SC_MASS_LOCKED) {
+								vector3d targetVel;
+								if (frameBody && frameBody->IsType(ObjectType::TERRAINBODY)) {
+									const double along = myVel.Dot(escapeDir);
+									const double needed = std::max(0.0, 250.0 - along);
+									targetVel = myVel + escapeDir * needed;
+								} else {
+									targetVel = escapeDir * std::max(SupercruiseController::MIN_ENGAGE_SPEED * 1.25, 250.0);
+								}
+								m_prop->AIMatchVel(targetVel);
+							} else {
+								const double targetEscSpeed = std::max(SupercruiseController::MIN_ENGAGE_SPEED * 1.25, mySpeed + 50.0);
+								m_prop->AIMatchVel(escapeDir * targetEscSpeed);
+							}
 						} else {
 							m_prop->SetLinThrusterState(vector3d(0.0, 0.0, -1.0));
 						}
@@ -1585,7 +1710,8 @@ bool AICmdFlyTo::TimeStepUpdate()
 			}
 		} else if (coll == 1) { // below feature height, target not below
 			m_prop->SuspendAISequentialThrusters();
-			const double escSpeed = (timestep > 0.05) ? std::min(1000.0, 200.0 / std::max(1.0, timestep)) : 1000.0;
+			const double localFr = LocalTerrainRad(body, m_dBody->GetFrame(), m_dBody->GetPosition());
+			const double escSpeed = ComputeHighAccelEscapeSpeed(localFr - m_dBody->GetPosition().Length(), timestep);
 			double ang = m_prop->AIFaceDirection(m_dBody->GetPosition());
 			m_prop->AIMatchVel(ang < 0.05 ? escSpeed * m_dBody->GetPosition().Normalized() : vector3d(0.0));
 		} else { // same thing for 2/3/4
@@ -1807,9 +1933,11 @@ bool AICmdFlyTo::TimeStepUpdate()
 
 	// termination conditions: check
 	if (m_state >= 3) return true; // finished last adjustment, hopefully
+	const double arrivalThresh = ComputeFlyToArrivalThreshold(m_prop->GetAccelMin(), timestep, nearStation != nullptr);
 	if (m_endvel > 0.0) {
-		if (!stationDetourActive && reldir.Dot(m_reldir) < 0.9) return true;
-	} else if (targdist < 0.5 * m_prop->GetAccelMin() * timestep * timestep)
+		if (ShouldCompleteFlyToWithEndVel(stationDetourActive, reldir.Dot(m_reldir), targdist, arrivalThresh, timestep))
+			return true;
+	} else if (targdist < arrivalThresh)
 		m_state = 3;
 	return false;
 }
@@ -1956,6 +2084,74 @@ bool AICmdDock::TimeStepUpdate()
 		break;
 	}
 
+	if (ship->GetFlightState() == Ship::FLYING && !ship->IsType(ObjectType::PLAYER) && Pi::game && Pi::game->GetTimeStep() > 0.25) {
+		const double distToStation = m_target->GetPositionRelTo(ship).Length();
+		const double dockHandoffRange = 25000.0;
+		if (distToStation <= dockHandoffRange) {
+			m_child.reset();
+			int port = m_target->GetMyDockingPort(ship);
+			if (port == -1) {
+				m_target->GetDockingClearance(ship);
+				port = m_target->GetMyDockingPort(ship);
+				if (port == -1) {
+					ship->AIMessage(Ship::AIERROR_REFUSED_PERM);
+					return true;
+				}
+			}
+			m_target->RefreshDockingClearance(ship);
+
+			if (m_target->IsGroundStation()) {
+				if (ship->GetFrame() != m_target->GetFrame()) {
+					ship->SwitchToFrame(m_target->GetFrame());
+				}
+				const float descSec = std::min(float(Pi::game->GetTimeStep()), 25.0f);
+				m_prop->SetLinThrusterState(vector3d(0.0, 0.4, 0.0));
+				m_prop->UpdateFuel(descSec);
+				ship->UpdateFuelStats();
+				m_prop->ClearLinThrusterState();
+				if (m_target->BeginGroundDockingSequence(ship)) {
+					return false;
+				}
+			} else {
+				if (m_target->ClaimCorridor(ship)) {
+					if (ship->GetFrame() != m_target->GetFrame()) {
+						ship->SwitchToFrame(m_target->GetFrame());
+					}
+					SpaceStationType::positionOrient_t dockpos;
+					if (m_target->GetStationType()->GetShipApproachWaypoints(port, DockStage::APPROACH2, dockpos)) {
+						const vector3d wpPos = m_target->GetOrient() * dockpos.pos + m_target->GetPosition();
+						const vector3d wpFwd = (m_target->GetOrient() * dockpos.zaxis).NormalizedSafe();
+						const vector3d wpUp = (m_target->GetOrient() * (-dockpos.yaxis)).NormalizedSafe();
+						ship->SetPosition(wpPos);
+						ship->SetOrient(BuildDropOrientPreservingUp(wpFwd, wpUp));
+						ship->SetVelocity(m_target->GetVelocityRelTo(ship->GetFrame()));
+						ship->SetAngVelocity(vector3d(0.0));
+						ship->SnapInterpTransform();
+					}
+					const float appSec = std::min(float(Pi::game->GetTimeStep()), 15.0f);
+					m_prop->SetLinThrusterState(vector3d(0.0, 0.0, -0.35));
+					m_prop->UpdateFuel(appSec);
+					ship->UpdateFuelStats();
+					m_prop->ClearLinThrusterState();
+					if (m_target->BeginOrbitalDockingSequence(ship)) {
+						return false;
+					}
+				} else {
+					ship->ClearThrusterState();
+					ship->SetVelocity(m_target->GetVelocityRelTo(ship->GetFrame()));
+					m_queueWaitTimer += Pi::game->GetTimeStep();
+					const double maxQueueWait = ComputeHighAccelTimeout(180.0, double(Pi::game->GetTimeStep()), 12.0);
+					if (m_queueWaitTimer >= maxQueueWait) {
+						m_target->CancelDockingClearance(ship);
+						ship->AIMessage(Ship::AIERROR_REFUSED_PERM);
+						return true;
+					}
+					return false;
+				}
+			}
+		}
+	}
+
 	if (m_state != eDockGetDataStart &&
 		(ship->GetFlightState() == Ship::SUPERCRUISE || m_target->GetPositionRelTo(ship).LengthSqr() > 30000.0 * 30000.0)) {
 		m_state = eDockGetDataStart;
@@ -1969,6 +2165,7 @@ bool AICmdDock::TimeStepUpdate()
 		const vector3d shipPosInSt = ship->GetPositionRelTo(m_target->GetFrame());
 		const double distToDockStart = (shipPosInSt - m_dockpos).Length();
 		const double relSpeedToTarget = ship->GetVelocityRelTo(m_target).Length();
+		const double maxQueueWait = ComputeHighAccelTimeout(180.0, double(Pi::game->GetTimeStep()), 12.0);
 		const bool highTimeAccelNpc = (!ship->IsType(ObjectType::PLAYER) && Pi::game->GetTimeStep() > 0.25);
 		if (distToDockStart <= (highTimeAccelNpc ? 250.0 : 45.0) && (highTimeAccelNpc || relSpeedToTarget <= 20.0)) {
 			int port = m_target->GetMyDockingPort(ship);
@@ -1984,7 +2181,7 @@ bool AICmdDock::TimeStepUpdate()
 					ship->AIMessage(Ship::AIERROR_REFUSED_PERM);
 					return true;
 				}
-			} else if (ship->IsType(ObjectType::PLAYER) || m_queueWaitTimer < 120.0) {
+			} else if (ship->IsType(ObjectType::PLAYER) || m_queueWaitTimer < maxQueueWait * (2.0 / 3.0)) {
 				m_target->RefreshDockingClearance(ship);
 			}
 			if (m_target->ClaimCorridor(ship)) {
@@ -1994,6 +2191,25 @@ bool AICmdDock::TimeStepUpdate()
 				m_lastApproachDist = -1.0;
 				IncrementState();
 			}
+		}
+	} else if (m_state == eDockFlyToStart && m_child && m_target->IsGroundStation() &&
+		!ship->IsType(ObjectType::PLAYER) && Pi::game->GetTimeStep() > 0.25) {
+		const vector3d shipPosInSt = ship->GetPositionRelTo(m_target->GetFrame());
+		const double distToDockStart = (shipPosInSt - m_dockpos).Length();
+		if (distToDockStart <= 1500.0) {
+			int port = m_target->GetMyDockingPort(ship);
+			if (port == -1) {
+				m_state = eDockGetDataStart;
+				m_child.reset();
+				m_queueWaitTimer = 0.0;
+				return false;
+			}
+			m_target->RefreshDockingClearance(ship);
+			m_child.reset();
+			m_queueWaitTimer = 0.0;
+			m_dockStallTimer = 0.0;
+			m_lastApproachDist = -1.0;
+			IncrementState();
 		}
 	}
 	if (!ProcessChild()) return false;
@@ -2006,6 +2222,7 @@ bool AICmdDock::TimeStepUpdate()
 		const bool highTimeAccelNpc = (!ship->IsType(ObjectType::PLAYER) && Pi::game->GetTimeStep() > 0.25);
 		if (distToDockStart <= (highTimeAccelNpc ? 250.0 : 60.0) && (highTimeAccelNpc || relSpeedToTarget <= 25.0)) {
 			int port = m_target->GetMyDockingPort(ship);
+			const double maxQueueWait = ComputeHighAccelTimeout(180.0, double(Pi::game->GetTimeStep()), 12.0);
 			if (port == -1) {
 				if (!ship->IsType(ObjectType::PLAYER)) {
 					m_state = eDockGetDataStart;
@@ -2017,7 +2234,7 @@ bool AICmdDock::TimeStepUpdate()
 					ship->AIMessage(Ship::AIERROR_REFUSED_PERM);
 					return true;
 				}
-			} else if (ship->IsType(ObjectType::PLAYER) || m_queueWaitTimer < 120.0) {
+			} else if (ship->IsType(ObjectType::PLAYER) || m_queueWaitTimer < maxQueueWait * (2.0 / 3.0)) {
 				m_target->RefreshDockingClearance(ship);
 			}
 			if (m_target->GetStationType()->IsOrbitalStation()) {
@@ -2025,7 +2242,7 @@ bool AICmdDock::TimeStepUpdate()
 				if (!m_target->ClaimCorridor(ship)) {
 					if (!ship->IsType(ObjectType::PLAYER)) {
 						m_queueWaitTimer += Pi::game->GetTimeStep();
-						if (m_queueWaitTimer >= 180.0) {
+						if (m_queueWaitTimer >= maxQueueWait) {
 							m_target->CancelDockingClearance(ship);
 							m_state = eDockGetDataStart;
 							m_child.reset();
@@ -2202,7 +2419,8 @@ bool AICmdDock::TimeStepUpdate()
 		} else {
 			m_dockStallTimer += dockTimestep;
 		}
-		if (m_dockStallTimer > 45.0) {
+		const double maxDockStall = ComputeHighAccelTimeout(45.0, dockTimestep, 8.0);
+		if (m_dockStallTimer > maxDockStall) {
 			m_target->CancelDockingClearance(ship);
 			m_state = eDockGetDataStart;
 			m_child.reset();
@@ -2324,7 +2542,7 @@ bool AICmdDock::TimeStepUpdate()
 		}
 	} else if (m_target->IsGroundStation() && m_state == eDockFlyToEnd) {
 		if (!ship->IsType(ObjectType::PLAYER) && dockTimestep > 0.25 &&
-			distToTarg <= 600.0 && m_target->BeginGroundDockingSequence(ship)) {
+			distToTarg <= 1500.0 && m_target->BeginGroundDockingSequence(ship)) {
 			return false;
 		}
 		// Center horizontally above surface landing pad before descending into starport structures
@@ -2973,6 +3191,49 @@ bool AICmdFlyAround::TimeStepUpdate()
 	vector3d obspos = m_obstructor->GetPositionRelTo(m_dBody);
 	double obsdist = obspos.Length();
 	vector3d obsdir = obspos / obsdist;
+	if (m_dBody->IsType(ObjectType::SHIP)) {
+		Ship *ship = static_cast<Ship *>(m_dBody);
+		if (ship && !ship->IsType(ObjectType::PLAYER) && m_targmode >= 2 && timestep > 0.25 && m_obstructor) {
+			const double highAccelSnapDist = std::max(1.5 * m_alt, m_alt + 500000.0);
+			if (obsdist <= highAccelSnapDist && obsdist >= MaxFeatureRad(m_obstructor) * 1.02) {
+				if (m_obstructor->IsType(ObjectType::TERRAINBODY)) {
+					Frame *obsFrame = Frame::GetFrame(m_obstructor->GetFrame());
+					FrameId obsNonRotId = obsFrame ? obsFrame->GetNonRotFrame() : m_obstructor->GetFrame();
+					if (obsNonRotId.valid() && Frame::GetFrame(obsNonRotId) && ship->GetFrame() != obsNonRotId) {
+						ship->SwitchToFrame(obsNonRotId);
+					}
+					const vector3d relPos = ship->GetPosition() - m_obstructor->GetPositionRelTo(obsNonRotId);
+					const double r = relPos.Length();
+					const vector3d up = (r > 1.0) ? (relPos / r) : vector3d(0.0, 1.0, 0.0);
+					const vector3d refDir = (ship->GetVelocity().LengthSqr() > 1.0)
+						? ship->GetVelocity().NormalizedSafe()
+						: (-ship->GetOrient().VectorZ());
+					vector3d tangent = (refDir - up * refDir.Dot(up)).NormalizedSafe();
+					if (tangent.LengthSqr() < 0.1)
+						tangent = MathUtil::OrthogonalDirection(up).NormalizedSafe();
+					const vector3d right = tangent.Cross(up).NormalizedSafe();
+					const vector3d upOrtho = right.Cross(tangent).NormalizedSafe();
+					const double orbSpeed = (m_obstructor->GetMass() > 0.0 && r > 1.0) ? std::sqrt(G * m_obstructor->GetMass() / r) : 0.0;
+					ship->SetOrient(matrix3x3d::FromVectors(right, upOrtho, -tangent));
+					ship->SetVelocity(m_obstructor->GetVelocityRelTo(obsNonRotId) + tangent * orbSpeed);
+					ship->SetAngVelocity(vector3d(0.0));
+					ship->ClearThrusterState();
+					ship->SnapInterpTransform();
+					return true;
+				} else {
+					const FrameId obsFrameId = m_obstructor->GetFrame();
+					if (obsFrameId.valid() && Frame::GetFrame(obsFrameId) && ship->GetFrame() != obsFrameId) {
+						ship->SwitchToFrame(obsFrameId);
+					}
+					ship->SetVelocity(m_obstructor->GetVelocityRelTo(ship->GetFrame()));
+					ship->SetAngVelocity(vector3d(0.0));
+					ship->ClearThrusterState();
+					ship->SnapInterpTransform();
+					return true;
+				}
+			}
+		}
+	}
 	vector3d relpos = targpos - m_dBody->GetPosition();
 	double targetDist = relpos.Length();
 	vector3d shipToTargDir = relpos / targetDist;
@@ -2996,7 +3257,7 @@ bool AICmdFlyAround::TimeStepUpdate()
 
 	// limit m_vel by target proximity & distance covered per frame
 	double vel = (m_targmode) ? m_vel : MaxVel(targetDist, targpos.Length());
-	if (timestep > 0.05) {
+	if (timestep > 0.05 && m_targmode < 2) {
 		vel = std::min(vel, std::max(10.0, (obsdist * 0.08) / timestep));
 	}
 
@@ -3007,10 +3268,13 @@ bool AICmdFlyAround::TimeStepUpdate()
 	// max feature avoidance check, response
 	if (obsdist < MaxFeatureRad(m_obstructor)) {
 		m_prop->SuspendAISequentialThrusters();
-		const double escSpeed = (timestep > 0.05) ? std::min(1000.0, 200.0 / std::max(1.0, timestep)) : 1000.0;
-		double ang = m_prop->AIFaceDirection(-obsdir);
-		m_prop->AIMatchVel(ang < 0.05 ? escSpeed * -obsdir : vector3d(0.0));
-		return false;
+		const double localFr = LocalTerrainRad(m_obstructor, m_obstructor->GetFrame(), m_dBody->GetPositionRelTo(m_obstructor));
+		if (obsdist < localFr) {
+			const double escSpeed = ComputeHighAccelEscapeSpeed(localFr - obsdist, timestep);
+			double ang = m_prop->AIFaceDirection(-obsdir);
+			m_prop->AIMatchVel(ang < 0.05 ? escSpeed * -obsdir : vector3d(0.0));
+			return false;
+		}
 	}
 
 	// calculate target velocity

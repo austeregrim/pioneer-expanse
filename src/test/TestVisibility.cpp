@@ -551,3 +551,145 @@ TEST_CASE("SupercruiseRingProximityAndClearance")
 		CHECK(keptUp.z == doctest::Approx(desiredUp.z));
 	}
 }
+
+TEST_CASE("SupercruiseFuelBurnAndDeepSpaceSpeed")
+{
+	const double c = SupercruiseController::LIGHT_SPEED;
+
+	SUBCASE("Supercruise fuel burn rate scales with reactor power draw and falls back cleanly")
+	{
+		CHECK(SupercruiseController::ComputeSupercruiseFuelBurnRateTonsPerHour(8.0, 20.0) == doctest::Approx(0.85));
+		CHECK(SupercruiseController::ComputeSupercruiseFuelBurnRateTonsPerHour(15.0, 60.0) == doctest::Approx(1.375));
+		CHECK(SupercruiseController::ComputeSupercruiseFuelBurnRateTonsPerHour(35.0, 250.0) == doctest::Approx(2.875));
+
+		const double fbSmall = SupercruiseController::ComputeSupercruiseFuelBurnRateTonsPerHour(0.0, 15.0);
+		const double fbLarge = SupercruiseController::ComputeSupercruiseFuelBurnRateTonsPerHour(0.0, 500.0);
+		CHECK(fbSmall >= 0.30);
+		CHECK(fbLarge <= 6.0);
+		CHECK(fbLarge > fbSmall);
+	}
+
+	SUBCASE("Deep-space star gravity well speed scales beyond 2001c for 0.5 ly companion transits")
+	{
+		CHECK(SupercruiseController::ComputeStarGravityWellSpeedLimit(1.0) == doctest::Approx(1000000.0));
+		CHECK(SupercruiseController::ComputeStarGravityWellSpeedLimit(8.0) == doctest::Approx(c));
+		CHECK(SupercruiseController::ComputeStarGravityWellSpeedLimit(50.0) == doctest::Approx(25.0 * c));
+		CHECK(SupercruiseController::ComputeStarGravityWellSpeedLimit(500.0) == doctest::Approx(317.5 * c));
+		CHECK(SupercruiseController::ComputeStarGravityWellSpeedLimit(5000.0) > 2001.0 * c);
+
+		const double midQuarterLy = SupercruiseController::ComputeStarGravityWellSpeedLimit(7.8894e6);
+		CHECK(midQuarterLy > 100000.0 * c);
+		CHECK(midQuarterLy < SupercruiseController::MAX_SPEED);
+	}
+
+	SUBCASE("StepSpeed accelerates beyond 2001c and floors at 30 km/s")
+	{
+		double speed = SupercruiseController::MIN_SPEED;
+		const double target50kc = 50000.0 * c;
+		for (int i = 0; i < 60; ++i)
+			speed = SupercruiseController::StepSpeed(speed, target50kc, 1.0, 0.0, true, 1.0f);
+		CHECK(speed > 2001.0 * c);
+		CHECK(speed <= target50kc);
+
+		double slowSpeed = SupercruiseController::MIN_SPEED;
+		slowSpeed = SupercruiseController::StepSpeed(slowSpeed, SupercruiseController::MIN_SPEED, 0.0, 0.0, false, 1.0f);
+		CHECK(slowSpeed == doctest::Approx(SupercruiseController::MIN_SPEED));
+	}
+}
+
+TEST_CASE("SupercruiseAgilityAndFsdScaling")
+{
+	const double c = SupercruiseController::LIGHT_SPEED;
+	const double minSpd = SupercruiseController::MIN_SPEED;
+
+	SUBCASE("Hull mass governs baseline agility and preserves roll-into-turn hierarchy")
+	{
+		const auto light = SupercruiseController::ComputeAgilityRates(20.0, 1, 2, 0.75, minSpd, 0.0, false);
+		const auto medium = SupercruiseController::ComputeAgilityRates(45.0, 2, 2, 0.75, minSpd, 0.0, false);
+		const auto heavy = SupercruiseController::ComputeAgilityRates(576.0, 4, 2, 0.75, minSpd, 0.0, false);
+
+		CHECK(light.pitchRate > medium.pitchRate);
+		CHECK(medium.pitchRate > heavy.pitchRate);
+		CHECK(light.yawRate > medium.yawRate);
+		CHECK(medium.yawRate > heavy.yawRate);
+		CHECK(light.rollRate > medium.rollRate);
+		CHECK(medium.rollRate > heavy.rollRate);
+
+		CHECK(medium.rollRate > medium.pitchRate);
+		CHECK(medium.pitchRate > 2.5 * medium.yawRate);
+	}
+
+	SUBCASE("Elite Dangerous throttle blue-zone peaks cleanly and keeps roll snappy")
+	{
+		const auto zeroThr = SupercruiseController::ComputeAgilityRates(45.0, 2, 2, 0.0, 50.0 * c, 0.0, false);
+		const auto blueLo = SupercruiseController::ComputeAgilityRates(45.0, 2, 2, 0.65, 50.0 * c, 0.0, false);
+		const auto blueMid = SupercruiseController::ComputeAgilityRates(45.0, 2, 2, 0.75, 50.0 * c, 0.0, false);
+		const auto blueHi = SupercruiseController::ComputeAgilityRates(45.0, 2, 2, 0.80, 50.0 * c, 0.0, false);
+		const auto fullThr = SupercruiseController::ComputeAgilityRates(45.0, 2, 2, 1.0, 50.0 * c, 0.0, false);
+
+		CHECK(blueLo.throttleFactor == doctest::Approx(1.25));
+		CHECK(blueMid.throttleFactor == doctest::Approx(1.25));
+		CHECK(blueHi.throttleFactor == doctest::Approx(1.25));
+		CHECK(zeroThr.throttleFactor < 1.0);
+		CHECK(fullThr.throttleFactor < 1.0);
+		CHECK(blueMid.pitchRate > zeroThr.pitchRate);
+		CHECK(blueMid.pitchRate > fullThr.pitchRate);
+
+		// Roll retains higher relative authority off the blue zone
+		CHECK((fullThr.rollRate / blueMid.rollRate) > (fullThr.pitchRate / blueMid.pitchRate));
+	}
+
+	SUBCASE("FSD grade and oversized class improve agility and gravity-well stability")
+	{
+		const auto retrofit = SupercruiseController::ComputeAgilityRates(45.0, 1, 1, 0.75, 10.0 * c, 0.0, false);
+		const auto stdFsd = SupercruiseController::ComputeAgilityRates(45.0, 2, 2, 0.75, 10.0 * c, 0.0, false);
+		const auto gradeC = SupercruiseController::ComputeAgilityRates(45.0, 2, 3, 0.75, 10.0 * c, 0.0, false);
+		const auto gradeB = SupercruiseController::ComputeAgilityRates(45.0, 2, 4, 0.75, 10.0 * c, 0.0, false);
+		const auto gradeA = SupercruiseController::ComputeAgilityRates(45.0, 2, 5, 0.75, 10.0 * c, 0.0, false);
+		const auto milFsd = SupercruiseController::ComputeAgilityRates(45.0, 2, 6, 0.75, 10.0 * c, 0.0, false);
+
+		CHECK(retrofit.fsdFactor < stdFsd.fsdFactor);
+		CHECK(stdFsd.fsdFactor < gradeC.fsdFactor);
+		CHECK(gradeC.fsdFactor < gradeB.fsdFactor);
+		CHECK(gradeB.fsdFactor < gradeA.fsdFactor);
+		CHECK(gradeA.fsdFactor < milFsd.fsdFactor);
+
+		// Oversized FSD class (e.g. Class 2 on 21t hull vs Class 1 on 21t hull)
+		const auto class1 = SupercruiseController::ComputeAgilityRates(21.0, 1, 2, 0.75, 10.0 * c, 0.0, false);
+		const auto class2 = SupercruiseController::ComputeAgilityRates(21.0, 2, 2, 0.75, 10.0 * c, 0.0, false);
+		CHECK(class2.pitchRate > class1.pitchRate);
+
+		// Upgraded FSD resists deep gravity-well stiffness better than stock FSD
+		const auto stdGrav = SupercruiseController::ComputeAgilityRates(45.0, 2, 2, 0.75, 10.0 * c, 1.0, false);
+		const auto aGrav = SupercruiseController::ComputeAgilityRates(45.0, 2, 5, 0.75, 10.0 * c, 1.0, false);
+		CHECK((aGrav.envFactor) > (stdGrav.envFactor));
+	}
+
+	SUBCASE("High FTL speeds retain strong responsiveness and interdiction stays nimble")
+	{
+		const auto subC = SupercruiseController::ComputeAgilityRates(45.0, 2, 2, 0.75, minSpd, 0.0, false);
+		const auto ftl2001 = SupercruiseController::ComputeAgilityRates(45.0, 2, 2, 0.75, 2001.0 * c, 0.0, false);
+		const auto interdict2001 = SupercruiseController::ComputeAgilityRates(45.0, 2, 2, 0.75, 2001.0 * c, 0.0, true);
+
+		CHECK(ftl2001.pitchRate >= subC.pitchRate * 0.85);
+		CHECK(interdict2001.pitchRate > ftl2001.pitchRate);
+	}
+}
+
+TEST_CASE("SupercruiseHighAccelSafeRange")
+{
+	const double safeDist = SupercruiseController::SAFE_DISENGAGE_DIST;
+
+	// Player and 1x NPCs always use the standard SAFE_DISENGAGE_DIST
+	CHECK(SupercruiseController::ComputeNpcHighAccelSafeRange(50000000.0, 166.7, true) == doctest::Approx(safeDist));
+	CHECK(SupercruiseController::ComputeNpcHighAccelSafeRange(50000000.0, 0.0167, false) == doctest::Approx(safeDist));
+	CHECK(SupercruiseController::ComputeNpcHighAccelSafeRange(50000000.0, 0.25, false) == doctest::Approx(safeDist));
+
+	// High-game-speed NPCs scale drop range using pre-zero speed * timeStep * 1.15
+	const double npcFast = SupercruiseController::ComputeNpcHighAccelSafeRange(50000000.0, 166.7, false);
+	CHECK(npcFast == doctest::Approx(50000000.0 * 166.7 * 1.15));
+	CHECK(npcFast > safeDist * 100.0);
+
+	// Low-speed high-accel NPCs still clamp up to at least SAFE_DISENGAGE_DIST
+	CHECK(SupercruiseController::ComputeNpcHighAccelSafeRange(0.0, 166.7, false) == doctest::Approx(safeDist));
+}

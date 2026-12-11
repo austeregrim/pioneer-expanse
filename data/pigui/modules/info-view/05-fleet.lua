@@ -253,14 +253,29 @@ local function drawCommandDeck(entry)
 		ui.textColored(directiveCol, "Current Directive: " .. (entry.orderPhase or "Standby"))
 		if entry.liveShip and entry.liveShip:exists() then
 			local live = entry.liveShip
-			local okV, vel = pcall(function() return live:GetVelocity() end)
-			local spd = (okV and vel and vel.length) and vel:length() or 0
-			local distPlayer = (Game.player and live ~= Game.player) and live:DistanceTo(Game.player) or 0
-			ui.textColored(colors.hyperspaceInfo, string.format("Live In-System Telemetry: State=%s  |  Speed=%s  |  Range to Flagship=%s",
-				tostring(live.flightState or entry.status or "UNKNOWN"),
-				formatTelemetrySpeed(spd),
-				formatTelemetryDist(distPlayer)
-			))
+			local fs = live.flightState
+			if fs == "HYPERSPACE" then
+				ui.textColored(colors.hyperspaceInfo, "Live In-System Telemetry: State=HYPERSPACE  |  Speed=--  |  Range to Flagship=--")
+			else
+				local okV, vel = pcall(function() return live:GetVelocity() end)
+				local spd = (okV and vel and vel.length) and vel:length() or 0
+				local distPlayer = nil
+				if Game.player and Game.player:exists() and Game.player.flightState ~= "HYPERSPACE" then
+					if live == Game.player then
+						distPlayer = 0
+					else
+						local okD, d = pcall(function() return live:DistanceTo(Game.player) end)
+						if okD and type(d) == "number" then
+							distPlayer = d
+						end
+					end
+				end
+				ui.textColored(colors.hyperspaceInfo, string.format("Live In-System Telemetry: State=%s  |  Speed=%s  |  Range to Flagship=%s",
+					tostring(fs or entry.status or "UNKNOWN"),
+					formatTelemetrySpeed(spd),
+					formatTelemetryDist(distPlayer)
+				))
+			end
 		elseif entry.transit and entry.transit.state then
 			ui.textColored(colors.fontDim, string.format("Remote Transit State: %s", tostring(entry.transit.state)))
 		end

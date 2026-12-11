@@ -117,6 +117,9 @@ local function equipPirateLoadout(ship, threat, isAmbush)
 	if ship.UpdateEquipStats then
 		ship:UpdateEquipStats()
 	end
+	if ShipBuilder.EnsureReactorPower then
+		ShipBuilder.EnsureReactorPower(ship)
+	end
 	return hasInterdictor
 end
 

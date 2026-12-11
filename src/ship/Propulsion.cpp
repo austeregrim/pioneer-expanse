@@ -261,6 +261,17 @@ void Propulsion::UpdateFuel(const float timeStep)
 		m_fuelStateChange = false;
 }
 
+void Propulsion::ConsumeFuelTons(double tons)
+{
+	if (tons <= 0.0 || m_fuelTankMass <= 0) {
+		m_fuelStateChange = false;
+		return;
+	}
+	FuelState lastState = GetFuelState();
+	m_thrusterFuel = Clamp(m_thrusterFuel - (tons / double(m_fuelTankMass)), 0.0, 1.0);
+	m_fuelStateChange = (GetFuelState() != lastState);
+}
+
 // returns speed that can be reached using fuel minus reserve according to the Tsiolkovsky equation
 double Propulsion::GetSpeedReachedWithFuel() const
 {

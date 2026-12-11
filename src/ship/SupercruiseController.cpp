@@ -419,6 +419,12 @@ SupercruiseController::Status SupercruiseController::GetStatus(std::string *outR
 		return SC_FSD_OFFLINE;
 	}
 
+	if (m_ship->GetFuel() <= 0.0) {
+		if (outReason)
+			*outReason = "INSUFFICIENT FUEL — CANNOT ENGAGE FSD";
+		return SC_FSD_OFFLINE;
+	}
+
 	if (m_charging) {
 		if (outReason)
 			*outReason = "FRAMESHIFT DRIVE CHARGING";
@@ -1100,6 +1106,7 @@ void SupercruiseController::SafeDisengage()
 	}
 	Planet *ringPlanet = m_ringDropPlanet;
 	const bool dockAfterDrop = m_dockOnArrival;
+	const double prevSpeed = m_speed;
 
 	m_charging = false;
 	m_assistActive = false;
@@ -1134,9 +1141,10 @@ void SupercruiseController::SafeDisengage()
 			}
 			const double effectiveDist = std::max(0.0, dist - targetExclR);
 			const bool isOccluded = (GetTargetObscuredBy(relToTarget, target) != nullptr);
-			const double npcHighAccelMargin = (!m_ship->IsType(ObjectType::PLAYER) && Pi::game && Pi::game->GetTimeStep() > 0.25f)
-				? std::max(SAFE_DISENGAGE_DIST, m_speed * double(Pi::game->GetTimeStep()) * 1.15)
-				: SAFE_DISENGAGE_DIST;
+			const double npcHighAccelMargin = ComputeNpcHighAccelSafeRange(
+				prevSpeed,
+				Pi::game ? double(Pi::game->GetTimeStep()) : 0.0,
+				m_ship->IsType(ObjectType::PLAYER));
 			targetInSafeRange = !isOccluded && (effectiveDist <= npcHighAccelMargin);
 		}
 	}
@@ -1480,6 +1488,15 @@ void SupercruiseController::ResetFuelScoopState()
 	m_fuelScoopDispatchTimer = 0.0f;
 }
 
+double SupercruiseController::GetFuelBurnRateTonsPerHour() const
+{
+	if (!m_ship || !m_ship->GetShipType())
+		return 0.0;
+	return ComputeSupercruiseFuelBurnRateTonsPerHour(
+		double(m_ship->GetPoweredDrawMW()),
+		double(m_ship->GetShipType()->hullMass));
+}
+
 void SupercruiseController::UpdateStellarFuelScoop(float timeStep)
 {
 	if (!m_ship || !IsActive() || !Pi::game || !Pi::game->GetSpace()) {
@@ -1670,7 +1687,7 @@ bool SupercruiseController::IsTargetOccluded(Body **outBlocker) const
 	return false;
 }
 
-void SupercruiseController::ComputeAISteering(const vector3d &targetPosRelToShip, const Body *targetBody, vector3d &outAngInput, double &outThrottle) const
+void SupercruiseController::ComputeAISteering(const vector3d &targetPosRelToShip, const Body *targetBody, vector3d &outAngInput, double &outThrottle, vector3d *outDesiredDir) const
 {
 	outAngInput = vector3d(0.0);
 	outThrottle = 0.75;
@@ -1954,6 +1971,9 @@ void SupercruiseController::ComputeAISteering(const vector3d &targetPosRelToShip
 		}
 	}
 
+	if (outDesiredDir)
+		*outDesiredDir = desiredDir;
+
 	// Convert desired world direction to ship-local coordinates (-Z forward, +X right, +Y up)
 	const vector3d toLocal = desiredDir * m_ship->GetOrient();
 	const double pitchErr = std::atan2(toLocal.y, -toLocal.z);
@@ -2065,18 +2085,8 @@ void SupercruiseController::UpdateEnvironmentAndTarget(float timeStep, Body **ou
 			// Near exclusion boundary (effectiveH_ls <= 1.0 ls): 100 km/s - 1.0 Mm/s
 			// 1.0 ls to 8.0 ls: 1.0 Mm/s ramping up to 1.0 c
 			// 8.0 ls to 50.0 ls: 1.0 c ramping up to 25.0 c
-			// > 50.0 ls: accelerating freely into hundreds of c
-			if (effectiveH_ls <= 1.0) {
-				vBody = 100000.0 + 900000.0 * effectiveH_ls;
-			} else if (effectiveH_ls <= 8.0) {
-				vBody = 1000000.0 + (LIGHT_SPEED - 1000000.0) * (effectiveH_ls - 1.0) / 7.0;
-			} else if (effectiveH_ls <= 50.0) {
-				const double frac = (effectiveH_ls - 8.0) / 42.0;
-				vBody = LIGHT_SPEED + 24.0 * LIGHT_SPEED * frac;
-			} else {
-				const double outerLs = effectiveH_ls - 50.0;
-				vBody = 25.0 * LIGHT_SPEED + LIGHT_SPEED * (0.6 * outerLs + 0.008 * outerLs * outerLs);
-			}
+			// > 50.0 ls: accelerating freely into deep-space FTL
+			vBody = ComputeStarGravityWellSpeedLimit(effectiveH_ls);
 
 			const double strainDist = effectiveH_ls / 20.0;
 			strain = 1.0 / (1.0 + std::pow(std::max(0.01, strainDist), 1.35));
@@ -2254,6 +2264,10 @@ void SupercruiseController::StaticUpdate(float timeStep)
 
 	if (m_charging) {
 		std::string reason;
+		if (m_ship->GetFuel() <= 0.0) {
+			AbortCharge("FSD ABORTED: FUEL EXHAUSTED");
+			return;
+		}
 		if (m_ship->GetFlightState() != Ship::FLYING) {
 			AbortCharge("FSD CHARGE ABORTED");
 			return;
@@ -2356,6 +2370,16 @@ void SupercruiseController::StaticUpdate(float timeStep)
 
 	UpdateStellarFuelScoop(timeStep);
 
+	const double burnTonsPerHour = GetFuelBurnRateTonsPerHour();
+	if (burnTonsPerHour > 0.0 && timeStep > 0.0f) {
+		const double tonsUsed = (burnTonsPerHour / 3600.0) * double(timeStep);
+		m_ship->ConsumeFuelTons(tonsUsed);
+		if (m_ship->GetFuel() <= 0.0) {
+			EmergencyDrop("FSD SHUTDOWN — FUEL EXHAUSTED");
+			return;
+		}
+	}
+
 	if (m_interdictRole != INTERDICT_NONE) {
 		m_assistActive = false;
 		m_dockOnArrival = false;
@@ -2439,7 +2463,7 @@ void SupercruiseController::StaticUpdate(float timeStep)
 
 	// The 6-Second Rule: when approaching a stationary/sublight target, regulate the speed envelope
 	// along v = d / 6.0 so ETA holds steady at 0:06 all the way down to Safe Disengage.
-	if (hasTarget && !targetIsSCShip && effectiveDist < 500.0 * LIGHT_SPEED && !m_orbitHoldActive) {
+	if (hasTarget && !targetIsSCShip && effectiveDist < std::max(500.0 * LIGHT_SPEED, m_speed * 20.0) && !m_orbitHoldActive) {
 
 		const Body *blocker = GetTargetObscuredBy(targetRel, activeTarget);
 		const bool isOccluded = (blocker != nullptr);
@@ -2528,30 +2552,34 @@ void SupercruiseController::StaticUpdate(float timeStep)
 	}
 }
 
+SupercruiseController::AgilityRates SupercruiseController::GetCurrentAgilityRates() const
+{
+	const double hullMass = (m_ship && m_ship->GetShipType()) ? double(m_ship->GetShipType()->hullMass) : 45.0;
+	const int installedHyperclass = m_ship ? int(m_ship->Properties().Get("hyperclass_cap")) : 0;
+	const int fsdGrade = m_ship ? int(m_ship->Properties().Get("fsd_grade_cap")) : 0;
+	return ComputeAgilityRates(
+		hullMass,
+		installedHyperclass,
+		fsdGrade,
+		m_throttle,
+		m_speed,
+		m_gravityStrain,
+		m_interdictRole != INTERDICT_NONE);
+}
+
 void SupercruiseController::TimeStepUpdate(float timeStep, const vector3d &desiredAngInput)
 {
 	if (!IsActive() || !m_ship)
 		return;
 
 	// Rotational agility (Pitch/Roll/Yaw):
-	// Pitch (x) and Roll (z) are responsive; Yaw (y) is sluggish like Elite Dangerous.
-	const double basePitchRate = 0.85; // rad/s
-	const double baseYawRate = 0.28;   // rad/s
-	const double baseRollRate = 1.65;  // rad/s
-
-	const double speedNorm = Clamp(
-		std::log10(std::max(m_speed, MIN_SPEED) / MIN_SPEED) / std::log10(MAX_SPEED / MIN_SPEED),
-		0.0, 1.0);
-	double speedFactor = 1.0 - 0.55 * speedNorm;
-	if (m_interdictRole != INTERDICT_NONE)
-		speedFactor = std::max(speedFactor, 0.75);
-	const bool inBlueZone = (m_throttle >= 0.65 && m_throttle <= 0.80);
-	const double blueZoneMult = inBlueZone ? 1.25 : 1.0;
+	// Governed solely by hull warp-bubble inertia, FSD class/grade, throttle blue-zone curve, and gravity/speed stiffness.
+	const AgilityRates agility = GetCurrentAgilityRates();
 
 	vector3d angCmd(
-		Clamp(desiredAngInput.x, -1.0, 1.0) * basePitchRate * speedFactor * blueZoneMult,
-		Clamp(desiredAngInput.y, -1.0, 1.0) * baseYawRate * speedFactor * blueZoneMult,
-		Clamp(desiredAngInput.z, -1.0, 1.0) * baseRollRate * speedFactor * blueZoneMult);
+		Clamp(desiredAngInput.x, -1.0, 1.0) * agility.pitchRate,
+		Clamp(desiredAngInput.y, -1.0, 1.0) * agility.yawRate,
+		Clamp(desiredAngInput.z, -1.0, 1.0) * agility.rollRate);
 
 	// If Supercruise Assist is active and player is not overriding pitch/yaw, steer toward target
 	// (Prioritize the active hyperjump target vector whenever a hyperjump is charging/waiting for alignment,
@@ -2591,10 +2619,10 @@ void SupercruiseController::TimeStepUpdate(float timeStep, const vector3d &desir
 			double aiThrottle;
 			ComputeAISteering(targetRel, steerTargetBody, aiAng, aiThrottle);
 
-			angCmd.x = aiAng.x * basePitchRate * blueZoneMult;
-			angCmd.y = aiAng.y * baseYawRate * blueZoneMult;
+			angCmd.x = Clamp(aiAng.x, -1.0, 1.0) * agility.pitchRate;
+			angCmd.y = Clamp(aiAng.y, -1.0, 1.0) * agility.yawRate;
 			if (std::fabs(aiAng.z) > 0.05 && std::fabs(desiredAngInput.z) < 0.05) {
-				angCmd.z = aiAng.z * baseRollRate * blueZoneMult;
+				angCmd.z = Clamp(aiAng.z, -1.0, 1.0) * agility.rollRate;
 			}
 		}
 	}
@@ -2603,15 +2631,26 @@ void SupercruiseController::TimeStepUpdate(float timeStep, const vector3d &desir
 	vector3d forwardDir = -m_ship->GetOrient().VectorZ();
 	const double rotLen = angCmd.Length();
 	if (!m_ship->IsType(ObjectType::PLAYER) && double(timeStep) > 0.25) {
-		vector3d npcTargetRel;
-		if (GetActiveTargetPosRelToShip(npcTargetRel) && npcTargetRel.LengthSqr() > 1.0) {
+		vector3d desiredDir(0.0);
+		if (m_interdictRole == INTERDICT_TARGET && m_escapeDirWorld.LengthSqr() > 0.1) {
+			desiredDir = m_escapeDirWorld.NormalizedSafe();
+		} else {
+			vector3d npcTargetRel;
+			if (GetActiveTargetPosRelToShip(npcTargetRel) && npcTargetRel.LengthSqr() > 1.0) {
+				vector3d tmpAng;
+				double tmpThr = 0.75;
+				ComputeAISteering(npcTargetRel, GetActiveTarget(), tmpAng, tmpThr, &desiredDir);
+				if (desiredDir.LengthSqr() < 0.1)
+					desiredDir = npcTargetRel.NormalizedSafe();
+			}
+		}
+		if (desiredDir.LengthSqr() > 0.1) {
 			const vector3d curFwd = (-m_ship->GetOrient().VectorZ()).NormalizedSafe();
-			const vector3d desiredDir = npcTargetRel.NormalizedSafe();
 			const double dot = Clamp(curFwd.Dot(desiredDir), -1.0, 1.0);
 			const double errAngle = std::acos(dot);
 			const vector3d axis = curFwd.Cross(desiredDir);
 			const double axisLen = axis.Length();
-			const double maxStepTurn = std::min(errAngle, 0.85 * double(timeStep));
+			const double maxStepTurn = std::min(errAngle, agility.pitchRate * double(timeStep));
 			if (maxStepTurn > 1e-4 && axisLen > 1e-6) {
 				const vector3d unitAxis = axis / axisLen;
 				angVelWorld = unitAxis * (maxStepTurn / double(timeStep));
@@ -2814,7 +2853,12 @@ void SupercruiseController::TimeStepUpdate(float timeStep, const vector3d &desir
 						isTargetOrHost = (tf->GetBody() == hitBody);
 					}
 				}
-				if (isTargetOrHost) {
+				bool targetClear = (activeTarget == hitBody);
+				if (!targetClear && isTargetOrHost) {
+					vector3d relToTarget;
+					targetClear = GetActiveTargetPosRelToShip(relToTarget) && (GetTargetObscuredBy(relToTarget, activeTarget) == nullptr);
+				}
+				if (isTargetOrHost && targetClear) {
 					SafeDisengage();
 					return;
 				}

@@ -94,7 +94,9 @@ end)
 local function formatSupercruiseSpeed(speedMs)
 	if speedMs >= LIGHT_SPEED * 0.10 then
 		local cVal = speedMs / LIGHT_SPEED
-		if cVal >= 100.0 then
+		if cVal >= 10000.0 then
+			return string.format("%.1f kc", cVal / 1000.0)
+		elseif cVal >= 100.0 then
 			return string.format("%.0f c", cVal)
 		elseif cVal >= 10.0 then
 			return string.format("%.1f c", cVal)
@@ -356,7 +358,7 @@ end
 local function drawSupercruiseRightGauge(player, center, reticuleRadius)
 	local s = pionillium.small.size / 13.0
 	local panelW = math.round(176 * s)
-	local panelH = math.round(176 * s)
+	local panelH = math.round(192 * s)
 	local panelX = center.x + reticuleRadius + math.round(36 * s)
 	local panelY = center.y - panelH * 0.5
 
@@ -374,7 +376,7 @@ local function drawSupercruiseRightGauge(player, center, reticuleRadius)
 	-- Vertical Throttle Bar with 75% Blue Zone ([0.65, 0.80])
 	local barX = panelX + math.round(12 * s)
 	local barTop = panelY + math.round(26 * s)
-	local barH = math.round(116 * s)
+	local barH = math.round(132 * s)
 	local barW = math.round(18 * s)
 	local barTL = Vector2(barX, barTop)
 	local barBR = Vector2(barX + barW, barTop + barH)
@@ -446,6 +448,13 @@ local function drawSupercruiseRightGauge(player, center, reticuleRadius)
 		ui.addRectFilled(Vector2(gwX, gwY), Vector2(gwX + strainW, gwY + gwH), strainCol, 2, ui.RoundCornersAll)
 	end
 	ui.addRect(Vector2(gwX, gwY), Vector2(gwX + gwW, gwY + gwH), colBorder, 2, ui.RoundCornersAll, 1.0)
+
+	-- Supercruise steady fuel burn readout (tons/hour)
+	local burnRate = player.GetSupercruiseFuelBurnRate and player:GetSupercruiseFuelBurnRate() or 0.0
+	local fuelPct = player.fuel or 100
+	local fuelCol = (fuelPct < 10) and colRed or ((fuelPct < 25) and colAmber or colDimText)
+	ui.addStyledText(Vector2(textX, panelY + math.round(138 * s)), ui.anchor.left, ui.anchor.top,
+		string.format("FUEL: %.2f t/h", burnRate), fuelCol, pionillium.tiny)
 
 	-- Quick Throttle Buttons (75% and 0%)
 	local btn75TL = Vector2(panelX + math.round(10 * s), panelY + panelH - math.round(24 * s))

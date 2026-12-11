@@ -682,8 +682,8 @@ local function drawStockExchange()
 					local bd = StockExchange.GetStockDebugBreakdown(corp.ticker)
 					if bd then
 						ui.withStyleColors({ Text = colors.alertYellow }, function()
-							ui.textWrapped(string.format("[DEBUG] Base: %s (%+.1f%%) | Crisis: %+.2f%%/d | News: %+.2f%%/d | MeanRev: %+.2f%%/d | %s",
-								formatMoney(bd.basePrice), bd.pctVsBase or 0, bd.crisisDriftPct or 0, bd.newsDriftPct or 0, bd.meanReversionPct or 0,
+							ui.textWrapped(string.format("[DEBUG] Base: %s (%+.1f%%) | Crisis: %+.2f%%/d | News: %+.2f%%/d | Local: %+.2f%%/d | MeanRev: %+.2f%%/d | %s",
+								formatMoney(bd.basePrice), bd.pctVsBase or 0, bd.crisisDriftPct or 0, bd.newsDriftPct or 0, bd.localDriftPct or 0, bd.meanReversionPct or 0,
 								#bd.drivers > 0 and table.concat(bd.drivers, "; ") or "No active drivers"))
 						end)
 					end
@@ -888,13 +888,26 @@ local function drawStockExchange()
 				ui.sameLine(nil, 24)
 				ui.textColored(colors.fontDim, string.format("24h Vol: %s shares", formatVol(stats.volume24h)))
 
+				if StockExchange.GetLocalActivityDriver and selectedLocal.system and selectedLocal.parent then
+					local act = StockExchange.GetLocalActivityDriver(selectedLocal.system, selectedLocal.parent)
+					if act then
+						local parts = {}
+						if (act.npc or 0) > 0 then table.insert(parts, string.format("NPC %d", act.npc)) end
+						if (act.player or 0) > 0 then table.insert(parts, string.format("Player %d", act.player)) end
+						if (act.fleet or 0) > 0 then table.insert(parts, string.format("Fleet %d", act.fleet)) end
+						if (act.kills or 0) > 0 then table.insert(parts, string.format("Sec %d", act.kills)) end
+						local srcStr = #parts > 0 and (" [" .. table.concat(parts, ", ") .. "]") or ""
+						ui.textColored(colors.econProfit, string.format("Local Activity: %+.2f%%/day (%dt volume%s)", act.driftPct or 0, act.tons or 0, srcStr))
+					end
+				end
+
 				local okDbg, DebugGalaxySim = pcall(require, 'modules.Debug.DebugGalaxySim')
 				if okDbg and DebugGalaxySim and DebugGalaxySim.flags and DebugGalaxySim.flags.showStockDrivers and StockExchange.GetStockDebugBreakdown then
 					local bd = StockExchange.GetStockDebugBreakdown(selectedLocal.ticker)
 					if bd then
 						ui.withStyleColors({ Text = colors.alertYellow }, function()
-							ui.textWrapped(string.format("[DEBUG] Base: %s (%+.1f%%) | Crisis: %+.2f%%/d | News: %+.2f%%/d | MeanRev: %+.2f%%/d | %s",
-								formatMoney(bd.basePrice), bd.pctVsBase or 0, bd.crisisDriftPct or 0, bd.newsDriftPct or 0, bd.meanReversionPct or 0,
+							ui.textWrapped(string.format("[DEBUG] Base: %s (%+.1f%%) | Crisis: %+.2f%%/d | News: %+.2f%%/d | Local: %+.2f%%/d | MeanRev: %+.2f%%/d | %s",
+								formatMoney(bd.basePrice), bd.pctVsBase or 0, bd.crisisDriftPct or 0, bd.newsDriftPct or 0, bd.localDriftPct or 0, bd.meanReversionPct or 0,
 								#bd.drivers > 0 and table.concat(bd.drivers, "; ") or "No active drivers"))
 						end)
 					end

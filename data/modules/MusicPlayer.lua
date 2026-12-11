@@ -443,6 +443,7 @@ end)
 Event.Register("onShipAlertChanged", function (ship, alert)
 	if not ship or not ship:IsPlayer() then return end
 	if isPlayerInInterdiction() then return end
+	if ship:IsDocked() or (ship.IsLanded and ship:IsLanded()) then return end
 	if alert == "SHIP_FIRING" then
 		if isFrontlineCombatActive() and hasSongs("frontline-combat") then
 			MusicPlayer.playRandomSongFromCategory("frontline-combat", true)
@@ -450,7 +451,6 @@ Event.Register("onShipAlertChanged", function (ship, alert)
 			MusicPlayer.playRandomSongFromCategory("ship-firing", true)
 		end
 	elseif alert == "SHIP_NEARBY" then
-		if ship:IsDocked() or (ship.IsLanded and ship:IsLanded()) then return end
 		MusicPlayer.playRandomSongFromCategory("ship-nearby")
 	else
 		playHighestPriorityState(true)

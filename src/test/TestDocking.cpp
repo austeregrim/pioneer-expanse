@@ -449,3 +449,45 @@ TEST_CASE("CorridorSameDirectionYield")
 		CHECK(ComputeSameDirectionCorridorYield(250.0, 10.0, 25.0, 25.0, false) == doctest::Approx(1.0));
 	}
 }
+
+TEST_CASE("HighAccelFlyToAndTimeouts")
+{
+	SUBCASE("FlyTo arrival threshold preserves 1x physics and prevents early hover termination at high time-accel")
+	{
+		const double dt1x = 1.0 / 60.0;
+		CHECK(ComputeFlyToArrivalThreshold(10.0, dt1x, true) == doctest::Approx(0.5 * 10.0 * dt1x * dt1x));
+
+		// At 1000x (16.67s) and 10000x (166.67s), station FlyTo must converge well inside AICmdDock's 250m handoff
+		CHECK(ComputeFlyToArrivalThreshold(10.0, 16.67, true) <= 35.0);
+		CHECK(ComputeFlyToArrivalThreshold(10.0, 166.67, true) <= 35.0);
+
+		// Open-space FlyTo stays bounded to 120m rather than 139 km
+		CHECK(ComputeFlyToArrivalThreshold(10.0, 166.67, false) <= 120.0);
+	}
+
+	SUBCASE("High-accel timeout scales proportionally with multi-second simulation steps")
+	{
+		CHECK(ComputeHighAccelTimeout(180.0, 1.0 / 60.0, 20.0) == doctest::Approx(180.0));
+		CHECK(ComputeHighAccelTimeout(180.0, 16.67, 20.0) == doctest::Approx(333.4));
+		CHECK(ComputeHighAccelTimeout(180.0, 166.67, 20.0) == doctest::Approx(3333.4));
+	}
+
+	SUBCASE("High-accel terrain escape clears deficit in 1-2 steps rather than crawling at 1.2 m/s")
+	{
+		CHECK(ComputeHighAccelEscapeSpeed(10000.0, 1.0 / 60.0) == doctest::Approx(1000.0));
+
+		const double esc10000x = ComputeHighAccelEscapeSpeed(10000.0, 166.67);
+		CHECK(esc10000x >= 25.0);
+		CHECK(esc10000x <= 1000.0);
+		CHECK(esc10000x == doctest::Approx((10000.0 + 1000.0) / 166.67));
+	}
+
+	SUBCASE("FlyTo with positive endvel completes cleanly at high time-accel without overshoot")
+	{
+		const double thresh = 35.0;
+		CHECK_FALSE(ShouldCompleteFlyToWithEndVel(true, 0.5, 10.0, thresh, 166.67));
+		CHECK(ShouldCompleteFlyToWithEndVel(false, 0.85, 500.0, thresh, 1.0 / 60.0));
+		CHECK_FALSE(ShouldCompleteFlyToWithEndVel(false, 1.0, 40.0, thresh, 1.0 / 60.0));
+		CHECK(ShouldCompleteFlyToWithEndVel(false, 1.0, 60.0, thresh, 166.67));
+	}
+}

@@ -38,7 +38,7 @@ local TraderTemplate = ShipBuilder.Template:clone {
 			limit = 2,
 			randomChance = 1.0,
 		},
-		utils.mixin(OutfitRules.DefaultShieldGen, { randomChance = 1.0 }),
+		utils.mixin(OutfitRules.DefaultShieldGen, { limit = 2, randomChance = 1.0 }),
 		utils.mixin(OutfitRules.DefaultShieldBooster, { randomChance = 0.4 }),
 		-- ECM can't be used by NPC ships... yet
 		utils.mixin(ECMRule, { maxSize = 2, randomChance = 0.3 }),
@@ -166,7 +166,9 @@ local function getCachedNearbySystems(rangeLy)
 end
 
 local getSystem = function (ship)
-	local max_range = ship:GetInstalledHyperdrive():GetMaximumRange(ship)
+	local drive = ship:GetInstalledHyperdrive()
+	if not drive then return nil end
+	local max_range = drive:GetMaximumRange(ship)
 	max_range = math.min(max_range, 30)
 	local min_range = max_range / 2;
 	local systems_half_range = getCachedNearbySystems(min_range)
@@ -266,16 +268,59 @@ Trader.isStarportAcceptableForShip = function(starport, ship)
 	return true
 end
 
+Trader.getNearestOrbitalStarport = function(ship, exclude)
+	local routes = Core.params and Core.params.local_routes and Core.params.local_routes[ship.shipId]
+	local bestPort, bestDist
+	if routes and #routes > 0 then
+		for i = 1, #routes do
+			local cand = routes[i].to
+			if cand and cand ~= exclude and cand:exists() and cand.type == 'STARPORT_ORBITAL' and Trader.isStarportAcceptableForShip(cand, ship) then
+				local d = ship:DistanceTo(cand)
+				if not bestDist or d < bestDist then
+					bestPort, bestDist = cand, d
+				end
+			end
+		end
+		return bestPort
+	end
+
+	local ports = Core.params and Core.params.ports
+	if not ports or #ports == 0 then return nil end
+	for i = 1, #ports do
+		local cand = ports[i]
+		if cand and cand ~= exclude and cand:exists() and cand.type == 'STARPORT_ORBITAL' and Trader.isStarportAcceptableForShip(cand, ship) then
+			local d = ship:DistanceTo(cand)
+			if not bestDist or d < bestDist then
+				bestPort, bestDist = cand, d
+			end
+		end
+	end
+	return bestPort
+end
+
 Trader.getNearestStarport = function(ship, current)
 	-- get all available routes for this model of ship
-	local routes = Core.params.local_routes[ship.shipId]
-	if not routes or #routes == 0 then return nil end
-
-	-- Find the nearest starport that we can land at (other than current)
+	local routes = Core.params and Core.params.local_routes and Core.params.local_routes[ship.shipId]
 	local starport, distance
-	for i = 1, #routes do
-		local next_starport = routes[i].to
-		if next_starport ~= current then
+	if routes and #routes > 0 then
+		-- Find the nearest starport that we can land at (other than current)
+		for i = 1, #routes do
+			local next_starport = routes[i].to
+			if next_starport ~= current then
+				local next_distance = ship:DistanceTo(next_starport)
+				if Trader.isStarportAcceptableForShip(next_starport, ship) and ((starport == nil) or (next_distance < distance)) then
+					starport, distance = next_starport, next_distance
+				end
+			end
+		end
+		return starport or current
+	end
+
+	local ports = Core.params and Core.params.ports
+	if not ports or #ports == 0 then return current end
+	for i = 1, #ports do
+		local next_starport = ports[i]
+		if next_starport ~= current and next_starport:exists() then
 			local next_distance = ship:DistanceTo(next_starport)
 			if Trader.isStarportAcceptableForShip(next_starport, ship) and ((starport == nil) or (next_distance < distance)) then
 				starport, distance = next_starport, next_distance
@@ -379,7 +424,21 @@ trader_task.hyperjumpAtDistance = function(ship)
 			ship:SetHardpointsDeployed(false)
 		end
 		local drive = ship:GetInstalledHyperdrive()
-		if drive and (drive.storedFuel or 0) <= 0 then
+		if not drive then
+			local dockPort = (trader.starport and trader.starport:exists() and Trader.isStarportAcceptableForShip(trader.starport, ship))
+				and trader.starport or Trader.getNearestStarport(ship, nil)
+			trader.hyperjumpDist = nil
+			if dockPort and dockPort:exists() then
+				trader.starport = dockPort
+				ship:CancelAI()
+				ship:AIDockWith(dockPort)
+				trader['status'] = 'inbound'
+			else
+				ship:CancelAI()
+			end
+			return
+		end
+		if (drive.storedFuel or 0) <= 0 then
 			Trader.addHyperdriveFuel(ship)
 		end
 		if trader.hyperjumpDist == nil then
@@ -498,6 +557,7 @@ trader_task.doReturnFromMining = function(ship)
 			local oreList = { Commodities.metal_ore, Commodities.precious_metals, Commodities.carbon_ore, Commodities.water }
 			local ore = oreList[Engine.rand:Integer(1, #oreList)]
 			cargoMgr:AddCommodity(ore, math.min(space, Engine.rand:Integer(10, 40)))
+			trader.fromMining = true
 		end
 	end
 

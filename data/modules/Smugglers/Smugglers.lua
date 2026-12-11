@@ -80,6 +80,9 @@ local function spawnSmugglers(system)
 				end
 				installEquip(ship, "misc.scan_detector")
 				if ship.UpdateEquipStats then ship:UpdateEquipStats() end
+				if ShipBuilder.EnsureReactorPower then
+					ShipBuilder.EnsureReactorPower(ship)
+				end
 
 				local cargoMgr = ship:GetComponent("CargoManager")
 				if cargoMgr then

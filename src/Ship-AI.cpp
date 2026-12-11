@@ -106,15 +106,21 @@ bool Ship::AITimeStep(float timeStep)
 		// clear thrusters so idle ships in orbit/space do not burn fuel hovering against gravity.
 		if (m_flightState == FLYING && m_propulsion) {
 			bool shouldBrake = false;
+			vector3d brakeTargetVel(0.0);
 			const double speed = GetVelocity().Length();
 			Frame *f = Frame::GetFrame(GetFrame());
 			Body *fb = f ? f->GetBody() : nullptr;
 			if (fb && fb->IsType(ObjectType::SPACESTATION)) {
 				shouldBrake = (speed > 2.0);
-			} else if (speed > 2.0 && Pi::game && Pi::game->GetSpace()) {
+				brakeTargetVel = vector3d(0.0);
+			} else if (Pi::game && Pi::game->GetSpace()) {
 				for (Body *b : Pi::game->GetSpace()->GetStations()) {
-					if (b && GetPositionRelTo(b).Length() < 15000.0) {
-						shouldBrake = true;
+					if (b && GetPositionRelTo(b).Length() < 15000.0 && !static_cast<const SpaceStation *>(b)->IsGroundStation()) {
+						const vector3d stVel = b->GetVelocityRelTo(GetFrame());
+						if ((GetVelocity() - stVel).Length() > 5.0) {
+							shouldBrake = true;
+							brakeTargetVel = stVel;
+						}
 						break;
 					}
 				}
@@ -124,10 +130,11 @@ bool Ship::AITimeStep(float timeStep)
 				const double radialVel = GetVelocity().Dot(GetPosition().NormalizedSafe());
 				if (alt < 25000.0 && radialVel < -5.0) {
 					shouldBrake = true;
+					brakeTargetVel = vector3d(0.0);
 				}
 			}
 			if (shouldBrake) {
-				m_propulsion->AIMatchVel(vector3d(0.0));
+				m_propulsion->AIMatchVel(brakeTargetVel);
 				return false;
 			}
 			ClearThrusterState();

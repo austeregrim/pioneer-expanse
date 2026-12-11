@@ -913,18 +913,31 @@ function ShipBuilder.ApplyPlan(ship, shipPlan)
 
 	local equipSet = ship:GetComponent('EquipSet')
 
-	-- Apply slot-based equipment first
-	for _, slotId in ipairs(shipPlan.install) do
-		local slot = assert(equipSet:GetSlotHandle(slotId))
-		local equip = assert(shipPlan.filled[slotId])
-		assert(not equip:isProto())
-
-		equipSet:Install(equip, slot)
+	if equipSet.BeginBatch then
+		equipSet:BeginBatch()
 	end
 
-	for _, equip in ipairs(shipPlan.equip) do
-		assert(not equip:isProto())
-		equipSet:Install(equip)
+	local ok, err = pcall(function()
+		-- Apply slot-based equipment first
+		for _, slotId in ipairs(shipPlan.install) do
+			local slot = assert(equipSet:GetSlotHandle(slotId))
+			local equip = assert(shipPlan.filled[slotId])
+			assert(not equip:isProto())
+
+			equipSet:Install(equip, slot)
+		end
+
+		for _, equip in ipairs(shipPlan.equip) do
+			assert(not equip:isProto())
+			equipSet:Install(equip)
+		end
+	end)
+
+	if equipSet.EndBatch then
+		equipSet:EndBatch()
+	end
+	if not ok then
+		error(err)
 	end
 
 	-- TODO: ammunition / other items inside of instanced equipment
@@ -933,11 +946,68 @@ function ShipBuilder.ApplyPlan(ship, shipPlan)
 		ship:SetLabel(shipPlan.label)
 	end
 
-	local okPB, PowerBudget = pcall(require, 'PowerBudget')
-	if okPB and PowerBudget and PowerBudget.Recalculate then
-		PowerBudget.Recalculate(ship)
+	if not equipSet.EndBatch then
+		local okPB, PowerBudget = pcall(require, 'PowerBudget')
+		if okPB and PowerBudget and PowerBudget.Recalculate then
+			PowerBudget.Recalculate(ship)
+		end
 	end
 
+end
+
+--- Ensure a live NPC ship's reactor can power its installed loadout (including
+--- post-template additions like interdictors or scanners) without shedding FSD/thrusters.
+---@param ship Ship
+function ShipBuilder.EnsureReactorPower(ship)
+	if not ship or not ship:exists() then return end
+	local equipSet = ship:GetComponent('EquipSet')
+	if not equipSet then return end
+
+	local okPB, PowerBudget = pcall(require, 'PowerBudget')
+	if not okPB or not PowerBudget or not PowerBudget.Compute then return end
+
+	local pb = PowerBudget.Compute(ship, true, ship.shipId)
+	local neededMW = math.max(pb.activeDrawMW or 0.0, pb.retractedDrawMW or 0.0)
+	local curMW = pb.capacityMW or 0.0
+
+	if neededMW > curMW + 1e-6 then
+		local reactorSlot, curReactor
+		for slotId, eq in pairs(equipSet:GetInstalledEquipment()) do
+			local st = eq and eq.slot and eq.slot.type
+			if st and EquipSet.SlotTypeMatches(st, "reactor") then
+				reactorSlot = type(slotId) == "string" and equipSet:GetSlotHandle(slotId) or nil
+				curReactor = eq
+				break
+			end
+		end
+		if reactorSlot and curReactor then
+			local sz = tostring(reactorSlot.size or 1)
+			local candidates = { "reactor.improved_s" .. sz, "reactor.overcharged_s" .. sz }
+			for _, candId in ipairs(candidates) do
+				local proto = Equipment.Get(candId)
+				if proto and EquipSet.CompatibleWithSlot(proto, reactorSlot) then
+					local candMW = (proto.capabilities and proto.capabilities.reactor_power) or 0.0
+					if candMW > curMW then
+						if equipSet:Remove(curReactor) then
+							local inst = proto:Instance()
+							if equipSet:Install(inst, reactorSlot) then
+								curReactor = inst
+								curMW = candMW
+							else
+								equipSet:Install(curReactor, reactorSlot)
+								break
+							end
+						end
+						if curMW >= neededMW - 1e-6 then break end
+					end
+				end
+			end
+		end
+	end
+
+	if PowerBudget.Recalculate then
+		PowerBudget.Recalculate(ship)
+	end
 end
 
 -- =============================================================================

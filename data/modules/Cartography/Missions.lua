@@ -101,14 +101,35 @@ local function onDelete(ref)
 	ads[ref] = nil
 end
 
+local nearbyPathCache = { sysKey = nil, paths = nil }
+
+local function getNearbyCandidatePaths()
+	if not Game.system or not Game.system.path then return nil end
+	local p = Game.system.path
+	local key = string.format("%d,%d,%d,%d", p.sectorX or 0, p.sectorY or 0, p.sectorZ or 0, p.systemIndex or 0)
+	if nearbyPathCache.sysKey ~= key then
+		nearbyPathCache.sysKey = key
+		nearbyPathCache.paths = Game.system:GetNearbySystemPaths(35, false, 96) or {}
+	end
+	return nearbyPathCache.paths
+end
+
 local function makeAdvert(station)
 	if not Game.system then return end
-	local nearby = Game.system:GetNearbySystems(35, function(s)
-		return not s.explored
-	end)
-	if not nearby or #nearby == 0 then return end
+	local paths = getNearbyCandidatePaths()
+	if not paths or #paths == 0 then return end
 
-	local targetSys = nearby[Engine.rand:Integer(1, #nearby)]
+	local targetSys = nil
+	local tries = math.min(12, #paths)
+	for _ = 1, tries do
+		local sp = paths[Engine.rand:Integer(1, #paths)]
+		local cand = sp and sp:GetStarSystem()
+		if cand and not cand.explored then
+			targetSys = cand
+			break
+		end
+	end
+	if not targetSys then return end
 	local dist = Game.system:DistanceTo(targetSys)
 	local requireBodyScan = Engine.rand:Integer(1, 2) == 2
 	local reward = requireBodyScan
@@ -258,6 +279,8 @@ Event.Register("onUpdateBB", onUpdateBB)
 Event.Register("onSystemDiscovered", onSystemDiscovered)
 Event.Register("onCartographyScanRecorded", onCartographyScanRecorded)
 Event.Register("onShipDocked", onShipDocked)
+Event.Register("onEnterSystem", function() nearbyPathCache = { sysKey = nil, paths = nil } end)
+Event.Register("onGameEnd", function() nearbyPathCache = { sysKey = nil, paths = nil } end)
 
 Serializer:Register("CartographyMissions",
 	function() return missions end,

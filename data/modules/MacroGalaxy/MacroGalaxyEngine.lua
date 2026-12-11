@@ -1289,13 +1289,16 @@ local function resolveFactionSystems(factionName)
 
 	local nearbyPop = {}
 	local searchRad = faction.isMajor and 28 or 24
-	local okNear, resNear = pcall(function()
-		return homeSys:GetNearbySystems(searchRad, function(s)
-			return #s:GetStationPaths() > 0
-		end)
+	local okNear, resPaths = pcall(function()
+		return homeSys:GetNearbySystemPaths(searchRad, true)
 	end)
-	if okNear and resNear then
-		nearbyPop = resNear
+	if okNear and resPaths then
+		for _, sp in ipairs(resPaths) do
+			local okS, s = pcall(function() return sp:GetStarSystem() end)
+			if okS and s and #s:GetStationPaths() > 0 then
+				table.insert(nearbyPop, s)
+			end
+		end
 	end
 
 	local owned = {}
@@ -1329,14 +1332,15 @@ local function resolveFactionSystems(factionName)
 				if okSys and ovSys then
 					classifySystem(ovSys)
 					-- Sample immediate neighbors of distant conquered world for border detection
-					local okSub, subNear = pcall(function()
-						return ovSys:GetNearbySystems(18, function(ns)
-							return #ns:GetStationPaths() > 0
-						end)
+					local okSub, subPaths = pcall(function()
+						return ovSys:GetNearbySystemPaths(18, true)
 					end)
-					if okSub and subNear then
-						for _, ns in ipairs(subNear) do
-							classifySystem(ns)
+					if okSub and subPaths then
+						for _, nsp in ipairs(subPaths) do
+							local okNS, ns = pcall(function() return nsp:GetStarSystem() end)
+							if okNS and ns and #ns:GetStationPaths() > 0 then
+								classifySystem(ns)
+							end
 						end
 					end
 				end
@@ -3211,6 +3215,35 @@ local function completeExpansionProject(proj, now, dateStr)
 	return true
 end
 
+local function sampleNearbyUninhabitedSystems(anchorPath, maxDistSec, maxCandidates, rand)
+	local out = {}
+	if not anchorPath or not Game.GetSector then return out end
+	local ax = anchorPath.sectorX or 0
+	local ay = anchorPath.sectorY or 0
+	local az = anchorPath.sectorZ or 0
+	local rad = math.max(1, maxDistSec or 3)
+	for _ = 1, 6 do
+		if #out >= maxCandidates then break end
+		local sx = ax + rand:Integer(-rad, rad)
+		local sy = ay + rand:Integer(-rad, rad)
+		local sz = math.max(-6, math.min(6, az + rand:Integer(-1, 1)))
+		local okSec, sec = pcall(function() return Game.GetSector(SystemPath.New(sx, sy, sz)) end)
+		if okSec and sec and sec.m_systems and #sec.m_systems > 0 then
+			local tries = math.min(4, #sec.m_systems)
+			for _ = 1, tries do
+				if #out >= maxCandidates then break end
+				local sysIdx = rand:Integer(0, #sec.m_systems - 1)
+				local sp = SystemPath.New(sx, sy, sz, sysIdx)
+				local okSys, sys = pcall(function() return sp:GetStarSystem() end)
+				if okSys and sys and #sys:GetStationPaths() == 0 then
+					table.insert(out, sys)
+				end
+			end
+		end
+	end
+	return out
+end
+
 local function tryRunBackgroundSurveyors(deltaDays, frontPace, now, dateStr)
 	if frontPace <= 0.001 then return end
 	if #expansionProjects >= MAX_ACTIVE_EXPANSION_PROJECTS then return end
@@ -3265,30 +3298,20 @@ local function tryRunBackgroundSurveyors(deltaDays, frontPace, now, dateStr)
 		local picked = minors[rand:Integer(1, #minors)]
 		local entries = resolveFactionSystems(picked.name)
 		local anchorPath = (#entries > 0 and entries[rand:Integer(1, #entries)].path) or picked.homeworld:SystemOnly()
-		local okAnchor, anchorSys = pcall(function() return anchorPath:GetStarSystem() end)
-		if okAnchor and anchorSys then
-			local okNear, nearUninhabited = pcall(function()
-				return anchorSys:GetNearbySystems(28, function(s)
-					return #s:GetStationPaths() == 0
-				end)
-			end)
-			if okNear and nearUninhabited and #nearUninhabited > 0 then
-				local bestProspect = nil
-				local checks = math.min(10, #nearUninhabited)
-				for i = 1, checks do
-					local idx = rand:Integer(1, #nearUninhabited)
-					local candSys = nearUninhabited[idx]
-					if candSys and not isSystemTargetedByProject(sameSystemKey(candSys.path)) then
-						local sc = MacroGalaxyEngine.ScoreExpansionProspect(candSys)
-						if sc and (not bestProspect or sc.score > bestProspect.score) then
-							bestProspect = sc
-						end
+		local nearUninhabited = sampleNearbyUninhabitedSystems(anchorPath, 3, 10, rand)
+		if #nearUninhabited > 0 then
+			local bestProspect = nil
+			for _, candSys in ipairs(nearUninhabited) do
+				if candSys and not isSystemTargetedByProject(sameSystemKey(candSys.path)) then
+					local sc = MacroGalaxyEngine.ScoreExpansionProspect(candSys)
+					if sc and (not bestProspect or sc.score > bestProspect.score) then
+						bestProspect = sc
 					end
 				end
-				if bestProspect then
-					launchExpansionProject(picked.name, bestProspect, now, dateStr)
-					return
-				end
+			end
+			if bestProspect then
+				launchExpansionProject(picked.name, bestProspect, now, dateStr)
+				return
 			end
 		end
 	end
@@ -3909,10 +3932,8 @@ local function tryRunLivingGalaxyEvents(deltaDays, geoScale, now, dateStr)
 		local okA, aSys = pcall(function() return anchorPath:GetStarSystem() end)
 		if okA and aSys then
 			sysName = aSys.name or sysName
-			local okNear, nearUninhabited = pcall(function()
-				return aSys:GetNearbySystems(26, function(s) return #s:GetStationPaths() == 0 end)
-			end)
-			if okNear and nearUninhabited and #nearUninhabited > 0 then
+			local nearUninhabited = sampleNearbyUninhabitedSystems(anchorPath, 3, 4, rand)
+			if #nearUninhabited > 0 then
 				local cand = nearUninhabited[rand:Integer(1, #nearUninhabited)]
 				if cand and cand.name then
 					sysName = cand.name

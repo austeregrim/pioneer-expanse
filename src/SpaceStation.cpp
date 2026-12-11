@@ -1606,9 +1606,12 @@ void SpaceStation::DockingUpdate(const double timeStep)
 				m_doorAnimationStep = -0.3; // close door
 				SwitchToStage(i, DockStage::NONE);
 			} else {
-				const double timeout = (dt.ship && dt.ship->IsType(ObjectType::PLAYER))
+				const double baseTimeout = (dt.ship && dt.ship->IsType(ObjectType::PLAYER))
 					? DOCKING_CLEARANCE_TIMEOUT
 					: NPC_DOCKING_CLEARANCE_TIMEOUT;
+				const double timeout = (dt.ship && !dt.ship->IsType(ObjectType::PLAYER))
+					? ComputeHighAccelTimeout(baseTimeout, timeStep, 20.0)
+					: baseTimeout;
 				dt.stagePos += timeStep / timeout;
 			}
 			continue;

@@ -131,6 +131,7 @@ public:
 	void UpdateLuaStats();
 	void UpdateEquipStats();
 	void UpdateFuelStats();
+	void ConsumeFuelTons(double tons);
 	const shipstats_t &GetStats() const { return m_stats; }
 
 	void Explode();
@@ -259,7 +260,7 @@ public:
 	bool AreHardpointsReady() const { return m_hardpointsDeployed && m_hardpointDeployProgress >= 0.99f; }
 	float GetHardpointDeployProgress() const { return m_hardpointDeployProgress; }
 
-	void SetPowerOfflineState(bool fsdOff, float shieldMult, bool ecmOff, bool pdOff, bool chaffOff, bool hsOff, float thermalMult, bool thrusterOff = false, bool sensorOff = false);
+	void SetPowerOfflineState(bool fsdOff, float shieldMult, bool ecmOff, bool pdOff, bool chaffOff, bool hsOff, float thermalMult, bool thrusterOff = false, bool sensorOff = false, float poweredDrawMW = 0.0f);
 	bool IsFsdPowerOffline() const { return m_fsdPowerOffline; }
 	bool IsShieldPowerOffline() const { return m_shieldPowerOffline; }
 	bool IsEcmPowerOffline() const { return m_ecmPowerOffline; }
@@ -268,6 +269,7 @@ public:
 	bool IsSensorsPowerOffline() const { return m_sensorPowerOffline; }
 	float GetShieldPowerMult() const { return m_shieldPowerMult; }
 	float GetReactorThermalMult() const { return m_reactorThermalMult; }
+	float GetPoweredDrawMW() const { return m_poweredDrawMW; }
 
 	// Countermeasures (Chaff, Heat Sink, Point Defense, ECM Jam)
 	int DeployChaff();
@@ -555,6 +557,7 @@ private:
 	bool m_sensorPowerOffline = false;
 	float m_shieldPowerMult = 1.0f;
 	float m_reactorThermalMult = 1.0f;
+	float m_poweredDrawMW = 0.0f;
 
 	float m_chaffActiveTimer = 0.0f;
 	float m_chaffCooldown = 0.0f;

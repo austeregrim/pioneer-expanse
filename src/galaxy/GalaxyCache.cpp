@@ -20,6 +20,8 @@
 template <typename T, typename CompareT>
 GalaxyObjectCache<T, CompareT>::~GalaxyObjectCache()
 {
+	m_pinIndex.clear();
+	m_pinList.clear();
 	for (Slave *s : m_slaves)
 		s->MasterDeleted();
 	assert(m_attic.empty()); // otherwise the objects will deregister at a cache that no longer exists
@@ -52,6 +54,26 @@ RefCountedPtr<T> GalaxyObjectCache<T, CompareT>::GetIfCached(const SystemPath &p
 }
 
 template <typename T, typename CompareT>
+void GalaxyObjectCache<T, CompareT>::PinInCache(const SystemPath &path, const RefCountedPtr<T> &obj)
+{
+	if (PIN_CACHE_SIZE == 0 || !obj)
+		return;
+
+	auto it = m_pinIndex.find(path);
+	if (it != m_pinIndex.end()) {
+		m_pinList.splice(m_pinList.begin(), m_pinList, it->second);
+		return;
+	}
+
+	m_pinList.emplace_front(path, obj);
+	m_pinIndex[path] = m_pinList.begin();
+	while (m_pinList.size() > PIN_CACHE_SIZE) {
+		m_pinIndex.erase(m_pinList.back().first);
+		m_pinList.pop_back();
+	}
+}
+
+template <typename T, typename CompareT>
 RefCountedPtr<T> GalaxyObjectCache<T, CompareT>::GetCached(const SystemPath &path)
 {
 	RefCountedPtr<T> s = this->GetIfCached(path);
@@ -62,6 +84,7 @@ RefCountedPtr<T> GalaxyObjectCache<T, CompareT>::GetCached(const SystemPath &pat
 	} else {
 		++m_cacheHits;
 	}
+	PinInCache(path, s);
 	return s;
 }
 
@@ -82,6 +105,8 @@ void GalaxyObjectCache<T, CompareT>::RemoveFromAttic(const SystemPath &path)
 template <typename T, typename CompareT>
 void GalaxyObjectCache<T, CompareT>::ClearCache()
 {
+	m_pinIndex.clear();
+	m_pinList.clear();
 	for (auto it = m_slaves.begin(), itEnd = m_slaves.end(); it != itEnd; ++it)
 		(*it)->ClearCache();
 }
@@ -89,6 +114,11 @@ void GalaxyObjectCache<T, CompareT>::ClearCache()
 template <typename T, typename CompareT>
 void GalaxyObjectCache<T, CompareT>::ErasePath(const SystemPath &path)
 {
+	auto pinIt = m_pinIndex.find(path);
+	if (pinIt != m_pinIndex.end()) {
+		m_pinList.erase(pinIt->second);
+		m_pinIndex.erase(pinIt);
+	}
 	for (auto it = m_slaves.begin(), itEnd = m_slaves.end(); it != itEnd; ++it)
 		(*it)->Erase(path);
 }
@@ -277,6 +307,9 @@ void GalaxyObjectCache<T, CompareT>::CacheJob::OnFinish() // runs in primary thr
 template <>
 const std::string SectorCache::CACHE_NAME("SectorCache");
 
+template <>
+const size_t SectorCache::PIN_CACHE_SIZE = 512;
+
 // Explicit instantiation of SectorCache template
 template class GalaxyObjectCache<Sector, SystemPath::LessSectorOnly>;
 
@@ -293,6 +326,9 @@ StarSystemCache::Slave::Slave(Self *master, RefCountedPtr<Galaxy> galaxy, JobQue
 
 template <>
 const std::string StarSystemCache::CACHE_NAME("StarSystemCache");
+
+template <>
+const size_t StarSystemCache::PIN_CACHE_SIZE = 128;
 
 // Explicit instantiation of StarSystemCache template
 template class GalaxyObjectCache<StarSystem, SystemPath::LessSystemOnly>;

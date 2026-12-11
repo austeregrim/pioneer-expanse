@@ -199,7 +199,15 @@ local isEnabled = function (ref)
 	return ads[ref] ~= nil and isQualifiedFor(Character.persistent.player.reputation, Character.persistent.player.killcount, ads[ref])
 end
 
+local planetsCache = {}
+
 local findPlanets = function (dist, type, fac)
+	if not Game.system or not Game.system.path then return {} end
+	local p = Game.system.path
+	local key = string.format("%d,%d,%d,%d:%s:%s:%s", p.sectorX or 0, p.sectorY or 0, p.sectorZ or 0, p.systemIndex or 0, tostring(dist), tostring(type), tostring(fac))
+	if planetsCache[key] then
+		return planetsCache[key]
+	end
 	local planets = {}
 	local nearbysystems = Game.system:GetNearbySystems(dist,
 		function (s)
@@ -212,6 +220,7 @@ local findPlanets = function (dist, type, fac)
 			end
 		end
 	end
+	planetsCache[key] = planets
 	return planets
 end
 
@@ -504,6 +513,7 @@ local onEnterSystem = function (player)
 end
 
 local onLeaveSystem = function (ship)
+	planetsCache = {}
 	for _, f in pairs(flavours) do
 		f.planets = nil
 	end
@@ -556,6 +566,7 @@ local onGameStart = function ()
 end
 
 local onGameEnd = function ()
+	planetsCache = {}
 	for _, f in pairs(flavours) do
 		f.planets = nil
 	end

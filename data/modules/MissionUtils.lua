@@ -167,7 +167,19 @@ function MissionUtils.GetNearbyStationPaths(system, range_ly, system_filter, sta
 		end
 	end
 
-	local nearby_systems = Game.system:GetNearbySystems(range_ly, full_system_filter)
+	local nearby_systems
+	if system_filter == nil and Game.system.GetNearbySystemPaths then
+		nearby_systems = {}
+		local paths = Game.system:GetNearbySystemPaths(range_ly, true) or {}
+		for i = 1, #paths do
+			local sys = paths[i]:GetStarSystem()
+			if sys and sys.numberOfStations > 0 then
+				table.insert(nearby_systems, sys)
+			end
+		end
+	else
+		nearby_systems = Game.system:GetNearbySystems(range_ly, full_system_filter)
+	end
 	local nearby_stations = {}
 
 	if include_local == true then

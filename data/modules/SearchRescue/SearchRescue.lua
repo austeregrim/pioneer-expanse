@@ -73,6 +73,7 @@ local reward_medium = 1000           -- basic reward for "MEDIUM" mission (+/- r
 local reward_far = 2000              -- basic reward for "FAR" mission (+/- random half of that)
 local ad_freq_max = 3.0              -- maximum frequency for ad creation
 local ad_freq_min = 0.3              -- minimum frequency for ad creation
+local DEBUG_SAR = false            -- enable verbose mission generation debug logging
 
 -- global containers and variables
 local aircontrol_chars = {}        -- saving specific aircontrol character per spacestation
@@ -472,6 +473,7 @@ local createTargetShipParameters = function (flavour, planet)
 
 	---@type table<string, number>
 	local passengers = {}
+	local isSurfaceMission = (flavour.loctype == "CLOSE_PLANET" or flavour.loctype == "MEDIUM_PLANET")
 
 	local shipdefs = utils.to_array(ShipDef, function(def)
 		if def.tag ~= 'SHIP' then
@@ -488,18 +490,20 @@ local createTargetShipParameters = function (flavour, planet)
 			return false
 		end
 
-		----> has to be able to take off from the planet with full fuel mass
 		local fullMass = def.hullMass + def.equipCapacity + def.fuelTankMass
-		local upAccelFull = math.abs(def.linearThrust.UP / (1000 * fullMass))
+		if isSurfaceMission then
+			----> has to be able to take off from the planet with full fuel mass
+			local upAccelFull = math.abs(def.linearThrust.UP / (1000 * fullMass))
 
-		if upAccelFull <= planet:GetSystemBody().gravity then
-			return false
-		end
+			if upAccelFull <= planet:GetSystemBody().gravity then
+				return false
+			end
 
-		-- TODO: do we need to filter for atmo shield capability?
-		local maxPressure = planet:GetSystemBody().surfacePressure
-		if def.atmosphericPressureLimit < maxPressure then
-			return false
+			-- TODO: do we need to filter for atmo shield capability?
+			local maxPressure = planet:GetSystemBody().surfacePressure
+			if def.atmosphericPressureLimit < maxPressure then
+				return false
+			end
 		end
 
 		----> crew quarters for crew delivery missions
@@ -535,9 +539,12 @@ local createTargetShipParameters = function (flavour, planet)
 				return false
 			end
 
-			-- limit the amount of cabins installed by the lift capability of the ship at full load
-			local lifted_mass = (def.linearThrust.UP / 1000) / planet:GetSystemBody().gravity + 1.0
-			local max_cabin_mass = lifted_mass - fullMass
+			-- limit the amount of cabins installed by the lift capability of the ship at full load for surface rescues
+			local max_cabin_mass
+			if isSurfaceMission then
+				local lifted_mass = (def.linearThrust.UP / 1000) / planet:GetSystemBody().gravity + 1.0
+				max_cabin_mass = lifted_mass - fullMass
+			end
 
 			local numPassengers = Passengers.GetMaxPassengersForHull(config, max_cabin_mass)
 			if numPassengers == 0 then
@@ -551,7 +558,9 @@ local createTargetShipParameters = function (flavour, planet)
 	end)
 
 	if #shipdefs == 0 then
-		print("Could not find appropriate ship type for this mission!")
+		if DEBUG_SAR then
+			print("Could not find appropriate ship type for this mission!")
+		end
 		return
 	end
 
@@ -963,7 +972,7 @@ local findClosestPlanets = function ()
 	local rockyplanets = {}
 	for _,path in pairs(Game.system:GetBodyPaths()) do
 		local sbody = path:GetSystemBody()
-		if sbody.superType == "ROCKY_PLANET" then
+		if sbody.superType == "ROCKY_PLANET" and (sbody.gravity or 0) < 45.0 and (sbody.surfacePressure or 0) <= 14.0 then
 			table.insert(rockyplanets, Space.GetBody(sbody.index))
 		end
 	end
@@ -993,30 +1002,57 @@ local findClosestPlanets = function ()
 	return closestplanets
 end
 
+local nearbySystemsCache = {}
+
 local findNearbySystems = function (with_stations)
 	-- Return list of systems within max_mission_dist distance and sorted by distance from player system (ascending).
-
-	-- get systems (either inhabited or not - depending on variable with_stations)
-	local nearbysystems_raw
-	if with_stations == true then
-		nearbysystems_raw = Game.system:GetNearbySystems(max_mission_dist, function (s) return #s:GetStationPaths() > 0 end)
-	else
-		nearbysystems_raw = Game.system:GetNearbySystems(max_mission_dist, function (s) return #s:GetStationPaths() == 0 end)
+	if not Game.system or not Game.system.path then return {} end
+	local p = Game.system.path
+	local cacheKey = string.format("%d,%d,%d,%d:%s", p.sectorX or 0, p.sectorY or 0, p.sectorZ or 0, p.systemIndex or 0, tostring(with_stations == true))
+	if nearbySystemsCache[cacheKey] then
+		return nearbySystemsCache[cacheKey]
 	end
 
-	-- determine distance to player system
-	local nearbysystems_dist = {}
-	for _,system in pairs(nearbysystems_raw) do
-		local dist = Game.system:DistanceTo(system)
-		table.insert(nearbysystems_dist, {system, dist})
-	end
-
-	-- sort systems by distance to player system (ascending)
 	local nearbysystems = {}
-	table.sort(nearbysystems_dist, function (a,b) return a[2] < b[2] end)
-	for _,data in ipairs(nearbysystems_dist) do
-		table.insert(nearbysystems, data[1].path)
+	if Game.system.GetNearbySystemPaths then
+		if with_stations == true then
+			local paths = Game.system:GetNearbySystemPaths(max_mission_dist, true) or {}
+			for _, sp in ipairs(paths) do
+				local sys = sp:GetStarSystem()
+				if sys and #sys:GetStationPaths() > 0 then
+					table.insert(nearbysystems, sys.path)
+				end
+			end
+		else
+			local paths = Game.system:GetNearbySystemPaths(max_mission_dist, false, 96) or {}
+			for _, sp in ipairs(paths) do
+				local sys = sp:GetStarSystem()
+				if sys and #sys:GetStationPaths() == 0 then
+					table.insert(nearbysystems, sys.path)
+				end
+			end
+		end
+	else
+		local nearbysystems_raw
+		if with_stations == true then
+			nearbysystems_raw = Game.system:GetNearbySystems(max_mission_dist, function (s) return #s:GetStationPaths() > 0 end)
+		else
+			nearbysystems_raw = Game.system:GetNearbySystems(max_mission_dist, function (s) return #s:GetStationPaths() == 0 end)
+		end
+
+		local nearbysystems_dist = {}
+		for _,system in pairs(nearbysystems_raw) do
+			local dist = Game.system:DistanceTo(system)
+			table.insert(nearbysystems_dist, {system, dist})
+		end
+
+		table.sort(nearbysystems_dist, function (a,b) return a[2] < b[2] end)
+		for _,data in ipairs(nearbysystems_dist) do
+			table.insert(nearbysystems, data[1].path)
+		end
 	end
+
+	nearbySystemsCache[cacheKey] = nearbysystems
 	return nearbysystems
 end
 
@@ -2016,6 +2052,7 @@ end
 
 local onEnterSystem = function (player)
 	leaving_system = false
+	nearbySystemsCache = {}
 
 	local syspath = Game.system.path
 
@@ -2042,6 +2079,7 @@ local onLeaveSystem = function (ship)
 	end
 
 	discarded_ships = {}
+	nearbySystemsCache = {}
 	-- TODO: put in tracker to recreate mission targets (already transferred personnel, cargo, etc.)
 end
 
@@ -2212,6 +2250,7 @@ local buildMissionDescription = function(mission)
 end
 
 local onGameEnd = function ()
+	nearbySystemsCache = {}
 	-- Currently just placeholder.
 end
 

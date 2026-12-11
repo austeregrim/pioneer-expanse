@@ -229,17 +229,32 @@ local spawnPolice = function (station)
 	return police
 end
 
+local nearbySystemsCache = { sysKey = nil, paths = nil }
+
 -- Returns a random system close to the players location
 local nearbySystem = function ()
-	local dist = 5
-	local systems = {}
-
-	while #systems < 1 do
-		systems = Game.system:GetNearbySystems(dist)
-		dist = dist + 5
+	if not Game.system or not Game.system.path then return nil end
+	local p = Game.system.path
+	local key = string.format("%d,%d,%d,%d", p.sectorX or 0, p.sectorY or 0, p.sectorZ or 0, p.systemIndex or 0)
+	if nearbySystemsCache.sysKey ~= key or not nearbySystemsCache.paths then
+		local paths = Game.system.GetNearbySystemPaths and (Game.system:GetNearbySystemPaths(15, false, 32) or {}) or {}
+		if #paths == 0 then
+			local dist = 5
+			local systems = {}
+			while #systems < 1 do
+				systems = Game.system:GetNearbySystems(dist)
+				dist = dist + 5
+			end
+			paths = {}
+			for _, sys in ipairs(systems) do
+				table.insert(paths, sys.path)
+			end
+		end
+		nearbySystemsCache.sysKey = key
+		nearbySystemsCache.paths = paths
 	end
-
-	return systems[Engine.rand:Integer(1, #systems)].path
+	if #nearbySystemsCache.paths == 0 then return nil end
+	return nearbySystemsCache.paths[Engine.rand:Integer(1, #nearbySystemsCache.paths)]
 end
 
 -- Create a ship in orbit
@@ -822,6 +837,7 @@ local onEnterSystem = function (ship)
 end
 
 local onLeaveSystem = function (ship)
+	nearbySystemsCache = { sysKey = nil, paths = nil }
 	for ref, mission in pairs(missions) do
 		mission.location = nil
 		mission.police = nil
@@ -908,6 +924,7 @@ local onGameStart = function ()
 end
 
 local onGameEnd = function ()
+	nearbySystemsCache = { sysKey = nil, paths = nil }
 	planets = nil
 	flavours[LEGAL].cargo_type = nil
 	flavours[ILLEGAL].cargo_type = nil

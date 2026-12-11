@@ -164,6 +164,204 @@ local daysSinceLastDividend = 0
 local lastProcessedDay = nil
 local stockTimerActive = false
 local activeNewsShocks = {} -- list of { ticker, instantPct, dailyDriftPct, reason, expiresAt }
+local localActivity = {} -- sysName -> { updatedDay, parents = { [parentTicker] = { score, tons, events, npc, player, fleet, kills } }, playerNetByComm = {} }
+
+local COMMODITY_SECTOR_PARENT = {
+	metal_ore = "SIRIUS",
+	precious_metals = "SIRIUS",
+	carbon_ore = "SIRIUS",
+	metal_alloys = "SIRIUS",
+	industrial_machinery = "SIRIUS",
+	computers = "SIRIUS",
+	robots = "SIRIUS",
+	consumer_goods = "SIRIUS",
+	plastics = "SIRIUS",
+	textiles = "SIRIUS",
+	grain = "AGRICORE",
+	fruit_and_veg = "AGRICORE",
+	animal_meat = "AGRICORE",
+	live_animals = "AGRICORE",
+	liquor = "AGRICORE",
+	fertilizer = "AGRICORE",
+	luxury_goods = "AGRICORE",
+	medicines = "CETIBIO",
+	narcotics = "CETIBIO",
+	hand_weapons = "COREDYN",
+	battle_weapons = "COREDYN",
+	nerve_gas = "COREDYN",
+	hydrogen = "HELIOS",
+	liquid_oxygen = "HELIOS",
+	water = "HELIOS",
+	radioactives = "HELIOS",
+	military_fuel = "HELIOS",
+}
+
+local LOCAL_DECAY_PER_DAY = 0.72
+
+local function decayActivityRecord(rec, curDay)
+	if not rec or not rec.updatedDay or curDay <= rec.updatedDay then return end
+	local days = math.min(60, curDay - rec.updatedDay)
+	local factor = LOCAL_DECAY_PER_DAY ^ days
+	if rec.parents then
+		for k, p in pairs(rec.parents) do
+			p.score = (p.score or 0) * factor
+			p.tons = (p.tons or 0) * factor
+			p.events = (p.events or 0) * factor
+			p.npc = (p.npc or 0) * factor
+			p.player = (p.player or 0) * factor
+			p.fleet = (p.fleet or 0) * factor
+			p.kills = (p.kills or 0) * factor
+			if p.score < 0.01 and p.events < 0.01 then
+				rec.parents[k] = nil
+			end
+		end
+	end
+	rec.playerNetByComm = {}
+	rec.updatedDay = curDay
+end
+
+local function getSystemActivity(sysName, curDay, create)
+	if not sysName or sysName == "" then return nil end
+	local rec = localActivity[sysName]
+	if not rec then
+		if not create then return nil end
+		rec = { updatedDay = curDay, parents = {}, playerNetByComm = {} }
+		localActivity[sysName] = rec
+	else
+		decayActivityRecord(rec, curDay)
+	end
+	return rec
+end
+
+local function addParentActivity(rec, parent, scoreAdd, tonsAdd, countAdd, sourceKind)
+	if not rec or not parent or scoreAdd <= 0 then return end
+	local p = rec.parents[parent]
+	if not p then
+		p = { score = 0, tons = 0, events = 0, npc = 0, player = 0, fleet = 0, kills = 0 }
+		rec.parents[parent] = p
+	end
+	p.score = (p.score or 0) + scoreAdd
+	p.tons = (p.tons or 0) + (tonsAdd or 0)
+	p.events = (p.events or 0) + (countAdd or 0)
+	if sourceKind == "NPC" then
+		p.npc = (p.npc or 0) + (countAdd or 1)
+	elseif sourceKind == "PLAYER" then
+		p.player = (p.player or 0) + (countAdd or 1)
+	elseif sourceKind == "FLEET" then
+		p.fleet = (p.fleet or 0) + (countAdd or 1)
+	elseif sourceKind == "KILL" then
+		p.kills = (p.kills or 0) + (countAdd or 1)
+	end
+end
+
+function StockExchange.RecordLocalCommerce(opts)
+	if type(opts) ~= "table" then return end
+	local sysName = opts.system or (Game.system and Game.system.name)
+	if not sysName or sysName == "" then return end
+
+	local curDay = math.floor((Game.time or 0) / 86400)
+	local rec = getSystemActivity(sysName, curDay, true)
+	local kind = opts.kind or "NPC_TRADE"
+
+	local parent = opts.parent
+	if not parent then
+		if kind == "REFUEL" then
+			parent = "HELIOS"
+		elseif kind == "SECURITY_KILL" then
+			parent = "COREDYN"
+		elseif kind == "NPC_DOCK" then
+			parent = "UNITRANS"
+		elseif opts.commodity then
+			parent = COMMODITY_SECTOR_PARENT[opts.commodity] or "UNITRANS"
+		else
+			parent = "UNITRANS"
+		end
+	end
+
+	local effectiveTons = math.abs(opts.tons or 0)
+	if kind == "PLAYER_TRADE" and opts.commodity and opts.signedTons then
+		rec.playerNetByComm = rec.playerNetByComm or {}
+		local oldNet = rec.playerNetByComm[opts.commodity] or 0
+		local newNet = oldNet + opts.signedTons
+		rec.playerNetByComm[opts.commodity] = newNet
+		effectiveTons = math.max(0, math.abs(newNet) - math.abs(oldNet))
+	end
+
+	local count = opts.count or 1
+	local scoreAdd = 0
+	local sourceKind = "NPC"
+	if kind == "NPC_MINE" then
+		scoreAdd = 0.6 + math.min(effectiveTons, 200) * 0.04
+	elseif kind == "NPC_TRADE" then
+		scoreAdd = 0.5 + math.min(effectiveTons, 250) * 0.035
+	elseif kind == "PLAYER_TRADE" then
+		sourceKind = "PLAYER"
+		if effectiveTons > 0 then
+			scoreAdd = 0.8 + math.min(effectiveTons, 300) * 0.05
+		end
+	elseif kind == "FLEET_TRADE" then
+		sourceKind = "FLEET"
+		scoreAdd = 0.6 + math.min(effectiveTons, 250) * 0.04
+	elseif kind == "REFUEL" then
+		scoreAdd = 0.35 + math.min(effectiveTons, 50) * 0.03
+		if opts.isPlayer then sourceKind = "PLAYER" end
+	elseif kind == "SECURITY_KILL" then
+		sourceKind = "KILL"
+		scoreAdd = 2.5 * count
+	elseif kind == "NPC_DOCK" then
+		scoreAdd = 0.35
+	end
+
+	if scoreAdd <= 0 then return end
+	addParentActivity(rec, parent, scoreAdd, effectiveTons, count, sourceKind)
+	if parent ~= "UNITRANS" and (kind == "NPC_MINE" or kind == "NPC_TRADE" or kind == "PLAYER_TRADE" or kind == "FLEET_TRADE" or kind == "REFUEL") then
+		addParentActivity(rec, "UNITRANS", scoreAdd * 0.25, effectiveTons * 0.25, 0, sourceKind)
+	end
+end
+
+local function computeLocalActivityDrift(stock, curDay)
+	if not stock then return 0.0, 1.0 end
+	if stock.system and stock.parent then
+		local rec = getSystemActivity(stock.system, curDay, false)
+		local p = rec and rec.parents and rec.parents[stock.parent]
+		local score = p and p.score or 0
+		if score <= 0.05 then return 0.0, 1.0 end
+		local norm = score / (score + 18.0)
+		return math.clamp(norm * 0.045, 0.0, 0.045), 1.0 + norm * 1.25
+	elseif not stock.system and not stock.parent and stock.ticker then
+		local totalScore = 0
+		for _, rec in pairs(localActivity) do
+			decayActivityRecord(rec, curDay)
+			local p = rec.parents and rec.parents[stock.ticker]
+			if p and p.score then
+				totalScore = totalScore + p.score
+			end
+		end
+		if totalScore <= 0.05 then return 0.0, 1.0 end
+		local norm = totalScore / (totalScore + 45.0)
+		return math.clamp(norm * 0.012, 0.0, 0.012), 1.0 + norm * 0.40
+	end
+	return 0.0, 1.0
+end
+
+function StockExchange.GetLocalActivityDriver(sysName, parentTicker)
+	if not sysName or not parentTicker then return nil end
+	local curDay = math.floor((Game.time or 0) / 86400)
+	local rec = getSystemActivity(sysName, curDay, false)
+	local p = rec and rec.parents and rec.parents[parentTicker]
+	if not p or (p.score or 0) <= 0.05 then return nil end
+	local norm = p.score / (p.score + 18.0)
+	return {
+		score = p.score,
+		tons = math.floor((p.tons or 0) + 0.5),
+		events = math.floor((p.events or 0) + 0.5),
+		npc = math.floor((p.npc or 0) + 0.5),
+		player = math.floor((p.player or 0) + 0.5),
+		fleet = math.floor((p.fleet or 0) + 0.5),
+		kills = math.floor((p.kills or 0) + 0.5),
+		driftPct = math.clamp(norm * 0.045, 0.0, 0.045) * 100.0,
+	}
+end
 
 -- Station Market Volume Boost Calculation
 function StockExchange.GetStationMarketVolumeMultiplier(sector, ticker)
@@ -926,6 +1124,12 @@ function StockExchange.GetStockDebugBreakdown(ticker, activeCrisesOverride)
 		end
 	end
 
+	local curDay = math.floor(curTime / 86400)
+	local localDrift = computeLocalActivityDrift(stock, curDay)
+	if localDrift > 0.0001 then
+		table.insert(drivers, string.format("Local Commerce: %+.2f%%/day", localDrift * 100.0))
+	end
+
 	local base = stock.basePrice or stock.price or 100
 	local priceRatio = ((stock.price or base) - base) / math.max(1e-6, base)
 	local meanRev = -0.022 * priceRatio * (1.0 + math.abs(priceRatio) * 0.5)
@@ -938,6 +1142,7 @@ function StockExchange.GetStockDebugBreakdown(ticker, activeCrisesOverride)
 		pctVsBase = priceRatio * 100.0,
 		crisisDriftPct = crisisDrift * 100.0,
 		newsDriftPct = newsDrift * 100.0,
+		localDriftPct = localDrift * 100.0,
 		meanReversionPct = meanRev * 100.0,
 		drivers = drivers,
 	}
@@ -1009,7 +1214,10 @@ local function advanceStockDay(stock, dayNum, rand, activeCrises, curTime)
 		shock = rand:Number(0.03, 0.065)  -- Positive beat / patent / export contract
 	end
 
-	local totalDrift = noise + meanReversion + crisisImpact + newsImpact + shock
+	-- 1c. Live System Commerce & Security Activity
+	local localDrift, localVolMult = computeLocalActivityDrift(stock, dayNum)
+
+	local totalDrift = noise + meanReversion + crisisImpact + newsImpact + localDrift + shock
 	local openP = prev.close
 	local newClose = math.max(stock.basePrice * 0.30, math.min(stock.basePrice * 3.0, openP * (1.0 + totalDrift)))
 	newClose = math.floor(newClose * 100) / 100
@@ -1021,7 +1229,7 @@ local function advanceStockDay(stock, dayNum, rand, activeCrises, curTime)
 	local lowP = math.floor(math.min(openP, newClose) * (1.0 - wickL) * 100) / 100
 
 	-- Daily volume calculation tied into market ties
-	local volMult = StockExchange.GetStationMarketVolumeMultiplier(stock.sector, stock.ticker)
+	local volMult = StockExchange.GetStationMarketVolumeMultiplier(stock.sector, stock.ticker) * localVolMult
 	local volRand = rand:Number(0.70, 1.40)
 	if math.abs(totalDrift) > 0.025 then volRand = volRand * 1.8 end
 	local dailyVol = math.floor((stock.baseDailyVolume or 100000) * volRand * volMult)
@@ -1215,6 +1423,7 @@ Event.Register("onGameEnd", function()
 	totalDividendsCollected = 0
 	daysSinceLastDividend = 0
 	activeNewsShocks = {}
+	localActivity = {}
 	localEnterprisesCache = {}
 	stockHistory = {}
 	for _, corp in ipairs(MEGACORPS) do
@@ -1242,12 +1451,14 @@ local function serialize()
 		stockHistory = stockHistory,
 		lastProcessedDay = lastProcessedDay,
 		activeNewsShocks = activeNewsShocks,
+		localActivity = localActivity,
 	}
 end
 
 local function unserialize(data)
 	if data then
 		activeNewsShocks = (type(data.activeNewsShocks) == "table") and data.activeNewsShocks or {}
+		localActivity = (type(data.localActivity) == "table") and data.localActivity or {}
 		if data.corpPrices then
 			for _, c in ipairs(MEGACORPS) do
 				if data.corpPrices[c.ticker] then
