@@ -450,6 +450,20 @@ static int l_game_in_hyperspace(lua_State *l)
 	return 1;
 }
 
+static int l_game_is_screenshot_mode(lua_State *l)
+{
+	const bool active = Pi::game && Pi::game->GetWorldView() && Pi::game->GetWorldView()->IsScreenshotMode();
+	LuaPush(l, active);
+	return 1;
+}
+
+static int l_game_should_suppress_esc_menu(lua_State *l)
+{
+	const bool suppress = Pi::game && Pi::game->GetWorldView() && Pi::game->GetWorldView()->ShouldSuppressEscMenu();
+	LuaPush(l, suppress);
+	return 1;
+}
+
 /*
  * Function: CurrentView
  *
@@ -1239,6 +1253,8 @@ void LuaGame::Register()
 		{ "SwitchView", l_game_switch_view },
 		{ "CurrentView", l_game_current_view },
 		{ "SetView", l_game_set_view },
+		{ "IsScreenshotMode", l_game_is_screenshot_mode },
+		{ "ShouldSuppressEscMenu", l_game_should_suppress_esc_menu },
 		{ "InspectBody", l_game_inspect_body },
 		{ "ToggleObjectViewer", l_game_toggle_object_viewer },
 		{ "IsPlanetInspectorEnabled", l_game_is_planet_inspector_enabled },

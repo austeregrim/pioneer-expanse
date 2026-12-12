@@ -28,6 +28,8 @@ local selectedUid = nil
 local statusMsg = nil
 local renameUid = nil
 local renameBuffer = ""
+local activeFleetTab = "OPERATIONS"
+local fleetLogFilter = "ALL"
 
 local ORDER_COLOR_MAP = {
 	IDLE       = colors.fontDim,
@@ -174,29 +176,59 @@ local function drawSkillBar(label, value)
 	ui.progressBar(math.clamp(value / 65, 0, 1), Vector2(ui.rescaleUI(130, Vector2(1920, 1080)), ui.rescaleUI(14, Vector2(1920, 1080))), "")
 end
 
+local function isTradeLogItem(item)
+	if not item then return false end
+	if item.kind == "TRADE_BUY" or item.kind == "TRADE_SELL" then return true end
+	local msg = tostring(item.message or "")
+	return msg:sub(1, 4) == "BUY "
+		or msg:sub(1, 5) == "SELL "
+		or msg:sub(1, 7) == "Bought "
+		or msg:sub(1, 5) == "Sold "
+		or msg:sub(1, 11) == "Liquidated "
+end
+
+local function getLogMessageColor(item)
+	if not item then return colors.font end
+	if item.kind == "TRADE_BUY" then
+		return colors.hyperspaceInfo
+	elseif item.kind == "TRADE_SELL" then
+		if type(item.profit) == "number" then
+			return item.profit >= 0 and colors.econProfit or colors.econLoss
+		end
+		return colors.econProfit
+	end
+	local msg = tostring(item.message or "")
+	if msg:find("DESTROYED", 1, true) or msg:find("arrears", 1, true) then
+		return colors.alertRed
+	elseif msg:find("Interdicted", 1, true) or msg:find("Deferred", 1, true) then
+		return colors.alertYellow
+	end
+	return colors.font
+end
+
+local function drawLogEntryRow(item, showShipTag)
+	if not item then return end
+	local dateStr = (type(item.time) == "number" and item.time > 0) and ui.Format.Date(item.time) or "--"
+	ui.textColored(colors.fontDim, dateStr)
+	if showShipTag then
+		ui.sameLine(0, ui.rescaleUI(8, Vector2(1920, 1080)))
+		ui.textColored(colors.uiPrimaryLight, "[" .. tostring(item.shipName or "Fleet") .. "]")
+	end
+	ui.sameLine(0, ui.rescaleUI(8, Vector2(1920, 1080)))
+	ui.withStyleColors({ Text = getLogMessageColor(item) }, function()
+		ui.textWrapped(tostring(item.message or ""))
+	end)
+end
+
 local function drawCommandDeck(entry)
 	do
 		if not entry then
 			ui.withFont(orbiteer.heading, function()
-				ui.textColored(colors.uiPrimaryLight, "Recent Fleet Operations Log")
+				ui.textColored(colors.uiPrimaryLight, "No Vessel Selected")
 			end)
 			ui.separator()
-			local logs = PlayerFleet.GetLogs() or {}
-			if #logs == 0 then
-				ui.textColored(colors.fontDim, "No fleet operations recorded yet.")
-			else
-				for i = 1, math.min(25, #logs) do
-					local item = logs[i]
-					local deltaCol = (item.delta or 0) > 0 and colors.econProfit or ((item.delta or 0) < 0 and colors.econLoss or colors.fontDim)
-					ui.textColored(colors.uiPrimaryLight, "[" .. item.shipName .. "]")
-					ui.sameLine()
-					ui.textWrapped(item.message)
-					if (item.delta or 0) ~= 0 then
-						ui.sameLine()
-						ui.textColored(deltaCol, string.format("(%s)", Format.Money(item.delta, false)))
-					end
-				end
-			end
+			ui.spacing()
+			ui.textColored(colors.fontDim, "Select a vessel on the left to manage orders and view its operations log, or open the 'Fleet Log & Stats' tab above.")
 			return
 		end
 
@@ -480,10 +512,12 @@ local function drawCommandDeck(entry)
 			ui.sameLine(0, 0)
 			ui.textColored(colors.alertYellow, string.format(" (%d need service)", below80Count))
 		end
-		ui.text(string.format("Stats: %d Runs | %d Missions | %dt Hauled | Wages: %s | Maint: %s | Tax: %s",
+		ui.text(string.format("Stats: %d Runs | %d Missions | %dt Hauled",
 			(entry.stats and entry.stats.runsCompleted) or 0,
 			(entry.stats and entry.stats.missionsDone) or 0,
-			(entry.stats and entry.stats.cargoHauled) or 0,
+			(entry.stats and entry.stats.cargoHauled) or 0
+		))
+		ui.text(string.format("Expenses: Wages %s | Maint %s | Tax %s",
 			Format.Money((entry.stats and entry.stats.wagesPaid) or 0, false),
 			Format.Money((entry.stats and entry.stats.maintenancePaid) or 0, false),
 			Format.Money((entry.stats and entry.stats.taxesGenerated) or 0, false)
@@ -540,26 +574,199 @@ local function drawCommandDeck(entry)
 			end
 		end
 
+		ui.columns(1)
+
 		ui.spacing()
+		ui.separator()
+		ui.spacing()
+
+		local shipLogs = PlayerFleet.GetLogsForShip and PlayerFleet.GetLogsForShip(entry) or {}
 		ui.withFont(orbiteer.body, function()
-			ui.textColored(colors.uiPrimaryLight, "Recent Fleet Operations Log")
+			ui.textColored(colors.uiPrimaryLight, string.format("VESSEL OPERATIONS LOG (%d)", #shipLogs))
 		end)
-		ui.child("##FleetLogMini", Vector2(-1, ui.rescaleUI(220, Vector2(1920, 1080))), nil, childFlags, function()
-			local logs = PlayerFleet.GetLogs() or {}
-			if #logs == 0 then
-				ui.textColored(colors.fontDim, "No operations logged yet.")
+		local logH = math.max(ui.rescaleUI(180, Vector2(1920, 1080)), ui.getContentRegion().y)
+		ui.child("##SelectedVesselLog", Vector2(-1, logH), nil, childFlags, function()
+			if #shipLogs == 0 then
+				ui.textColored(colors.fontDim, "No operations logged for this vessel yet.")
 			else
-				for i = 1, math.min(20, #logs) do
-					local item = logs[i]
-					local isThisShip = (item.shipName == entry.shipName)
-					ui.textColored(isThisShip and colors.uiPrimaryLight or colors.fontDim, "[" .. item.shipName .. "]")
-					ui.sameLine()
-					ui.textWrapped(item.message)
+				for i = 1, math.min(60, #shipLogs) do
+					drawLogEntryRow(shipLogs[i], false)
 				end
 			end
 		end)
+	end
+end
 
-		ui.columns(1)
+local function drawFleetWideLogPanel()
+	local logs = PlayerFleet.GetLogs() or {}
+	ui.withFont(orbiteer.heading, function()
+		ui.textColored(colors.uiPrimaryLight, string.format("FLEETWIDE OPERATIONS LOG (%d)", #logs))
+	end)
+	ui.separator()
+	ui.spacing()
+	if ui.button("All##flog_all", Vector2(0, 0), fleetLogFilter == "ALL" and ui.theme.buttonColors.selected or ui.theme.buttonColors.card) then
+		fleetLogFilter = "ALL"
+	end
+	ui.sameLine()
+	if ui.button("Trades Only##flog_trades", Vector2(0, 0), fleetLogFilter == "TRADES" and ui.theme.buttonColors.selected or ui.theme.buttonColors.card) then
+		fleetLogFilter = "TRADES"
+	end
+	ui.sameLine()
+	if ui.button("Ops & Security##flog_ops", Vector2(0, 0), fleetLogFilter == "OPS" and ui.theme.buttonColors.selected or ui.theme.buttonColors.card) then
+		fleetLogFilter = "OPS"
+	end
+	ui.spacing()
+
+	ui.child("##FleetWideLogScroll", Vector2(0, 0), nil, childFlags, function()
+		local shown = 0
+		for _, item in ipairs(logs) do
+			local isTrade = isTradeLogItem(item)
+			local match = (fleetLogFilter == "ALL")
+				or (fleetLogFilter == "TRADES" and isTrade)
+				or (fleetLogFilter == "OPS" and not isTrade)
+			if match then
+				shown = shown + 1
+				drawLogEntryRow(item, true)
+			end
+		end
+		if shown == 0 then
+			ui.textColored(colors.fontDim, "No matching fleet log entries.")
+		end
+	end)
+end
+
+local function drawFleetOverviewStatsPanel(ships)
+	ui.withFont(orbiteer.heading, function()
+		ui.textColored(colors.uiPrimaryLight, "OVERALL FLEET STATISTICS")
+	end)
+	ui.separator()
+	ui.spacing()
+
+	local totalProfit = PlayerFleet.GetTotalProfit()
+	local totalRuns, totalMissions, totalHauled = 0, 0, 0
+	local totalWages, totalMaint, totalTaxes, totalBounties = 0, 0, 0, 0
+	local totalEnc, totalEvaded, totalDest, totalLost = 0, 0, 0, 0
+	local totalCargoUsed, totalCargoCap = 0, 0
+	local weeklyPayroll, totalArrears = 0, 0
+	local activeCount, tradeCount, mineCount, patrolCount, otherCount, idleCount = 0, 0, 0, 0, 0, 0
+
+	for _, s in ipairs(ships) do
+		local st = s.stats or {}
+		totalRuns = totalRuns + (st.runsCompleted or 0)
+		totalMissions = totalMissions + (st.missionsDone or 0)
+		totalHauled = totalHauled + (st.cargoHauled or 0)
+		totalWages = totalWages + (st.wagesPaid or 0)
+		totalMaint = totalMaint + (st.maintenancePaid or 0)
+		totalTaxes = totalTaxes + (st.taxesGenerated or 0)
+		totalBounties = totalBounties + (st.bountiesEarned or 0)
+		totalEnc = totalEnc + (st.pirateEncounters or 0)
+		totalEvaded = totalEvaded + (st.piratesEvaded or 0)
+		totalDest = totalDest + (st.piratesDestroyed or 0)
+		totalLost = totalLost + (st.cargoLostToPirates or 0)
+		totalCargoUsed = totalCargoUsed + PlayerFleet.GetCargoUsed(s)
+		totalCargoCap = totalCargoCap + (s.cargoCap or 0)
+		for _, m in ipairs(s.crew or {}) do
+			weeklyPayroll = weeklyPayroll + (m.fleetWage or 0)
+			totalArrears = totalArrears + (m.fleetOwed or 0)
+		end
+		if s.status ~= "DESTROYED" then
+			if s.order == "AUTO_TRADE" then
+				tradeCount = tradeCount + 1; activeCount = activeCount + 1
+			elseif s.order == "AUTO_MINE" then
+				mineCount = mineCount + 1; activeCount = activeCount + 1
+			elseif s.order == "PATROL" then
+				patrolCount = patrolCount + 1; activeCount = activeCount + 1
+			elseif s.order and s.order ~= "IDLE" then
+				otherCount = otherCount + 1; activeCount = activeCount + 1
+			else
+				idleCount = idleCount + 1
+			end
+		end
+	end
+
+	local logs = PlayerFleet.GetLogs() or {}
+	local buyCount, sellCount, loggedTradeProfit = 0, 0, 0
+	local pctSum, pctCount = 0, 0
+	for _, item in ipairs(logs) do
+		if item.kind == "TRADE_BUY" then
+			buyCount = buyCount + 1
+		elseif item.kind == "TRADE_SELL" then
+			sellCount = sellCount + 1
+			if type(item.profit) == "number" then
+				loggedTradeProfit = loggedTradeProfit + item.profit
+			end
+			if type(item.profitPct) == "number" then
+				pctSum = pctSum + item.profitPct
+				pctCount = pctCount + 1
+			end
+		end
+	end
+
+	ui.withFont(orbiteer.body, function()
+		ui.textColored(colors.uiPrimaryLight, "FLEET FINANCIAL SUMMARY")
+	end)
+	ui.text("Total Fleet Net Profit: ")
+	ui.sameLine(0, 0)
+	ui.textColored(totalProfit >= 0 and colors.econProfit or colors.econLoss, Format.Money(totalProfit, false))
+	ui.sameLine(0, ui.rescaleUI(18, Vector2(1920, 1080)))
+	ui.textColored(colors.fontDim, "Bank: " .. Format.Money(PlayerState.GetMoney(), false))
+
+	if sellCount > 0 then
+		local avgRoiStr = (pctCount > 0) and string.format(" (Avg ROI %+.1f%%)", pctSum / pctCount) or ""
+		ui.text(string.format("Logged Trades: %d Buys / %d Sells | Logged Profit: ", buyCount, sellCount))
+		ui.sameLine(0, 0)
+		ui.textColored(loggedTradeProfit >= 0 and colors.econProfit or colors.econLoss, Format.Money(loggedTradeProfit, false) .. avgRoiStr)
+	else
+		ui.textColored(colors.fontDim, string.format("Logged Trades: %d Buys / %d Sells", buyCount, sellCount))
+	end
+
+	ui.text(string.format("Bounties: %s  |  Taxes: %s", Format.Money(totalBounties, false), Format.Money(totalTaxes, false)))
+	ui.text(string.format("Wages Paid: %s  |  Maintenance: %s", Format.Money(totalWages, false), Format.Money(totalMaint, false)))
+	ui.text(string.format("Weekly Payroll Commitment: %s/wk", Format.Money(weeklyPayroll, false)))
+	if totalArrears > 0 then
+		ui.sameLine()
+		ui.textColored(colors.alertRed, string.format("(Arrears: %s)", Format.Money(totalArrears, false)))
+	end
+
+	ui.spacing()
+	ui.separator()
+	ui.spacing()
+
+	ui.withFont(orbiteer.body, function()
+		ui.textColored(colors.uiPrimaryLight, "OPERATIONS & CAPACITY")
+	end)
+	ui.text(string.format("Vessels: %d (%d Active, %d Idle)  |  Fleet Hold: %dt / %dt",
+		#ships, activeCount, idleCount, totalCargoUsed, totalCargoCap))
+	ui.textColored(colors.fontDim, string.format("Orders: %d Trade | %d Mine | %d Patrol | %d Transit/Other",
+		tradeCount, mineCount, patrolCount, otherCount))
+	ui.text(string.format("Completed: %d Runs  |  %d Missions  |  %dt Cargo Hauled",
+		totalRuns, totalMissions, totalHauled))
+	ui.textColored(colors.fontDim, string.format("Security: %d Pirate Encounters | %d Evaded | %d Destroyed | %dt Lost",
+		totalEnc, totalEvaded, totalDest, totalLost))
+
+	ui.spacing()
+	ui.separator()
+	ui.spacing()
+
+	ui.withFont(orbiteer.body, function()
+		ui.textColored(colors.uiPrimaryLight, "VESSEL PERFORMANCE BREAKDOWN")
+	end)
+	if #ships == 0 then
+		ui.textColored(colors.fontDim, "No commissioned vessels.")
+		return
+	end
+	for _, s in ipairs(ships) do
+		local st = s.stats or {}
+		local shipNet = st.netProfit or 0
+		local expenses = (st.wagesPaid or 0) + (st.maintenancePaid or 0) + (st.taxesGenerated or 0)
+		if ui.button(string.format("%s [%s]##fstats_ship_%d", s.shipName or s.shipId, s.order or "IDLE", s.uid), Vector2(0, 0)) then
+			selectedUid = s.uid
+			activeFleetTab = "OPERATIONS"
+		end
+		ui.sameLine()
+		ui.text(string.format(" %d runs | %dt | Exp: %s | Net: ", st.runsCompleted or 0, st.cargoHauled or 0, Format.Money(expenses, false)))
+		ui.sameLine(0, 0)
+		ui.textColored(shipNet >= 0 and colors.econProfit or colors.econLoss, Format.Money(shipNet, false))
 	end
 end
 
@@ -577,11 +784,33 @@ InfoView:registerView({
 
 		ui.withFont(pionillium.body, function()
 			PageLayout.drawTwoPanel("FleetRosterPane", "FleetCommandDeck", function()
-				drawFleetRoster(ships)
+				local availW = ui.getContentRegion().x
+				local gap = 6
+				local btnW = math.floor((availW - gap) * 0.5)
+				if ui.button("VESSEL OPERATIONS (" .. #ships .. ")##fleet_tab_ops", Vector2(btnW, 28),
+					activeFleetTab == "OPERATIONS" and ui.theme.buttonColors.selected or ui.theme.buttonColors.card) then
+					activeFleetTab = "OPERATIONS"
+				end
+				ui.sameLine(0, gap)
+				if ui.button("FLEET LOG & STATS##fleet_tab_log", Vector2(btnW, 28),
+					activeFleetTab == "FLEET_LOG" and ui.theme.buttonColors.selected or ui.theme.buttonColors.card) then
+					activeFleetTab = "FLEET_LOG"
+				end
+				ui.spacing()
+
+				if activeFleetTab == "FLEET_LOG" then
+					drawFleetWideLogPanel()
+				else
+					drawFleetRoster(ships)
+				end
 			end, function()
 				drawFleetHeaderBar(ships)
-				local selectedEntry = selectedUid and PlayerFleet.GetShipByUid(selectedUid) or nil
-				drawCommandDeck(selectedEntry)
+				if activeFleetTab == "FLEET_LOG" then
+					drawFleetOverviewStatsPanel(ships)
+				else
+					local selectedEntry = selectedUid and PlayerFleet.GetShipByUid(selectedUid) or nil
+					drawCommandDeck(selectedEntry)
+				end
 			end, { leftWinFlags = PageLayout.NO_SCROLL_FLAGS })
 		end)
 	end,

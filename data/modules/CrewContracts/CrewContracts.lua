@@ -108,6 +108,11 @@ local scheduleWages = function (crewMember)
 		-- The crew gain experience each week, and might get better
 		boostCrewSkills(crewMember)
 
+		local okFleet, PlayerFleet = pcall(require, 'modules.PlayerFleet.PlayerFleet')
+		if okFleet and PlayerFleet and PlayerFleet.EvaluateFlagshipCrewPayroll then
+			PlayerFleet.EvaluateFlagshipCrewPayroll(crewMember, contract.wage, contract, Game.time)
+		end
+
 		-- Schedule the next pay day, if there is one.
 		if contract.payday and not crewMember.dead then
 			contract.payday = contract.payday + wage_period
@@ -117,6 +122,28 @@ local scheduleWages = function (crewMember)
 
 	Timer:CallAt(math.max(Game.time + 1,crewMember.contract.payday),payWages)
 end
+
+-- Execute pending crew quits only when the flagship docks at a station
+Event.Register('onPlayerDocked', function(ship, starport)
+	if not ship or not ship:IsPlayer() then return end
+	local toDismiss = {}
+	for crewMember in ship:EachCrewMember() do
+		if crewMember and crewMember.pendingQuitReason then
+			table.insert(toDismiss, crewMember)
+		end
+	end
+	if #toDismiss == 0 then return end
+	local stName = (starport and starport.label) or "station"
+	for _, crewMember in ipairs(toDismiss) do
+		local reason = crewMember.pendingQuitReason
+		crewMember.pendingQuitReason = nil
+		if ship:Dismiss(crewMember) then
+			Comms.ImportantMessage(
+				string.format("%s has resigned and disembarked at %s (%s).", crewMember.name, stName, reason),
+				"Crew Oversight")
+		end
+	end
+end)
 
 -- This gets run just after crew are restored from a saved game
 Event.Register('crewAvailable',function()

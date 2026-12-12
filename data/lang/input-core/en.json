@@ -231,6 +231,10 @@
     "description": "Descriptive name for the ToggleHudMode action.",
     "message": "Toggle HUD Mode"
   },
+  "BIND_SCREENSHOT_MODE": {
+    "description": "Toggle in-game Screenshot / Photo Mode.",
+    "message": "Toggle Screenshot Mode"
+  },
   "BIND_TOGGLE_LANDING_GEAR": {
     "description": "Action description",
     "message": "Toggle Landing Gear"

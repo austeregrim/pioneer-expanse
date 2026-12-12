@@ -491,3 +491,59 @@ TEST_CASE("HighAccelFlyToAndTimeouts")
 		CHECK(ShouldCompleteFlyToWithEndVel(false, 1.0, 60.0, thresh, 166.67));
 	}
 }
+
+TEST_CASE("StationMassLockDropSpeedAndEscape")
+{
+	SUBCASE("Station mass lock expands past outer ring of large orbital stations")
+	{
+		CHECK(ComputeStationMassLockRadius(2027.0, 5000.0) == doctest::Approx(5000.0));
+		CHECK(ComputeStationMassLockRadius(4106.0, 5000.0) == doctest::Approx(5606.0));
+		CHECK(ComputeStationMassLockRadius(5339.0, 5000.0) == doctest::Approx(6839.0));
+	}
+
+	SUBCASE("Supercruise exit speed prevents high-accel tunneling and slows station drops")
+	{
+		// Manual player at 1x keeps full cinematic exit speed
+		CHECK(ComputeSupercruiseExitSpeed(true, false, true, 380.0, 1.0 / 60.0) == doctest::Approx(380.0));
+		// Auto-docking player or NPC at 1x drops gently at <= 40 m/s
+		CHECK(ComputeSupercruiseExitSpeed(true, true, true, 380.0, 1.0 / 60.0) <= 40.0);
+		CHECK(ComputeSupercruiseExitSpeed(false, false, true, 380.0, 1.0 / 60.0) <= 40.0);
+		// Any NPC or auto-docking under time acceleration (10x - 10000x) drops at 0 m/s
+		for (const double dt : { 0.167, 1.67, 16.67, 166.67 }) {
+			CHECK(ComputeSupercruiseExitSpeed(false, false, true, 380.0, dt) == doctest::Approx(0.0));
+			CHECK(ComputeSupercruiseExitSpeed(true, true, true, 380.0, dt) == doctest::Approx(0.0));
+		}
+	}
+
+	SUBCASE("Station escape direction steers clear of orbital station collision sphere")
+	{
+		const vector3d stationPos(0.0, 0.0, 0.0);
+		const double stationClip = 4106.0;
+		const double shipClip = 25.0;
+		const double clearR = stationClip + shipClip + 400.0;
+		vector3d safeDir;
+
+		// Ship outside 2-5k at 5100m trying to fly straight back through station center
+		const vector3d posBack(0.0, 0.0, -5100.0);
+		CHECK(ComputeStationEscapeDirection(posBack, stationPos, stationClip, shipClip, vector3d(0.0, 0.0, 1.0), 4000.0, safeDir));
+		CHECK(safeDir.Length() == doctest::Approx(1.0));
+		CHECK(safeDir.Dot(vector3d(0.0, 0.0, -1.0)) >= 0.0);
+
+		// Ship outside 2-5k trying to graze the outer ring at 40 deg off-center
+		const vector3d posSide(0.0, 0.0, -7000.0);
+		const vector3d grazeDir(std::sin(0.698), 0.0, std::cos(0.698)); // ~40 deg from +Z
+		CHECK(ComputeStationEscapeDirection(posSide, stationPos, stationClip, shipClip, grazeDir, 6000.0, safeDir));
+		const double tClosest = std::max(0.0, (stationPos - posSide).Dot(safeDir));
+		const double minRayDist = ((posSide + safeDir * tClosest) - stationPos).Length();
+		CHECK(minRayDist >= clearR);
+
+		// Ship inside clearR trying to turn sideways -> forced radially outward
+		const vector3d posInside(2500.0, 0.0, 0.0);
+		CHECK(ComputeStationEscapeDirection(posInside, stationPos, stationClip, shipClip, vector3d(0.0, 1.0, 0.0), 4000.0, safeDir));
+		CHECK(safeDir.Dot(vector3d(1.0, 0.0, 0.0)) == doctest::Approx(1.0));
+
+		// Ship already flying away from station -> unblocked
+		CHECK_FALSE(ComputeStationEscapeDirection(posBack, stationPos, stationClip, shipClip, vector3d(0.0, 0.0, -1.0), 4000.0, safeDir));
+		CHECK(safeDir.Dot(vector3d(0.0, 0.0, -1.0)) == doctest::Approx(1.0));
+	}
+}

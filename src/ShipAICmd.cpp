@@ -1422,7 +1422,8 @@ bool AICmdFlyTo::TimeStepUpdate()
 							const vector3d relFromSt = ship->GetPosition() - massLockBody->GetPositionRelTo(ship->GetFrame());
 							const double stDist = relFromSt.Length();
 							const vector3d away = (stDist > 1.0) ? (relFromSt / stDist) : -ship->GetOrient().VectorZ();
-							const double hullClearR = massLockBody->GetClipRadius() + ship->GetClipRadius() + 200.0;
+							const double hullClearR = std::max(SupercruiseController::GetStationMassLockRadius(massLockBody),
+								massLockBody->GetClipRadius() + ship->GetClipRadius() + 400.0);
 							if (stDist < hullClearR || rawDir.Dot(away) <= 0.25)
 								escapeDir = away;
 						} else {
@@ -1462,28 +1463,64 @@ bool AICmdFlyTo::TimeStepUpdate()
 					const vector3d myVel = ship->GetVelocityRelTo(ship->GetFrame());
 					const double mySpeed = myVel.Length();
 					const double scanDist = std::min(3500.0, std::max(600.0, mySpeed * 5.0));
+
+					// Ensure escapeDir never flies through or grazes any nearby orbital station
+					if (Pi::game && Pi::game->GetSpace()) {
+						const double lookahead = std::max(2500.0, mySpeed * 6.0);
+						for (Body *stBody : Pi::game->GetSpace()->GetStations()) {
+							if (!stBody || stBody == ship || stBody->IsDead()) continue;
+							const SpaceStation *st = static_cast<const SpaceStation *>(stBody);
+							if (st->IsGroundStation()) continue;
+							vector3d safeDir;
+							if (ComputeStationEscapeDirection(
+									ship->GetPosition(),
+									st->GetPositionRelTo(ship->GetFrame()),
+									st->GetClipRadius(),
+									ship->GetClipRadius(),
+									escapeDir,
+									lookahead,
+									safeDir)) {
+								escapeDir = safeDir;
+							}
+						}
+					}
+
 					bool obstacleAhead = false;
 					vector3d evasiveStrafe(0.0);
 
 					if (Pi::game && Pi::game->GetSpace()) {
-						Space::BodyNearList nearBodies = Pi::game->GetSpace()->GetBodiesMaybeNear(ship, scanDist);
+						Space::BodyNearList nearBodies = Pi::game->GetSpace()->GetBodiesMaybeNear(ship, scanDist + 6000.0);
+						const vector3d thrustDir = -ship->GetOrient().VectorZ();
 						for (Body *ob : nearBodies) {
 							if (!ob || ob == ship || ob->IsDead()) continue;
 							if (!ob->IsType(ObjectType::SHIP) && !ob->IsType(ObjectType::SPACESTATION)) continue;
 
 							const vector3d toOb = ob->GetPositionRelTo(ship->GetFrame()) - ship->GetPosition();
 							const double obDist = toOb.Length();
-							if (obDist < 5.0 || obDist > scanDist) continue;
+							if (obDist < 5.0) continue;
+
+							const double obRadius = ob->IsType(ObjectType::SPACESTATION)
+								? (ob->GetClipRadius() + ship->GetClipRadius() + 250.0)
+								: (ob->GetClipRadius() + ship->GetClipRadius() + 25.0);
+							const double surfDist = std::max(0.0, obDist - obRadius);
+							if (surfDist > scanDist) continue;
 
 							const vector3d obDir = toOb / obDist;
-							const vector3d thrustDir = -ship->GetOrient().VectorZ();
-							// In forward cone (< 35 degrees)
-							if (obDir.Dot(thrustDir) > 0.819 || (mySpeed > 10.0 && obDir.Dot(myVel / mySpeed) > 0.819)) {
+							bool inPath = (obDir.Dot(thrustDir) > 0.819 || (mySpeed > 10.0 && obDir.Dot(myVel / mySpeed) > 0.819));
+							if (!inPath && ob->IsType(ObjectType::SPACESTATION)) {
+								const double projFwd = toOb.Dot(thrustDir);
+								if (projFwd > 0.0) {
+									const double perpDist = (toOb - thrustDir * projFwd).Length();
+									if (perpDist < obRadius)
+										inPath = true;
+								}
+							}
+							if (inPath) {
 								obstacleAhead = true;
 								vector3d latDir = obDir.Cross(ship->GetOrient().VectorY()).NormalizedSafe();
 								if (latDir.LengthSqr() < 0.1)
 									latDir = MathUtil::OrthogonalDirection(obDir).NormalizedSafe();
-								evasiveStrafe += latDir * (scanDist - obDist) / scanDist;
+								evasiveStrafe += latDir * (scanDist - surfDist) / scanDist;
 							}
 						}
 					}
@@ -1493,7 +1530,7 @@ bool AICmdFlyTo::TimeStepUpdate()
 						if (st == SupercruiseController::SC_MASS_LOCKED && massLockBody) {
 							if (massLockBody->IsType(ObjectType::SPACESTATION) && !static_cast<const SpaceStation *>(massLockBody)->IsGroundStation()) {
 								const vector3d stPos = massLockBody->GetPositionRelTo(ship->GetFrame());
-								const double clearDist = SupercruiseController::STATION_MASS_LOCK_DIST + 600.0;
+								const double clearDist = SupercruiseController::GetStationMassLockRadius(massLockBody) + 600.0;
 								ship->SetPosition(stPos + escapeDir * clearDist);
 							} else {
 								Body *planetBody = massLockBody->IsType(ObjectType::TERRAINBODY)
@@ -1803,15 +1840,21 @@ bool AICmdFlyTo::TimeStepUpdate()
 			}
 		} else {
 			// Orbital starport
-			if (distToStation < 400.0) {
+			const double effDist = stationDetourActive
+				? std::max(0.0, distToStation - nearStation->GetClipRadius())
+				: distToStation;
+			if (stationDetourActive) {
+				ispeed = std::min(ispeed, 160.0);
+			}
+			if (effDist < 400.0) {
 				ispeed = std::min(ispeed, 45.0);
-			} else if (distToStation < 1000.0) {
+			} else if (effDist < 1000.0) {
 				ispeed = std::min(ispeed, 80.0);
-			} else if (distToStation < 2500.0) {
+			} else if (effDist < 2500.0) {
 				ispeed = std::min(ispeed, 130.0);
-			} else if (distToStation < 4500.0) {
+			} else if (effDist < 4500.0) {
 				ispeed = std::min(ispeed, 240.0);
-			} else if (distToStation < 8000.0) {
+			} else if (effDist < 8000.0) {
 				ispeed = std::min(ispeed, 380.0);
 			}
 		}
@@ -2084,72 +2127,112 @@ bool AICmdDock::TimeStepUpdate()
 		break;
 	}
 
-	if (ship->GetFlightState() == Ship::FLYING && !ship->IsType(ObjectType::PLAYER) && Pi::game && Pi::game->GetTimeStep() > 0.25) {
+	auto tryHighAccelNpcDockHandoff = [&](bool &outCmdDone) -> bool {
+		if (ship->GetFlightState() != Ship::FLYING || ship->IsType(ObjectType::PLAYER) || !Pi::game || Pi::game->GetTimeStep() <= 0.25) {
+			return false;
+		}
 		const double distToStation = m_target->GetPositionRelTo(ship).Length();
 		const double dockHandoffRange = 25000.0;
-		if (distToStation <= dockHandoffRange) {
-			m_child.reset();
-			int port = m_target->GetMyDockingPort(ship);
+		if (distToStation > dockHandoffRange) {
+			return false;
+		}
+		m_child.reset();
+		int port = m_target->GetMyDockingPort(ship);
+		if (port == -1) {
+			m_target->GetDockingClearance(ship);
+			port = m_target->GetMyDockingPort(ship);
 			if (port == -1) {
-				m_target->GetDockingClearance(ship);
-				port = m_target->GetMyDockingPort(ship);
-				if (port == -1) {
-					ship->AIMessage(Ship::AIERROR_REFUSED_PERM);
-					return true;
-				}
-			}
-			m_target->RefreshDockingClearance(ship);
-
-			if (m_target->IsGroundStation()) {
-				if (ship->GetFrame() != m_target->GetFrame()) {
-					ship->SwitchToFrame(m_target->GetFrame());
-				}
-				const float descSec = std::min(float(Pi::game->GetTimeStep()), 25.0f);
-				m_prop->SetLinThrusterState(vector3d(0.0, 0.4, 0.0));
-				m_prop->UpdateFuel(descSec);
-				ship->UpdateFuelStats();
-				m_prop->ClearLinThrusterState();
-				if (m_target->BeginGroundDockingSequence(ship)) {
-					return false;
-				}
-			} else {
-				if (m_target->ClaimCorridor(ship)) {
-					if (ship->GetFrame() != m_target->GetFrame()) {
-						ship->SwitchToFrame(m_target->GetFrame());
-					}
-					SpaceStationType::positionOrient_t dockpos;
-					if (m_target->GetStationType()->GetShipApproachWaypoints(port, DockStage::APPROACH2, dockpos)) {
-						const vector3d wpPos = m_target->GetOrient() * dockpos.pos + m_target->GetPosition();
-						const vector3d wpFwd = (m_target->GetOrient() * dockpos.zaxis).NormalizedSafe();
-						const vector3d wpUp = (m_target->GetOrient() * (-dockpos.yaxis)).NormalizedSafe();
-						ship->SetPosition(wpPos);
-						ship->SetOrient(BuildDropOrientPreservingUp(wpFwd, wpUp));
-						ship->SetVelocity(m_target->GetVelocityRelTo(ship->GetFrame()));
-						ship->SetAngVelocity(vector3d(0.0));
-						ship->SnapInterpTransform();
-					}
-					const float appSec = std::min(float(Pi::game->GetTimeStep()), 15.0f);
-					m_prop->SetLinThrusterState(vector3d(0.0, 0.0, -0.35));
-					m_prop->UpdateFuel(appSec);
-					ship->UpdateFuelStats();
-					m_prop->ClearLinThrusterState();
-					if (m_target->BeginOrbitalDockingSequence(ship)) {
-						return false;
-					}
-				} else {
-					ship->ClearThrusterState();
-					ship->SetVelocity(m_target->GetVelocityRelTo(ship->GetFrame()));
-					m_queueWaitTimer += Pi::game->GetTimeStep();
-					const double maxQueueWait = ComputeHighAccelTimeout(180.0, double(Pi::game->GetTimeStep()), 12.0);
-					if (m_queueWaitTimer >= maxQueueWait) {
-						m_target->CancelDockingClearance(ship);
-						ship->AIMessage(Ship::AIERROR_REFUSED_PERM);
-						return true;
-					}
-					return false;
-				}
+				ship->AIMessage(Ship::AIERROR_REFUSED_PERM);
+				outCmdDone = true;
+				return true;
 			}
 		}
+		m_target->RefreshDockingClearance(ship);
+
+		if (m_target->IsGroundStation()) {
+			if (ship->GetFrame() != m_target->GetFrame()) {
+				ship->SwitchToFrame(m_target->GetFrame());
+			}
+			const float descSec = std::min(float(Pi::game->GetTimeStep()), 25.0f);
+			m_prop->SetLinThrusterState(vector3d(0.0, 0.4, 0.0));
+			m_prop->UpdateFuel(descSec);
+			ship->UpdateFuelStats();
+			m_prop->ClearLinThrusterState();
+			if (m_target->BeginGroundDockingSequence(ship)) {
+				outCmdDone = false;
+				return true;
+			}
+			return false;
+		}
+
+		const double minHoldR = m_target->GetClipRadius() + ship->GetClipRadius() + 1500.0;
+		auto parkSafelyOutside = [&]() {
+			if (ship->GetFrame() != m_target->GetFrame()) {
+				ship->SwitchToFrame(m_target->GetFrame());
+			}
+			vector3d relSt = ship->GetPosition() - m_target->GetPosition();
+			const double curDist = relSt.Length();
+			if (curDist < minHoldR) {
+				vector3d outDir = (curDist > 1.0) ? (relSt / curDist) : vector3d(0.0, 0.0, 1.0);
+				if (curDist <= 1.0) {
+					vector3d pPos, cDir, lDir;
+					if (m_target->GetCorridorGeometry(pPos, cDir, lDir)) {
+						outDir = (m_target->GetOrient() * cDir).NormalizedSafe();
+					}
+				}
+				ship->SetPosition(m_target->GetPosition() + outDir * minHoldR);
+			}
+			ship->ClearThrusterState();
+			ship->SetVelocity(m_target->GetVelocityRelTo(ship->GetFrame()));
+			ship->SetAngVelocity(vector3d(0.0));
+			ship->SnapInterpTransform();
+		};
+
+		if (m_target->ClaimCorridor(ship)) {
+			if (ship->GetFrame() != m_target->GetFrame()) {
+				ship->SwitchToFrame(m_target->GetFrame());
+			}
+			SpaceStationType::positionOrient_t dockpos;
+			if (m_target->GetStationType()->GetShipApproachWaypoints(port, DockStage::APPROACH2, dockpos)) {
+				const vector3d wpPos = m_target->GetOrient() * dockpos.pos + m_target->GetPosition();
+				const vector3d wpFwd = (m_target->GetOrient() * dockpos.zaxis).NormalizedSafe();
+				const vector3d wpUp = (m_target->GetOrient() * (-dockpos.yaxis)).NormalizedSafe();
+				ship->SetPosition(wpPos);
+				ship->SetOrient(BuildDropOrientPreservingUp(wpFwd, wpUp));
+				ship->SetVelocity(m_target->GetVelocityRelTo(ship->GetFrame()));
+				ship->SetAngVelocity(vector3d(0.0));
+				ship->SnapInterpTransform();
+			}
+			const float appSec = std::min(float(Pi::game->GetTimeStep()), 15.0f);
+			m_prop->SetLinThrusterState(vector3d(0.0, 0.0, -0.35));
+			m_prop->UpdateFuel(appSec);
+			ship->UpdateFuelStats();
+			m_prop->ClearLinThrusterState();
+			if (m_target->BeginOrbitalDockingSequence(ship)) {
+				outCmdDone = false;
+				return true;
+			}
+			parkSafelyOutside();
+			outCmdDone = false;
+			return true;
+		}
+
+		parkSafelyOutside();
+		m_queueWaitTimer += Pi::game->GetTimeStep();
+		const double maxQueueWait = ComputeHighAccelTimeout(180.0, double(Pi::game->GetTimeStep()), 12.0);
+		if (m_queueWaitTimer >= maxQueueWait) {
+			m_target->CancelDockingClearance(ship);
+			ship->AIMessage(Ship::AIERROR_REFUSED_PERM);
+			outCmdDone = true;
+			return true;
+		}
+		outCmdDone = false;
+		return true;
+	};
+
+	bool handoffCmdDone = false;
+	if (tryHighAccelNpcDockHandoff(handoffCmdDone)) {
+		return handoffCmdDone;
 	}
 
 	if (m_state != eDockGetDataStart &&
@@ -2213,6 +2296,9 @@ bool AICmdDock::TimeStepUpdate()
 		}
 	}
 	if (!ProcessChild()) return false;
+	if (tryHighAccelNpcDockHandoff(handoffCmdDone)) {
+		return handoffCmdDone;
+	}
 
 	// finished moving into dock start pos (done by child FlyTo command)
 	if (m_state == eDockFlyToStart) {
@@ -3202,6 +3288,20 @@ bool AICmdFlyAround::TimeStepUpdate()
 					if (obsNonRotId.valid() && Frame::GetFrame(obsNonRotId) && ship->GetFrame() != obsNonRotId) {
 						ship->SwitchToFrame(obsNonRotId);
 					}
+					if (Pi::game && Pi::game->GetSpace()) {
+						for (Body *stBody : Pi::game->GetSpace()->GetStations()) {
+							if (!stBody || stBody == ship || stBody->IsDead()) continue;
+							const SpaceStation *st = static_cast<const SpaceStation *>(stBody);
+							if (st->IsGroundStation()) continue;
+							const vector3d stPos = st->GetPositionRelTo(ship->GetFrame());
+							const vector3d relSt = ship->GetPosition() - stPos;
+							const double stClear = st->GetClipRadius() + ship->GetClipRadius() + 2000.0;
+							if (relSt.Length() < stClear) {
+								const vector3d awaySt = (relSt.LengthSqr() > 1.0) ? relSt.Normalized() : vector3d(0.0, 1.0, 0.0);
+								ship->SetPosition(stPos + awaySt * stClear);
+							}
+						}
+					}
 					const vector3d relPos = ship->GetPosition() - m_obstructor->GetPositionRelTo(obsNonRotId);
 					const double r = relPos.Length();
 					const vector3d up = (r > 1.0) ? (relPos / r) : vector3d(0.0, 1.0, 0.0);
@@ -3224,6 +3324,11 @@ bool AICmdFlyAround::TimeStepUpdate()
 					const FrameId obsFrameId = m_obstructor->GetFrame();
 					if (obsFrameId.valid() && Frame::GetFrame(obsFrameId) && ship->GetFrame() != obsFrameId) {
 						ship->SwitchToFrame(obsFrameId);
+					}
+					const double minStClear = m_obstructor->GetClipRadius() + ship->GetClipRadius() + 1500.0;
+					if (obsdist < minStClear) {
+						const vector3d away = (obsdist > 1.0) ? (-obsdir) : vector3d(0.0, 0.0, 1.0);
+						ship->SetPosition(m_obstructor->GetPositionRelTo(ship->GetFrame()) + away * std::max(m_alt, minStClear));
 					}
 					ship->SetVelocity(m_obstructor->GetVelocityRelTo(ship->GetFrame()));
 					ship->SetAngVelocity(vector3d(0.0));

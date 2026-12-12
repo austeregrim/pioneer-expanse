@@ -220,6 +220,7 @@ public:
 	// Compute exclusion zone radius (in meters) from body center
 	static double GetExclusionZoneRadius(const Body *body);
 	static double GetExclusionZoneRadiusAtDir(const Body *body, const vector3d &unitDirInBodyFrame);
+	static double GetStationMassLockRadius(const Body *station);
 
 	static inline double ComputeNpcHighAccelSafeRange(double speedBeforeDrop, double timeStep, bool isPlayer)
 	{

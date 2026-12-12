@@ -367,14 +367,6 @@ local function drawCommodityTooltip(info, thisSystem, otherSystem)
 	end)
 end
 
-local function add_bookmark(commInfo, thisSystem, otherSystem)
-	if commInfo[2] and commInfo[3] and commInfo[2] < commInfo[3] then
-		PlayerState.AddBookmark(thisSystem.path, { route_to = otherSystem.path, commodity = commInfo.name })
-	else
-		PlayerState.AddBookmark(otherSystem.path, { route_to = thisSystem.path, commodity = commInfo.name })
-	end
-end
-
 ---@param thisSystem StarSystem|SystemBody
 ---@param otherSystem StarSystem|SystemBody?
 function SystemEconView:drawCommodityList(commList, illegalList, thisSystem, otherSystem)
@@ -387,15 +379,6 @@ function SystemEconView:drawCommodityList(commList, illegalList, thisSystem, oth
 
 	ui.child("CommodityList", Vector2(0, 0), noScrollbar, childFlags, function()
 		for _, info in ipairs(commList) do
-			if otherSystem then
-				local bookmark = ui.iconButton("bookmark_" .. info.name, icons.bookmark, lui.ADD_BOOKMARK, nil, iconSize)
-				ui.sameLine()
-
-				if bookmark then
-					add_bookmark(info, thisSystem, otherSystem)
-				end
-			end
-
 			ui.horizontalGroup(function()
 
 				ui.alignTextToLineHeight(iconWidth)
@@ -425,16 +408,6 @@ function SystemEconView:drawCommodityList(commList, illegalList, thisSystem, oth
 		end)
 
 		for _, info in ipairs(illegalList) do
-
-			if otherSystem then
-				local bookmark = ui.iconButton("bookmark_" .. info[1], icons.bookmark, lui.ADD_BOOKMARK, nil, iconSize)
-				ui.sameLine()
-
-				if bookmark then
-					add_bookmark(info, thisSystem, otherSystem)
-				end
-			end
-
 			ui.group(function()
 				ui.text(info[1])
 				ui.sameLine(-iconWidth * 2)

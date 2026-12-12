@@ -1390,6 +1390,7 @@ local optionView = {
 }
 
 local bookmarkView = BookmarkView.New()
+bookmarkView.mode = "sector"
 
 table.insert(leftSidebar.modules, infoView)
 table.insert(leftSidebar.modules, econView)

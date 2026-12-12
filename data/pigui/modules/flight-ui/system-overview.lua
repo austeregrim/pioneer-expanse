@@ -15,7 +15,7 @@ local height_fraction = 1.6
 local systemOverview = require 'pigui.modules.system-overview-window'.New()
 systemOverview.shouldDisplayPlayerDistance = true
 systemOverview.shouldAllowShips = true
-systemOverview.shouldShowShips = true
+systemOverview.shouldShowShips = false
 
 local icons = ui.theme.icons
 

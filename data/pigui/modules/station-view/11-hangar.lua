@@ -106,34 +106,35 @@ local function drawFlagshipBanner(station)
 	ui.spacing()
 end
 
-local function drawFleetShipList(ships, station)
+local function drawFleetShipList(localShips, totalFleetCount, station)
 	ui.withFont(orbiteer.heading, function()
-		ui.textColored(colors.uiPrimaryLight, string.format("OWNED FLEET (%d SHIPS)", #ships))
+		ui.textColored(colors.uiPrimaryLight, string.format("HANGARED SHIPS (%d)", #localShips))
 	end)
 	ui.separator()
 	ui.spacing()
 
-	if #ships == 0 then
-		ui.textWrapped("No secondary ships owned yet.\n\nVisit the Ship Market tab to 'Buy & Store Current' or 'Buy into Hangar' to begin building your fleet.")
+	if #localShips == 0 then
+		if totalFleetCount > 0 then
+			ui.textWrapped(string.format("No secondary fleet vessels are currently docked at %s.\n\n%d fleet vessel(s) are operating or docked elsewhere. Open Personal Info -> Fleet Command to manage orders or recall a ship here.",
+				station and station.label or "this station", totalFleetCount))
+		else
+			ui.textWrapped("No secondary ships owned yet.\n\nVisit the Ship Market tab to 'Buy & Store Current' or 'Buy into Hangar' to begin building your fleet.")
+		end
 		return
 	end
 
 	ui.child("##HangarShipListScroll", Vector2(0, 0), nil, nil, function()
-		for _, entry in ipairs(ships) do
+		for _, entry in ipairs(localShips) do
 			if not selectedUid then
 				selectedUid = entry.uid
 			end
 
-			local here = isDockedHere(entry, station)
 			local isSelected = (selectedUid == entry.uid)
-			local st = entry.status or "REMOTE"
-			local badge = here and "[HERE]" or ("[" .. st .. "]")
-			local badgeCol = here and colors.econProfit
-				or ((st == "HYPERSPACE" or st == "SUPERCRUISE") and colors.hyperspaceInfo)
-				or (entry.order ~= "IDLE" and colors.alertYellow or colors.fontDim)
 			local def = ShipDef[entry.shipId]
+			local cargoUsed = PlayerFleet.GetCargoUsed(entry)
+			local cargoCap = entry.cargoCap or 0
 
-			local cardLabel = string.format("%s  %s##hangar_%d", badge, entry.shipName or (def and def.name or entry.shipId), entry.uid)
+			local cardLabel = string.format("[DOCKED]  %s##hangar_%d", entry.shipName or (def and def.name or entry.shipId), entry.uid)
 			local btnStyle = isSelected and ui.theme.buttonColors.selected or ui.theme.buttonColors.card
 			if ui.button(cardLabel, Vector2(-1, ui.rescaleUI(46, Vector2(1920, 1080))), btnStyle) then
 				selectedUid = entry.uid
@@ -141,10 +142,11 @@ local function drawFleetShipList(ships, station)
 				renameUid = entry.uid
 				renameBuffer = entry.shipName or ""
 			end
-			ui.textColored(badgeCol, string.format("  %s | %s | Hull %.0f%% | Capt: %s",
+			ui.textColored(colors.econProfit, string.format("  %s | Hull %.0f%% | Cargo %dt/%dt | Capt: %s",
 				def and def.name or entry.shipId,
-				entry.locationName or "Unknown",
 				entry.hullPercent or 100,
+				cargoUsed,
+				cargoCap,
 				entry.captain and entry.captain.name or "Uncrewed"
 			))
 			ui.spacing()
@@ -315,14 +317,18 @@ local function sanitizeShipName(raw)
 	return cleaned
 end
 
-local function drawFleetShipDetail(entry, station)
+local function drawFleetShipDetail(entry, totalFleetCount, station)
 	do
-		if not entry then
-			ui.textColored(colors.fontDim, "Select a vessel from the fleet roster to inspect hangared telemetry, transfer cargo/modules, or swap ship.")
+		if not entry or not isDockedHere(entry, station) then
+			if totalFleetCount > 0 then
+				ui.textColored(colors.fontDim, string.format("No secondary vessels are currently docked in this station hangar (%d fleet ship(s) are active or docked elsewhere).\n\nUse Personal Info -> Fleet Command to view your full fleet, issue orders, or recall a vessel to %s.",
+					totalFleetCount, station and station.label or "this station"))
+			else
+				ui.textColored(colors.fontDim, "No secondary vessels are stored in this hangar.\n\nVisit the Ship Market tab to 'Buy & Store Current' or 'Buy into Hangar' to begin building your fleet.")
+			end
 			return
 		end
 
-		local here = isDockedHere(entry, station)
 		local def = ShipDef[entry.shipId]
 
 		ui.withFont(orbiteer.title, function()
@@ -398,65 +404,52 @@ local function drawFleetShipDetail(entry, station)
 		ui.spacing()
 
 		-- Action buttons
-		if here then
-			if ui.button("Board / Make Active Flagship", Vector2(0, 0), ui.theme.buttonColors.selected) then
-				local ok, msg = PlayerFleet.SwapWithFlagship(entry.uid)
-				setStatus(msg)
-				if ok then selectedUid = nil end
-			end
+		if ui.button("Board / Make Active Flagship", Vector2(0, 0), ui.theme.buttonColors.selected) then
+			local ok, msg = PlayerFleet.SwapWithFlagship(entry.uid)
+			setStatus(msg)
+			if ok then selectedUid = nil end
+		end
+		ui.sameLine()
+		if ui.button("Repair Hull", Vector2(0, 0)) then
+			local _, msg = PlayerFleet.RepairShip(entry.uid)
+			setStatus(msg)
+		end
+		if (repairCostAll or 0) > 0 then
 			ui.sameLine()
-			if ui.button("Repair Hull", Vector2(0, 0)) then
-				local _, msg = PlayerFleet.RepairShip(entry.uid)
-				setStatus(msg)
-			end
-			if (repairCostAll or 0) > 0 then
-				ui.sameLine()
-				if ui.button("Service Equip (" .. Format.Money(repairCostAll, false) .. ")", Vector2(0, 0)) then
-					local _, msg = PlayerFleet.ServiceEquipment(entry.uid)
-					setStatus(msg)
-				end
-			end
-			ui.sameLine()
-			if ui.button("Refuel 100%", Vector2(0, 0)) then
-				local _, msg = PlayerFleet.RefuelShip(entry.uid)
+			if ui.button("Service Equip (" .. Format.Money(repairCostAll, false) .. ")", Vector2(0, 0)) then
+				local _, msg = PlayerFleet.ServiceEquipment(entry.uid)
 				setStatus(msg)
 			end
-			if PlayerFleet.GetCargoUsed(entry) > 0 then
-				ui.sameLine()
-				if ui.button("Sell Cargo Hold", Vector2(0, 0)) then
-					local _, msg = PlayerFleet.OrderSellCargo(entry.uid)
-					setStatus(msg)
-				end
-			end
+		end
+		ui.sameLine()
+		if ui.button("Refuel 100%", Vector2(0, 0)) then
+			local _, msg = PlayerFleet.RefuelShip(entry.uid)
+			setStatus(msg)
+		end
+		if PlayerFleet.GetCargoUsed(entry) > 0 then
 			ui.sameLine()
-			if confirmSellUid == entry.uid then
-				if ui.button("CONFIRM SELL (" .. Format.Money(sellVal, false) .. ")", Vector2(0, 0), ui.theme.buttonColors.danger) then
-					local ok, msg = PlayerFleet.SellShip(entry.uid)
-					setStatus(msg)
-					if ok then
-						confirmSellUid = nil
-						selectedUid = nil
-					end
-				end
-				ui.sameLine()
-				if ui.button("Cancel", Vector2(0, 0)) then
+			if ui.button("Sell Cargo Hold", Vector2(0, 0)) then
+				local _, msg = PlayerFleet.OrderSellCargo(entry.uid)
+				setStatus(msg)
+			end
+		end
+		ui.sameLine()
+		if confirmSellUid == entry.uid then
+			if ui.button("CONFIRM SELL (" .. Format.Money(sellVal, false) .. ")", Vector2(0, 0), ui.theme.buttonColors.danger) then
+				local ok, msg = PlayerFleet.SellShip(entry.uid)
+				setStatus(msg)
+				if ok then
 					confirmSellUid = nil
-				end
-			else
-				if ui.button("Sell Ship", Vector2(0, 0), ui.theme.buttonColors.danger) then
-					confirmSellUid = entry.uid
+					selectedUid = nil
 				end
 			end
-		elseif station then
-			if entry.order == "DOCK" then
-				ui.textColored(colors.alertYellow, "Vessel is currently in transit to: " .. (entry.orderTargetName or "destination"))
-			else
-				local hasCap = entry.captain ~= nil
-				local label = hasCap and "Recall / Ferry to This Station (Captain Free)" or "Recall / Ferry to This Station (Hire Courier)"
-				if ui.button(label, Vector2(0, 0), ui.theme.buttonColors.selected) then
-					local _, msg = PlayerFleet.OrderFerry(entry.uid, station.path)
-					setStatus(msg)
-				end
+			ui.sameLine()
+			if ui.button("Cancel", Vector2(0, 0)) then
+				confirmSellUid = nil
+			end
+		else
+			if ui.button("Sell Ship", Vector2(0, 0), ui.theme.buttonColors.danger) then
+				confirmSellUid = entry.uid
 			end
 		end
 
@@ -475,15 +468,13 @@ local function drawFleetShipDetail(entry, station)
 			end
 		end
 
-		if here then
-			-- Allow transferring non-player crew between Flagship and this docked Hangar ship
-			for member in Game.player:EachCrewMember() do
-				if not member.player then
-					ui.sameLine()
-					if ui.button("Assign " .. member.name .. " -> Ship", Vector2(0, 0)) then
-						local _, msg = PlayerFleet.AssignCrewFromPlayerShip(entry.uid, member, entry.captain == nil)
-						setStatus(msg)
-					end
+		-- Allow transferring non-player crew between Flagship and this docked Hangar ship
+		for member in Game.player:EachCrewMember() do
+			if not member.player then
+				ui.sameLine()
+				if ui.button("Assign " .. member.name .. " -> Ship", Vector2(0, 0)) then
+					local _, msg = PlayerFleet.AssignCrewFromPlayerShip(entry.uid, member, entry.captain == nil)
+					setStatus(msg)
 				end
 			end
 		end
@@ -504,40 +495,36 @@ local function drawFleetShipDetail(entry, station)
 					end
 				end
 			end
-			if here then
-				if member ~= entry.captain then
-					ui.sameLine()
-					if ui.button("Promote Captain##prom_" .. member.name, Vector2(0, 0)) then
-						PlayerFleet.SetCaptain(entry.uid, member)
-						setStatus(member.name .. " promoted to Captain.")
-					end
-				end
+			if member ~= entry.captain then
 				ui.sameLine()
-				if ui.button("Move to Flagship##ret_" .. member.name, Vector2(0, 0)) then
-					local _, msg = PlayerFleet.TransferCrewToPlayerShip(entry.uid, member)
-					setStatus(msg)
+				if ui.button("Promote Captain##prom_" .. member.name, Vector2(0, 0)) then
+					PlayerFleet.SetCaptain(entry.uid, member)
+					setStatus(member.name .. " promoted to Captain.")
 				end
+			end
+			ui.sameLine()
+			if ui.button("Move to Flagship##ret_" .. member.name, Vector2(0, 0)) then
+				local _, msg = PlayerFleet.TransferCrewToPlayerShip(entry.uid, member)
+				setStatus(msg)
 			end
 		end
 
-		if here then
-			ui.spacing()
-			ui.separator()
-			ui.spacing()
-			if ui.button("Cargo Transfer##xfer_mode_cargo", Vector2(0, 0), activeHangarXfer == "CARGO" and ui.theme.buttonColors.selected or ui.theme.buttonColors.card) then
-				activeHangarXfer = "CARGO"
-			end
-			ui.sameLine()
-			if ui.button("Module Transfer##xfer_mode_mod", Vector2(0, 0), activeHangarXfer == "MODULES" and ui.theme.buttonColors.selected or ui.theme.buttonColors.card) then
-				activeHangarXfer = "MODULES"
-			end
-			ui.spacing()
+		ui.spacing()
+		ui.separator()
+		ui.spacing()
+		if ui.button("Cargo Transfer##xfer_mode_cargo", Vector2(0, 0), activeHangarXfer == "CARGO" and ui.theme.buttonColors.selected or ui.theme.buttonColors.card) then
+			activeHangarXfer = "CARGO"
+		end
+		ui.sameLine()
+		if ui.button("Module Transfer##xfer_mode_mod", Vector2(0, 0), activeHangarXfer == "MODULES" and ui.theme.buttonColors.selected or ui.theme.buttonColors.card) then
+			activeHangarXfer = "MODULES"
+		end
+		ui.spacing()
 
-			if activeHangarXfer == "MODULES" then
-				drawModuleTransferPane(entry, station)
-			else
-				drawCargoTransferPane(entry, station)
-			end
+		if activeHangarXfer == "MODULES" then
+			drawModuleTransferPane(entry, station)
+		else
+			drawCargoTransferPane(entry, station)
 		end
 	end
 end
@@ -726,14 +713,7 @@ local function drawResidentVaultView(station)
 	local maxCargo, maxMods = StationStorage.GetLimits()
 	local usedCargo = StationStorage.GetVaultCargoUsed(localVault)
 	local usedMods = StationStorage.GetVaultModuleCount(localVault)
-	local allVaults = StationStorage.GetAllNonEmptyVaults()
-	local localKey = StationStorage.GetStationKey(station)
-	local remoteVaults = {}
-	for _, v in ipairs(allVaults) do
-		if v.stationKey ~= localKey then
-			table.insert(remoteVaults, v)
-		end
-	end
+	local remoteVaults = StationStorage.GetRemoteVaults(station)
 
 	-- Residency / Vault Header Card
 	ui.child("##VaultHeaderCard", Vector2(-1, ui.rescaleUI(132, Vector2(1920, 1080))), nil, childFlags, function()
@@ -832,10 +812,21 @@ end
 
 local function drawHangarView()
 	local station = Game.player:GetDockedWith()
-	local ships = PlayerFleet.GetShips() or {}
+	local allShips = PlayerFleet.GetShips() or {}
+	local localShips = {}
+	local selectedEntry = nil
+	for _, entry in ipairs(allShips) do
+		if isDockedHere(entry, station) then
+			table.insert(localShips, entry)
+			if selectedUid == entry.uid then
+				selectedEntry = entry
+			end
+		end
+	end
 
-	if selectedUid and not PlayerFleet.GetShipByUid(selectedUid) then
-		selectedUid = ships[1] and ships[1].uid or nil
+	if not selectedEntry then
+		selectedEntry = localShips[1]
+		selectedUid = selectedEntry and selectedEntry.uid or nil
 	end
 
 	ui.withFont(pionillium.body, function()
@@ -848,7 +839,7 @@ local function drawHangarView()
 			local availW = ui.getContentRegion().x
 			local gap = 6
 			local btnW = math.floor((availW - gap) * 0.5)
-			if ui.button("FLEET HANGAR (" .. #ships .. ")##mode_fleet", Vector2(btnW, 28), activeViewMode == "FLEET" and ui.theme.buttonColors.selected or ui.theme.buttonColors.card) then
+			if ui.button("STATION HANGAR (" .. #localShips .. ")##mode_fleet", Vector2(btnW, 28), activeViewMode == "FLEET" and ui.theme.buttonColors.selected or ui.theme.buttonColors.card) then
 				activeViewMode = "FLEET"
 			end
 			ui.sameLine(0, gap)
@@ -858,7 +849,7 @@ local function drawHangarView()
 			ui.spacing()
 
 			if activeViewMode == "VAULT" then
-				local resInfo = StationStorage.GetResidencyInfo()
+				local resInfo = TaxAuthority.GetResidencyInfo()
 				local maxCargo, maxMods = StationStorage.GetLimits()
 				local usedCargo = StationStorage.GetVaultCargoUsed(localVault)
 				local usedMods = StationStorage.GetVaultModuleCount(localVault)
@@ -905,15 +896,14 @@ local function drawHangarView()
 					end
 				end
 			else
-				drawFleetShipList(ships, station)
+				drawFleetShipList(localShips, #allShips, station)
 			end
 		end, function()
 			drawFlagshipBanner(station)
 			if activeViewMode == "VAULT" then
 				drawResidentVaultView(station)
 			else
-				local selectedEntry = selectedUid and PlayerFleet.GetShipByUid(selectedUid) or nil
-				drawFleetShipDetail(selectedEntry, station)
+				drawFleetShipDetail(selectedEntry, #allShips, station)
 			end
 		end, { leftWinFlags = PageLayout.NO_SCROLL_FLAGS })
 	end)
@@ -921,7 +911,7 @@ end
 
 StationView:registerView({
 	id = "hangarView",
-	name = "Hangar & Fleet",
+	name = "Station Hangar",
 	icon = icons.heavy_cargo_shuttle or icons.ship,
 	securityMode = "encryption",
 	tabAlign = "right",

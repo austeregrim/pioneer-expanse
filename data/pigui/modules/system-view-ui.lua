@@ -13,6 +13,7 @@ local ShipDef = require 'ShipDef'
 local Constants = _G.Constants
 
 local Vector2 = _G.Vector2
+local Color = _G.Color
 local lc = Lang.GetResource("core")
 local ls = Lang.GetResource("ships")
 local luc = Lang.GetResource("ui-core")
@@ -21,6 +22,8 @@ local Sidebar = require 'pigui.libs.sidebar'
 
 local systemEconView = require 'pigui.modules.system-econ-view'.New()
 local CrossSystemNav = require 'modules.System.CrossSystemNav'
+local PlayerState = require 'PlayerState'
+local BookmarkView = require 'pigui.modules.sidebar.bookmarks'
 
 local player = nil
 local colors = ui.theme.colors
@@ -278,8 +281,8 @@ local rightSidebar = Sidebar.New("##SystemMapRight", "right")
 
 local systemOverviewWidget = require 'pigui.modules.system-overview-window'.New()
 systemOverviewWidget.visible = true
-systemOverviewWidget.shouldAllowShips = true
-systemOverviewWidget.shouldShowShips = true
+systemOverviewWidget.shouldAllowShips = false
+systemOverviewWidget.shouldShowShips = false
 
 local function isDebugOnlyShip(obj)
 	return obj and obj.type == Projectable.OBJECT and obj.base == Projectable.SHIP and obj.ref
@@ -566,7 +569,7 @@ local overviewView = {
 		local root = system.rootSystemBody
 		local selected = { [systemView:GetSelectedObject().ref or 0] = true }
 
-		systemOverviewWidget:display(Game.system, root, selected)
+		systemOverviewWidget:display(system, root, selected)
 	end
 }
 
@@ -773,6 +776,21 @@ local infoView = {
 				ui.spacing()
 			end
 
+			if isSystemBody and body.type ~= "GRAVPOINT" and body.path then
+				local bmId = PlayerState.FindBookmarkByPath(body.path)
+				local bmLabel = bmId and "★ BOOKMARKED (REMOVE)##sv_info_bm" or "BOOKMARK BODY##sv_info_bm"
+				local bmStyle = bmId and ui.theme.buttonColors.selected or ui.theme.buttonColors.dark
+				if ui.button(bmLabel, Vector2(-1, 0), bmStyle) then
+					if bmId then
+						PlayerState.RemoveBookmark(bmId)
+					else
+						PlayerState.AddBookmark(body.path, { note = body.astroDescription })
+					end
+					ui.playSfx("OK")
+				end
+				ui.spacing()
+			end
+
 			if isSystemBody and Game.InspectBody ~= nil and Game.IsPlanetInspectorEnabled and Game.IsPlanetInspectorEnabled() then
 				local st = body.superType
 				if st == "ROCKY_PLANET" or st == "GAS_GIANT" or st == "STAR" then
@@ -816,11 +834,16 @@ local infoView = {
 	end
 }
 
+local systemBookmarkView = BookmarkView.New()
+systemBookmarkView.mode = "system"
+systemBookmarkView.systemView = true
+
 table.insert(leftSidebar.modules, infoView)
 table.insert(leftSidebar.modules, economyView)
 table.insert(leftSidebar.modules, settingsView)
 
 table.insert(rightSidebar.modules, overviewView)
+table.insert(rightSidebar.modules, systemBookmarkView)
 
 --
 -- Window functions
@@ -1230,6 +1253,18 @@ function makePopup()
 			if navTarget == popup_object.ref then player:SetNavTarget(nil) end
 			player:SetCombatTarget(popup_object.ref)
 		end
+		if isSystemBody and popup_object.ref.type ~= "GRAVPOINT" and popup_object.ref.path then
+			local bmId = PlayerState.FindBookmarkByPath(popup_object.ref.path)
+			local bmLbl = bmId and ("Remove Bookmark: " .. popup_object.ref.name) or ("Bookmark: " .. popup_object.ref.name)
+			if ui.selectable(bmLbl, bmId ~= nil, {}) then
+				if bmId then
+					PlayerState.RemoveBookmark(bmId)
+				else
+					PlayerState.AddBookmark(popup_object.ref.path, { note = popup_object.ref.astroDescription })
+				end
+				ui.playSfx("OK")
+			end
+		end
 		if isOrrery and ui.selectable(lc.CENTER, false, {}) then
 			selectedObject = popup_object.ref
 			systemView:SetSelectedObject(popup_object.type, popup_object.base, popup_object.ref)
@@ -1372,6 +1407,46 @@ local function displayOnScreenObjects()
 	-- atlas body labels have to be drawn after icons for proper ordering
 	for _, v in ipairs(atlas_label_objects) do
 		drawAtlasBodyLabel(table.unpack(v))
+	end
+
+	-- Orrery position bookmark markers
+	if isOrrery then
+		local curSys = systemView:GetSystem()
+		if curSys and curSys.path then
+			local mp = ui.getMousePos()
+			for bmId, bm in pairs(PlayerState.GetBookmarks()) do
+				if bm and bm.kind == "POSITION" and bm.path and bm.offset then
+					local okSame, same = pcall(function() return bm.path:IsSameSystem(curSys.path) end)
+					if okSame and same then
+						local okSb, sb = pcall(function() return bm.path:GetSystemBody() end)
+						if okSb and sb then
+							local onScreen, sp = systemView:ProjectBodyOffset(sb, bm.offset.x or 0, bm.offset.y or 0, bm.offset.z or 0, bm.rotating == true)
+							if onScreen and sp then
+								local isActive = CrossSystemNav.IsActivePositionBookmark(bmId)
+								local col = isActive and svColor.NAV_TARGET or Color(100, 215, 255, 220)
+								local pos2 = Vector2(sp.x, sp.y)
+								ui.addIcon(pos2, icons.bookmark, col, bodyIconSize * 0.85, ui.anchor.center, ui.anchor.center)
+								local bmHovered = ui.isWindowHovered() and (mp - pos2):length() < (bodyIconSize.x * 0.65)
+								if should_show_label or bmHovered or isActive then
+									local lbl = bm.label or (sb.name .. " Waypoint")
+									local txtPos = pos2 + Vector2(label_offset, 0)
+									ui.addStyledText(txtPos + Vector2(1, 1), ui.anchor.left, ui.anchor.center, lbl, colors.black, hudfont)
+									ui.addStyledText(txtPos, ui.anchor.left, ui.anchor.center, lbl, col, hudfont)
+								end
+								if bmHovered and ui.isMouseClicked(0) then
+									if isActive then
+										CrossSystemNav.ClearActivePositionBookmark()
+									else
+										CrossSystemNav.SetActivePositionBookmark(bmId, bm)
+									end
+									ui.playSfx("OK")
+								end
+							end
+						end
+					end
+				end
+			end
+		end
 	end
 
 	-- right click on object: open menu to set as target (suppressed if right-dragged to pan)

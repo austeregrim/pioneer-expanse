@@ -149,6 +149,17 @@ function StationStorage.GetAllNonEmptyVaults()
 	return out
 end
 
+function StationStorage.GetRemoteVaults(stationOrPath)
+	local localKey = StationStorage.GetStationKey(stationOrPath)
+	local out = {}
+	for _, v in ipairs(StationStorage.GetAllNonEmptyVaults()) do
+		if v.stationKey ~= localKey then
+			table.insert(out, v)
+		end
+	end
+	return out
+end
+
 -- ============================================================================
 -- Shared Equipment Safety & Packing Helpers (used by Vault & PlayerFleet)
 -- ============================================================================

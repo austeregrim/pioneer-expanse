@@ -283,6 +283,9 @@ Event.Register("onGameStart", function()
 end)
 
 ui.registerHandler('WorldView', function(delta_t, refresh)
+	if Game.IsScreenshotMode and Game.IsScreenshotMode() then
+		return
+	end
 	-- delta_t is ignored for now
 	gameView.player = Game.player
 	gameView.center = Vector2(ui.screenWidth / 2, ui.screenHeight / 2)
@@ -297,7 +300,7 @@ ui.registerHandler('WorldView', function(delta_t, refresh)
 	end)
 
 	-- TODO: dispatch escape key to views and let them handle it
-	if ui.escapeKeyReleased(true) then
+	if ui.escapeKeyReleased(true) and not (Game.ShouldSuppressEscMenu and Game.ShouldSuppressEscMenu()) then
 		ui.optionsWindow:changeState()
 	end
 
@@ -313,6 +316,9 @@ ui.registerHandler('WorldView', function(delta_t, refresh)
 end)
 
 ui.registerHandler('game', function(delta_t)
+	if Game.IsScreenshotMode and Game.IsScreenshotMode() then
+		return
+	end
 
 		-- TODO: add a handler mechanism for theme changes
 		-- colors = ui.theme.colors -- if the theme changes

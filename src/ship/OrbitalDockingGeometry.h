@@ -167,4 +167,38 @@ bool ShouldCompleteFlyToWithEndVel(
 	double arrivalThreshold,
 	double timestep);
 
+/**
+ * Mass-lock radius (m) around a space station, expanding beyond baseMassLockDist
+ * for large orbital stations so ships cannot charge FSD inside the outer ring.
+ */
+double ComputeStationMassLockRadius(
+	double stationClipRadius,
+	double baseMassLockDist);
+
+/**
+ * Sub-light forward exit momentum (m/s) after Supercruise disengage.
+ * Preserves manual player drop-in speed while preventing NPC / auto-docking
+ * ships from tunneling into stations under high time acceleration.
+ */
+double ComputeSupercruiseExitSpeed(
+	bool isPlayer,
+	bool autoDocking,
+	bool isStationTarget,
+	double baseExitSpeed,
+	double timeStep);
+
+/**
+ * Redirects desiredDir around an orbital station's collision envelope when the
+ * forward ray within lookaheadDist enters (stationClipRadius + shipClipRadius + 400m).
+ * Returns true and writes outSafeDir when redirected.
+ */
+bool ComputeStationEscapeDirection(
+	const vector3d &shipPos,
+	const vector3d &stationPos,
+	double stationClipRadius,
+	double shipClipRadius,
+	const vector3d &desiredDir,
+	double lookaheadDist,
+	vector3d &outSafeDir);
+
 #endif /* _ORBITALDOCKINGGEOMETRY_H */

@@ -305,6 +305,7 @@ public:
 	void SetShowGravpoints(bool enabled) { m_showGravpoints = enabled; }
 
 	double ProjectedSize(double size, vector3d pos);
+	bool ProjectBodyOffset(const SystemBody *sbody, const vector3d &offset, bool rotating, vector3f &outScreenPos) const;
 	float AtlasViewPlanetGap(float planetRadius) { return std::max(planetRadius * 0.6, 1.33); }
 	float AtlasViewPixelPerUnit();
 

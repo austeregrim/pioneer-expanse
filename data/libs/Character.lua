@@ -54,6 +54,8 @@ local NameGen = require 'NameGen'
 local Serializer = require 'Serializer'
 local utils = require 'utils'
 
+local YEAR_SECONDS = 365.25 * 86400
+
 local Character;
 ---@class Character
 Character = {
@@ -339,6 +341,11 @@ Character = {
 		newCharacter.seed = newCharacter.seed or rand:Integer()
 		newCharacter.armour = newCharacter.armour or false
 		newCharacter.player = false -- Explicitly set this, if you need it.
+		if not newCharacter.birthTime then
+			local now = (Game and Game.time) or 0
+			local startAge = rand:Integer(22, 42)
+			newCharacter.birthTime = now - (startAge * YEAR_SECONDS)
+		end
 		return newCharacter
 	end,
 
@@ -849,6 +856,17 @@ Character = {
 --
 	GetReputationRating = function (self)
 		return utils.getFromIntervals(self.reputations, self.reputation)
+	end,
+
+	GetAge = function (self, now)
+		local refNow = now or (Game and Game.time) or 0
+		if not self.birthTime then
+			-- Deterministic fallback age for legacy/pre-existing characters without birthTime
+			local seedVal = math.abs(tonumber(self.seed) or 1337)
+			local startAge = 24 + (seedVal % 19) -- 24..42
+			self.birthTime = refNow - (startAge * YEAR_SECONDS)
+		end
+		return math.max(18, math.floor((refNow - self.birthTime) / YEAR_SECONDS))
 	end,
 
 	-- Debug function

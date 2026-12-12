@@ -14,6 +14,8 @@ local Trader          = require 'modules.TradeShips.Trader'
 local ShipRegistry    = require 'modules.ShipRegistry.ShipRegistry'
 local ShipBuilder     = require 'modules.MissionUtils.ShipBuilder'
 local UniverseOptions = require 'UniverseOptions'
+local Economy         = require 'Economy'
+local TradeNetwork    = require 'Economy.TradeNetwork'
 
 local Flow = {}
 
@@ -344,6 +346,8 @@ Flow.calculateSystemParams = function()
 		params.time = params.landed / params.flow
 	end
 
+	local tradeNetwork = TradeNetwork.BuildForSystem(system, near_systems)
+
 	Core.params = {
 		-- list of ship names that can actually trade in this system
 		ship_names = ship_names,
@@ -359,7 +363,9 @@ Flow.calculateSystemParams = function()
 		-- station parameters lookup table by it's path
 		port_params = port_params,
 		-- all ports in the system
-		ports = ports
+		ports = ports,
+		-- cached local & interstellar trade network
+		tradeNetwork = tradeNetwork,
 	}
 	return true
 end
@@ -591,6 +597,24 @@ Flow.populateShippingLanes = function(routes_variants, local_routes, hyper_route
 	local need = math.max(0, targetInFlight - inFlight)
 	if need <= 0 then return end
 
+	local portByPath = {}
+	for _, ps in ipairs(port_summary) do
+		if ps.port and ps.port:exists() and ps.port.path then
+			portByPath[ps.port.path] = ps.port
+		end
+	end
+
+	local econCorridors = {}
+	if Core.params and Core.params.tradeNetwork and Core.params.tradeNetwork.localRoutes then
+		for _, lr in ipairs(Core.params.tradeNetwork.localRoutes) do
+			local pA = portByPath[lr.fromStationPath]
+			local pB = portByPath[lr.toStationPath]
+			if pA and pB and pA ~= pB and pA:DistanceTo(pB) > 4000000 then
+				table.insert(econCorridors, { from = pA, to = pB, commodityId = lr.commodityId })
+			end
+		end
+	end
+
 	local priorityCorridors = {}
 	local allCorridors = {}
 	if #port_summary >= 2 then
@@ -635,8 +659,10 @@ Flow.populateShippingLanes = function(routes_variants, local_routes, hyper_route
 			local useInterStation = (#allCorridors > 0) and (idx % 5 ~= 0)
 			if useInterStation then
 				local corr
+				if #econCorridors > 0 and (idx % 4 ~= 0) then
+					corr = econCorridors[((idx - 1) % #econCorridors) + 1]
 				-- Modest (~20%) inclusion of player's local cluster; ~80% spread uniformly across all system corridors
-				if #priorityCorridors > 0 and (idx % 5 == 1) then
+				elseif #priorityCorridors > 0 and (idx % 5 == 1) then
 					corr = priorityCorridors[((idx - 1) % #priorityCorridors) + 1]
 				else
 					corr = allCorridors[((idx - 1) % #allCorridors) + 1]
@@ -1197,8 +1223,28 @@ Flow.recoverIdleTraders = function()
 	end
 end
 
+local lastFlowRunWall = 0
+
+local function sysPathKey(path)
+	if not path then return "" end
+	return string.format("%d,%d,%d,%d", path.sectorX or 0, path.sectorY or 0, path.sectorZ or 0, path.systemIndex or 0)
+end
+
 Flow.run = function()
 	if not Core.params or not Core.params.ship_names or #Core.params.ship_names == 0 then return end
+
+	local accel = Game.GetTimeAcceleration and Game.GetTimeAcceleration() or "1x"
+	local highAccel = (accel == "1000x" or accel == "10000x")
+	if highAccel then
+		local wallNow = Engine.ticks or 0
+		if wallNow > 0 and (wallNow - lastFlowRunWall) < 0.25 then
+			local minInterval = (accel == "10000x") and 600 or 180
+			Core.last_spawn_interval = minInterval
+			Trader.callInThisSystem(Game.time + minInterval, Flow.run)
+			return
+		end
+		lastFlowRunWall = wallNow
+	end
 
 	Flow.cleanTradeShipsTable()
 	Flow.recoverIdleTraders()
@@ -1211,6 +1257,12 @@ Flow.run = function()
 		local focusPort = getPlayerFocusPort(Core.params.ports)
 		local deficit = maxInFlight - (inFlight + clouds)
 		local spawnCount = (deficit >= 8) and 3 or ((deficit >= 3) and 2 or 1)
+		local portByPath = {}
+		for _, p in ipairs(Core.params.ports or {}) do
+			if p and p:exists() and p.path then
+				portByPath[p.path] = p
+			end
+		end
 		for i = 1, spawnCount do
 			if totalActive >= maxShips then break end
 			local ship_name = utils.chooseEqual(Core.params.ship_names)
@@ -1218,7 +1270,57 @@ Flow.run = function()
 			local localRoutes = ship_name and Core.params.local_routes[ship_name]
 			local cloud = hyperRoutes and #hyperRoutes > 0 and utils.chooseEqual(hyperRoutes)
 			local route = localRoutes and #localRoutes > 0 and utils.chooseNormalized(localRoutes)
-			if focusPort and i == 1 and Engine.rand:Number(1) < 0.12 and localRoutes then
+			local chosenCorridor = nil
+
+			if ship_name and localRoutes and #localRoutes > 0 and Core.params.tradeNetwork and Engine.rand:Number(1) < 0.75 then
+				local acceptableSet = {}
+				local localByPath = {}
+				for _, r in ipairs(localRoutes) do
+					if r.to and r.to:exists() and r.to.path then
+						acceptableSet[r.to.path] = true
+						localByPath[r.to.path] = r
+					end
+				end
+				local allowedFromSet = nil
+				if hyperRoutes and #hyperRoutes > 0 then
+					allowedFromSet = {}
+					for _, hr in ipairs(hyperRoutes) do
+						if hr.from then
+							allowedFromSet[sysPathKey(hr.from)] = true
+						end
+					end
+				end
+				local corr, remoteStock = TradeNetwork.PickLiveImportCorridor(
+					Core.params.tradeNetwork,
+					function(toPath) return acceptableSet[toPath] == true end,
+					allowedFromSet
+				)
+				if corr and localByPath[corr.toStationPath] then
+					local matchedHyper = nil
+					if hyperRoutes then
+						for _, hr in ipairs(hyperRoutes) do
+							if hr.from == corr.fromSystemPath then
+								matchedHyper = hr
+								break
+							end
+						end
+					end
+					if matchedHyper then
+						cloud = matchedHyper
+						route = localByPath[corr.toStationPath]
+						local destEi = Economy.GetStationStockEquilibriumFast(corr.toStationPath, corr.commodityId)
+						local capQty = math.max(2, math.min(math.floor(remoteStock * 0.45), math.max(2, math.floor(destEi * 0.35)), 60))
+						chosenCorridor = {
+							commodityId = corr.commodityId,
+							fromStationPath = corr.fromStationPath,
+							toStationPath = corr.toStationPath,
+							maxQty = capQty,
+						}
+					end
+				end
+			end
+
+			if not chosenCorridor and focusPort and i == 1 and Engine.rand:Number(1) < 0.12 and localRoutes then
 				for _, r in ipairs(localRoutes) do
 					if r.to == focusPort then
 						route = r
@@ -1227,14 +1329,25 @@ Flow.run = function()
 				end
 			end
 			if ship_name and cloud and route then
-				if Trader.spawnInCloud(ship_name, cloud, route, Game.time + Engine.rand:Number(10, 35)) then
+				local spawnedShip = Trader.spawnInCloud(ship_name, cloud, route, Game.time + Engine.rand:Number(10, 35), nil, chosenCorridor)
+				if spawnedShip then
 					totalActive = totalActive + 1
+					if chosenCorridor and not highAccel then
+						local tr = Core.ships[spawnedShip]
+						local loadedQty = tr and tr.tradeCorridor and tr.tradeCorridor.qty or 0
+						if loadedQty > 0 then
+							Economy.ApplyStationTrade(chosenCorridor.fromStationPath, chosenCorridor.commodityId, -loadedQty, Game.time)
+						end
+					end
 				end
 			end
 		end
 	end
 	local portFactor = math.clamp(1.0 - ((#(Core.params.ports or {}) - 3) * 0.025), 0.55, 1.0)
 	Core.last_spawn_interval = Engine.rand:Number(10, 20) * portFactor -- active system-wide real-time arrival cadence
+	if highAccel then
+		Core.last_spawn_interval = math.max(Core.last_spawn_interval, (accel == "10000x") and 600 or 180)
+	end
 	Trader.callInThisSystem(Game.time + Core.last_spawn_interval, Flow.run)
 end
 

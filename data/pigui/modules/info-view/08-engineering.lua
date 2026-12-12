@@ -486,18 +486,15 @@ InfoView:registerView({
 					local tabAvailW = ui.getContentRegion().x
 					local tabGap = 6 * rescale.x
 					local tabW = math.floor((tabAvailW - tabGap) * 0.5)
-					ui.withFont(orbiteer.heading, function()
-						if ui.button("FIELD FABRICATOR##eng_tab_fab", Vector2(tabW, 30 * rescale.y),
-							activeRightTab == "FABRICATOR" and buttonColors.selected or buttonColors.dark) then
-							activeRightTab = "FABRICATOR"
-						end
-						ui.sameLine(0, tabGap)
-						if ui.button("MATERIAL DOSSIER##eng_tab_dos", Vector2(tabW, 30 * rescale.y),
-							activeRightTab == "DOSSIER" and buttonColors.selected or buttonColors.dark) then
-							activeRightTab = "DOSSIER"
-						end
-					end)
-					ui.separator()
+					if ui.button("FIELD FABRICATOR##eng_tab_fab", Vector2(tabW, 28 * rescale.y),
+						activeRightTab == "FABRICATOR" and buttonColors.selected or buttonColors.card) then
+						activeRightTab = "FABRICATOR"
+					end
+					ui.sameLine(0, tabGap)
+					if ui.button("MATERIAL DOSSIER##eng_tab_dos", Vector2(tabW, 28 * rescale.y),
+						activeRightTab == "DOSSIER" and buttonColors.selected or buttonColors.card) then
+						activeRightTab = "DOSSIER"
+					end
 					ui.spacing()
 
 					ui.child("eng_right_body", Vector2(0, 0), nil, nil, function()

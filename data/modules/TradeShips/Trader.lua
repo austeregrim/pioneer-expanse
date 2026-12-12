@@ -136,9 +136,36 @@ Trader.addCargo = function (ship, direction)
 	return total
 end
 
+Trader.addCorridorCargo = function (ship, commodityId, maxUnits)
+	if not ship or not ship:exists() or not commodityId then return 0 end
+	local comm = Commodities[commodityId]
+	if not comm then return 0 end
+	---@type CargoManager
+	local cargoMgr = ship:GetComponent('CargoManager')
+	if not cargoMgr then return 0 end
+	local empty_space = cargoMgr:GetFreeSpace()
+	local unitMass = comm.mass or 1
+	local capUnits = math.floor(empty_space / unitMass)
+	local targetUnits = math.min(capUnits, math.max(0, math.floor(maxUnits or capUnits)))
+	local added = 0
+	if targetUnits > 0 and cargoMgr:AddCommodity(comm, targetUnits) then
+		added = targetUnits
+	end
+	if Core.ships[ship] then
+		Core.ships[ship]['cargo'] = added > 0 and { [comm] = added } or {}
+	end
+	return added
+end
+
 Trader.doOrbit = function (ship)
 	local trader = Core.ships[ship]
 	local sbody = trader.starport.path:GetSystemBody()
+	if sbody and sbody.type == 'STARPORT_ORBITAL' and trader.starport and trader.starport:exists() then
+		ship:AIEnterLowOrbit(trader.starport)
+		trader['status'] = 'orbit'
+		Core.log:add(ship, 'Ordering orbit near '..trader.starport.label)
+		return
+	end
 	local body = Space.GetBody(sbody.parent.index)
 	ship:AIEnterLowOrbit(body)
 	trader['status'] = 'orbit'
@@ -170,6 +197,19 @@ local getSystem = function (ship)
 	if not drive then return nil end
 	local max_range = drive:GetMaximumRange(ship)
 	max_range = math.min(max_range, 30)
+
+	local trader = Core.ships[ship]
+	if trader and trader.tradeCorridor and trader.tradeCorridor.kind == 'export' and trader.tradeCorridor.toPath then
+		local toPath = trader.tradeCorridor.toPath
+		local okSys, toSys = pcall(function() return toPath:GetStarSystem() end)
+		if okSys and toSys and Game.system and toSys.path ~= Game.system.path then
+			local okD, distLy = pcall(function() return Game.system.path:DistanceTo(toSys.path) end)
+			if okD and distLy and distLy <= max_range then
+				return toPath
+			end
+		end
+	end
+
 	local min_range = max_range / 2;
 	local systems_half_range = getCachedNearbySystems(min_range)
 	local systems_in_range = systems_half_range
@@ -554,9 +594,13 @@ trader_task.doReturnFromMining = function(ship)
 		local Commodities = require 'Commodities'
 		local space = cargoMgr:GetFreeSpace()
 		if space > 0 then
-			local oreList = { Commodities.metal_ore, Commodities.precious_metals, Commodities.carbon_ore, Commodities.water }
-			local ore = oreList[Engine.rand:Integer(1, #oreList)]
-			cargoMgr:AddCommodity(ore, math.min(space, Engine.rand:Integer(10, 40)))
+			if Engine.rand:Number(1) < 0.10 then
+				cargoMgr:AddCommodity(Commodities.precious_metals, math.min(space, Engine.rand:Integer(1, 5)))
+			else
+				local oreList = { Commodities.metal_ore, Commodities.carbon_ore, Commodities.water }
+				local ore = oreList[Engine.rand:Integer(1, #oreList)]
+				cargoMgr:AddCommodity(ore, math.min(space, Engine.rand:Integer(10, 40)))
+			end
 			trader.fromMining = true
 		end
 	end
@@ -599,7 +643,7 @@ Trader.assignTask = function(ship, delay, fn_name)
 	end
 end
 
-Trader.spawnInCloud = function(ship_name, cloud, route, dest_time, registryRec)
+Trader.spawnInCloud = function(ship_name, cloud, route, dest_time, registryRec, corridor)
 	-- choose random local route for choosen ship,
 	-- the hyperjump target depends on this (for multiple system)
 	local fromSysKey = cloud and cloud.from and ShipRegistry.SystemKey(cloud.from) or nil
@@ -617,14 +661,26 @@ Trader.spawnInCloud = function(ship_name, cloud, route, dest_time, registryRec)
 	end
 	Trader.addEquip(ship)
 	Trader.addHyperdriveFuel(ship)
-	Trader.addCargo(ship, 'import')
+	local loadedCorridorQty = 0
+	if corridor and corridor.commodityId then
+		loadedCorridorQty = Trader.addCorridorCargo(ship, corridor.commodityId, corridor.maxQty)
+	else
+		Trader.addCargo(ship, 'import')
+	end
 	Core.ships[ship] = {
 		status		= 'hyperspace',
 		dest_time	= dest_time,
 		dest_path	= Game.system.path,
 		from_path	= cloud.from,
 		ship_name	= actualShipId,
-		route = route
+		route = route,
+		tradeCorridor = (corridor and loadedCorridorQty > 0) and {
+			kind = 'import',
+			commodityId = corridor.commodityId,
+			fromPath = corridor.fromStationPath,
+			toPath = corridor.toStationPath,
+			qty = loadedCorridorQty,
+		} or nil,
 	}
 	return ship
 end
