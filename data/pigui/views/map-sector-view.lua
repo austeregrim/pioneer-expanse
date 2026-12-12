@@ -551,6 +551,12 @@ local function drawMacroGalacticDossier()
 					if pol.nextEventDays then
 						ui.textWrapped(string.format("  %s: %d days", pol.nextEventLabel or "Next Cycle", pol.nextEventDays))
 					end
+					if pol.activeDirectiveSummary then
+						ui.textWrapped(string.format("  Directive: %s", pol.activeDirectiveSummary))
+					end
+					if pol.ballotOpenDays then
+						ui.textColored(Color(115, 235, 145, 255), string.format("  Ballot Window: OPEN (%dd left)", pol.ballotOpenDays))
+					end
 				end
 			end
 

@@ -14,6 +14,7 @@ local Vector2       = _G.Vector2
 local colors = ui.theme.colors
 local icons = ui.theme.icons
 local orbiteer = ui.fonts.orbiteer
+local pionillium = ui.fonts.pionillium
 
 local currentTab = "MEGACORPS"
 local selectedTicker = "SIRIUS"
@@ -455,25 +456,27 @@ local function drawStockExchange()
 		end)
 		ui.spacing()
 
-		local tabs = {
-			{ id = "MEGACORPS", label = "MEGACORPS" },
-			{ id = "LOCAL",     label = "LOCAL" },
-			{ id = "PORTFOLIO", label = "PORTFOLIO" },
-		}
-		local totalTabW = ui.getContentRegion().x
-		local tabSp = 6
-		local tabW = math.floor((totalTabW - (#tabs - 1) * tabSp) / #tabs)
-		for i, t in ipairs(tabs) do
-			local isSel = (currentTab == t.id)
-			local style = isSel and ui.theme.buttonColors.selected or ui.theme.buttonColors.dark
-			if ui.button(t.label .. "##ISXTab", Vector2(tabW, 28), style) then
-				if currentTab ~= t.id then
-					currentTab = t.id
+		local isxTabs = {
+			{ name = "Megacorps###isxTabMega", draw = function()
+				if currentTab ~= "MEGACORPS" then
+					currentTab = "MEGACORPS"
 					refreshTabState()
 				end
-			end
-			if i < #tabs then ui.sameLine(0, tabSp) end
-		end
+			end },
+			{ name = "Local###isxTabLocal", draw = function()
+				if currentTab ~= "LOCAL" then
+					currentTab = "LOCAL"
+					refreshTabState()
+				end
+			end },
+			{ name = "Portfolio###isxTabPort", draw = function()
+				if currentTab ~= "PORTFOLIO" then
+					currentTab = "PORTFOLIO"
+					refreshTabState()
+				end
+			end },
+		}
+		ui.tabBarFont("isxTabs", isxTabs, pionillium.heading)
 		ui.spacing()
 
 		if currentTab == "MEGACORPS" then

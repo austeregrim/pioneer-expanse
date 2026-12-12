@@ -427,6 +427,20 @@ function Cartography.SellSystem(sysKey)
 		actualPayout = math.floor(actualPayout * 1.10)
 	end
 
+	local buyingFaction = Game.system and Game.system.faction and Game.system.faction.name
+	local charterBonus, charterLabel = 0, nil
+	if buyingFaction then
+		local okPE, PoliticsEngine = pcall(require, 'modules.MacroGalaxy.PoliticsEngine')
+		if okPE and PoliticsEngine and PoliticsEngine.GetCartographyBountyBonus then
+			local okB, bCredits, bLbl = pcall(PoliticsEngine.GetCartographyBountyBonus, buyingFaction, rec, payout)
+			if okB and type(bCredits) == "number" and bCredits > 0 then
+				charterBonus = bCredits
+				charterLabel = bLbl
+				actualPayout = actualPayout + charterBonus
+			end
+		end
+	end
+
 	state.unsoldSystems[sysKey] = nil
 	state.stats.totalEarned = state.stats.totalEarned + actualPayout
 	PlayerState.AddMoney(actualPayout)
@@ -453,8 +467,7 @@ function Cartography.SellSystem(sysKey)
 		TaxAuthority.RecordCartographyIncome(actualPayout, isHomeStation)
 	end
 
-	-- Plan K2: Feed high-scoring surveyed systems into the buying faction's Expansion Prospect Queue
-	local buyingFaction = Game.system and Game.system.faction and Game.system.faction.name
+	-- Plan K2 + Plan M4a: Feed high-scoring surveyed systems into the buying faction's Expansion Prospect Queue
 	if buyingFaction and rec.systemPath then
 		local okMG, MacroGalaxyEngine = pcall(require, 'modules.MacroGalaxy.MacroGalaxyEngine')
 		if okMG and MacroGalaxyEngine and MacroGalaxyEngine.SubmitCartographyProspect then
@@ -466,9 +479,20 @@ function Cartography.SellSystem(sysKey)
 				{ playerSurveyed = true, scannedCount = payout.scannedCount, totalPay = actualPayout }
 			)
 			if okSub and accepted and targetFaction and prospect then
+				local okPE, PoliticsEngine = pcall(require, 'modules.MacroGalaxy.PoliticsEngine')
+				if okPE and PoliticsEngine and PoliticsEngine.OnCartographyCharterMatch then
+					pcall(PoliticsEngine.OnCartographyCharterMatch, buyingFaction, prospect, Game.time)
+				end
 				Comms.Message(
-					string.format("%s Cartographic Directorate logged %s (%s) as a Priority Expansion Prospect. Finder's Charter active.",
-						targetFaction, rec.name or "System", prospect.summary or "Frontier Site"),
+					string.format("%s Cartographic Directorate logged %s (%s) as a Priority Expansion Prospect. Finder's Charter active.%s",
+						targetFaction, rec.name or "System", prospect.summary or "Frontier Site",
+						(charterBonus > 0) and string.format(" (+%d Cr %s)", charterBonus, charterLabel or "Bounty") or ""),
+					"Universal Cartographics"
+				)
+			elseif charterBonus > 0 then
+				Comms.Message(
+					string.format("%s State Cartography Charter awarded +%d Cr bonus for %s (%s).",
+						buyingFaction, charterBonus, rec.name or "System", charterLabel or "Charter"),
 					"Universal Cartographics"
 				)
 			end

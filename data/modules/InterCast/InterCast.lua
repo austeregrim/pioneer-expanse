@@ -47,6 +47,16 @@ local TICKER_CYCLE_INTERVAL = 14.0 -- Cycle headline every 14 seconds
 
 local cachedMacroEngine = false
 local cachedStockExchange = false
+local cachedLoopProfiler = false
+local lastWireWallClock = 0
+
+local function getLoopProfiler()
+	if cachedLoopProfiler == false then
+		local ok, mod = pcall(require, 'LoopProfiler')
+		cachedLoopProfiler = ok and mod or nil
+	end
+	return cachedLoopProfiler
+end
 
 local function getMacroEngine()
 	if cachedMacroEngine == false then
@@ -500,8 +510,8 @@ local function pickDynamicSystemName(MacroEngine, rand, fallbackList)
 			for _ = 1, 4 do
 				local f = facs[rand:Integer(1, #facs)]
 				if f and f.name and f.hasHomeworld and f.homeworld and not (Game.IsFactionEliminated and Game.IsFactionEliminated(f.name)) then
-					if MacroEngine and MacroEngine.GetFactionSystems then
-						local entries = MacroEngine.GetFactionSystems(f.name)
+					if MacroEngine and MacroEngine.GetCachedFactionSystems then
+						local entries = MacroEngine.GetCachedFactionSystems(f.name)
 						if entries and #entries > 0 then
 							local pick = entries[rand:Integer(1, #entries)]
 							if pick and pick.name then
@@ -509,10 +519,7 @@ local function pickDynamicSystemName(MacroEngine, rand, fallbackList)
 							end
 						end
 					end
-					local okS, sys = pcall(function() return f.homeworld:SystemOnly():GetStarSystem() end)
-					if okS and sys and sys.name then
-						return sys.name, f.homeworld:SystemOnly()
-					end
+					return f.name, f.homeworld.SystemOnly and f.homeworld:SystemOnly() or f.homeworld
 				end
 			end
 		end
@@ -738,9 +745,8 @@ local function generateSingleWireArticle(ts, rand)
 			}
 		else
 			local rec = constructed[rand:Integer(1, #constructed)]
-			local okSys, sys = pcall(function() return rec.systemPath:GetStarSystem() end)
-			local sName = (okSys and sys and sys.name) or "Frontier System"
-			local headline = string.format("NEW COLONY REPORT: %s EXPANDS COMMERCE IN %s", string.upper(rec.stationName), string.upper(sName))
+			local sName = rec.stationName or ((rec.ownerFaction or "Frontier") .. " Sector")
+			local headline = string.format("NEW COLONY REPORT: %s EXPANDS COMMERCE IN %s", string.upper(rec.stationName or sName), string.upper(rec.ownerFaction or "FRONTIER"))
 			local summary = string.format("%s frontier port reports growing trade volume and docking traffic.", rec.ownerFaction)
 			local body = string.format("Constructed under %s charter, %s in %s now supports active commodity markets, refueling services, and regional bulletin board tenders.",
 				rec.ownerFaction, rec.stationName, sName)
@@ -1018,6 +1024,9 @@ function InterCast.UpdateWireToTime(curTime, maxBatch)
 		return 0
 	end
 
+	local lp = getLoopProfiler()
+	local profT = lp and lp.Begin()
+
 	isUpdatingWire = true
 	-- Never backfill years of discarded stories on huge time jumps: jump to the latest 2h window
 	if (curTime - lastWireGenTime) > WIRE_CATCHUP_WINDOW_SEC then
@@ -1046,6 +1055,7 @@ function InterCast.UpdateWireToTime(curTime, maxBatch)
 	end
 
 	isUpdatingWire = false
+	if lp and profT then lp.End("InterCast.Wire", profT, string.format("%d art", generated)) end
 	return generated
 end
 
@@ -1321,7 +1331,22 @@ Event.Register("onGameStart", function()
 			if Game.InHyperspace and Game.InHyperspace() then
 				return false
 			end
-			InterCast.UpdateWireToTime(Game.time or 0)
+			local accel = Game.GetTimeAcceleration and Game.GetTimeAcceleration() or "1x"
+			local okProf, lp = pcall(require, 'LoopProfiler')
+			local profT = (okProf and lp and lp.Begin) and lp.Begin() or nil
+			if accel == "1000x" or accel == "10000x" then
+				local wallNow = (Engine and (Engine.nowTime or (Engine.ticks and Engine.ticks * 0.001))) or 0
+				if wallNow > 0 and (wallNow - lastWireWallClock) < 0.5 then
+					return false
+				end
+				lastWireWallClock = wallNow
+				InterCast.UpdateWireToTime(Game.time or 0, 4)
+			else
+				InterCast.UpdateWireToTime(Game.time or 0)
+			end
+			if profT and lp and lp.End then
+				lp.End("InterCast.Wire", profT, accel)
+			end
 			return false
 		end)
 	end
@@ -1329,6 +1354,7 @@ end)
 
 Event.Register("onGameEnd", function()
 	wireTimerActive = false
+	lastWireWallClock = 0
 	lastWireGenTime = 0
 	nextWireAt = 0
 	articles = {}

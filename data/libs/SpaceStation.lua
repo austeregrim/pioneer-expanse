@@ -854,6 +854,28 @@ local expiryTimerActive = false
 local systemUpdateTimerActive = false
 local lastHeavyStationUpdateWall = 0
 local lastMarketUpdateWall = 0
+local lastExpiryCleanWall = 0
+local cachedLoopProfiler = false
+
+local function getLoopProfiler()
+	if cachedLoopProfiler == false then
+		local ok, mod = pcall(require, 'LoopProfiler')
+		cachedLoopProfiler = ok and mod or nil
+	end
+	return cachedLoopProfiler
+end
+
+local function getWallSec()
+	if Engine then
+		if Engine.nowTime then
+			return Engine.nowTime
+		end
+		if Engine.ticks then
+			return Engine.ticks * 0.001
+		end
+	end
+	return 0
+end
 
 local function updateSystem ()
 	if not Game.player then
@@ -864,19 +886,22 @@ local function updateSystem ()
 		return false
 	end
 
+	local lp = getLoopProfiler()
+	local profT = lp and lp.Begin()
+
 	SpaceStation.CleanAllExpiredAdverts()
 	local stations = Space.GetBodies("SpaceStation")
 	local accel = Game.GetTimeAcceleration and Game.GetTimeAcceleration() or "1x"
 	local runHeavy = true
 	local runMarket = true
 	if accel == "1000x" or accel == "10000x" then
-		local wallNow = Engine.ticks or 0
-		if wallNow > 0 and (wallNow - lastHeavyStationUpdateWall) < 1.5 then
+		local wallNow = getWallSec()
+		if wallNow > 0 and (wallNow - lastHeavyStationUpdateWall) < 2.0 then
 			runHeavy = false
 		else
 			lastHeavyStationUpdateWall = wallNow
 		end
-		if wallNow > 0 and (wallNow - lastMarketUpdateWall) < 0.25 then
+		if wallNow > 0 and (wallNow - lastMarketUpdateWall) < 0.35 then
 			runMarket = false
 		else
 			lastMarketUpdateWall = wallNow
@@ -895,6 +920,9 @@ local function updateSystem ()
 				updateAdverts(station)
 			end
 		end
+	end
+	if lp and profT then
+		lp.End("SpaceStation.UpdateSystem", profT, string.format("%d stations", #stations))
 	end
 	return false
 end
@@ -1053,6 +1081,14 @@ Event.Register("onGameStart", function ()
 			end
 			if Game.InHyperspace and Game.InHyperspace() then
 				return false
+			end
+			local accel = Game.GetTimeAcceleration and Game.GetTimeAcceleration() or "1x"
+			if accel == "1000x" or accel == "10000x" then
+				local wallNow = getWallSec()
+				if wallNow > 0 and (wallNow - lastExpiryCleanWall) < 0.5 then
+					return false
+				end
+				lastExpiryCleanWall = wallNow
 			end
 			SpaceStation.CleanAllExpiredAdverts()
 			return false

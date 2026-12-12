@@ -6,6 +6,7 @@ local StationView = require 'pigui.views.station-view'
 local AutoSave    = require 'modules.AutoSave.AutoSave'
 local PlayerState = require 'PlayerState'
 local FactionRoles = require 'FactionRoles'
+local FactionStanding = require 'FactionStanding'
 local Insurance   = require 'modules.Insurance.Insurance'
 local TaxAuthority = require 'modules.Economy.TaxAuthority'
 local Event       = require 'Event'
@@ -55,6 +56,26 @@ local residencyStatusBanner = nil
 local residencyBannerColor = colors.uiPrimaryLight
 local managerStatusBanner = nil
 local managerBannerColor = colors.uiPrimaryLight
+
+local civicStatusBanner = nil
+local civicBannerColor = colors.uiPrimaryLight
+local selectedBallotPartyId = 1
+local selectedRefVotes = {}
+local selectedLobbyAxisIdx = 1
+local lobbyDarkMoney = false
+local LOBBY_AXES = {
+	{ id = "fuel",    label = "Fuel Subsidies & Refineries",    desc = "Favors Gas Giant Refineries & fuel haulage subsidies." },
+	{ id = "food",    label = "Food Relief & Agri-Colonies",    desc = "Favors Habitable Colonial Starports & food price relief." },
+	{ id = "ind",     label = "Industrial & Trade Deregulation", desc = "Favors Mining Hubs, tax cuts & looser customs." },
+	{ id = "defense", label = "Border Defense & Security",      desc = "Favors Territorial Takeovers, patrols & war readiness." },
+	{ id = "science", label = "Deep Frontier Science",          desc = "Favors Distant Science Outposts & Cartography charters." },
+}
+
+local REF_IMPACT_HINTS = {
+	GRAIN_TAX         = "Impact: +1.5% Faction Income Tax Levy (7-day grace period)",
+	FUEL_SUBSIDY      = "Impact: -10% Regional Fuel Price Subsidy (7-day grace period)",
+	FREE_PORT_CHARTER = "Impact: -1.0% Tax Cut & Looser Customs Patrols (7-day grace period)",
+}
 
 local popupMsg = ''
 local popup = ModalWindow.New('lobbyPopup', function(self)
@@ -601,6 +622,286 @@ local function drawCivilAdministrationSection(station)
 	ui.columns(1, "LobbyManagerEnd", false)
 end
 
+local function drawCivicBallotSection(station)
+	local okPE, PoliticsEngine = pcall(require, 'modules.MacroGalaxy.PoliticsEngine')
+	if not okPE or not PoliticsEngine or not PoliticsEngine.GetFactionFullStatus then
+		ui.textColored(colors.alertRed, "Civic & Electoral Registry offline.")
+		return
+	end
+
+	local sysFac = (Game.system and Game.system.faction and Game.system.faction.name) or nil
+	local cit = FactionRoles.GetCitizenship()
+	local targetFaction = (cit and cit.factionName) or sysFac
+	local st = targetFaction and PoliticsEngine.GetFactionFullStatus(targetFaction, Game.system) or nil
+
+	if not st then
+		ui.spacing()
+		ui.textColored(colors.fontDim, "Independent or ungoverned jurisdiction — no formal electoral or legislative body registered here.")
+		return
+	end
+
+	local sum = st.summary or {}
+	local elec = st.activeElection
+	local playerMoney = PlayerState.GetMoney()
+	local curStanding = (FactionStanding and FactionStanding.Get and FactionStanding.Get(st.name)) or 0
+	local cardFlags = ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders', 'AutoResizeY' }
+	local actionBtnH = math.max(ui.getFrameHeight() + 6, math.ceil(30 * uniformScale))
+
+	-- Top Civic Summary Header Card
+	ui.child("LobbyCivicSummaryCard", Vector2(0, 0), nil, cardFlags, function()
+		local ballotTxt = elec
+			and string.format("OPEN (%d days remaining)%s", elec.daysLeft or 1, elec.isSnap and " [SNAP]" or "")
+			or (sum.nextEventDays and string.format("%s in %d days", sum.nextEventLabel or "Next Cycle", sum.nextEventDays) or "Life / Succession Tenure")
+		local ballotCol = elec and (colors.econProfit or colors.uiPrimaryLight) or colors.fontDim
+
+		ui.columns(4, "LobbyCivicHdrCols", false)
+		ui.textColored(colors.fontDim, "JURISDICTION")
+		ui.textColored(colors.white, st.name)
+		ui.nextColumn()
+		ui.textColored(colors.fontDim, "GOVERNANCE & LEADER")
+		ui.textWrapped(string.format("%s — %s", sum.govLabel or "?", sum.leaderFullName or "Vacant"))
+		ui.nextColumn()
+		ui.textColored(colors.fontDim, "ACTIVE MANDATE & STANDING")
+		ui.textWrapped(string.format("%s  |  Standing: %+.0f", sum.activeMandateName or "Stability", curStanding))
+		ui.nextColumn()
+		ui.textColored(colors.fontDim, "ELECTORAL STATUS")
+		ui.textColored(ballotCol, ballotTxt)
+		ui.columns(1, "LobbyCivicHdrEnd", false)
+	end)
+	ui.spacing()
+
+	local availWidth = ui.getContentRegion().x
+	local col0Width = math.floor(availWidth * 0.50)
+	ui.columns(2, "LobbyCivicCols", false)
+	ui.setColumnWidth(0, col0Width)
+
+	-- Left Column: Early & Mail-In Ballot Office
+	ui.group(function()
+		ui.child("LobbyBallotCard", Vector2(0, 0), nil, cardFlags, function()
+			ui.withFont(orbiteer.body, function()
+				ui.textColored(colors.uiPrimaryLight, "EARLY & MAIL-IN BALLOT OFFICE")
+			end)
+			ui.withFont(pionillium.details, function()
+				ui.textColored(colors.fontDim, "50-day voting window before polling close. Requires active Citizenship and 90+ days Residency tenure.")
+			end)
+			ui.separator()
+			ui.spacing()
+
+			if not elec then
+				ui.textWrapped(string.format("Polls are currently closed in %s.", st.name))
+				if sum.nextEventDays then
+					ui.textColored(colors.fontDim, string.format("The next %s is scheduled in %d days. Early ballots open 50 days prior.", sum.nextEventLabel or "election", sum.nextEventDays))
+				else
+					ui.textColored(colors.fontDim, "This governance model does not hold public citizen ballots. Use Policy Lobbying on the right to influence directives.")
+				end
+			else
+				local elig = elec.eligibility or {}
+				ui.textColored(elig.eligible and (colors.econProfit or colors.uiPrimaryLight) or colors.alertYellow, elig.reason or "Checking eligibility...")
+				ui.spacing()
+
+				if elec.playerVoted then
+					ui.textColored(colors.econProfit or colors.uiPrimaryLight, "RECEIPT CONFIRMED: Your sealed ballot has been transmitted to the Electoral Commission.")
+					ui.spacing()
+				end
+
+				ui.textColored(colors.white, "Candidate Slate (Select to Vote or Back):")
+				ui.spacing()
+				local donations = elec.donations or {}
+				for _, c in ipairs(elec.candidates or {}) do
+					local isSel = (selectedBallotPartyId == c.partyId)
+					local backedAmt = donations[c.partyId] or 0
+					local backTag = (backedAmt > 0) and string.format("  [Backed: %s]", Format.Money(backedAmt, false)) or ""
+					local candLbl = string.format("%s %s — %s%s##cand_%d", isSel and "[x]" or "[ ]", c.candidateName, c.partyName, backTag, c.partyId)
+					if ui.selectable(candLbl, isSel, {}) then
+						selectedBallotPartyId = c.partyId
+					end
+					ui.withFont(pionillium.details, function()
+						ui.textColored(colors.uiPrimaryLight, string.format("    Mandate: %s", c.platformName or "Stability"))
+						if c.platformSummary and c.platformSummary ~= "" then
+							ui.textColored(colors.fontDim, "    " .. c.platformSummary)
+						end
+					end)
+					ui.spacing()
+				end
+
+				if not elec.playerVoted then
+					if elec.referendums and #elec.referendums > 0 then
+						ui.separator()
+						ui.spacing()
+						ui.textColored(colors.white, "Bundled Ballot Referendums:")
+						for _, ref in ipairs(elec.referendums) do
+							if selectedRefVotes[ref.id] == nil then selectedRefVotes[ref.id] = true end
+							local curVal = selectedRefVotes[ref.id]
+							local chRef, newRefVal = ui.checkbox(string.format("%s (Vote YES)##ref_%s", ref.name, ref.id), curVal)
+							if chRef then
+								selectedRefVotes[ref.id] = newRefVal
+							end
+							local hint = REF_IMPACT_HINTS[ref.id]
+							if hint then
+								ui.withFont(pionillium.details, function()
+									ui.textColored(colors.fontDim, "    " .. hint)
+								end)
+							end
+						end
+					end
+
+					ui.spacing()
+					local btnSize = Vector2(ui.getContentRegion().x, actionBtnH)
+					if elig.eligible then
+						ui.withStyleColors({ Button = colors.uiPrimaryLight, Text = colors.background or colors.font }, function()
+							if ui.button("TRANSMIT SEALED EARLY BALLOT##lobbyCastBallot", btnSize) then
+								local ok, msg = PoliticsEngine.CastPlayerBallot(st.name, selectedBallotPartyId, selectedRefVotes, Game.time or 0)
+								civicStatusBanner = msg
+								civicBannerColor = ok and (colors.econProfit or colors.uiPrimaryLight) or colors.alertRed
+								if ok then ui.playSfx("OK") end
+							end
+						end)
+					else
+						ui.withStyleColors({ Button = ui.theme.buttonColors.disabled.normal, Text = colors.fontDim }, function()
+							ui.button("BALLOT LOCKED (ELIGIBILITY REQUIRED)##lobbyCastBallot", btnSize)
+						end)
+					end
+				end
+			end
+		end)
+	end)
+
+	ui.nextColumn()
+
+	-- Right Column: Card 1 (Campaign Patronage) + Card 2 (Policy Lobbying)
+	ui.group(function()
+		-- Card 1: Campaign Patronage
+		ui.child("LobbyPatronageCard", Vector2(0, 0), nil, cardFlags, function()
+			ui.withFont(orbiteer.body, function()
+				ui.textColored(colors.uiPrimaryLight, "CAMPAIGN PATRONAGE (ELECTION FINANCING)")
+			end)
+			ui.withFont(pionillium.details, function()
+				ui.textWrapped("Finance a party's interstellar campaign during an open election window to boost their campaign visibility and turnout. If your backed party wins office, you earn +3 to +10 Faction Standing.")
+			end)
+			ui.separator()
+			ui.spacing()
+
+			if elec then
+				local selCand = nil
+				for _, c in ipairs(elec.candidates or {}) do
+					if c.partyId == selectedBallotPartyId then selCand = c break end
+				end
+				local partyName = (selCand and selCand.partyName) or ("Party #" .. tostring(selectedBallotPartyId))
+				local curDon = (elec.donations and elec.donations[selectedBallotPartyId]) or 0
+				local projRep = (curDon > 0) and math.max(3, math.min(10, math.floor(curDon / 15000))) or 0
+
+				ui.text(string.format("Selected Party: %s", partyName))
+				ui.textColored(curDon > 0 and (colors.econProfit or colors.uiPrimaryLight) or colors.fontDim,
+					string.format("Your Contribution: %s  |  Projected Win Bonus: +%d Standing", Format.Money(curDon, false), projRep))
+				ui.textColored(colors.fontDim, string.format("Available Credits: %s", Format.Money(playerMoney, false)))
+				ui.spacing()
+
+				local tiers = {
+					{ amt = 5000,   lbl = "Supporter\n5,000 Cr (+3 Rep)" },
+					{ amt = 25000,  lbl = "Sponsor\n25,000 Cr (+5 Rep)" },
+					{ amt = 100000, lbl = "Major Patron\n100,000 Cr (+10 Rep)" },
+				}
+				local gap = 6
+				local tierW = math.floor((ui.getContentRegion().x - gap * (#tiers - 1)) / #tiers)
+				local tierH = math.max(math.ceil(42 * uniformScale), ui.getFrameHeight() * 2)
+				for i, t in ipairs(tiers) do
+					local canAfford = playerMoney >= t.amt
+					if canAfford then
+						if ui.button(t.lbl .. "##don_" .. t.amt, Vector2(tierW, tierH)) then
+							local ok, msg = PoliticsEngine.MakeCampaignDonation(st.name, selectedBallotPartyId, t.amt, Game.time or 0)
+							civicStatusBanner = msg
+							civicBannerColor = ok and (colors.econProfit or colors.uiPrimaryLight) or colors.alertRed
+							if ok then ui.playSfx("OK") end
+						end
+					else
+						ui.withStyleColors({ Button = ui.theme.buttonColors.disabled.normal, Text = colors.fontDim }, function()
+							ui.button(t.lbl .. "##donDis_" .. t.amt, Vector2(tierW, tierH))
+						end)
+					end
+					if i < #tiers then ui.sameLine(0, gap) end
+				end
+			else
+				ui.textColored(colors.fontDim, "Campaign Patronage opens during active Early Voting windows (50 days before elections).")
+				ui.textColored(colors.fontDim, "Policy Lobbying below remains available year-round.")
+			end
+		end)
+
+		ui.spacing()
+
+		-- Card 2: Policy Lobbying
+		ui.child("LobbyPolicyCard", Vector2(0, 0), nil, cardFlags, function()
+			ui.withFont(orbiteer.body, function()
+				ui.textColored(colors.uiPrimaryLight, "POLICY LOBBYING (DIRECTIVE & VOTE INFLUENCE)")
+			end)
+			ui.withFont(pionillium.details, function()
+				ui.textWrapped("Commit credits to sway the Governing Body's directive votes for 180 days toward your chosen strategic priority.")
+			end)
+			ui.separator()
+			ui.spacing()
+
+			if st.activeLobbying and #st.activeLobbying > 0 then
+				ui.textColored(colors.econProfit or colors.uiPrimaryLight, "Active Lobbying Leverage:")
+				for _, al in ipairs(st.activeLobbying) do
+					ui.textColored(colors.fontDim, string.format("  • %s: +%d vote weight (%d days remaining)", string.upper(al.axis), math.floor(al.mod + 0.5), al.daysLeft))
+				end
+				ui.spacing()
+			end
+
+			ui.textColored(colors.white, "Target Strategic Priority:")
+			for idx, ax in ipairs(LOBBY_AXES) do
+				local isAx = (selectedLobbyAxisIdx == idx)
+				if ui.selectable((isAx and "[x] " or "[ ] ") .. ax.label .. "##lobAx_" .. ax.id, isAx, {}) then
+					selectedLobbyAxisIdx = idx
+				end
+				ui.withFont(pionillium.details, function()
+					ui.textColored(colors.fontDim, "    " .. ax.desc)
+				end)
+			end
+
+			ui.spacing()
+			ui.textColored(colors.white, "Lobbying Channel:")
+			local chGap = 6
+			local chW = math.floor((ui.getContentRegion().x - chGap) * 0.5)
+			local chH = math.max(math.ceil(40 * uniformScale), ui.getFrameHeight() * 2)
+			local regStyle = (not lobbyDarkMoney) and ui.theme.buttonColors.selected or ui.theme.buttonColors.default
+			if ui.button("Registered (15,000 Cr)\nStandard leverage · Zero risk##lobChReg", Vector2(chW, chH), regStyle) then
+				lobbyDarkMoney = false
+			end
+			ui.sameLine(0, chGap)
+			local darkStyle = lobbyDarkMoney and ui.theme.buttonColors.danger or ui.theme.buttonColors.default
+			if ui.button("Dark-Money (50,000 Cr)\n~1.8x leverage · Leak risk (-12 Rep)##lobChDark", Vector2(chW, chH), darkStyle) then
+				lobbyDarkMoney = true
+			end
+
+			ui.spacing()
+			local axObj = LOBBY_AXES[selectedLobbyAxisIdx] or LOBBY_AXES[1]
+			local cost = lobbyDarkMoney and 50000 or 15000
+			local lobBtnSize = Vector2(ui.getContentRegion().x, actionBtnH)
+			if playerMoney >= cost then
+				ui.withStyleColors({ Button = lobbyDarkMoney and colors.alertRed or colors.uiPrimaryLight, Text = colors.background or colors.font }, function()
+					if ui.button(string.format("SUBMIT %s LOBBYING (%s)##lobbySubmit", lobbyDarkMoney and "DARK-MONEY" or "REGISTERED", Format.Money(cost, false)), lobBtnSize) then
+						local ok, msg, leaked = PoliticsEngine.LobbyGoverningBody(st.name, axObj.id, cost, lobbyDarkMoney, Game.time or 0)
+						civicStatusBanner = msg
+						civicBannerColor = (ok and not leaked) and (colors.econProfit or colors.uiPrimaryLight) or colors.alertRed
+						if ok then ui.playSfx("OK") end
+					end
+				end)
+			else
+				ui.withStyleColors({ Button = ui.theme.buttonColors.disabled.normal, Text = colors.alertRed }, function()
+					ui.button(string.format("INSUFFICIENT CREDITS (%s REQUIRED)##lobbySubmit", Format.Money(cost, false)), lobBtnSize)
+				end)
+			end
+		end)
+
+		if civicStatusBanner then
+			ui.spacing()
+			ui.textColored(civicBannerColor, civicStatusBanner)
+		end
+	end)
+
+	ui.columns(1, "LobbyCivicEnd", false)
+end
+
 local function drawPlayerInfo()
 	if Insurance.HasIncarcerationRecord() and not incarcerationModal.isOpen and incarcerationModal.stackIdx == -1 then
 		incarcerationModal:open()
@@ -657,7 +958,24 @@ local function drawPlayerInfo()
 				end
 				textTable.withHeading(station.label, orbiteer.heading, stationRows)
 
-				drawCivilAdministrationSection(station)
+				ui.spacing()
+				local ballotOpen = false
+				local okPE, PoliticsEngine = pcall(require, 'modules.MacroGalaxy.PoliticsEngine')
+				if okPE and PoliticsEngine and PoliticsEngine.GetFactionDossierSummary then
+					local cit = FactionRoles.GetCitizenship()
+					local chkFac = (cit and cit.factionName) or (Game.system and Game.system.faction and Game.system.faction.name)
+					local pol = chkFac and PoliticsEngine.GetFactionDossierSummary(chkFac)
+					if pol and pol.ballotOpenDays then
+						ballotOpen = true
+					end
+				end
+
+				local civicLbl = ballotOpen and "Civic / Ballot [OPEN]###lobbyCivic" or "Civic / Ballot & Lobbying###lobbyCivic"
+				local lobbyTabs = {
+					{ name = "Civil Administration & Tax###lobbyAdmin", draw = drawCivilAdministrationSection },
+					{ name = civicLbl, draw = drawCivicBallotSection },
+				}
+				ui.tabBarFont("lobbyTabs", lobbyTabs, pionillium.heading, station)
 			end, function()
 				if(face ~= nil) then face:render() end
 
@@ -727,6 +1045,7 @@ StationView:registerView({
 		taxStatusBanner = nil
 		residencyStatusBanner = nil
 		managerStatusBanner = nil
+		civicStatusBanner = nil
 		local station = Game.player:GetDockedWith()
 		shipDef = ShipDef[Game.player.shipId]
 

@@ -1,9 +1,9 @@
 # Plan M: Galactic Politics, Governance & Living Elections
 
 **Document Version**: 1.3  
-**Status**: Planned (Design Approved — v1.3 Architecture Hardened)  
+**Status**: Completed (Phases 1–3 / M1–M7 — Shipped in v2026.12.11.1-expanse)  
 **Priority Tier**: Plan M (Macro Geopolitics & Living Simulation — builds on Plans J3, K, I, TaxAuthority, ISX & InterCast)  
-**Parent Roadmap**: [`01_EXPANSE_LONG_TERM_ROADMAP.md`](./01_EXPANSE_LONG_TERM_ROADMAP.md)  
+**Parent Roadmap**: [`01_EXPANSE_LONG_TERM_ROADMAP.md`](../01_EXPANSE_LONG_TERM_ROADMAP.md)  
 
 ---
 

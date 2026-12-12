@@ -67,7 +67,7 @@ local MAX_CATCHUP_PHASES              = 96
 local DEFAULT_TRADE_RANGE_LY         = 20
 local MAX_TRADE_RANGE_LY             = 40
 local TRADE_SCAN_SLICE_MS            = 4.5
-local TRADE_SCAN_MAX_CANDIDATES      = 200
+local TRADE_SCAN_MAX_CANDIDATES      = 96
 local TRADE_SCAN_CATCHUP_CANDIDATES  = 64
 local TRADE_SCAN_CATCHUP_MARKETS     = 14
 local MARKET_CACHE_MAX_ENTRIES       = 1500
@@ -135,24 +135,50 @@ function PlayerFleet.GetCrewComms()
 end
 
 local tickTimerActive = false
+local lastFleetTickWall = 0
 local liveOrderRuntime = {}
 local soldDepartingShips = {}
 local lastPlayerJumpFrom = nil
 local lastPlayerJumpStart = nil
 local activeTradeScans = {}
+local rtState = {
+	tickScanBudget = nil,
+	macroEngine = false,
+	loopProfiler = false,
+}
+
+function rtState.getWallSec()
+	if Engine then
+		if Engine.nowTime then
+			return Engine.nowTime
+		end
+		if Engine.ticks then
+			return Engine.ticks * 0.001
+		end
+	end
+	return 0
+end
+
 local systemMarketCache = {}
 local systemMarketCacheCount = 0
 local systemMarketAccessSeq = 0
 local nearbySystemPathsCache = {}
 local nearbyPathsCacheCount = 0
-local cachedMacroEngine = false
 
 local function getMacroEngine()
-	if cachedMacroEngine == false then
+	if rtState.macroEngine == false then
 		local ok, mod = pcall(require, 'modules.MacroGalaxy.MacroGalaxyEngine')
-		cachedMacroEngine = ok and mod or nil
+		rtState.macroEngine = ok and mod or nil
 	end
-	return cachedMacroEngine
+	return rtState.macroEngine
+end
+
+function rtState.getLoopProfiler()
+	if rtState.loopProfiler == false then
+		local ok, mod = pcall(require, 'LoopProfiler')
+		rtState.loopProfiler = ok and mod or nil
+	end
+	return rtState.loopProfiler
 end
 
 local function getCachedNearbySystemPaths(sys, rangeLy, inhabitableOnly, maxResults)
@@ -166,9 +192,14 @@ local function getCachedNearbySystemPaths(sys, rangeLy, inhabitableOnly, maxResu
 	if cached then
 		return cached.paths, cached.dists
 	end
+	local lp = rtState.getLoopProfiler()
+	local profT = lp and lp.Begin()
 	local okN, paths, dists = pcall(function()
 		return sys:GetNearbySystemPaths(rangeLy, inhabitableOnly, maxResults)
 	end)
+	if lp and profT then
+		lp.End("PlayerFleet.NearbyPaths", profT, string.format("%dly", rInt))
+	end
 	if not okN or not paths then
 		return nil, nil
 	end
@@ -3373,6 +3404,12 @@ local function getEffectiveStationCommodityQuote(sysOrMeta, stationPath, comm, n
 		local fallback = math.max(1, math.floor(comm.price or 10))
 		return fallback, fallback, 0
 	end
+	if Economy.GetStationCommodityQuote then
+		local buyPrice, sellPrice, availStock = Economy.GetStationCommodityQuote(target, comm.name)
+		return buyPrice and math.max(1, math.floor(buyPrice + 0.5)) or nil,
+			sellPrice and math.max(1, math.floor(sellPrice + 0.5)) or nil,
+			availStock or 0
+	end
 	local buyPrice = Economy.GetStationBuyPrice and Economy.GetStationBuyPrice(target, comm.name) or nil
 	local sellPrice = Economy.GetStationSellPrice and Economy.GetStationSellPrice(target, comm.name) or nil
 	local availStock = (buyPrice ~= nil and Economy.GetStationAvailableStock)
@@ -3517,6 +3554,13 @@ local function recordCandidateRoute(scan, buyPath, sellPath, buySysPath, sellSys
 	local qtyAny = math.min(maxBySpace, buyStock)
 	if qtyAny < 1 then return end
 
+	local optimisticNet = (margin * qtyAny) - estFuelCost
+	if optimisticNet <= 150 then return end
+	local optimisticScore = optimisticNet / tripHours
+	if optimisticScore <= scan.bestAnyScore and optimisticScore <= scan.bestAffordableScore then
+		return
+	end
+
 	local destEiStock = (Economy.GetStationStockEquilibriumFast and sellPath)
 		and Economy.GetStationStockEquilibriumFast(sellPath, comm.name)
 		or 40
@@ -3548,7 +3592,7 @@ local function recordCandidateRoute(scan, buyPath, sellPath, buySysPath, sellSys
 		return bestQ, bestNet, bestScore, bestBuyAvg, bestSellAvg
 	end
 
-	local bestAnyQ, _, scoreAny, anyBuyAvg, anySellAvg = pickBestBatch(qtyAny)
+	local bestAnyQ, bestAnyNet, scoreAny, anyBuyAvg, anySellAvg = pickBestBatch(qtyAny)
 	if bestAnyQ and scoreAny > scan.bestAnyScore then
 		scan.bestAnyScore = scoreAny
 		scan.bestAny = {
@@ -3569,7 +3613,15 @@ local function recordCandidateRoute(scan, buyPath, sellPath, buySysPath, sellSys
 	local maxByCash = math.floor(scan.budgetCap / math.max(1, buyPrice))
 	local qtyAff = math.min(qtyAny, maxByCash)
 	if qtyAff >= 1 then
-		local bestAffQ, _, scoreAff, affBuyAvg, affSellAvg = pickBestBatch(qtyAff)
+		local bestAffQ, scoreAff, affBuyAvg, affSellAvg
+		if qtyAff == qtyAny then
+			bestAffQ, scoreAff, affBuyAvg, affSellAvg = bestAnyQ, scoreAny, anyBuyAvg, anySellAvg
+		else
+			local optAffNet = (margin * qtyAff) - estFuelCost
+			if optAffNet > 150 and (optAffNet / tripHours) > scan.bestAffordableScore then
+				bestAffQ, _, scoreAff, affBuyAvg, affSellAvg = pickBestBatch(qtyAff)
+			end
+		end
 		if bestAffQ and scoreAff > scan.bestAffordableScore then
 			scan.bestAffordableScore = scoreAff
 			scan.bestAffordable = {
@@ -3592,7 +3644,9 @@ end
 local function buildLocalMarketIndex(scan)
 	scan.localStations = {}
 	scan.localBestBuy = {}
+	scan.localSecondBuy = {}
 	scan.localBestSell = {}
+	scan.localSecondSell = {}
 	if not scan.buyMarket or not scan.buyMarket.hasStations then
 		return
 	end
@@ -3605,17 +3659,29 @@ local function buildLocalMarketIndex(scan)
 			if comm and scan.buyMarket.legal[cname] ~= false then
 				local buyP, sellP, stock = getEffectiveStationCommodityQuote(scan.buyMarket, stPath, comm, scan.now)
 				if buyP and stock and stock >= 1 then
+					local bRec = { path = stPath, buyPrice = buyP, buyStock = stock }
 					buys[cname] = { buyPrice = buyP, buyStock = stock }
 					local prev = scan.localBestBuy[cname]
-					if (not prev) or (buyP < prev.buyPrice) then
-						scan.localBestBuy[cname] = { path = stPath, buyPrice = buyP, buyStock = stock }
+					if not prev then
+						scan.localBestBuy[cname] = bRec
+					elseif buyP < prev.buyPrice then
+						scan.localSecondBuy[cname] = prev
+						scan.localBestBuy[cname] = bRec
+					elseif not scan.localSecondBuy[cname] or buyP < scan.localSecondBuy[cname].buyPrice then
+						scan.localSecondBuy[cname] = bRec
 					end
 				end
 				if sellP then
+					local sRec = { path = stPath, sellPrice = sellP }
 					sells[cname] = sellP
 					local prevS = scan.localBestSell[cname]
-					if (not prevS) or (sellP > prevS.sellPrice) then
-						scan.localBestSell[cname] = { path = stPath, sellPrice = sellP }
+					if not prevS then
+						scan.localBestSell[cname] = sRec
+					elseif sellP > prevS.sellPrice then
+						scan.localSecondSell[cname] = prevS
+						scan.localBestSell[cname] = sRec
+					elseif not scan.localSecondSell[cname] or sellP > scan.localSecondSell[cname].sellPrice then
+						scan.localSecondSell[cname] = sRec
 					end
 				end
 			end
@@ -3635,26 +3701,74 @@ local function evaluateLocalSystemTrades(scan)
 	end
 	if #scan.localStations < 2 then return end
 
+	local curStationEntry = nil
+	if scan.buyPath then
+		for _, st in ipairs(scan.localStations) do
+			if samePath(st.path, scan.buyPath) then
+				curStationEntry = st
+				break
+			end
+		end
+	end
+
+	local scSecByKey = {}
+	local function getSC(stPath)
+		local key = stationPathKey(stPath)
+		local v = scSecByKey[key]
+		if v == nil then
+			v = estimateStationSCDurationSec(scan.entry, scan.buyMarket, stPath)
+			scSecByKey[key] = v
+		end
+		return v
+	end
+
+	local function evalPair(originPath, buyPrice, buyStock, destPath, sellPrice, comm, isCurrentOrigin)
+		if not originPath or not destPath or samePath(originPath, destPath) then return end
+		local deadheadSec = isCurrentOrigin and 0 or getSC(originPath)
+		local scSec = getSC(destPath)
+		local tripHours = math.max(0.12, (deadheadSec + scSec + 180.0) / 3600.0)
+		recordCandidateRoute(
+			scan,
+			originPath, destPath,
+			scan.buyMarket.sysPath, scan.buyMarket.sysPath,
+			comm, buyPrice, sellPrice, buyStock,
+			0, tripHours, 15
+		)
+	end
+
 	local commNames = getTradeCandidateComms()
-	for _, originSt in ipairs(scan.localStations) do
-		local isCurrentOrigin = (scan.buyPath and samePath(originSt.path, scan.buyPath))
-		local deadheadSec = isCurrentOrigin and 0 or estimateStationSCDurationSec(scan.entry, scan.buyMarket, originSt.path)
-		for _, destSt in ipairs(scan.localStations) do
-			if not samePath(originSt.path, destSt.path) then
-				local scSec = estimateStationSCDurationSec(scan.entry, scan.buyMarket, destSt.path)
-				local tripHours = math.max(0.12, (deadheadSec + scSec + 180.0) / 3600.0)
-				for _, cname in ipairs(commNames) do
-					local bq = originSt.buys[cname]
-					local sellP = destSt.sells[cname]
-					local comm = Commodities[cname]
-					if comm and bq and sellP then
-						recordCandidateRoute(
-							scan,
-							originSt.path, destSt.path,
-							scan.buyMarket.sysPath, scan.buyMarket.sysPath,
-							comm, bq.buyPrice, sellP, bq.buyStock,
-							0, tripHours, 15
-						)
+	for _, cname in ipairs(commNames) do
+		local comm = Commodities[cname]
+		if comm then
+			local s1 = scan.localBestSell[cname]
+			local s2 = scan.localSecondSell[cname]
+			if s1 then
+				-- Direct from current docked station
+				local curBq = curStationEntry and curStationEntry.buys[cname]
+				if curBq then
+					local dest = (not samePath(curStationEntry.path, s1.path)) and s1 or s2
+					if dest then
+						evalPair(curStationEntry.path, curBq.buyPrice, curBq.buyStock, dest.path, dest.sellPrice, comm, true)
+					end
+				end
+
+				-- Best local exporters (deadhead)
+				local b1 = scan.localBestBuy[cname]
+				local b2 = scan.localSecondBuy[cname]
+				for _, b in ipairs({ b1, b2 }) do
+					if b and (not curStationEntry or not samePath(b.path, curStationEntry.path)) then
+						local dest = (not samePath(b.path, s1.path)) and s1 or s2
+						if dest then
+							evalPair(b.path, b.buyPrice, b.buyStock, dest.path, dest.sellPrice, comm, false)
+						end
+					end
+				end
+
+				-- Also check closer second-best sell destination if it beats s1 on SC time
+				if b1 and s2 and not samePath(b1.path, s2.path) and s2.sellPrice > b1.buyPrice then
+					if getSC(s2.path) < getSC(s1.path) then
+						evalPair(b1.path, b1.buyPrice, b1.buyStock, s2.path, s2.sellPrice, comm,
+							curStationEntry ~= nil and samePath(b1.path, curStationEntry.path))
 					end
 				end
 			end
@@ -3761,6 +3875,8 @@ local function finalizeTradeScan(scan)
 end
 
 local function createTradeScanState(entry, isCatchUp, silentComms, simNow)
+	local lp = rtState.getLoopProfiler()
+	local profT = lp and lp.Begin()
 	local curPath = entry.locationPath
 	local curSys = curPath and curPath:GetStarSystem() or Game.system
 	local searchRange, shipRange = computeAutoTradeSearchRange(entry)
@@ -3826,15 +3942,27 @@ local function createTradeScanState(entry, isCatchUp, silentComms, simNow)
 		evaluateLocalSystemTrades(scan)
 	end
 
+	if lp and profT then
+		lp.End("PlayerFleet.CreateScan", profT, curSys and curSys.name or "?")
+	end
 	return scan
 end
 
 local function stepTradeScanState(scan, budgetMs)
-	local deadline = (budgetMs and budgetMs > 0) and (Engine.nowTime + budgetMs / 1000.0) or nil
+	local lp = rtState.getLoopProfiler()
+	local profT = lp and lp.Begin()
+	local deadline = (budgetMs and budgetMs > 0) and (rtState.getWallSec() + budgetMs / 1000.0) or nil
+	if deadline and rtState.tickScanBudget and rtState.tickScanBudget.deadline then
+		deadline = math.min(deadline, rtState.tickScanBudget.deadline)
+	end
+	local accel = Game.GetTimeAcceleration and Game.GetTimeAcceleration() or "1x"
+	local maxSteps = (budgetMs and (accel == "1000x" or accel == "10000x")) and 3 or nil
+	local steps = 0
 	while scan.index <= scan.total and scan.marketsFound < scan.maxMarkets do
 		local np = scan.candPaths[scan.index]
 		local dist = scan.candDists[scan.index] or 0
 		scan.index = scan.index + 1
+		steps = steps + 1
 
 		local mkt = getOrScanSystemMarket(np)
 		if mkt and mkt.hasStations then
@@ -3852,12 +3980,18 @@ local function stepTradeScanState(scan, budgetMs)
 			end
 		end
 
-		if deadline and Engine.nowTime >= deadline then
+		if (deadline and rtState.getWallSec() >= deadline) or (maxSteps and steps >= maxSteps) then
+			if lp and profT then
+				lp.End("PlayerFleet.StepScan", profT, string.format("%d/%d", steps, scan.total))
+			end
 			return false, nil
 		end
 	end
 
 	local route = finalizeTradeScan(scan)
+	if lp and profT then
+		lp.End("PlayerFleet.StepScan", profT, string.format("done:%d/%d", steps, scan.total))
+	end
 	return true, route
 end
 
@@ -6346,6 +6480,9 @@ tickAutoTrade = function(entry, simNow, isCatchUp, silentComms)
 		else
 			local scan = activeTradeScans[entry.uid]
 			if scan then
+				if rtState.tickScanBudget and (rtState.tickScanBudget.allowScan == false or (rtState.tickScanBudget.deadline and rtState.getWallSec() >= rtState.tickScanBudget.deadline)) then
+					return
+				end
 				local done, route = stepTradeScanState(scan, TRADE_SCAN_SLICE_MS)
 				if done then
 					activeTradeScans[entry.uid] = nil
@@ -6418,6 +6555,13 @@ tickAutoTrade = function(entry, simNow, isCatchUp, silentComms)
 			local route = findBestTradeRouteSync(entry, true, now)
 			applyTradeRouteDecision(entry, route, now, true, silentComms)
 			return
+		end
+
+		if rtState.tickScanBudget then
+			if rtState.tickScanBudget.allowScan == false or rtState.tickScanBudget.created >= 1 or (rtState.tickScanBudget.deadline and rtState.getWallSec() >= rtState.tickScanBudget.deadline) then
+				return
+			end
+			rtState.tickScanBudget.created = rtState.tickScanBudget.created + 1
 		end
 
 		local scan = createTradeScanState(entry, false, silentComms, now)
@@ -7253,13 +7397,42 @@ end
 
 local function fleetSimulationStep()
 	if not Game.system or Game.InHyperspace() then return end
+	local ships = fleetState.ships or {}
+	if #ships == 0 then return end
 
-	for _, entry in ipairs(fleetState.ships or {}) do
-		if entry.status ~= "DESTROYED" then
-			advanceFleetEntryAtTime(entry, Game.time, false, false)
+	local accel = Game.GetTimeAcceleration and Game.GetTimeAcceleration() or "1x"
+	local runOOS = true
+	if accel == "1000x" or accel == "10000x" then
+		local wallNow = rtState.getWallSec()
+		if wallNow > 0 and (wallNow - lastFleetTickWall) < 0.15 then
+			runOOS = false
+		else
+			lastFleetTickWall = wallNow
 		end
 	end
-	processFleetPayroll(Game.time, false)
+
+	local lp = rtState.getLoopProfiler()
+	local profT = lp and lp.Begin()
+
+	local prevBudget = rtState.tickScanBudget
+	rtState.tickScanBudget = { deadline = rtState.getWallSec() + 0.006, created = 0, allowScan = runOOS }
+
+	for _, entry in ipairs(ships) do
+		if entry.status ~= "DESTROYED" then
+			local isLiveInSys = (entry.liveShip and entry.liveShip:exists())
+				or (entry.locationPath and sameSystem(entry.locationPath, Game.system.path))
+			if isLiveInSys or runOOS then
+				advanceFleetEntryAtTime(entry, Game.time, false, false)
+			end
+		end
+	end
+	rtState.tickScanBudget = prevBudget
+	if runOOS then
+		processFleetPayroll(Game.time, false)
+	end
+	if profT and lp and lp.End then
+		lp.End("PlayerFleet.Tick", profT, string.format("%d ships", #ships))
+	end
 end
 
 local function ensureTickLoop()

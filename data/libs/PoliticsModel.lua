@@ -918,6 +918,53 @@ function PoliticsModel.SimulateConstituencyElection(opts)
 	end
 
 	local normTot = (totalWeight > 0) and totalWeight or 1
+	local donationBoosts = opts.donationBoosts
+	local reportCardDelta = tonumber(opts.reportCardDelta) or 0
+	if donationBoosts or reportCardDelta ~= 0 then
+		for i, c in ipairs(candidates) do
+			local extra = 0
+			if donationBoosts and donationBoosts[c.partyId] then
+				extra = extra + clamp(donationBoosts[c.partyId], 0, 0.12)
+			end
+			if incumbentPartyId and c.partyId == incumbentPartyId and reportCardDelta ~= 0 then
+				extra = extra + clamp(reportCardDelta * 0.004, -0.10, 0.10)
+			end
+			if extra ~= 0 and totalTurnout > 0 then
+				candVotes[i] = math.max(0.001, candVotes[i] + totalTurnout * extra)
+			end
+		end
+		-- Re-evaluate winner after donation/report-card adjustments
+		bestVotes = -1
+		for i = 1, #candidates do
+			if candVotes[i] > bestVotes then
+				bestVotes = candVotes[i]
+				winnerIdx = i
+			end
+		end
+	end
+
+	-- Optional hidden player referendum tiebreaker (+2% to +3% in close margins)
+	local refTiebreakerApplied = false
+	if tiebreakerMod and tiebreakerMod.refVotes then
+		local swing = clamp(tonumber(tiebreakerMod.swing) or 0.025, 0.02, 0.03)
+		for _, res in ipairs(referendumResults) do
+			local voteYes = tiebreakerMod.refVotes[res.id]
+			if voteYes ~= nil then
+				local margin = math.abs((res.yesPct or 50.0) - 50.0) / 100.0
+				if margin <= swing then
+					if voteYes then
+						res.yesPct = math.min(99.0, res.yesPct + swing * 100.0)
+					else
+						res.yesPct = math.max(1.0, res.yesPct - swing * 100.0)
+					end
+					res.passed = res.yesPct > 50.0
+					res.flippedByTurnout = (res.passed ~= res.pollProjectedPass)
+					refTiebreakerApplied = true
+				end
+			end
+		end
+	end
+
 	return {
 		winnerIdx = winnerIdx,
 		winner = candidates[winnerIdx],
@@ -927,7 +974,161 @@ function PoliticsModel.SimulateConstituencyElection(opts)
 		activatedBlocs = activatedBlocs,
 		referendums = referendumResults,
 		tiebreakerApplied = tiebreakerApplied,
+		refTiebreakerApplied = refTiebreakerApplied,
 	}
+end
+
+-- Section 9: Executive Directives Catalog (M4a & M4b)
+PoliticsModel.DIRECTIVE_DEFS = {
+	FUEL_EXTRACTION_CHARTER = {
+		id = "FUEL_EXTRACTION_CHARTER",
+		name = "Fuel Extraction Charter",
+		kind = "EXPANSION",
+		category = "FUEL",
+		axis = "fuel",
+		autonomyTarget = 35,
+		orderTarget = 10,
+		cooldownDays = 50,
+		isConfidence = false,
+		summary = "Survey and construct a Fuel Refinery Outpost in a gas-giant or ringed system.",
+	},
+	HABITABLE_COLONY_CHARTER = {
+		id = "HABITABLE_COLONY_CHARTER",
+		name = "Habitable Colony Charter",
+		kind = "EXPANSION",
+		category = "COLONIAL",
+		axis = "food",
+		autonomyTarget = -20,
+		orderTarget = 5,
+		cooldownDays = 60,
+		isConfidence = false,
+		cartoTarget = "HABITABLE",
+		cartoBonus = 0.50,
+		summary = "Commission a Tier 3 Colonial Starport and fund Earth-like/Water Cartography bounties.",
+	},
+	DEEP_FRONTIER_SCIENCE = {
+		id = "DEEP_FRONTIER_SCIENCE",
+		name = "Deep Frontier Science Expedition",
+		kind = "EXPANSION",
+		category = "SCIENCE",
+		axis = "science",
+		autonomyTarget = -25,
+		orderTarget = -15,
+		cooldownDays = 60,
+		isConfidence = false,
+		distant = true,
+		cartoTarget = "EXOTIC",
+		cartoBonus = 0.35,
+		summary = "Commission a Distant Science Outpost 80-350 ly beyond borders.",
+	},
+	MINING_FRONTIER_PUSH = {
+		id = "MINING_FRONTIER_PUSH",
+		name = "Industrial & Mining Frontier Push",
+		kind = "EXPANSION",
+		category = "MINING",
+		axis = "ind",
+		autonomyTarget = 30,
+		orderTarget = -10,
+		cooldownDays = 50,
+		isConfidence = false,
+		summary = "Commission a Tier 2 Mining Hub to relieve ore and industrial bottlenecks.",
+	},
+	TERRITORIAL_TAKEOVER = {
+		id = "TERRITORIAL_TAKEOVER",
+		name = "Territorial Incorporation / Annexation",
+		kind = "DIPLOMACY",
+		axis = "defense",
+		autonomyTarget = 10,
+		orderTarget = 65,
+		cooldownDays = 90,
+		isConfidence = true,
+		summary = "Bring a neighboring Independent or frontier system under faction sovereignty.",
+	},
+	WAR_OF_CHOICE = {
+		id = "WAR_OF_CHOICE",
+		name = "Border Reclamation Campaign",
+		kind = "WAR",
+		axis = "defense",
+		autonomyTarget = 15,
+		orderTarget = 80,
+		cooldownDays = 105,
+		isConfidence = true,
+		summary = "Launch a targeted blockade campaign to reclaim contested border territory.",
+	},
+	WAR_SURGE = {
+		id = "WAR_SURGE",
+		name = "Emergency War Surge Directive",
+		kind = "WAR",
+		axis = "defense",
+		autonomyTarget = 5,
+		orderTarget = 85,
+		cooldownDays = 90,
+		isConfidence = true,
+		summary = "Levy emergency war taxes and extend frontline operations (+40% exhaustion cap, max 90d).",
+	},
+	PEACE_SUMMIT = {
+		id = "PEACE_SUMMIT",
+		name = "Executive Peace Summit",
+		kind = "DIPLOMACY",
+		axis = "civil",
+		autonomyTarget = -20,
+		orderTarget = -45,
+		cooldownDays = 60,
+		isConfidence = false,
+		summary = "Convene an armistice summit to end a costly border war and reopen trade lanes.",
+	},
+}
+
+-- Select a concrete directive driven by real faction strain, platform, and active wars
+function PoliticsModel.SelectProposedDirective(fData, strain, activeCampaigns, warCapReached, rand)
+	strain = strain or { fuel = 20, food = 20, ind = 20, civil = 20 }
+	local fName = fData and fData.name or ""
+	local platId = fData and fData.platformId or "ENERGY_SOVEREIGNTY"
+	local govModel = fData and fData.govModel or "PARLIAMENTARY"
+
+	-- Check if faction is currently in an active territorial war
+	local inWar = false
+	local losingOrStalled = false
+	for _, camp in ipairs(activeCampaigns or {}) do
+		if camp.factionName == fName or camp.opponentFaction == fName then
+			inWar = true
+			local exh = (camp.factionName == fName) and (camp.defenderExhaustion or 0) or (camp.attackerExhaustion or 0)
+			if exh >= 45 or (camp.warScore or 50) < 48 then
+				losingOrStalled = true
+			end
+			break
+		end
+	end
+
+	if inWar then
+		if platId == "REVANCHIST_SECURITY" and losingOrStalled then
+			return "WAR_SURGE"
+		elseif (platId == "FREE_PORT_DEREGULATION" or platId == "BREADBASKET_RENEWAL") and losingOrStalled then
+			return "PEACE_SUMMIT"
+		end
+	end
+
+	if (strain.fuel or 0) >= 42 or platId == "ENERGY_SOVEREIGNTY" then
+		return "FUEL_EXTRACTION_CHARTER"
+	elseif (strain.food or 0) >= 42 or platId == "BREADBASKET_RENEWAL" then
+		return "HABITABLE_COLONY_CHARTER"
+	elseif (strain.ind or 0) >= 42 or govModel == "CORPORATE" then
+		return "MINING_FRONTIER_PUSH"
+	elseif platId == "REVANCHIST_SECURITY" and not warCapReached then
+		if rand and rand:Number(0, 1) < 0.5 then
+			return "TERRITORIAL_TAKEOVER"
+		end
+		return "WAR_OF_CHOICE"
+	elseif (strain.civil or 0) < 35 and (platId == "DEEP_FRONTIER_SCIENCE" or govModel == "TECHNOCRACY") then
+		return "DEEP_FRONTIER_SCIENCE"
+	end
+
+	local pool = { "FUEL_EXTRACTION_CHARTER", "HABITABLE_COLONY_CHARTER", "MINING_FRONTIER_PUSH", "DEEP_FRONTIER_SCIENCE" }
+	if not warCapReached then
+		table.insert(pool, "TERRITORIAL_TAKEOVER")
+	end
+	local idx = rand and rand:Integer(1, #pool) or 1
+	return pool[idx]
 end
 
 return PoliticsModel

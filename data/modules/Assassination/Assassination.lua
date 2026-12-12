@@ -47,6 +47,68 @@ local num_deny = 8
 local ads = {}
 local missions = {}
 
+local function getPoliticsEngine()
+	local ok, mod = pcall(require, 'modules.MacroGalaxy.PoliticsEngine')
+	return ok and mod or nil
+end
+
+local function checkPoliticalWitnessed(mission)
+	if not Game.player or not Game.player:exists() or not Game.system then return false end
+	local okLeg, Legal = pcall(require, 'Legal')
+	if okLeg and Legal and Legal.IsTransponderRequired and Legal.IsTransponderRequired(Game.system) then
+		local xpOff = Game.player.IsTransponderOff and Game.player:IsTransponderOff()
+		if not xpOff then
+			return true
+		end
+	end
+	for _, esc in ipairs(mission.escorts or {}) do
+		if esc and esc:exists() and (not esc.CanIdentify or esc:CanIdentify(Game.player)) then
+			return true
+		end
+	end
+	local nearStation = Game.player:FindNearestTo("SPACESTATION")
+	if nearStation and nearStation.lawEnforcedRange and nearStation:DistanceTo(Game.player) <= nearStation.lawEnforcedRange then
+		return true
+	end
+	return false
+end
+
+local function applyHighTreasonBounty(mission)
+	local facName = mission.polFaction
+	if not facName then return end
+	local fine = mission.isHeadOfState and 2500000 or 500000
+	local facObj = Game.GetFaction and Game.GetFaction(facName) or nil
+	if facObj then
+		PlayerState.AddCrime("HIGH_TREASON", fine, facObj)
+	else
+		PlayerState.AddCrime("HIGH_TREASON", fine)
+	end
+	-- Superpower-wide warrant: propagate to parent Major Power and sister nested factions
+	if Game.GetFactions then
+		local okF, rawFacs = pcall(Game.GetFactions)
+		if okF and type(rawFacs) == "table" then
+			local parentName = (facObj and facObj.parentFaction and facObj.parentFaction ~= "") and facObj.parentFaction or facName
+			for _, f in ipairs(rawFacs) do
+				if f and f.name and f.name ~= facName and (f.name == parentName or f.parentFaction == parentName) then
+					pcall(PlayerState.AddCrime, "HIGH_TREASON", math.floor(fine * 0.5), f)
+				end
+			end
+		end
+	end
+	local okLeg, Legal = pcall(require, 'Legal')
+	if okLeg and Legal and Legal.OnCrimeRecorded then
+		pcall(Legal.OnCrimeRecorded, Game.player, "HIGH_TREASON", Game.system)
+	end
+	local _, totalFine = PlayerState.GetCrimeOutstanding()
+	if Game.player and Game.player.SetWanted then
+		Game.player:SetWanted(true, totalFine)
+	end
+	Comms.ImportantMessage(
+		string.format("HIGH TREASON WARRANT ISSUED across %s space! Bounty: %s.", facName, Format.Money(fine, false)),
+		facName .. " Security Directorate"
+	)
+end
+
 local isQualifiedFor = function(reputation, kills, ad)
 	return reputation >= 16 and
 		(kills >= 16 or
@@ -158,6 +220,13 @@ local onChat = function (form, ref, option)
 			shipregid	= ad.shipregid,
 			status		= 'ACTIVE',
 			target		= ad.target,
+			isPolitical = ad.isPolitical,
+			polFaction  = ad.polFaction,
+			polOfficialId = ad.polOfficialId,
+			polTier     = ad.polTier,
+			isHeadOfState = ad.isHeadOfState,
+			escortCount = ad.escortCount,
+			acceptedAt  = Game.time,
 		}
 
 		table.insert(missions,Mission.New(mission))
@@ -176,13 +245,21 @@ local onChat = function (form, ref, option)
 end
 
 local placeAdvert = function(station, ad)
-	local desc = string.interp(flavours[ad.flavour].adtext, {
-		target	= ad.target.title .. " " .. ad.target.name,
-		system	= ad.location:GetStarSystem().name,
-	})
+	local desc
+	if ad.isPolitical then
+		desc = string.format("[POLITICAL CONTRACT] %s %s (%s) in %s.%s",
+			ad.target.title or "", ad.target.name or "", ad.polFaction or "Faction",
+			ad.location:GetStarSystem().name,
+			ad.isHeadOfState and " [MAJOR UNREST: HEAD OF STATE — HEAVY ESCORT]" or " [DIPLOMATIC CONVOY]")
+	else
+		desc = string.interp(flavours[ad.flavour].adtext, {
+			target	= ad.target.title .. " " .. ad.target.name,
+			system	= ad.location:GetStarSystem().name,
+		})
+	end
 
 	local ref = station:AddAdvert({
-		title       = flavours[ad.flavour].adtitle,
+		title       = ad.isPolitical and ("[POLITICAL] " .. flavours[ad.flavour].adtitle) or flavours[ad.flavour].adtitle,
 		description = desc,
 		icon        = "assassination",
 		due         = ad.due,
@@ -240,23 +317,95 @@ local maxAdsForStation = function ()
 	return math.clamp(math.ceil(Game.system.population * Game.system.lawlessness), 1, 4)
 end
 
+local makePoliticalAdvert = function(station)
+	if nearbysystems == nil then
+		nearbysystems = MissionUtils.GetNearbyStationPaths(Game.system, max_ass_dist)
+	end
+	if #nearbysystems == 0 then return false end
+	local pe = getPoliticsEngine()
+	if not pe or not pe.GetAssassinationCandidates then return false end
+
+	local location = nearbysystems[Engine.rand:Integer(1, #nearbysystems)]
+	local locSys = location:GetStarSystem()
+	local facName = locSys and locSys.faction and locSys.faction.name
+	if not facName or facName == "Independent" then return false end
+
+	local cands = pe.GetAssassinationCandidates(facName, Game.time or 0)
+	if not cands or #cands == 0 then return false end
+	local picked = cands[Engine.rand:Integer(1, #cands)]
+
+	local client = Character.New({ role = "syndicate", title = "Shadow Directorate Broker" })
+	local target = Character.New({ name = picked.fullName, title = picked.title })
+	local flavour = Engine.rand:Integer(1, #flavours)
+	local dist = location:DistanceTo(Game.system)
+	local due = utils.round(Game.time + Engine.rand:Number(2.0, 5.0) * 86400 + MissionUtils.TravelTime(dist, location) * 1.25, 900)
+	local timeout = MissionUtils.CalcBoardTimeout(Game.time, due, 36)
+	local danger = picked.danger or 3
+	local reward = picked.isHeadOfState and utils.round(Engine.rand:Number(45000, 85000), 1000)
+		or utils.round(Engine.rand:Number(15000, 35000), 500)
+	local threat = (1.0 + danger) * 10.0
+	local hullConfig = ShipBuilder.SelectHull(AssassinationTargetShip, threat)
+	if not hullConfig then return false end
+
+	placeAdvert(station, {
+		client = client,
+		target = target,
+		danger = danger,
+		due = due,
+		flavour = flavour,
+		location = location,
+		dist = dist,
+		reward = reward,
+		threat = threat,
+		shipid = hullConfig.id,
+		shipregid = Ship.MakeRandomLabel(),
+		station = station,
+		timeout = timeout,
+		isPolitical = true,
+		polFaction = facName,
+		polOfficialId = picked.officialId,
+		polTier = picked.tier,
+		isHeadOfState = picked.isHeadOfState == true,
+		escortCount = picked.escortCount or 2,
+	})
+	return true
+end
+
 local onCreateBB = function (station)
 	local num = math.min(maxAdsForStation(), Engine.rand:Integer(math.ceil(Game.system.population * Game.system.lawlessness)))
+	local madePolitical = false
 	for _ = 1,num do
 		if MissionUtils.CountStationAds(ads, station) >= maxAdsForStation() then break end
-		makeAdvert(station)
+		if not madePolitical and Engine.rand:Number(0, 1) < 0.35 then
+			madePolitical = makePoliticalAdvert(station)
+			if not madePolitical then makeAdvert(station) end
+		else
+			makeAdvert(station)
+		end
 	end
 end
 
 local onShipHit = function (ship, attacker)
 	if attacker and not attacker:IsPlayer() then return end -- XX
 
-	-- When the player attacks the target, make it fight back
+	-- When the player attacks the target or any convoy escort, make the convoy fight back
 	for k,mission in pairs(missions) do
-		if mission.status == 'ACTIVE' and
-		   mission.ship == ship then
-			ship:AIKill(attacker)
-			return
+		if mission.status == 'ACTIVE' then
+			local hitEscort = false
+			for _, esc in ipairs(mission.escorts or {}) do
+				if esc == ship then hitEscort = true break end
+			end
+			if mission.ship == ship or hitEscort then
+				if mission.ship and mission.ship:exists() then
+					mission.ship:AIKill(attacker)
+				end
+				for _, esc in ipairs(mission.escorts or {}) do
+					if esc and esc:exists() then
+						esc:AIKill(attacker)
+					end
+				end
+				return
+			end
 		end
 	end
 end
@@ -265,7 +414,7 @@ local onShipDestroyed = function (ship, body)
 	for ref, mission in pairs(missions) do
 		if mission.status == 'ACTIVE' and
 		   mission.ship == ship and
-		   mission.due < Game.time then
+		   (mission.due < Game.time or mission.isPolitical) then
 			if not body:isa("Ship") or
 			   not body:IsPlayer() then
 				mission.status = 'FAILED'
@@ -274,6 +423,15 @@ local onShipDestroyed = function (ship, body)
 				mission.status = 'COMPLETED'
 				mission.destination = mission.backstation
 				mission.notplayer = 'FALSE'
+				if mission.isPolitical then
+					if checkPoliticalWitnessed(mission) then
+						applyHighTreasonBounty(mission)
+					end
+					local pe = getPoliticsEngine()
+					if pe and pe.OnOfficialAssassinated then
+						pcall(pe.OnOfficialAssassinated, mission.polFaction, mission.polOfficialId, mission.polTier, "PLAYER", Game.time)
+					end
+				end
 			end
 			mission.ship = nil
 			return
@@ -285,8 +443,17 @@ local _setupHooksForMission = function (mission)
 	if mission.ship:exists() and
 	   mission.due > Game.time then
 		-- Target hasn't launched yet. set up a timer to do this
-		Timer:CallAt(mission.due, function () if mission.ship:exists() then mission.ship:Undock()
-			mission.timer = nil end end)
+		Timer:CallAt(mission.due, function ()
+			if mission.ship and mission.ship:exists() then
+				mission.ship:Undock()
+			end
+			for _, esc in ipairs(mission.escorts or {}) do
+				if esc and esc:exists() then
+					esc:Undock()
+				end
+			end
+			mission.timer = nil
+		end)
 		mission.timer = 'SET'
 	end
 end
@@ -294,10 +461,13 @@ end
 local planets
 local onEnterSystem = function (ship)
 	local syspath = Game.system.path
+	local pe = getPoliticsEngine()
 
 	for ref,mission in pairs(missions) do
 		if mission.status == 'ACTIVE' then
-			if not mission.ship then
+			if mission.isPolitical and pe and pe.IsOfficialAlive and not pe.IsOfficialAlive(mission.polFaction, mission.polOfficialId) then
+				mission.status = 'CANCELLED_NPC'
+			elseif not mission.ship then
 				if mission.due > Game.time then
 					if mission.location:IsSameSystem(syspath) then -- spawn our target ship
 						local station = Space.GetBody(mission.location.bodyIndex)
@@ -314,6 +484,20 @@ local onEnterSystem = function (ship)
 						ShipBuilder.ApplyPlan(target, plan)
 						target:SetLabel(mission.shipregid)
 						mission.ship = target
+
+						-- M6: Spawn diplomatic convoy escorts
+						if mission.isPolitical and (mission.escortCount or 0) > 0 then
+							mission.escorts = {}
+							local escPlan = ShipBuilder.MakePlan(MissionUtils.ShipTemplates.GenericPolice or AssassinationTargetShip, HullConfig.GetHullConfig(mission.shipid), mission.threat * 0.85)
+							for i = 1, mission.escortCount do
+								local esc = Space.SpawnShipDocked(mission.shipid, station)
+								if esc then
+									if escPlan then ShipBuilder.ApplyPlan(esc, escPlan) end
+									esc:SetLabel(string.format("%s-ESC%d", mission.shipregid, i))
+									table.insert(mission.escorts, esc)
+								end
+							end
+						end
 
 						_setupHooksForMission(mission)
 						mission.shipstate = 'docked'
@@ -355,6 +539,14 @@ local onShipDocked = function (ship, station)
 					TaxAuthority.RecordBBSIncome(mission.reward, false)
 				end
 				Character.persistent.player.reputation = Character.persistent.player.reputation + 8
+				mission:Remove()
+				missions[ref] = nil
+			elseif mission.status == 'CANCELLED_NPC' then
+				Comms.ImportantMessage(
+					string.format("Contract Voided: %s (%s) was eliminated by internal faction events prior to your strike. Zero standing penalty assessed.",
+						mission.target.name or "Target", mission.polFaction or "Faction"),
+					mission.client.name
+				)
 				mission:Remove()
 				missions[ref] = nil
 			elseif mission.status == 'FAILED' then
@@ -404,6 +596,11 @@ local onShipUndocked = function (ship, station)
 				mission.shipstate = 'flying'
 
 				table.remove(planets, planet)
+			end
+			for _, esc in ipairs(mission.escorts or {}) do
+				if esc and esc:exists() then
+					esc:AIFlyTo(mission.ship)
+				end
 			end
 			return
 		end
@@ -517,6 +714,13 @@ local function buildMissionDescription(mission)
 		{ l.SHIP_ID, mission.shipregid },
 		{ l.TARGET_WILL_BE_LEAVING_SPACEPORT_AT, ui.Format.Date(mission.due) }
 	}
+	if mission.isPolitical then
+		table.insert(desc.details, { "Political Jurisdiction", mission.polFaction or "Unknown" })
+		table.insert(desc.details, { "Diplomatic Escorts", string.format("%d armed escort(s)", mission.escortCount or 0) })
+		if mission.isHeadOfState then
+			table.insert(desc.details, { "Authorization", "MAJOR UNREST — Head of State (High Treason risk)" })
+		end
+	end
 
 	desc.location = mission.location
 	desc.returnLocation = mission.backstation
@@ -544,6 +748,21 @@ local unserialize = function (data)
 		end
 	end
 end
+
+Event.Register("onPoliticalLeaderRemoved", function(factionName, officialId, cause)
+	for ref, mission in pairs(missions) do
+		if mission.status == 'ACTIVE' and mission.isPolitical and mission.polFaction == factionName and mission.polOfficialId == officialId then
+			mission.status = 'CANCELLED_NPC'
+			Comms.ImportantMessage(
+				string.format("Contract Voided: %s (%s) already removed (%s). Zero reputation penalty.",
+					mission.target and mission.target.name or "Target", factionName, tostring(cause or "succession")),
+				mission.client and mission.client.name or "Contract Desk"
+			)
+			mission:Remove()
+			missions[ref] = nil
+		end
+	end
+end)
 
 Event.Register("onCreateBB", onCreateBB)
 Event.Register("onGameStart", onGameStart)

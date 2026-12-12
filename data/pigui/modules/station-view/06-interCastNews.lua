@@ -38,6 +38,10 @@ local searchText = ""
 local face = nil
 local lastFaceArticleId = nil
 
+local polFilterMode = "MAJORS" -- "CURRENT" | "MAJORS" | "ALL"
+local polSearchText = ""
+local selectedPolFaction = nil
+
 local CATEGORIES = {
 	{ id = "ALL", label = "All News" },
 	{ id = "FLAGGED", label = "! Important" },
@@ -309,10 +313,187 @@ local function renderFilterBar()
 	end)
 end
 
-local function drawInterCastNews()
-	ui.withFont(pionillium.body, function()
+local function drawPoliticalStatusView()
+	local okPE, PoliticsEngine = pcall(require, 'modules.MacroGalaxy.PoliticsEngine')
+	if not okPE or not PoliticsEngine or not PoliticsEngine.GetAllFactionSummaries then
+		ui.textColored(colors.alertRed, "InterCast Political Status Desk offline.")
+		return
+	end
 
-		-- Fetch and filter articles
+	local summaries = PoliticsEngine.GetAllFactionSummaries() or {}
+	local curSysFac = Game.system and Game.system.faction and Game.system.faction.name
+	if not selectedPolFaction then
+		selectedPolFaction = curSysFac or (summaries[1] and summaries[1].name)
+	end
+
+	local panelStyleColors = {
+		WindowBg = ui.theme.styleColors.panel_900 or colors.windowBackground,
+		Border = ui.theme.styleColors.primary_500 or colors.windowFrame,
+	}
+
+	ui.withStyleColors(panelStyleColors, function()
+		PageLayout.drawTwoPanel("PoliticsFactionList", "PoliticsFactionDossier", function()
+			ui.withFont(pionillium.heading, function()
+				ui.textColored(colors.white, "Galactic Governance Registry")
+			end)
+			ui.spacing()
+
+			for _, fBtn in ipairs({ { id = "CURRENT", lbl = "Current System" }, { id = "MAJORS", lbl = "Major Powers" }, { id = "ALL", lbl = "All Factions" } }) do
+				local sel = (polFilterMode == fBtn.id)
+				if ui.button(fBtn.lbl .. "##polFilt_" .. fBtn.id, Vector2(0, 0), sel and ui.theme.buttonColors.selected or ui.theme.buttonColors.default) then
+					polFilterMode = fBtn.id
+				end
+				ui.sameLine()
+			end
+			ui.newLine()
+
+			ui.pushItemWidth(220 * rescaleVector.x)
+			local upd, ch = ui.inputText("##polSearch", polSearchText, "Filter factions...", {})
+			ui.popItemWidth()
+			if ch then polSearchText = upd end
+			ui.separator()
+			ui.spacing()
+
+			ui.child("PolFactionScroll", Vector2(0, 0), function()
+				local q = string.lower(polSearchText or "")
+				for _, f in ipairs(summaries) do
+					local passFilt = (polFilterMode == "ALL")
+						or (polFilterMode == "MAJORS" and f.isMajor)
+						or (polFilterMode == "CURRENT" and f.name == curSysFac)
+					local passQ = (q == "") or string.find(string.lower(f.name or ""), q, 1, true)
+					if passFilt and passQ then
+						local isSel = (selectedPolFaction == f.name)
+						local tag = isSel and "> " or "  "
+						local col = isSel and colors.uiPrimaryLight or (f.isMajor and colors.alertYellow or colors.white)
+						if ui.selectable(string.format("%s%s  (%s | %d%%)##polRow_%s", tag, f.name, f.govLabel or "?", f.reportedApproval or 50, f.name), isSel) then
+							selectedPolFaction = f.name
+						end
+					end
+				end
+			end)
+		end, function()
+			local st = selectedPolFaction and PoliticsEngine.GetFactionFullStatus and PoliticsEngine.GetFactionFullStatus(selectedPolFaction, Game.system)
+			if not st or not st.summary then
+				ui.textColored(colors.fontDim, "Select a faction on the left to inspect its 6-Layer Government Tree, Leadership, Directives, and Electoral Status.")
+				return
+			end
+
+			local sum = st.summary
+			ui.child("PolDossierScroll", Vector2(0, 0), function()
+				ui.withFont(orbiteer.heading, function()
+					ui.textColored(colors.uiPrimaryLight, string.upper(st.name) .. "  —  " .. (sum.govLabel or "Governance"))
+				end)
+				if st.martialLaw then
+					ui.sameLine()
+					ui.textColored(colors.alertRed, "  [MARTIAL SECURITY ACTIVE]")
+				end
+				ui.separator()
+				ui.spacing()
+
+				-- 1. Head of State + Traits
+				ui.textColored(colors.alertYellow, "1. EXECUTIVE LEADERSHIP & MANDATE")
+				ui.text(string.format("Head of State: %s (Age %d, Term %d)", sum.leaderFullName or "?", sum.leaderAge or 45, sum.termNumber or 1))
+				if sum.heirName then
+					ui.text(string.format("Designated Heir: %s", sum.heirName))
+				end
+				ui.text(string.format("Active Mandate: %s  |  Ruling Bloc: %s", sum.activeMandateName or "?", sum.rulingPartyName or "?"))
+				if st.strengths and #st.strengths > 0 then
+					local sNames = {}
+					for _, s in ipairs(st.strengths) do table.insert(sNames, s.name) end
+					ui.textColored(colors.econProfit, "Strengths: " .. table.concat(sNames, ", "))
+				end
+				if st.flaw then
+					ui.textColored(colors.alertYellow, "Known Flaw: " .. st.flaw.name .. " — " .. (st.flaw.summary or ""))
+				end
+				ui.spacing()
+
+				-- 2. Governing Body & Power Structure
+				ui.textColored(colors.alertYellow, "2. GOVERNING BODY & POWER STRUCTURE")
+				if st.seats and #st.seats > 0 and (sum.govModel == "FEDERAL_REPUBLIC" or sum.govModel == "PARLIAMENTARY" or sum.govModel == "CORPORATE" or sum.govModel == "TECHNOCRACY") then
+					for _, p in ipairs(st.seats) do
+						local coalTag = p.inCoalition and " [RULING]" or ""
+						ui.textColored(p.inCoalition and colors.uiPrimaryLight or colors.fontDim,
+							string.format("  • %s: %d/100%s  (%s)", p.name, p.seats or 0, coalTag, p.focus or ""))
+					end
+					if st.inst and st.inst.gridlock then
+						ui.textColored(colors.alertRed, "  ! Legislative Gridlock: Executive lacks 51-seat majority.")
+					end
+				elseif sum.govModel == "MILITARY_JUNTA" and st.inst and st.inst.keys then
+					ui.text(string.format("  Keys to Power — Military: %d%% | Security: %d%% | Economic Elites: %d%%",
+						math.floor(st.inst.keys.military or 0), math.floor(st.inst.keys.security or 0), math.floor(st.inst.keys.economic or 0)))
+				elseif sum.govModel == "MONARCHY" and st.inst then
+					ui.text(string.format("  Noble House Loyalty: %d%%", math.floor(st.inst.nobleLoyalty or 70)))
+				end
+				ui.spacing()
+
+				-- 3. Active Directives & Leader Report Card
+				ui.textColored(colors.alertYellow, "3. EXECUTIVE DIRECTIVES & LEADER REPORT CARD")
+				local rc = st.reportCard or { delivered = 0, blocked = 0, failed = 0 }
+				ui.text(string.format("Report Card: %d Delivered  |  %d Blocked  |  %d Failed", rc.delivered or 0, rc.blocked or 0, rc.failed or 0))
+				if st.directives and #st.directives > 0 then
+					for _, d in ipairs(st.directives) do
+						local col = (d.status == "DELIVERED" and colors.econProfit)
+							or ((d.status == "BLOCKED" or d.status == "FAILED") and colors.alertRed)
+							or colors.uiPrimaryLight
+						local tgt = d.targetName and (" -> " .. d.targetName) or ""
+						ui.textColored(col, string.format("  • [%s] %s%s", d.status, d.name or d.id, tgt))
+					end
+				else
+					ui.textColored(colors.fontDim, "  No active or recent executive directives.")
+				end
+				ui.spacing()
+
+				-- 4. Active & Pending Policies (7-Day Grace)
+				ui.textColored(colors.alertYellow, "4. REGULATORY & TAX POLICY")
+				local ap = st.activePolicy or {}
+				ui.text(string.format("  Tax Rate Delta: %+.1f%%  |  Customs Posture: %s",
+					(ap.taxDelta or 0) * 100, ap.contrabandMode or "NORMAL"))
+				if st.pendingPolicies and #st.pendingPolicies > 0 then
+					for _, pp in ipairs(st.pendingPolicies) do
+						ui.textColored(colors.alertYellow, string.format("  • [7-Day Grace] %s takes effect in %d days", pp.reason or pp.kind, pp.daysLeft or 1))
+					end
+				end
+				ui.spacing()
+
+				-- 5. Six-Layer Government Tree & Strain
+				ui.textColored(colors.alertYellow, "5. SIX-LAYER GOVERNMENT TREE & RESOURCE STRAIN")
+				local ly = st.layers or {}
+				ui.text(string.format("  L1/L2 Faction: %s", st.parentFaction and (st.parentFaction .. " -> " .. st.name) or st.name))
+				if ly.systemRep then ui.text("  L3 System Official: " .. ly.systemRep.fullTitleName .. string.format(" (Pop %d%%)", ly.systemRep.popularity or 50)) end
+				if ly.planetCouncil then ui.text("  L4 Planetary Council: " .. ly.planetCouncil.fullTitleName .. string.format(" (Pop %d%%)", ly.planetCouncil.popularity or 50)) end
+				if ly.portDirector then ui.text("  L5 Port Authority: " .. ly.portDirector.fullTitleName .. string.format(" (Pop %d%%)", ly.portDirector.popularity or 50)) end
+				local sr = st.strain or {}
+				local op = st.opinion or {}
+				ui.text(string.format("  Strain — Fuel: %.0f | Food: %.0f | Ind: %.0f | Civil: %.0f", sr.fuel or 0, sr.food or 0, sr.ind or 0, sr.civil or 0))
+				ui.text(string.format("  Public Approval Poll: %d%%  |  Top Issue: %s  |  Unrest: %s",
+					op.reportedApproval or 50, tostring(op.topIssue or "civil"), sum.unrestLabel or "Calm"))
+				ui.spacing()
+
+				-- 6. Election Status & Post-Mortem
+				ui.textColored(colors.alertYellow, "6. ELECTORAL STATUS & TURNOUT POST-MORTEM")
+				if st.activeElection then
+					ui.textColored(colors.econProfit, string.format("  EARLY & MAIL-IN VOTING OPEN (%d days left) — Cast ballot in Station Lobby -> Civic / Ballot.", st.activeElection.daysLeft or 1))
+				elseif sum.nextEventDays then
+					ui.text(string.format("  Next Cycle (%s): %d days", sum.nextEventLabel or "Cycle", sum.nextEventDays))
+				end
+				if st.lastElection then
+					local le = st.lastElection
+					ui.text(string.format("  Last Result: %s (%s) on %s | Turnout %.0f%% (Baseline %.0f%%)",
+						le.winnerName or "?", le.winnerParty or "?", le.platformName or "?",
+						(le.actualTurnout or 0.35) * 100, (le.baselineTurnout or 0.35) * 100))
+					for _, ref in ipairs(le.referendums or {}) do
+						local flipStr = ref.flippedByTurnout and " [FLIPPED BY TURNOUT SURGE]" or ""
+						ui.textColored(ref.flippedByTurnout and colors.alertYellow or colors.fontDim,
+							string.format("    · %s: %s (%.1f%% Yes)%s", ref.name, ref.passed and "PASSED" or "DEFEATED", ref.yesPct or 50, flipStr))
+					end
+				end
+			end)
+		end)
+	end)
+end
+
+local function drawWireDispatchesView()
+	-- Fetch and filter articles
 		local allArticles = InterCast.GetArticles(selectedCategory == "FLAGGED" and "ALL" or selectedCategory)
 		local filteredArticles = {}
 		local query = searchText and string.lower(searchText) or ""
@@ -629,6 +810,16 @@ local function drawInterCastNews()
 				end)
 			end)
 		end)
+end
+
+local interCastTabs = {
+	{ name = "Wire Dispatches###icWire", draw = drawWireDispatchesView },
+	{ name = "Political Status###icPol", draw = drawPoliticalStatusView },
+}
+
+local function drawInterCastNews()
+	ui.withFont(pionillium.body, function()
+		ui.tabBarFont("interCastTabs", interCastTabs, pionillium.heading)
 	end)
 end
 

@@ -32,9 +32,49 @@ local SCAN_RANGE = 15000.0
 local WARNING_WINDOW_SEC = 4.0
 local SCAN_COOLDOWN_SEC = 180.0
 
+local function getEffectiveContrabandPolicy()
+	local facName = Game.system and Game.system.faction and Game.system.faction.name
+	if not facName then return nil end
+	local okPE, PoliticsEngine = pcall(require, 'modules.MacroGalaxy.PoliticsEngine')
+	if okPE and PoliticsEngine and PoliticsEngine.GetContrabandPolicy then
+		local okP, pol = pcall(PoliticsEngine.GetContrabandPolicy, facName)
+		if okP then return pol end
+	end
+	return nil
+end
+
+local function isCommodityEffectivelyIllegal(commName, suspect)
+	if not Game.system then return false end
+	local sysLegal = Game.system:IsCommodityLegal(commName)
+	local pol = getEffectiveContrabandPolicy()
+	if not pol then return not sysLegal end
+	if not sysLegal then
+		if pol.loosened and pol.loosened[commName] then
+			return false
+		end
+		return true
+	end
+	if pol.extraIllegal and pol.extraIllegal[commName] then
+		local banAt = pol.extraIllegal[commName]
+		-- Grandfather active player missions accepted prior to the ban's effectiveAt
+		if suspect and suspect.IsPlayer and suspect:IsPlayer() and type(banAt) == "number" then
+			local okChar, Character = pcall(require, 'Character')
+			if okChar and Character and Character.persistent and Character.persistent.player and Character.persistent.player.missions then
+				for _, m in pairs(Character.persistent.player.missions) do
+					if m and m.status == 'ACTIVE' and (m.acceptedAt or 0) < banAt then
+						return false
+					end
+				end
+			end
+		end
+		return true
+	end
+	return false
+end
+
 local function hasIllegalGoods(cargo)
 	for name in pairs(cargo) do
-		if not Game.system:IsCommodityLegal(name) then
+		if isCommodityEffectivelyIllegal(name, Game.player) then
 			return true
 		end
 	end
@@ -330,7 +370,9 @@ local function getStandingScanChance(ship)
 	end
 	-- Small randomness ("boredom") factor so standing-based scans are never 100% deterministic
 	local lawlessness = (Game.system and Game.system.lawlessness) or 0.5
-	return math.min(0.85, baseChance * (0.75 + 0.50 * (1.0 - lawlessness)))
+	local pol = getEffectiveContrabandPolicy()
+	local polMult = (pol and pol.scanChanceMult) or 1.0
+	return math.max(0.02, math.min(0.95, baseChance * (0.75 + 0.50 * (1.0 - lawlessness)) * polMult))
 end
 
 local function executeCargoScan(policeShip, suspect)
@@ -343,7 +385,7 @@ local function executeCargoScan(policeShip, suspect)
 	local totalCargo = suspect.usedCargo or 0
 
 	for name, count in cargoMgr:Commodities() do
-		if not Game.system:IsCommodityLegal(name) then
+		if isCommodityEffectivelyIllegal(name, suspect) then
 			illegalCount = illegalCount + count
 			local comm = Commodities[name]
 			illegalValue = illegalValue + (comm and comm.price or 100) * count

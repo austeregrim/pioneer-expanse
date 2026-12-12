@@ -1404,7 +1404,12 @@ Event.Register("onGameStart", function()
 			if (Game.InHyperspace and Game.InHyperspace()) or isMacroCatchupPending() then
 				return false
 			end
+			local okProf, lp = pcall(require, 'LoopProfiler')
+			local profT = (okProf and lp and lp.Begin) and lp.Begin() or nil
 			StockExchange.UpdateToCurrentTime(nil)
+			if profT and lp and lp.End then
+				lp.End("StockExchange.Tick", profT)
+			end
 			return false
 		end)
 	end

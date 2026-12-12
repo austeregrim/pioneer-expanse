@@ -7,7 +7,7 @@ Welcome to the **Pioneer: Expanse** workspace. This repository is an independent
 ## 1. Project Master Plan & Roadmap
 
 The implementation plans and long-term roadmap are maintained in the [`plans/`](./plans/) directory:
-* [`plans/01_EXPANSE_LONG_TERM_ROADMAP.md`](./plans/01_EXPANSE_LONG_TERM_ROADMAP.md): High-level architectural roadmap linking core foundation plans (`02`–`04`) and lettered expansion pillar plans (`A`–`L`).
+* [`plans/01_EXPANSE_LONG_TERM_ROADMAP.md`](./plans/01_EXPANSE_LONG_TERM_ROADMAP.md): High-level architectural roadmap linking core foundation plans (`02`–`04`) and lettered expansion pillar plans (`A`–`M`).
 * [`plans/Completed/02_PIONEER_EXPANSE_FOUNDATION_PLAN.md`](./plans/Completed/02_PIONEER_EXPANSE_FOUNDATION_PLAN.md): Core foundational implementation roadmap (**Completed** — Phases 1–8 including Cross-System Target Memory & F2 targeting).
 * [`plans/Completed/03_VOLUMETRIC_RINGS_AND_MINING_PLAN.md`](./plans/Completed/03_VOLUMETRIC_RINGS_AND_MINING_PLAN.md): Volumetric planetary rings, 3-tier LOD asteroid field, and ring mining (**Completed**).
 * [`plans/Completed/04_NPC_SUPERCRUISE_INTERDICTION_PLAN.md`](./plans/Completed/04_NPC_SUPERCRUISE_INTERDICTION_PLAN.md): Living NPC Supercruise traffic, sensors, and FSD interdiction mechanics (**Completed**).
@@ -17,6 +17,7 @@ The implementation plans and long-term roadmap are maintained in the [`plans/`](
 * [`plans/Completed/J_PLAN_MILITARY_FRONTLINE_AND_DEPUTY.md`](./plans/Completed/J_PLAN_MILITARY_FRONTLINE_AND_DEPUTY.md): Military enlistment, non-combat frontline support, fleet support, optional combat zones, and Faction Deputy Charter (**Completed**).
 * [`plans/Completed/K_PLAN_LIVING_GALAXY_EXPANSION.md`](./plans/Completed/K_PLAN_LIVING_GALAXY_EXPANSION.md): Living Galaxy Expansion — persistent `ConstructedStationRecord` outposts/starports, Cartography prospecting, Staging Depots, Builder Convoys, 80/20 two-tier adaptive borders, Distant Science Outposts, Expansion Corridors, and `FRONTIER` InterCast news/events (**Completed**).
 * [`plans/Completed/C_PLAN_ENGINEERING_CRAFTING.md`](./plans/Completed/C_PLAN_ENGINEERING_CRAFTING.md): 18-material zero-mass engineering ledger, single-scoop mining/salvage, sub-light booster, Field Fabricator, and Tier 1–3 Industry Workshops (**Completed**).
+* [`plans/Completed/M_PLAN_GALACTIC_POLITICS_AND_GOVERNANCE.md`](./plans/Completed/M_PLAN_GALACTIC_POLITICS_AND_GOVERNANCE.md): Galactic Politics, Governance & Living Elections — 6-layer government tree, 6 governance models, integer-indexed `PoliticalNames`, sparse strain/opinion/fear mask, dynamic platforms & issue-activated bundled voting, hidden motives/exposés, active directives, residency-gated ballots/lobbying, Political BBS missions & unrest-gated assassinations (**Completed**).
 * `plans/F_PLAN_FLEET_MANUFACTURERS.md` (`F` — **M1–M3 Completed**: dealerships, modular slots across all 27 ships, Reactor MW Power Budget, Fixed/Gimballed/Turreted weapons, hardpoints, countermeasures & save migration; M4 `.gltf` fleet asset-gated).
 * `plans/G`, `L`, `B`, `D`, `H`: Exploration/Aliens (`G` — Cartography/Discovery Scanner/Plan K prospecting done, FSS/DSS/Evacs queued), Procedural Asteroid Belts (`L` — queued), 3D Cockpits & SRVs (`B` — asset-gated), Infiltration (`D`), and Capital Ships/Player Station Building (`H`).
 

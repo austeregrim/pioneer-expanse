@@ -197,7 +197,22 @@ function CommodityMarketWidget.New(id, title, config)
 		if okPenal and PenalSystem and PenalSystem.IsPrisonStation(self.station) then
 			return PenalSystem.IsPrisonCommodity(commodity.name)
 		end
-		return commodity.purchasable and Game.system:IsCommodityLegal(commodity.name)
+		local isLegal = Game.system:IsCommodityLegal(commodity.name)
+		local facName = Game.system and Game.system.faction and Game.system.faction.name
+		if facName then
+			local okPE, PoliticsEngine = pcall(require, 'modules.MacroGalaxy.PoliticsEngine')
+			if okPE and PoliticsEngine and PoliticsEngine.GetContrabandPolicy then
+				local okP, pol = pcall(PoliticsEngine.GetContrabandPolicy, facName)
+				if okP and pol then
+					if pol.extraIllegal and pol.extraIllegal[commodity.name] then
+						isLegal = false
+					elseif pol.loosened and pol.loosened[commodity.name] then
+						isLegal = true
+					end
+				end
+			end
+		end
+		return commodity.purchasable and isLegal
 	end
 	config.borders = false
 

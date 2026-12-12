@@ -10,12 +10,14 @@ local Rand       = require 'Rand'
 local SystemPath      = require 'SystemPath'
 local InterCast       = require 'modules.InterCast.InterCast'
 local UniverseOptions = require 'UniverseOptions'
+local okEng, Engine   = pcall(require, 'Engine')
 
 local MacroGalaxyEngine = {}
 local macroTimerActive = false
 local factionNeighborCache = nil
 local factionSystemCache = {}
 local cachedPoliticsEngine = false
+local cachedLoopProfiler = false
 
 local function getPoliticsEngine()
 	if cachedPoliticsEngine == false then
@@ -23,6 +25,46 @@ local function getPoliticsEngine()
 		cachedPoliticsEngine = ok and mod or nil
 	end
 	return cachedPoliticsEngine
+end
+
+local function getLoopProfiler()
+	if cachedLoopProfiler == false then
+		local ok, mod = pcall(require, 'LoopProfiler')
+		cachedLoopProfiler = ok and mod or nil
+	end
+	return cachedLoopProfiler
+end
+
+local lastHeavySectorProbeWall = 0
+
+local function getWallSec()
+	if okEng and Engine then
+		if Engine.nowTime then
+			return Engine.nowTime
+		end
+		if Engine.ticks then
+			return Engine.ticks * 0.001
+		end
+	end
+	if os and os.clock then
+		return os.clock()
+	end
+	return 0
+end
+
+local function isHighTimeAccel()
+	local accel = Game and Game.GetTimeAcceleration and Game.GetTimeAcceleration() or "1x"
+	return (accel == "1000x" or accel == "10000x")
+end
+
+local function canRunHeavyProbe(minRealSec)
+	if not isHighTimeAccel() then return true end
+	local wallNow = getWallSec()
+	if wallNow > 0 and (wallNow - lastHeavySectorProbeWall) < (minRealSec or 3.0) then
+		return false
+	end
+	lastHeavySectorProbeWall = wallNow
+	return true
 end
 
 ---@class MacroCrisis
@@ -1277,15 +1319,20 @@ local function resolveFactionSystems(factionName)
 		return factionSystemCache[factionName]
 	end
 
+	local lp = getLoopProfiler()
+	local profT = lp and lp.Begin()
+
 	local neighborsMap = ensureNeighborCache()
 	if not Game.GetFaction then
 		factionSystemCache[factionName] = {}
+		if lp and profT then lp.End("MacroGalaxy.ResolveFaction", profT, factionName) end
 		return {}
 	end
 
 	local okF, faction = pcall(Game.GetFaction, factionName)
 	if not okF or not faction or not faction.hasHomeworld or not faction.homeworld then
 		factionSystemCache[factionName] = {}
+		if lp and profT then lp.End("MacroGalaxy.ResolveFaction", profT, factionName) end
 		return {}
 	end
 
@@ -1293,6 +1340,7 @@ local function resolveFactionSystems(factionName)
 	local okHome, homeSys = pcall(function() return homePath:GetStarSystem() end)
 	if not okHome or not homeSys then
 		factionSystemCache[factionName] = {}
+		if lp and profT then lp.End("MacroGalaxy.ResolveFaction", profT, factionName) end
 		return {}
 	end
 
@@ -1301,11 +1349,17 @@ local function resolveFactionSystems(factionName)
 	local okNear, resPaths = pcall(function()
 		return homeSys:GetNearbySystemPaths(searchRad, true)
 	end)
-	if okNear and resPaths then
-		for _, sp in ipairs(resPaths) do
+	if okNear and resPaths and #resPaths > 0 then
+		local maxSamples = 16
+		local step = math.max(1, math.floor(#resPaths / maxSamples))
+		local count = 0
+		for idx = 1, #resPaths, step do
+			if count >= maxSamples then break end
+			local sp = resPaths[idx]
 			local okS, s = pcall(function() return sp:GetStarSystem() end)
 			if okS and s and #s:GetStationPaths() > 0 then
 				table.insert(nearbyPop, s)
+				count = count + 1
 			end
 		end
 	end
@@ -1345,10 +1399,13 @@ local function resolveFactionSystems(factionName)
 						return ovSys:GetNearbySystemPaths(18, true)
 					end)
 					if okSub and subPaths then
+						local subCount = 0
 						for _, nsp in ipairs(subPaths) do
+							if subCount >= 6 then break end
 							local okNS, ns = pcall(function() return nsp:GetStarSystem() end)
 							if okNS and ns and #ns:GetStationPaths() > 0 then
 								classifySystem(ns)
+								subCount = subCount + 1
 							end
 						end
 					end
@@ -1395,7 +1452,14 @@ local function resolveFactionSystems(factionName)
 	end
 
 	factionSystemCache[factionName] = entries
+	if lp and profT then lp.End("MacroGalaxy.ResolveFaction", profT, factionName) end
 	return entries
+end
+
+-- Cache-only lookup: never triggers procedural C++ GetStarSystem() generation
+function MacroGalaxyEngine.GetCachedFactionSystems(factionName)
+	if not factionName or isStatelessFaction(factionName) then return nil end
+	return factionSystemCache[factionName]
 end
 
 function MacroGalaxyEngine.GetFactionSystems(factionName)
@@ -1890,6 +1954,11 @@ local function concludeCampaign(camp)
 		body = body,
 		urgent = (outcome ~= "ARMISTICE" or geoNote ~= ""),
 	})
+
+	local peCon = getPoliticsEngine()
+	if peCon and peCon.OnCampaignConcluded then
+		pcall(peCon.OnCampaignConcluded, camp, outcome, now)
+	end
 end
 
 local function syncCampaignsFromCrises()
@@ -1958,7 +2027,7 @@ local function syncCampaignsFromCrises()
 
 			local counterTarget = isTerritorial and findContestedTargetForFaction(grp.opponentFaction, true) or nil
 
-			table.insert(activeCampaigns, {
+			local newCamp = {
 				id = "camp_" .. tostring(math.floor(Game.time or 0)) .. "_" .. grp.factionName .. "_" .. tostring(grp.opponentFaction),
 				key = key,
 				name = buildCampaignName(grp.factionName, grp.opponentFaction, firstType, grp.contestedSystem),
@@ -1981,7 +2050,14 @@ local function syncCampaignsFromCrises()
 				daysActive = 0,
 				playerContributions = 0,
 				status = "ACTIVE",
-			})
+			}
+			table.insert(activeCampaigns, newCamp)
+			if isTerritorial then
+				local peStart = getPoliticsEngine()
+				if peStart and peStart.OnCampaignStarted then
+					pcall(peStart.OnCampaignStarted, newCamp, Game.time or 0)
+				end
+			end
 		end
 	end
 end
@@ -2118,15 +2194,20 @@ local function seedEmergentCrisis(preferredSystem, opts)
 				resolveFactionSystems(Game.system.faction.name)
 			end
 
-			-- Lazily resolve up to 2 uncached random factions per call so CPU stays tiny
-			if #allNames > 0 then
+			-- Lazily resolve up to resolveBudget uncached random factions per call so CPU stays tiny
+			local resolveBudget = opts.resolveBudget
+			local remBudget = resolveBudget and resolveBudget.remaining or 2
+			if #allNames > 0 and remBudget > 0 and (not isHighTimeAccel() or canRunHeavyProbe(2.0)) then
 				local resolvedNew = 0
 				for _ = 1, math.min(6, #allNames) do
-					if resolvedNew >= 2 then break end
+					if resolvedNew >= remBudget then break end
 					local pickName = allNames[rand:Integer(1, #allNames)]
 					if factionSystemCache[pickName] == nil then
 						resolveFactionSystems(pickName)
 						resolvedNew = resolvedNew + 1
+						if resolveBudget then
+							resolveBudget.remaining = math.max(0, resolveBudget.remaining - 1)
+						end
 					end
 				end
 			end
@@ -2301,8 +2382,9 @@ local function maintainGalaxyCrises(maxSeed)
 	local target = getTargetGalaxyCrises()
 	local seeded = 0
 	local limit = maxSeed or target
+	local resolveBudget = { remaining = isHighTimeAccel() and 1 or 2 }
 	while #activeCrises < target and seeded < limit do
-		local newC = seedEmergentCrisis()
+		local newC = seedEmergentCrisis(nil, { resolveBudget = resolveBudget })
 		if not newC then break end
 		seeded = seeded + 1
 	end
@@ -2710,6 +2792,8 @@ end
 local function buildStationNameForProspect(sysName, tier, category, isDistantOutpost)
 	if isDistantOutpost or category == "SCIENCE" then
 		return (sysName or "Frontier") .. " Deep Observatory"
+	elseif category == "FUEL" then
+		return (sysName or "Frontier") .. " Refinery"
 	elseif category == "MINING" or tier == 2 then
 		return (sysName or "Frontier") .. " Extraction Hub"
 	elseif tier == 3 then
@@ -2718,7 +2802,50 @@ local function buildStationNameForProspect(sysName, tier, category, isDistantOut
 	return (sysName or "Frontier") .. " Outpost"
 end
 
-function MacroGalaxyEngine.ScoreExpansionProspect(sysOrPath)
+function MacroGalaxyEngine.IsSiteClaimedOrExcluded(sysOrPath)
+	if not sysOrPath then return true end
+	local sys = nil
+	local sp = nil
+	if type(sysOrPath) == "userdata" then
+		if sysOrPath.GetStationPaths then
+			sys = sysOrPath
+			sp = sys.path
+		elseif sysOrPath.GetStarSystem then
+			sp = sysOrPath
+			local okS, resS = pcall(function() return sysOrPath:GetStarSystem() end)
+			if okS then sys = resS end
+		end
+	elseif type(sysOrPath) == "table" and sysOrPath.x ~= nil then
+		sp = deserializePath(sysOrPath)
+		if sp then
+			local okS, resS = pcall(function() return sp:GetStarSystem() end)
+			if okS then sys = resS end
+		end
+	end
+	if not sp and sys then sp = sys.path end
+	if not sp then return true end
+
+	if sys and sys.GetStationPaths then
+		local okSt, stPaths = pcall(function() return sys:GetStationPaths() end)
+		if okSt and stPaths and #stPaths > 0 then
+			return true
+		end
+	end
+	if Game.GetConstructedStations then
+		local sysOnly = sp.SystemOnly and sp:SystemOnly() or sp
+		local okCs, csList = pcall(Game.GetConstructedStations, sysOnly)
+		if okCs and csList and #csList > 0 then
+			return true
+		end
+	end
+	local sysKey = sameSystemKey(sp)
+	if sysKey and isSystemTargetedByProject(sysKey) then
+		return true
+	end
+	return false
+end
+
+function MacroGalaxyEngine.ScoreExpansionProspect(sysOrPath, preferredCategory)
 	if not sysOrPath then return nil end
 	local sys = sysOrPath
 	if type(sysOrPath) == "userdata" and sysOrPath.GetStarSystem then
@@ -2734,15 +2861,8 @@ function MacroGalaxyEngine.ScoreExpansionProspect(sysOrPath)
 	end
 
 	if not sys or not sys.path then return nil end
-	local okSt, stPaths = pcall(function() return sys:GetStationPaths() end)
-	if okSt and stPaths and #stPaths > 0 then
+	if MacroGalaxyEngine.IsSiteClaimedOrExcluded(sys) then
 		return nil
-	end
-	if Game.GetConstructedStations then
-		local okCs, csList = pcall(Game.GetConstructedStations, sys.path:SystemOnly())
-		if okCs and csList and #csList > 0 then
-			return nil
-		end
 	end
 
 	local okBodies, bodyPaths = pcall(function() return sys:GetBodyPaths() end)
@@ -2752,6 +2872,7 @@ function MacroGalaxyEngine.ScoreExpansionProspect(sysOrPath)
 
 	local colonialScore, colonialBodyIdx, colonialLandable = 0, 0, false
 	local miningScore, miningBodyIdx = 0, 0
+	local fuelScore, fuelBodyIdx = 0, 0
 	local scienceScore, scienceBodyIdx = 0, 0
 	local starCount = 0
 
@@ -2804,6 +2925,11 @@ function MacroGalaxyEngine.ScoreExpansionProspect(sysOrPath)
 					scienceBodyIdx = bi
 				end
 			elseif bType == "PLANET_GAS_GIANT" then
+				local fSc = sb.hasRings and 75 or 55
+				if fSc > fuelScore then
+					fuelScore = fSc
+					fuelBodyIdx = bi
+				end
 				if sb.hasRings and 35 > miningScore then
 					miningScore = 35
 					miningBodyIdx = bi
@@ -2825,13 +2951,27 @@ function MacroGalaxyEngine.ScoreExpansionProspect(sysOrPath)
 		scienceScore = scienceScore + 15
 	end
 
-	local bestScore = math.max(colonialScore, miningScore, scienceScore)
+	local bestScore = math.max(colonialScore, miningScore, scienceScore, fuelScore)
 	if bestScore < 25 then
 		return nil
 	end
 
+	local chosenCat = preferredCategory
+	if chosenCat == "FUEL" and fuelScore < 40 then chosenCat = nil end
+	if chosenCat == "COLONIAL" and colonialScore < 25 then chosenCat = nil end
+	if chosenCat == "MINING" and miningScore < 25 then chosenCat = nil end
+	if chosenCat == "SCIENCE" and scienceScore < 25 then chosenCat = nil end
+
 	local tier, category, bodyIdx, stType, modelName, summary
-	if colonialScore >= miningScore and colonialScore >= scienceScore then
+	if chosenCat == "FUEL" then
+		tier = 2
+		category = "FUEL"
+		bodyIdx = fuelBodyIdx
+		stType = "orbital"
+		modelName = "orbital_station_industrial"
+		summary = "Gas Giant Hydrogen / Fuel Refinery Site"
+		bestScore = fuelScore
+	elseif (chosenCat == "COLONIAL") or (not chosenCat and colonialScore >= miningScore and colonialScore >= scienceScore) then
 		tier = 3
 		category = "COLONIAL"
 		bodyIdx = colonialBodyIdx
@@ -2843,7 +2983,7 @@ function MacroGalaxyEngine.ScoreExpansionProspect(sysOrPath)
 			modelName = "orbital_station_2-5k"
 		end
 		summary = (colonialScore >= 90) and "Habitable Biosphere World" or "Temperate Colonial Candidate"
-	elseif miningScore >= scienceScore then
+	elseif (chosenCat == "MINING") or (not chosenCat and miningScore >= scienceScore) then
 		tier = 2
 		category = "MINING"
 		bodyIdx = miningBodyIdx
@@ -3022,7 +3162,7 @@ local function launchExpansionProject(factionName, prospect, now, dateStr)
 	if not sysKey or isSystemTargetedByProject(sysKey) then return nil end
 
 	local targetSp = deserializePath(prospect.systemPath)
-	if not targetSp then return nil end
+	if not targetSp or MacroGalaxyEngine.IsSiteClaimedOrExcluded(targetSp) then return nil end
 
 	local depot = findNearestStagingDepot(factionName, targetSp)
 	if not depot then return nil end
@@ -3279,6 +3419,7 @@ local function tryRunBackgroundSurveyors(deltaDays, frontPace, now, dateStr)
 	if surveyorAccum >= 10.0 then
 		surveyorAccum = surveyorAccum - 10.0
 	end
+	if not canRunHeavyProbe(3.0) then return end
 
 	if not Game.GetFactions then return end
 	local okF, rawFactions = pcall(Game.GetFactions)
@@ -3412,7 +3553,15 @@ local function tickExpansionProjects(deltaDays, frontPace, now, dateStr)
 
 	for idx, proj in ipairs(expansionProjects) do
 		if proj.status == "STAGING" then
-			local stepPct = deltaDays * 1.11 * frontPace -- ~90 days NPC baseline
+			local peMod = 1.0
+			local pe = getPoliticsEngine()
+			if pe and pe.GetProjectStagingModifier then
+				local okMod, mVal = pcall(pe.GetProjectStagingModifier, proj)
+				if okMod and type(mVal) == "number" and mVal > 0 then
+					peMod = mVal
+				end
+			end
+			local stepPct = deltaDays * 1.11 * frontPace * (proj.stagingSpeedMult or 1.0) * peMod -- ~90 days NPC baseline
 			proj.progress = math.min(100.0, (proj.progress or 0.0) + stepPct)
 
 			-- Advance NPC trickle across manifest items proportionally
@@ -3428,14 +3577,13 @@ local function tickExpansionProjects(deltaDays, frontPace, now, dateStr)
 				emitStagingHalfwayMilestone(proj, now, dateStr)
 			end
 
-			if proj.progress >= 50.0 and proj.progress < 100.0 then
-		emitStagingHalfwayMilestone(proj, now, formatCurrentDate())
-	end
-
-	if proj.progress >= 100.0 then
+			if proj.progress >= 100.0 then
 				proj.status = "CONVOY_TRANSIT"
 				proj.convoyProgress = 0.0
 				proj.convoyHealth = 100.0
+				if pe and pe.OnDirectiveProjectProgress then
+					pcall(pe.OnDirectiveProjectProgress, proj, now)
+				end
 				InterCast.AddArticle({
 					id = "art_convoy_launch_" .. proj.id .. "_" .. tostring(math.floor(now)),
 					category = "FRONTLINE",
@@ -3462,6 +3610,10 @@ local function tickExpansionProjects(deltaDays, frontPace, now, dateStr)
 					proj.status = "STAGING"
 					proj.progress = 65.0
 					proj.convoyProgress = 0.0
+					local peRaid = getPoliticsEngine()
+					if peRaid and peRaid.OnDirectiveProjectProgress then
+						pcall(peRaid.OnDirectiveProjectProgress, proj, now)
+					end
 					InterCast.AddArticle({
 						id = "art_convoy_raid_" .. proj.id .. "_" .. tostring(math.floor(now)),
 						category = "FRONTLINE",
@@ -3683,7 +3835,7 @@ function MacroGalaxyEngine.DeliverConstructionCommodity(stationPathOrSysName, co
 	proj.progress = math.min(100.0, (proj.progress or 0.0) + deltaPct)
 
 	if proj.progress >= 50.0 and proj.progress < 100.0 then
-		emitStagingHalfwayMilestone(proj, now, formatCurrentDate())
+		emitStagingHalfwayMilestone(proj, Game.time or 0, formatCurrentDate())
 	end
 
 	if proj.progress >= 100.0 then
@@ -3789,6 +3941,346 @@ function MacroGalaxyEngine.ReclaimDistantOutpost(systemName, ownerFaction)
 		end
 	end
 	return false
+end
+
+function MacroGalaxyEngine.GetMaxTerritorialWars()
+	return getMaxTerritorialWars()
+end
+
+function MacroGalaxyEngine.CountActiveTerritorialWars()
+	return countActiveTerritorialWars()
+end
+
+function MacroGalaxyEngine.IsProtectedHomeworld(factionName, sysPath)
+	return isProtectedHomeworld(factionName, sysPath)
+end
+
+-- M4a: Launch a directive-driven expansion project (skipping Plan H/K claimed sites)
+function MacroGalaxyEngine.LaunchDirectiveExpansion(factionName, category, opts)
+	opts = opts or {}
+	local now = opts.now or (Game and Game.time) or 0
+	local dateStr = formatCurrentDate(now)
+	if not factionName or isStatelessFaction(factionName) then
+		return { ok = false, reason = "STATELESS" }
+	end
+	if collapsedFactions[factionName] or (Game.IsFactionEliminated and Game.IsFactionEliminated(factionName)) then
+		return { ok = false, reason = "COLLAPSED" }
+	end
+	if #expansionProjects >= MAX_ACTIVE_EXPANSION_PROJECTS then
+		return { ok = false, reason = "GLOBAL_CAP" }
+	end
+	if not canRunHeavyProbe(2.5) then
+		return { ok = false, reason = "PROBE_THROTTLED" }
+	end
+
+	local rand = Rand.New(math.floor(now) + string.len(factionName) * 31 + 911)
+	local isMaj = getFactionTierInfo(factionName)
+	local targetFaction = factionName
+
+	if opts.distant and isMaj then
+		if Game.GetFaction and Game.GetSector then
+			local okFac, fObj = pcall(Game.GetFaction, factionName)
+			local hw = okFac and fObj and fObj.homeworld
+			if hw then
+				local ang = rand:Number(0, math.pi * 2)
+				local distSec = rand:Integer(12, 34)
+				local sx = math.floor((hw.sectorX or 0) + math.cos(ang) * distSec)
+				local sy = math.floor((hw.sectorY or 0) + math.sin(ang) * distSec)
+				local sz = math.max(-6, math.min(6, (hw.sectorZ or 0) + rand:Integer(-2, 2)))
+				local okSec, sec = pcall(function() return Game.GetSector(SystemPath.New(sx, sy, sz)) end)
+				if okSec and sec and sec.m_systems and #sec.m_systems > 0 then
+					local bestDistant = nil
+					for i = 1, math.min(8, #sec.m_systems) do
+						local sysIdx = rand:Integer(0, #sec.m_systems - 1)
+						local sp = SystemPath.New(sx, sy, sz, sysIdx)
+						if not MacroGalaxyEngine.IsSiteClaimedOrExcluded(sp) then
+							local sc = MacroGalaxyEngine.ScoreExpansionProspect(sp, "SCIENCE")
+							if sc and (not bestDistant or sc.score > bestDistant.score) then
+								bestDistant = sc
+							end
+						end
+					end
+					if bestDistant then
+						bestDistant.isDistantOutpost = true
+						bestDistant.tier = 1
+						bestDistant.category = "SCIENCE"
+						bestDistant.stationType = "orbital"
+						bestDistant.modelName = "orbital_station_outpost"
+						local proj = launchExpansionProject(factionName, bestDistant, now, dateStr)
+						if proj then
+							proj.directiveId = opts.directiveId
+							proj.directiveFaction = factionName
+							proj.stagingSpeedMult = opts.stagingSpeedMult or 1.0
+							return { ok = true, project = proj }
+						end
+					end
+				end
+			end
+		end
+		return { ok = false, reason = "NO_DISTANT_SITE" }
+	end
+
+	local entries = resolveFactionSystems(factionName)
+	local anchorPath = (#entries > 0 and entries[rand:Integer(1, #entries)].path) or nil
+	if not anchorPath and Game.GetFaction then
+		local okF, fObj = pcall(Game.GetFaction, factionName)
+		if okF and fObj and fObj.homeworld then
+			anchorPath = fObj.homeworld.SystemOnly and fObj.homeworld:SystemOnly() or fObj.homeworld
+		end
+	end
+	if not anchorPath then
+		return { ok = false, reason = "NO_ANCHOR" }
+	end
+
+	local nearUninhabited = sampleNearbyUninhabitedSystems(anchorPath, 4, 10, rand)
+	local bestProspect = nil
+	for _, candSys in ipairs(nearUninhabited) do
+		if candSys and not MacroGalaxyEngine.IsSiteClaimedOrExcluded(candSys) then
+			local sc = MacroGalaxyEngine.ScoreExpansionProspect(candSys, category)
+			if sc and (not bestProspect or sc.score > bestProspect.score) then
+				bestProspect = sc
+			end
+		end
+	end
+	if not bestProspect then
+		return { ok = false, reason = "NO_MATCHING_SITE" }
+	end
+
+	if isMaj then
+		local bestMinor, minorDist = findNearestFactionEntity(factionName, deserializePath(bestProspect.systemPath))
+		if bestMinor and minorDist <= 45.0 and not factionHasActiveProject(bestMinor) then
+			targetFaction = bestMinor
+		end
+	end
+
+	local proj = launchExpansionProject(targetFaction, bestProspect, now, dateStr)
+	if not proj then
+		return { ok = false, reason = "STAGING_UNAVAILABLE" }
+	end
+	proj.directiveId = opts.directiveId
+	proj.directiveFaction = factionName
+	proj.stagingSpeedMult = opts.stagingSpeedMult or 1.0
+	return { ok = true, project = proj }
+end
+
+-- M4b: Territorial Takeover / Annexation Order
+function MacroGalaxyEngine.TriggerDirectiveTakeover(attackerFaction, mode, now)
+	now = now or (Game and Game.time) or 0
+	local dateStr = formatCurrentDate(now)
+	if not attackerFaction or isStatelessFaction(attackerFaction) then
+		return { ok = false, reason = "STATELESS" }
+	end
+	if not Game.GetFactions then
+		return { ok = false, reason = "NO_FACTIONS" }
+	end
+	local okF, rawFactions = pcall(Game.GetFactions)
+	if not okF or type(rawFactions) ~= "table" then
+		return { ok = false, reason = "NO_FACTIONS" }
+	end
+	local attObj = Game.GetFaction and Game.GetFaction(attackerFaction) or nil
+	if not attObj or not attObj.homeworld then
+		return { ok = false, reason = "NO_HOMEWORLD" }
+	end
+
+	local indeps = {}
+	for _, f in ipairs(rawFactions) do
+		if f and f.name and f.name ~= attackerFaction and f.hasHomeworld and f.homeworld
+			and not isStatelessFaction(f.name)
+			and not f.isMajor
+			and (not f.parentFaction or f.parentFaction == "")
+			and not collapsedFactions[f.name]
+			and not (Game.IsFactionEliminated and Game.IsFactionEliminated(f.name))
+			and not isTruceActive(attackerFaction, f.name) then
+			local d = distanceBetweenPathsLy(f.homeworld, attObj.homeworld)
+			if d <= (attObj.radius or 50.0) + 55.0 then
+				table.insert(indeps, { fac = f, dist = d })
+			end
+		end
+	end
+	table.sort(indeps, function(a, b) return a.dist < b.dist end)
+	local picked = indeps[1] and indeps[1].fac
+	if not picked then
+		return { ok = false, reason = "NO_TARGET" }
+	end
+
+	if mode == "DIPLOMATIC" then
+		if Game.SetFactionHierarchy then
+			local okH = pcall(Game.SetFactionHierarchy, picked.name, false, attackerFaction)
+			if okH then
+				if Game.RefreshGalaxyBorders then pcall(Game.RefreshGalaxyBorders) end
+				invalidateFactionCache(picked.name)
+				invalidateFactionCache(attackerFaction)
+				pushGeoHistory(picked.name, string.format("Signed incorporation charter with %s.", attackerFaction))
+				pushGeoHistory(attackerFaction, string.format("Incorporated %s via executive directive.", picked.name))
+				InterCast.AddArticle({
+					id = "art_dir_incorp_" .. picked.name .. "_" .. tostring(math.floor(now)),
+					category = "POLITICS",
+					headline = string.format("INCORPORATION CHARTER: %s JOINS %s", string.upper(picked.name), string.upper(attackerFaction)),
+					system = attackerFaction,
+					date = dateStr,
+					bureau = "InterCast Diplomatic Desk",
+					summary = string.format("%s ratified a diplomatic incorporation charter with %s.", attackerFaction, picked.name),
+					body = string.format("Envoys from %s and %s concluded an administrative incorporation treaty, folding %s into %s.",
+						attackerFaction, picked.name, picked.name, attackerFaction),
+					urgent = false,
+				})
+				return { ok = true, mode = "DIPLOMATIC", targetName = picked.name }
+			end
+		end
+		return { ok = false, reason = "HIERARCHY_UNAVAILABLE" }
+	end
+
+	-- HOSTILE annexation
+	if countActiveTerritorialWars() >= getMaxTerritorialWars() then
+		return { ok = false, reason = "WAR_CAP" }
+	end
+	local targetCand = findContestedTargetForFaction(picked.name, false)
+	if not targetCand then
+		return { ok = false, reason = "NO_CONTESTED_SYSTEM" }
+	end
+	if isProtectedHomeworld(picked.name, targetCand.path) and #resolveFactionSystems(picked.name) > 1 then
+		return { ok = false, reason = "PROTECTED_CAPITAL" }
+	end
+	targetCand.neighborFaction = attackerFaction
+	targetCand.isBorder = true
+	local rand = Rand.New(math.floor(now) + 4127)
+	createCrisisFromCandidate(targetCand, "BLOCKADE", rand)
+	syncCampaignsFromCrises()
+	local camp = MacroGalaxyEngine.GetCampaignForSystem(targetCand.name)
+	return { ok = true, mode = "HOSTILE", targetName = targetCand.name, targetFaction = picked.name, campaignId = camp and camp.id or nil }
+end
+
+-- M4b: War of Choice / Border Reclamation
+function MacroGalaxyEngine.TriggerWarOfChoice(attackerFaction, targetFaction, now)
+	now = now or (Game and Game.time) or 0
+	if countActiveTerritorialWars() >= getMaxTerritorialWars() then
+		return { ok = false, reason = "WAR_CAP" }
+	end
+	if not attackerFaction or not targetFaction or attackerFaction == targetFaction then
+		return { ok = false, reason = "INVALID_FACTIONS" }
+	end
+
+	-- Shatter cooling treaties & spike tension
+	local key = makeTruceKey(attackerFaction, targetFaction)
+	treatyMap[key] = nil
+	truceMap[key] = nil
+	raiseBorderTension(attackerFaction, targetFaction, 100, formatCurrentDate(now))
+
+	local targetCand = findContestedTargetForFaction(targetFaction, true)
+	if not targetCand then
+		return { ok = false, reason = "NO_NONCAPITAL_TARGET" }
+	end
+	targetCand.neighborFaction = attackerFaction
+	targetCand.isBorder = true
+	local rand = Rand.New(math.floor(now) + 7331)
+	createCrisisFromCandidate(targetCand, "BLOCKADE", rand)
+	syncCampaignsFromCrises()
+
+	local pe = getPoliticsEngine()
+	if pe and pe.OnExternalAttack then
+		pcall(pe.OnExternalAttack, targetFaction, attackerFaction, targetCand.name, now)
+	end
+	local camp = MacroGalaxyEngine.GetCampaignForSystem(targetCand.name)
+	return { ok = true, targetName = targetCand.name, targetFaction = targetFaction, campaignId = camp and camp.id or nil }
+end
+
+-- M4b: Bounded War Continuation / Surge Directive (+40% exhaustion cap, max +90 days)
+function MacroGalaxyEngine.ApplyWarSurge(factionName, campaignId, now)
+	now = now or (Game and Game.time) or 0
+	for _, camp in ipairs(activeCampaigns) do
+		local matchesFac = (camp.factionName == factionName or camp.opponentFaction == factionName)
+		if matchesFac and (not campaignId or camp.id == campaignId) then
+			camp.warSurge = {
+				faction = factionName,
+				maxExhaustion = 140.0,
+				maxExtraDays = 90,
+				startedAt = now,
+				bonusPower = 0.25,
+			}
+			camp.exhaustionTruce = false
+			InterCast.AddArticle({
+				id = "art_surge_" .. tostring(camp.id) .. "_" .. tostring(math.floor(now)),
+				category = "FRONTLINE",
+				headline = string.format("WAR SURGE DIRECTIVE: %s ESCALATES %s", string.upper(factionName), string.upper(camp.name)),
+				system = (camp.systems and camp.systems[1]) or factionName,
+				date = formatCurrentDate(now),
+				bureau = string.format("InterCast %s Defense Desk", factionName),
+				summary = string.format("%s leadership ordered an emergency War Surge, overriding standard armistice thresholds (+90d ceiling).", factionName),
+				body = string.format("Commanders in %s have been authorized to press offensive operations despite mounting war exhaustion, backed by emergency war levies.", camp.name),
+				urgent = true,
+			})
+			return { ok = true, campaignId = camp.id, campaignName = camp.name }
+		end
+	end
+	return { ok = false, reason = "NO_ACTIVE_CAMPAIGN" }
+end
+
+-- M4b: Executive Peace Summit
+function MacroGalaxyEngine.TriggerPeaceSummit(factionName, campaignId, now)
+	now = now or (Game and Game.time) or 0
+	for _, camp in ipairs(activeCampaigns) do
+		local matchesFac = (camp.factionName == factionName or camp.opponentFaction == factionName)
+		if matchesFac and (not campaignId or camp.id == campaignId) then
+			camp.peaceSummit = true
+			camp.exhaustionTruce = true
+			if camp.factionName and camp.opponentFaction and not isStatelessFaction(camp.opponentFaction) then
+				setTreaty(camp.factionName, camp.opponentFaction, 210, "ARMISTICE")
+			end
+			-- Clear associated blockade crises so syncCampaignsFromCrises closes cleanly
+			local idSet = {}
+			for _, cid in ipairs(camp.crisisIds or {}) do idSet[cid] = true end
+			for i = #activeCrises, 1, -1 do
+				if idSet[activeCrises[i].id] then
+					table.remove(activeCrises, i)
+				end
+			end
+			InterCast.AddArticle({
+				id = "art_peace_" .. tostring(camp.id) .. "_" .. tostring(math.floor(now)),
+				category = "POLITICS",
+				headline = string.format("EXECUTIVE PEACE SUMMIT: %s BROKERS %s ARMISTICE", string.upper(factionName), string.upper(camp.name)),
+				system = (camp.systems and camp.systems[1]) or factionName,
+				date = formatCurrentDate(now),
+				bureau = "InterCast Diplomatic Desk",
+				summary = string.format("%s convened an emergency Peace Summit, ending hostilities in %s and reopening trade lanes.", factionName, camp.name),
+				body = string.format("Plenipotentiaries signed a 210-day armistice accord concluding %s. Commercial shipping lanes are reopening immediately.", camp.name),
+				urgent = false,
+			})
+			local okStock, StockExchange = pcall(require, 'modules.Economy.StockExchange')
+			if okStock and StockExchange and StockExchange.ApplyNewsShock then
+				pcall(StockExchange.ApplyNewsShock, "UNITRANS", 0.025, 0.004, 72, "Peace Summit: " .. camp.name)
+			end
+			syncCampaignsFromCrises()
+			return { ok = true, campaignId = camp.id, campaignName = camp.name }
+		end
+	end
+	return { ok = false, reason = "NO_ACTIVE_CAMPAIGN" }
+end
+
+-- M4b: Diplomatic Ultimatum / Trade Embargo Deterrence
+function MacroGalaxyEngine.IssueDiplomaticUltimatum(attackerFaction, defenderFaction, targetSystemName, now)
+	now = now or (Game and Game.time) or 0
+	local dateStr = formatCurrentDate(now)
+	raiseBorderTension(attackerFaction, defenderFaction, 35, dateStr)
+	if targetSystemName then
+		local existing = MacroGalaxyEngine.GetCrisisForSystem(targetSystemName)
+		if not existing then
+			pcall(MacroGalaxyEngine.ForceSpawnCrisis, "EMBARGO", targetSystemName)
+		end
+	end
+	InterCast.AddArticle({
+		id = string.format("art_ult_%s_%s_%d", tostring(attackerFaction), tostring(defenderFaction), math.floor(now)),
+		category = "POLITICS",
+		headline = string.format("DIPLOMATIC ULTIMATUM: %s WARNS %s OVER %s",
+			string.upper(attackerFaction), string.upper(defenderFaction), string.upper(targetSystemName or "BORDER")),
+		system = targetSystemName or defenderFaction,
+		date = dateStr,
+		bureau = "InterCast Diplomatic Desk",
+		summary = string.format("%s issued a 30-day frontier ultimatum and trade embargo warning against %s.", attackerFaction, defenderFaction),
+		body = string.format("Tensions escalated sharply after %s delivered a formal diplomatic ultimatum to %s regarding %s.",
+			attackerFaction, defenderFaction, targetSystemName or "contested border space"),
+		urgent = true,
+	})
+	return true
 end
 
 function MacroGalaxyEngine.GetActiveTreaties()
@@ -3927,8 +4419,7 @@ local function tryRunLivingGalaxyEvents(deltaDays, geoScale, now, dateStr)
 		local targetName, targetPath, ownerName, stationName
 		if #constructed > 0 and (#expansionProjects == 0 or rand:Number(0, 1) < 0.55) then
 			local rec = constructed[rand:Integer(1, #constructed)]
-			local okSys, sys = pcall(function() return rec.systemPath:GetStarSystem() end)
-			targetName = (okSys and sys and sys.name) or "Frontier Colony"
+			targetName = rec.stationName or "Frontier Colony"
 			targetPath = rec.systemPath
 			ownerName = rec.ownerFaction
 			stationName = rec.stationName
@@ -3956,17 +4447,18 @@ local function tryRunLivingGalaxyEvents(deltaDays, geoScale, now, dateStr)
 		})
 
 	elseif pickType == 3 then
-		-- 3. Deep-Space Cartographic Survey Breakthrough
+		-- 3. Deep-Space Cartographic Survey Breakthrough (wall-clock guarded at high time accel)
+		if not canRunHeavyProbe(3.0) then return end
 		local pool = (#minors > 0) and minors or majors
 		local fac = pool[rand:Integer(1, #pool)]
-		local entries = resolveFactionSystems(fac.name)
+		local entries = MacroGalaxyEngine.GetCachedFactionSystems(fac.name) or {}
 		local anchorPath = (#entries > 0 and entries[rand:Integer(1, #entries)].path) or fac.homeworld:SystemOnly()
 		local sysName = fac.name
 		local sp = anchorPath
 		local okA, aSys = pcall(function() return anchorPath:GetStarSystem() end)
 		if okA and aSys then
 			sysName = aSys.name or sysName
-			local nearUninhabited = sampleNearbyUninhabitedSystems(anchorPath, 3, 4, rand)
+			local nearUninhabited = sampleNearbyUninhabitedSystems(anchorPath, 3, 3, rand)
 			if #nearUninhabited > 0 then
 				local cand = nearUninhabited[rand:Integer(1, #nearUninhabited)]
 				if cand and cand.name then
@@ -4057,6 +4549,8 @@ end
 
 function MacroGalaxyEngine.AdvanceMacroTick(deltaDays, simTimeOverride)
 	if deltaDays <= 0 then return end
+	local lp = getLoopProfiler()
+	local profT = lp and lp.Begin()
 
 	local now = simTimeOverride or (Game.time or 0)
 	local dateStr = formatCurrentDate(now)
@@ -4153,6 +4647,24 @@ function MacroGalaxyEngine.AdvanceMacroTick(deltaDays, simTimeOverride)
 			attEffPower, attExtraFronts, attPirates = 1.25, 0, 0
 		end
 
+		local surgeActive = false
+		local defExhCap, attExhCap = 100.0, 100.0
+		if camp.warSurge then
+			local elapsedDays = (now - (camp.warSurge.startedAt or now)) / SECONDS_PER_DAY
+			if elapsedDays <= (camp.warSurge.maxExtraDays or 90) then
+				surgeActive = true
+				if camp.warSurge.faction == camp.factionName then
+					defEffPower = defEffPower + (camp.warSurge.bonusPower or 0.25)
+					defExhCap = camp.warSurge.maxExhaustion or 140.0
+				elseif camp.warSurge.faction == camp.opponentFaction then
+					attEffPower = attEffPower + (camp.warSurge.bonusPower or 0.25)
+					attExhCap = camp.warSurge.maxExhaustion or 140.0
+				end
+			else
+				camp.warSurge = nil
+			end
+		end
+
 		local powerDiff = defEffPower - attEffPower
 		local dailyDrift = math.max(-0.85, math.min(0.85, powerDiff * 0.42)) * simScale
 
@@ -4163,10 +4675,11 @@ function MacroGalaxyEngine.AdvanceMacroTick(deltaDays, simTimeOverride)
 
 		local defExhRate = (0.85 + defExtraFronts * 0.45 + defPirates * 0.25 + ((camp.warScore < 50.0) and 0.35 or 0.0)) * deltaDays
 		local attExhRate = (0.85 + attExtraFronts * 0.45 + attPirates * 0.25 + ((camp.warScore > 50.0) and 0.35 or 0.0)) * deltaDays
-		camp.defenderExhaustion = math.min(100.0, (camp.defenderExhaustion or 0.0) + defExhRate)
-		camp.attackerExhaustion = math.min(100.0, (camp.attackerExhaustion or 0.0) + attExhRate)
-		if camp.defenderExhaustion >= 100.0 and camp.attackerExhaustion >= 100.0
-			and camp.warScore > 25.0 and camp.warScore < 75.0 then
+		camp.defenderExhaustion = math.min(defExhCap, (camp.defenderExhaustion or 0.0) + defExhRate)
+		camp.attackerExhaustion = math.min(attExhCap, (camp.attackerExhaustion or 0.0) + attExhRate)
+		local canExhaustTruce = (camp.defenderExhaustion >= defExhCap and camp.attackerExhaustion >= attExhCap)
+			or (not surgeActive and camp.defenderExhaustion >= 100.0 and camp.attackerExhaustion >= 100.0)
+		if canExhaustTruce and camp.warScore > 25.0 and camp.warScore < 75.0 then
 			camp.exhaustionTruce = true
 		end
 	end
@@ -4205,6 +4718,9 @@ function MacroGalaxyEngine.AdvanceMacroTick(deltaDays, simTimeOverride)
 	local pe = getPoliticsEngine()
 	if pe and pe.OnMacroTick then
 		pcall(pe.OnMacroTick, deltaDays, activeCrises, now, activeCampaigns)
+	end
+	if lp and profT then
+		lp.End("MacroGalaxy.AdvanceTick", profT, string.format("%.2fd", deltaDays))
 	end
 end
 
@@ -4335,9 +4851,11 @@ local function checkMacroSimulation(forceAnyElapsed)
 	local elapsedSeconds = curTime - lastSimulationTime
 	local minInterval = forceAnyElapsed and 1 or 3600
 	if elapsedSeconds >= minInterval then
-		if elapsedSeconds > MAX_DAYS_PER_SLICE * SECONDS_PER_DAY then
+		if isHighTimeAccel() or elapsedSeconds > MAX_DAYS_PER_SLICE * SECONDS_PER_DAY then
 			catchupPending = true
-			stepMacroSimulationSlice(MAX_DAYS_PER_SLICE)
+			if not isHighTimeAccel() then
+				stepMacroSimulationSlice(MAX_DAYS_PER_SLICE)
+			end
 		else
 			lastSimulationTime = curTime
 			catchupPending = false
@@ -4382,8 +4900,12 @@ if okUi and pigui and pigui.registerModule then
 				return
 			end
 
-			local wallNow = (pigui.getTime and pigui.getTime()) or 0
-			if wallNow > 0 and (wallNow - lastParallelSliceClock) < MIN_SLICE_INTERVAL_REAL_SEC then return end
+			local wallNow = getWallSec()
+			if wallNow <= 0 and pigui.getTime then
+				wallNow = pigui.getTime() or 0
+			end
+			local sliceGap = isHighTimeAccel() and 0.14 or MIN_SLICE_INTERVAL_REAL_SEC
+			if wallNow > 0 and (wallNow - lastParallelSliceClock) < sliceGap then return end
 			lastParallelSliceClock = wallNow
 
 			if hasSimCatchup then
@@ -4404,7 +4926,7 @@ Event.Register("onGameStart", function()
 	if next(treatyMap) == nil then
 		seedMajorPowerTreaties()
 	end
-	maintainGalaxyCrises(math.min(getTargetGalaxyCrises(), 24))
+	maintainGalaxyCrises(math.min(getTargetGalaxyCrises(), 8))
 	syncCampaignsFromCrises()
 	if #expansionProjects == 0 then
 		local now = Game.time or 0
