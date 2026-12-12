@@ -1712,9 +1712,10 @@ static int l_ship_ai_enter_low_orbit(lua_State *l)
 	if (s->GetFlightState() == Ship::HYPERSPACE)
 		return luaL_error(l, "Ship:AIEnterLowOrbit() cannot be called on a ship in hyperspace");
 	Body *target = LuaObject<Body>::CheckFromLua(2);
-	if (!target->IsType(ObjectType::PLANET) && !target->IsType(ObjectType::STAR))
-		luaL_argerror(l, 2, "expected a Planet or a Star");
-	s->AIOrbit(target, 1.2);
+	if (!target->IsType(ObjectType::PLANET) && !target->IsType(ObjectType::STAR) && !target->IsType(ObjectType::SPACESTATION))
+		luaL_argerror(l, 2, "expected a Planet, Star, or SpaceStation");
+	const double relAlt = target->IsType(ObjectType::SPACESTATION) ? 2.5 : 1.2;
+	s->AIOrbit(target, relAlt);
 	return 0;
 }
 

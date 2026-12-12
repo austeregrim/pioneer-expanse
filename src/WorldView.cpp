@@ -3,6 +3,8 @@
 
 #include "WorldView.h"
 
+#include "DateTime.h"
+#include "FileSystem.h"
 #include "Frame.h"
 #include "Game.h"
 #include "GameConfig.h"
@@ -15,10 +17,13 @@
 #include "Pi.h"
 #include "Planet.h"
 #include "Player.h"
+#include "PngWriter.h"
+#include "ScreenshotOverlay.h"
 #include <SDL_keycode.h>
 #include "SectorView.h"
 #include "Sensors.h"
 #include "SpeedLines.h"
+#include "Star.h"
 #include "TerrainBody.h"
 #include "planet/WeatherEffects.h"
 #include "planet/WeatherSystem.h"
@@ -29,16 +34,23 @@
 #include "graphics/Renderer.h"
 #include "graphics/TextureBuilder.h"
 #include "graphics/VertexArray.h"
+#include "imgui/imgui.h"
 #include "matrix4x4.h"
 #include "MathUtil.h"
 #include "Space.h"
 #include "SpaceStation.h"
+#include "galaxy/StarSystem.h"
 #include "galaxy/SystemBody.h"
+#include "pigui/PiGui.h"
 #include "ship/GunManager.h"
 #include "ship/PlayerShipController.h"
 #include "ship/ShipViewController.h"
 #include "ship/SupercruiseController.h"
 #include "sound/Sound.h"
+
+#include <algorithm>
+#include <cmath>
+#include <ctime>
 
 WorldView::~WorldView() {}
 
@@ -64,6 +76,7 @@ REGISTER_INPUT_BINDING(WorldView)
 	input->AddActionBinding("BindFixheadingRadial", group, Action{});
 	input->AddActionBinding("BindTargetRadial", group, Action{});
 	input->AddActionBinding("BindDiscoveryScan", group, Action({ SDLK_b }));
+	input->AddActionBinding("BindScreenshotMode", group, Action({ SDLK_F10 }));
 }
 
 void WorldView::InputBinding::RegisterBindings()
@@ -77,6 +90,7 @@ void WorldView::InputBinding::RegisterBindings()
 	AddAction("BindFixheadingRadial");
 	AddAction("BindTargetRadial");
 	discoveryScan = AddAction("BindDiscoveryScan");
+	screenshotMode = AddAction("BindScreenshotMode");
 }
 
 WorldView::WorldView(Game *game) :
@@ -174,6 +188,7 @@ void WorldView::InitObject()
 	m_onIncTimeAccelCon = InputBindings.increaseTimeAcceleration->onPressed.connect(sigc::mem_fun(this, &WorldView::OnRequestTimeAccelInc));
 	m_onDecTimeAccelCon = InputBindings.decreaseTimeAcceleration->onPressed.connect(sigc::mem_fun(this, &WorldView::OnRequestTimeAccelDec));
 	m_onDiscoveryScanCon = InputBindings.discoveryScan->onPressed.connect(sigc::mem_fun(this, &WorldView::OnDiscoveryScan));
+	m_onScreenshotModeCon = InputBindings.screenshotMode->onPressed.connect(sigc::mem_fun(this, &WorldView::OnToggleScreenshotMode));
 }
 
 
@@ -218,9 +233,34 @@ void WorldView::Draw3D()
 	assert(Pi::player);
 	assert(!Pi::player->IsDead());
 
+	if (!m_cameraContext || !m_cameraContext->GetTempFrame().valid())
+		return;
+
 	m_cameraContext->ApplyDrawTransforms(m_renderer);
 
 	m_camera->Draw();
+
+	if (m_screenshotMode) {
+		if (m_weatherEffects)
+			m_weatherEffects->Render(m_renderer);
+
+		if (Pi::player->GetFlightState() != Ship::HYPERSPACE) {
+			m_renderer->SetProjection(matrix4x4f::OrthoFrustum(0, m_renderer->GetWindowWidth(), m_renderer->GetWindowHeight(), 0, 0, 1));
+			m_renderer->SetTransform(matrix4x4f::Identity);
+
+			BuildFrameOccluders(m_cameraContext->GetTempFrame());
+			DrawStarLensFlare();
+			DrawSupercruiseShips();
+		}
+
+		m_cameraContext->EndFrame();
+
+		if (m_ssPendingCapture) {
+			m_ssPendingCapture = false;
+			CaptureScreenshot();
+		}
+		return;
+	}
 
 	// NB: Do any screen space rendering after here:
 	// Things like the cockpit and AR features like hudtrails, space dust etc.
@@ -325,6 +365,25 @@ void WorldView::Update()
 	assert(Pi::player);
 	assert(!Pi::player->IsDead());
 
+	if (m_screenshotMode) {
+		if (Pi::player->IsDead() || Pi::player->GetFlightState() == Ship::HYPERSPACE) {
+			SetScreenshotMode(false);
+		} else {
+			UpdateScreenshotMode();
+			if (m_screenshotMode)
+				return;
+		}
+	}
+
+	if (m_ssBlockEscMenuUntilUp) {
+		if (!Pi::input || !Pi::input->KeyState(SDLK_ESCAPE)) {
+			m_ssBlockEscMenuUntilUp = false;
+			m_ssEscGraceFrames = 2;
+		}
+	} else if (m_ssEscGraceFrames > 0) {
+		--m_ssEscGraceFrames;
+	}
+
 	m_viewController->Update();
 
 	// Hyperjump wide-angle FOV flattening:
@@ -406,6 +465,8 @@ void WorldView::OnSwitchTo()
 
 void WorldView::OnSwitchFrom()
 {
+	if (m_screenshotMode)
+		SetScreenshotMode(false);
 	if (m_viewController)
 		m_viewController->Deactivated();
 	Pi::input->RemoveInputFrame(&InputBindings);
@@ -1799,4 +1860,666 @@ void WorldView::ApplyHyperspaceWarpPostProcess()
 	quad.Add(vector3f(0.0f, float(winH), 0.0f), vector2f(0.0f, 0.0f));
 
 	m_renderer->DrawBuffer(&quad, m_hyperWarpMat.get());
+}
+
+void WorldView::OnToggleScreenshotMode()
+{
+	if (Pi::GetView() != this || !Pi::player || Pi::player->IsDead())
+		return;
+	if (Pi::player->GetFlightState() == Ship::HYPERSPACE)
+		return;
+	// Preserve Ctrl+F10 for ObjectViewerView
+	if (Pi::input && (Pi::input->KeyState(SDLK_LCTRL) || Pi::input->KeyState(SDLK_RCTRL)))
+		return;
+	SetScreenshotMode(!m_screenshotMode);
+}
+
+void WorldView::SetScreenshotMode(bool enable)
+{
+	if (enable == m_screenshotMode)
+		return;
+
+	if (enable) {
+		m_screenshotMode = true;
+		m_ssPendingCapture = false;
+		m_ssHideUI = false;
+		m_ssOrbitMode = false;
+		m_ssIgnoreEscFirstFrame = true;
+		m_ssPrevHDown = false;
+		m_ssPrevPDown = false;
+		m_ssPrevEnterDown = false;
+		m_ssPrevTimeAccel = m_game ? m_game->GetRequestedTimeAccel() : Game::TIMEACCEL_1X;
+		if (m_game)
+			m_game->RequestTimeAccel(Game::TIMEACCEL_PAUSED, true);
+
+		const float defaultFov = Pi::config ? Pi::config->Float("FOVVertical") : 65.0f;
+		m_ssPrevFov = m_cameraContext ? m_cameraContext->GetFovAng() : defaultFov;
+		m_ssFov = Clamp(m_ssPrevFov, 25.0f, 110.0f);
+		m_ssRollDeg = 0.0f;
+
+		if (Pi::player) {
+			Pi::player->SetFlag(Body::FLAG_DRAW_EXCLUDE, false);
+			m_ssCamFrame = Pi::player->GetFrame();
+			const double rad = std::max(Pi::player->GetClipRadius(), 8.0);
+			m_ssMoveSpeed = float(Clamp(rad * 1.5, 5.0, 250.0));
+			m_ssOrbitDist = std::max(rad * 2.5, 25.0);
+			m_ssOrbitYaw = 0.35;
+			m_ssOrbitPitch = 0.25;
+
+			if (shipView && shipView->IsExteriorView() && m_cameraContext) {
+				m_ssCamPos = m_cameraContext->GetCameraPos();
+				m_ssCamOrient = m_cameraContext->GetCameraOrient();
+			} else {
+				const matrix3x3d shipOrient = Pi::player->GetInterpOrient();
+				const vector3d shipPos = Pi::player->GetInterpPosition();
+				m_ssCamPos = shipPos + shipOrient * vector3d(0.0, rad * 0.45, rad * 2.5);
+				const vector3d lookDir = (shipPos - m_ssCamPos).NormalizedSafe();
+				const vector3d upHint = shipOrient.VectorY();
+				const vector3d right = lookDir.Cross(upHint).NormalizedSafe();
+				const vector3d up = right.Cross(lookDir).NormalizedSafe();
+				m_ssCamOrient = matrix3x3d::FromVectors(right, up, -lookDir);
+			}
+			m_ssFreeRefOrient = m_ssCamOrient;
+			m_ssFreeYaw = 0.0;
+			m_ssFreePitch = 0.0;
+		}
+		Sound::PlaySfx("Click", 0.3f, 0.3f, false);
+	} else {
+		m_screenshotMode = false;
+		m_ssPendingCapture = false;
+		if (Pi::player && shipView) {
+			Pi::player->SetFlag(Body::FLAG_DRAW_EXCLUDE, !shipView->IsExteriorView());
+		}
+		if (m_cameraContext) {
+			m_cameraContext->SetFovAng(m_ssPrevFov);
+		}
+		if (Pi::input) {
+			Pi::input->SetCapturingMouse(false);
+		}
+		if (m_game) {
+			m_game->RequestTimeAccel(m_ssPrevTimeAccel, true);
+		}
+		Sound::PlaySfx("Click", 0.3f, 0.3f, false);
+	}
+}
+
+void WorldView::UpdateScreenshotMode()
+{
+	if (!Pi::player || !m_cameraContext)
+		return;
+
+	const float dt = std::max(0.0001f, Pi::GetFrameTime());
+
+	// Handle Esc to exit Screenshot Mode
+	const bool escDown = Pi::input && Pi::input->KeyState(SDLK_ESCAPE);
+	if (m_ssIgnoreEscFirstFrame) {
+		if (!escDown)
+			m_ssIgnoreEscFirstFrame = false;
+	} else if (escDown) {
+		m_ssBlockEscMenuUntilUp = true;
+		SetScreenshotMode(false);
+		return;
+	}
+
+	// Re-anchor camera if player crossed a frame boundary while unpaused
+	const FrameId playerFrame = Pi::player->GetFrame();
+	if (m_ssCamFrame != playerFrame && m_ssCamFrame.valid() && playerFrame.valid()) {
+		matrix4x4d f2p;
+		Frame::GetFrameTransform(m_ssCamFrame, playerFrame, f2p);
+		m_ssCamPos = f2p * m_ssCamPos;
+		m_ssCamOrient = f2p.GetOrient() * m_ssCamOrient;
+		m_ssFreeRefOrient = f2p.GetOrient() * m_ssFreeRefOrient;
+		m_ssCamFrame = playerFrame;
+	}
+
+	const bool wantText = ImGui::GetIO().WantTextInput;
+	const bool hDown = !wantText && Pi::input && Pi::input->KeyState(SDLK_h);
+	if (hDown && !m_ssPrevHDown)
+		m_ssHideUI = !m_ssHideUI;
+	m_ssPrevHDown = hDown;
+
+	const bool pDown = !wantText && Pi::input && Pi::input->KeyState(SDLK_p);
+	if (pDown && !m_ssPrevPDown && m_game) {
+		m_game->RequestTimeAccel(m_game->IsPaused() ? Game::TIMEACCEL_1X : Game::TIMEACCEL_PAUSED, true);
+	}
+	m_ssPrevPDown = pDown;
+
+	const bool enterDown = !wantText && Pi::input &&
+		(Pi::input->KeyState(SDLK_RETURN) || Pi::input->KeyState(SDLK_KP_ENTER));
+	if (enterDown && !m_ssPrevEnterDown)
+		m_ssPendingCapture = true;
+	m_ssPrevEnterDown = enterDown;
+
+	// Mouse look when dragging in viewport (not over ImGui panel)
+	const bool wantMouse = ImGui::GetIO().WantCaptureMouse;
+	const bool shiftHeld = Pi::input && (Pi::input->KeyState(SDLK_LSHIFT) || Pi::input->KeyState(SDLK_RSHIFT));
+	const bool ctrlHeld = Pi::input && (Pi::input->KeyState(SDLK_LCTRL) || Pi::input->KeyState(SDLK_RCTRL));
+
+	if (!wantMouse && Pi::input) {
+		const bool dragLook = Pi::input->MouseButtonState(SDL_BUTTON_RIGHT) || Pi::input->MouseButtonState(SDL_BUTTON_LEFT);
+		if (dragLook) {
+			int m[2];
+			Pi::input->GetMouseMotion(m);
+			const double sens = (shiftHeld ? 0.0007 : 0.0028);
+			if (m_ssOrbitMode) {
+				m_ssOrbitYaw -= double(m[0]) * sens;
+				m_ssOrbitPitch = Clamp(m_ssOrbitPitch + double(m[1]) * sens, -1.45, 1.45);
+			} else {
+				m_ssFreeYaw -= double(m[0]) * sens;
+				m_ssFreePitch = Clamp(m_ssFreePitch - double(m[1]) * sens, -1.535, 1.535);
+			}
+		}
+
+		// Mouse wheel adjusts move speed (Free Fly) or orbit distance (Orbit Ship)
+		const int wheel = int(std::round(ImGui::GetIO().MouseWheel));
+		if (wheel != 0) {
+			if (m_ssOrbitMode) {
+				m_ssOrbitDist = Clamp(m_ssOrbitDist * std::pow(0.85, double(wheel)), 4.0, 1.0e8);
+			} else {
+				m_ssMoveSpeed = Clamp(m_ssMoveSpeed * float(std::pow(1.25, double(wheel))), 0.5f, 1.0e7f);
+			}
+		}
+	}
+
+	if (!wantText && Pi::input) {
+		const double rollRate = 60.0 * double(dt) * (shiftHeld ? 0.35 : 1.0);
+		if (Pi::input->KeyState(SDLK_q)) m_ssRollDeg = Clamp(m_ssRollDeg - float(rollRate), -180.0f, 180.0f);
+		if (Pi::input->KeyState(SDLK_e)) m_ssRollDeg = Clamp(m_ssRollDeg + float(rollRate), -180.0f, 180.0f);
+	}
+
+	if (m_ssOrbitMode) {
+		const vector3d shipPos = Pi::player->GetInterpPosition();
+		const double cy = std::cos(m_ssOrbitYaw), sy = std::sin(m_ssOrbitYaw);
+		const double cp = std::cos(m_ssOrbitPitch), sp = std::sin(m_ssOrbitPitch);
+		const vector3d offset(cp * sy * m_ssOrbitDist, sp * m_ssOrbitDist, cp * cy * m_ssOrbitDist);
+		m_ssCamPos = shipPos + offset;
+		const vector3d lookDir = (-offset).NormalizedSafe();
+		const vector3d worldUp(0.0, 1.0, 0.0);
+		const vector3d right = lookDir.Cross(worldUp).NormalizedSafe();
+		const vector3d up = right.Cross(lookDir).NormalizedSafe();
+		m_ssCamOrient = matrix3x3d::FromVectors(right, up, -lookDir);
+	} else {
+		m_ssCamOrient = m_ssFreeRefOrient * matrix3x3d::RotateY(m_ssFreeYaw) * matrix3x3d::RotateX(m_ssFreePitch);
+		if (!wantText && Pi::input) {
+			const matrix3x3d moveOrient = m_ssCamOrient * matrix3x3d::RotateZ(DEG2RAD(-double(m_ssRollDeg)));
+			const double speedMult = shiftHeld ? 5.0 : (ctrlHeld ? 0.2 : 1.0);
+			const double step = double(m_ssMoveSpeed) * double(dt) * speedMult;
+			vector3d move(0.0);
+			if (Pi::input->KeyState(SDLK_w)) move += -moveOrient.VectorZ();
+			if (Pi::input->KeyState(SDLK_s)) move += moveOrient.VectorZ();
+			if (Pi::input->KeyState(SDLK_d)) move += moveOrient.VectorX();
+			if (Pi::input->KeyState(SDLK_a)) move += -moveOrient.VectorX();
+			if (Pi::input->KeyState(SDLK_SPACE) || Pi::input->KeyState(SDLK_r)) move += moveOrient.VectorY();
+			if (Pi::input->KeyState(SDLK_c) || Pi::input->KeyState(SDLK_f)) move += -moveOrient.VectorY();
+			if (move.LengthSqr() > 1e-8) {
+				m_ssCamPos += move.NormalizedSafe() * step;
+			}
+		}
+	}
+
+	const matrix3x3d finalOrient = m_ssCamOrient * matrix3x3d::RotateZ(DEG2RAD(-double(m_ssRollDeg)));
+	m_cameraContext->SetFovAng(m_ssFov);
+	m_cameraContext->SetCameraFrame(m_ssCamFrame);
+	m_cameraContext->SetCameraPosition(m_ssCamPos);
+	m_cameraContext->SetCameraOrient(finalOrient);
+	m_cameraContext->BeginFrame();
+	m_camera->Update();
+}
+
+void WorldView::BuildScreenshotContext(std::string &outHeader, std::string &outTelemetry) const
+{
+	outHeader.clear();
+	outTelemetry.clear();
+
+	if (!m_game || !m_game->GetSpace() || !Pi::player)
+		return;
+
+	Space *space = m_game->GetSpace();
+	const StarSystem *sys = space->GetStarSystem().Get();
+
+	// Find nearest body for header AND nearest TerrainBody for orbital/surface telemetry
+	const Body *refBody = nullptr;
+	double bestAlt = 1.0e30;
+	const TerrainBody *nearestTerrain = nullptr;
+	double bestTerrainAlt = 1.0e30;
+	for (const Body *b : space->GetBodies()) {
+		if (!b || b->IsDead())
+			continue;
+		if (!b->IsType(ObjectType::TERRAINBODY) && !b->IsType(ObjectType::STAR) && !b->IsType(ObjectType::SPACESTATION))
+			continue;
+		const vector3d rel = b->GetInterpPositionRelTo(m_ssCamFrame) - m_ssCamPos;
+		const double alt = rel.Length() - b->GetClipRadius();
+		if (alt < bestAlt) {
+			bestAlt = alt;
+			refBody = b;
+		}
+		if (b->IsType(ObjectType::TERRAINBODY) && alt < bestTerrainAlt) {
+			bestTerrainAlt = alt;
+			nearestTerrain = static_cast<const TerrainBody *>(b);
+		}
+	}
+
+	// If nearest body is an orbital station, also check if we are within 50x radius of a planet/moon
+	if (nearestTerrain) {
+		const double maxOrbitAlt = std::max(1.0e8, nearestTerrain->GetClipRadius() * 50.0);
+		if (bestTerrainAlt > maxOrbitAlt) {
+			nearestTerrain = nullptr;
+		}
+	}
+
+	if (refBody) {
+		outHeader = refBody->GetLabel();
+	} else {
+		outHeader = Pi::player->GetLabel();
+	}
+	if (sys) {
+		const SystemPath &sp = sys->GetPath();
+		outHeader += fmt::format(", {} ({}, {}, {})", sys->GetName(), sp.sectorX, sp.sectorY, sp.sectorZ);
+	}
+
+	const Time::DateTime dt(m_game->GetTime());
+	std::string timeStr = dt.ToTimeString();
+	if (const size_t dot = timeStr.find('.'); dot != std::string::npos) {
+		timeStr.erase(dot);
+	}
+
+	if (nearestTerrain) {
+		const vector3d camRelBody = nearestTerrain->GetInterpOrientRelTo(m_ssCamFrame).Transpose() *
+			(m_ssCamPos - nearestTerrain->GetInterpPositionRelTo(m_ssCamFrame));
+		const vector3d dir = camRelBody.NormalizedSafe();
+		const double lat = RAD2DEG(std::asin(Clamp(dir.y, -1.0, 1.0)));
+		const double lon = RAD2DEG(std::atan2(dir.z, dir.x));
+		const double surfR = nearestTerrain->GetTerrainHeight(dir);
+		const double altM = std::max(0.0, camRelBody.Length() - surfR);
+		const double srad = std::max(nearestTerrain->GetClipRadius(), 1000.0);
+
+		const std::string stationPrefix = (refBody && refBody->IsType(ObjectType::SPACESTATION))
+			? fmt::format("STATION {}  ", format_distance(std::max(0.0, bestAlt)))
+			: std::string();
+
+		if (altM < std::max(80000.0, srad * 0.15)) {
+			vector3d east, north, up;
+			WeatherSystem::BuildLocalENU(dir, east, north, up);
+			const matrix3x3d camToBody = nearestTerrain->GetInterpOrientRelTo(m_ssCamFrame).Transpose() * m_ssCamOrient;
+			const vector3d fwd = (-camToBody.VectorZ()).NormalizedSafe();
+			const double pitch = RAD2DEG(std::asin(Clamp(fwd.Dot(up), -1.0, 1.0)));
+			double hdg = RAD2DEG(std::atan2(fwd.Dot(east), fwd.Dot(north)));
+			if (hdg < 0.0) hdg += 360.0;
+			outTelemetry = fmt::format(
+				"{}LAT {:+.5f} deg  LON {:+.5f} deg  ALT {}  HDG {:05.1f} deg  PITCH {:+.1f} deg  ROLL {:+.1f} deg  |  {} {}",
+				stationPrefix, lat, lon, format_distance(altM), hdg, pitch, m_ssRollDeg,
+				dt.ToDateString(), timeStr);
+		} else {
+			outTelemetry = fmt::format(
+				"{}ORBIT {}  SUB-LAT {:+.4f} deg  SUB-LON {:+.4f} deg  ALT {}  ROLL {:+.1f} deg  |  {} {}",
+				stationPrefix, nearestTerrain->GetLabel(), lat, lon, format_distance(altM), m_ssRollDeg,
+				dt.ToDateString(), timeStr);
+		}
+	} else {
+		vector3d rootPos = m_ssCamPos;
+		if (m_ssCamFrame.valid()) {
+			matrix4x4d f2r;
+			Frame::GetFrameTransform(m_ssCamFrame, space->GetRootFrame(), f2r);
+			rootPos = f2r * m_ssCamPos;
+		}
+		const double distAu = rootPos.Length() / AU;
+		outTelemetry = fmt::format(
+			"DEEP SPACE  DIST {:.3f} AU  FOV {:.0f} deg  ROLL {:+.1f} deg  |  {} {}",
+			distAu, m_ssFov, m_ssRollDeg,
+			dt.ToDateString(), timeStr);
+	}
+}
+
+void WorldView::CaptureScreenshot()
+{
+	if (!m_renderer || !m_game || !m_game->GetSpace() || !Pi::player)
+		return;
+
+	const int winW = std::max(1, m_renderer->GetWindowWidth());
+	const int winH = std::max(1, m_renderer->GetWindowHeight());
+	const int maxTex = std::max(2048, m_renderer->GetMaxTextureSize());
+
+	int reqW = winW;
+	int reqH = winH;
+	if (m_ssResMode == 0) {
+		const int scales[3] = { 1, 2, 4 };
+		const int sc = scales[Clamp(m_ssScaleIndex, 0, 2)];
+		reqW = winW * sc;
+		reqH = winH * sc;
+	} else {
+		const int presetW[4] = { 1920, 2560, 3840, 7680 };
+		const int presetH[4] = { 1080, 1440, 2160, 4320 };
+		const int idx = Clamp(m_ssPresetIndex, 0, 3);
+		reqW = presetW[idx];
+		reqH = presetH[idx];
+	}
+
+	int capW = reqW;
+	int capH = reqH;
+	ScreenshotOverlay::ClampCaptureDimensions(reqW, reqH, maxTex, capW, capH);
+
+	Graphics::RenderTargetDesc rtDesc(Uint16(capW), Uint16(capH), Graphics::TEXTURE_RGBA_8888, Graphics::TEXTURE_DEPTH, false, 0);
+	std::unique_ptr<Graphics::RenderTarget> rt(m_renderer->CreateRenderTarget(rtDesc));
+	if (!rt) {
+		m_ssLastMsg = "Screenshot capture failed (RenderTarget error)";
+		return;
+	}
+
+	Graphics::RenderTarget *prevRT = m_renderer->GetRenderTarget();
+	const Graphics::ViewportExtents prevVP = m_renderer->GetViewport();
+
+	m_renderer->SetRenderTarget(rt.get());
+	m_renderer->SetViewport({ 0, 0, capW, capH });
+	m_renderer->ClearScreen();
+
+	float znear = 0.0f, zfar = 0.0f;
+	m_renderer->GetNearFarRange(znear, zfar);
+	RefCountedPtr<CameraContext> capCtx(new CameraContext(float(capW), float(capH), m_ssFov, znear, zfar));
+	Camera capCam(capCtx, m_renderer);
+
+	const matrix3x3d finalOrient = m_ssCamOrient * matrix3x3d::RotateZ(DEG2RAD(-double(m_ssRollDeg)));
+	capCtx->SetCameraFrame(m_ssCamFrame);
+	capCtx->SetCameraPosition(m_ssCamPos);
+	capCtx->SetCameraOrient(finalOrient);
+	capCtx->BeginFrame();
+	capCtx->ApplyDrawTransforms(m_renderer);
+	capCam.Update();
+	capCam.Draw();
+
+	struct OrbitalLabelItem {
+		std::string name;
+		int x;
+		int y;
+	};
+	std::vector<OrbitalLabelItem> orbitalLabels;
+	if (m_ssIncludeOrbitalLabels) {
+		const FrameId camTemp = capCtx->GetTempFrame();
+		const matrix4x4f &projMat = capCtx->GetProjectionMatrix();
+		for (const Body *b : m_game->GetSpace()->GetBodies()) {
+			if (!b || b->IsDead())
+				continue;
+			if (!b->IsType(ObjectType::TERRAINBODY) && !b->IsType(ObjectType::STAR) && !b->IsType(ObjectType::SPACESTATION))
+				continue;
+			const vector3d posCam = b->GetInterpPositionRelTo(camTemp);
+			if (posCam.z >= -1.0 || posCam.Length() <= b->GetClipRadius() * 1.05)
+				continue;
+			const vector3f sp = Graphics::ProjectToScreen(vector3f(posCam), projMat);
+			const int sx = int(std::round(sp.x * float(capW)));
+			const int sy = int(std::round((1.0f - sp.y) * float(capH)));
+			if (sx < 16 || sx > capW - 80 || sy < 16 || sy > capH - 24)
+				continue;
+			bool overlap = false;
+			for (const auto &existing : orbitalLabels) {
+				if (std::abs(existing.x - sx) < 90 && std::abs(existing.y - sy) < 22) {
+					overlap = true;
+					break;
+				}
+			}
+			if (!overlap)
+				orbitalLabels.push_back({ b->GetLabel(), sx, sy });
+		}
+	}
+
+	capCtx->EndFrame();
+
+	Graphics::ScreendumpState sd;
+	const bool okRead = m_renderer->ScreendumpRenderTarget(rt.get(), sd);
+
+	m_renderer->SetRenderTarget(prevRT);
+	m_renderer->SetViewport(prevVP);
+	m_cameraContext->ApplyDrawTransforms(m_renderer);
+
+	if (!okRead) {
+		m_ssLastMsg = "Screenshot capture failed (readback error)";
+		return;
+	}
+
+	std::string headerText, teleText;
+	BuildScreenshotContext(headerText, teleText);
+	const double scaleFactor = double(capH) / double(std::max(1, winH));
+
+	if (m_ssIncludeOrbitalLabels) {
+		const int orbFontPx = std::max(11, int(std::round(13.0 * scaleFactor)));
+		for (const auto &item : orbitalLabels) {
+			ScreenshotOverlay::DrawOrbitalLabel(sd, item.name, item.x, item.y, orbFontPx, 200, 225, 255);
+		}
+	}
+
+	if (m_ssIncludeLabel && !headerText.empty()) {
+		const int margin = std::max(12, int(std::round(20.0 * scaleFactor)));
+		const int fontPx = std::max(16, int(std::round(24.0 * scaleFactor)));
+		ScreenshotOverlay::DrawText(sd, headerText, margin, margin, fontPx, 245, 248, 255, false);
+	}
+
+	if (m_ssIncludeTelemetry && !teleText.empty()) {
+		const int marginX = std::max(12, int(std::round(20.0 * scaleFactor)));
+		const int fontPx = std::max(11, int(std::round(14.0 * scaleFactor)));
+		const int topY = std::max(8, capH - int(std::round(28.0 * scaleFactor)));
+		ScreenshotOverlay::DrawTelemetryFooter(sd, teleText, marginX, topY, fontPx);
+	}
+
+	if (m_ssIncludeLogo) {
+		const int logoH = std::max(16, int(std::round(double(capH) / 5.0)));
+		const int pad = std::max(12, int(std::round(double(capH) * 0.025)));
+		ScreenshotOverlay::DrawLogo(sd, logoH, pad);
+	}
+
+	char buf[256];
+	const time_t now = time(0);
+	struct tm *_tm = localtime(&now);
+	strftime(buf, sizeof(buf), "photo-%Y%m%d-%H%M%S", _tm);
+	const std::string fname = fmt::format("{}-{}x{}.png", buf, capW, capH);
+	write_screenshot(sd, fname.c_str());
+	m_ssLastMsg = fmt::format("Saved screenshots/{} ({}x{})", fname, capW, capH);
+	Sound::PlaySfx("OK", 0.3f, 0.3f, false);
+}
+
+void WorldView::DrawUIContents()
+{
+	if (!m_screenshotMode || !m_renderer || !m_game || !m_game->GetSpace())
+		return;
+
+	const float winW = float(std::max(1, m_renderer->GetWindowWidth()));
+	const float winH = float(std::max(1, m_renderer->GetWindowHeight()));
+	ImDrawList *bg = ImGui::GetBackgroundDrawList();
+
+	std::string headerText, teleText;
+	BuildScreenshotContext(headerText, teleText);
+
+	if (m_ssIncludeOrbitalLabels && m_cameraContext) {
+		const FrameId camParent = m_cameraContext->GetCameraFrame();
+		if (camParent.valid()) {
+			std::vector<ImVec2> usedPositions;
+			for (const Body *b : m_game->GetSpace()->GetBodies()) {
+				if (!b || b->IsDead())
+					continue;
+				if (!b->IsType(ObjectType::TERRAINBODY) && !b->IsType(ObjectType::STAR) && !b->IsType(ObjectType::SPACESTATION))
+					continue;
+				const vector3d relCam = (b->GetInterpPositionRelTo(camParent) - m_cameraContext->GetCameraPos()) * m_cameraContext->GetCameraOrient();
+				if (relCam.z >= -1.0 || relCam.Length() <= b->GetClipRadius() * 1.05)
+					continue;
+				const vector3d sp = CameraSpaceToScreenSpace(relCam);
+				if (sp.z > 0.0 || sp.x < 16.0 || sp.x > winW - 80.0 || sp.y < 16.0 || sp.y > winH - 24.0)
+					continue;
+				bool overlap = false;
+				for (const ImVec2 &up : usedPositions) {
+					if (std::abs(up.x - float(sp.x)) < 90.0f && std::abs(up.y - float(sp.y)) < 22.0f) {
+						overlap = true;
+						break;
+					}
+				}
+				if (!overlap) {
+					usedPositions.emplace_back(float(sp.x), float(sp.y));
+					const ImVec2 pt(float(sp.x), float(sp.y));
+					bg->AddRectFilled(ImVec2(pt.x - 2, pt.y - 2), ImVec2(pt.x + 2, pt.y + 2), IM_COL32(200, 225, 255, 235));
+					bg->AddLine(ImVec2(pt.x + 4, pt.y), ImVec2(pt.x + 12, pt.y), IM_COL32(200, 225, 255, 190), 1.0f);
+					bg->AddText(ImVec2(pt.x + 16, pt.y - 7), IM_COL32(0, 0, 0, 210), b->GetLabel().c_str());
+					bg->AddText(ImVec2(pt.x + 15, pt.y - 8), IM_COL32(200, 225, 255, 255), b->GetLabel().c_str());
+				}
+			}
+		}
+	}
+
+	if (m_ssIncludeLabel && !headerText.empty()) {
+		bg->AddText(nullptr, 22.0f, ImVec2(21.0f, 21.0f), IM_COL32(0, 0, 0, 210), headerText.c_str());
+		bg->AddText(nullptr, 22.0f, ImVec2(20.0f, 20.0f), IM_COL32(245, 248, 255, 255), headerText.c_str());
+	}
+
+	if (m_ssIncludeTelemetry && !teleText.empty()) {
+		const float baseY = winH - 28.0f;
+		const float iconSz = 12.0f;
+		const float cell = 3.0f;
+		const float gap = 1.5f;
+		for (int r = 0; r < 3; ++r) {
+			for (int c = 0; c < 3; ++c) {
+				const float cx = 20.0f + float(c) * (cell + gap);
+				const float cy = baseY + 1.0f + float(r) * (cell + gap);
+				const bool accent = (r == 1 && c == 1) || (r == 2 && c == 2);
+				bg->AddRectFilled(ImVec2(cx + 1.0f, cy + 1.0f), ImVec2(cx + cell + 1.0f, cy + cell + 1.0f), IM_COL32(0, 0, 0, 190));
+				bg->AddRectFilled(ImVec2(cx, cy), ImVec2(cx + cell, cy + cell),
+					accent ? IM_COL32(115, 215, 255, 235) : IM_COL32(215, 224, 238, 235));
+			}
+		}
+		const float tx = 20.0f + iconSz + 8.0f;
+		bg->AddText(nullptr, 14.0f, ImVec2(tx + 1.0f, baseY + 1.0f), IM_COL32(0, 0, 0, 210), teleText.c_str());
+		bg->AddText(nullptr, 14.0f, ImVec2(tx, baseY), IM_COL32(215, 224, 238, 255), teleText.c_str());
+	}
+
+	if (m_ssIncludeLogo) {
+		const int logoH = std::max(16, int(std::round(winH / 5.0f)));
+		const int logoW = logoH;
+		if (!m_ssLogoTex || std::abs(m_ssLogoTexH - logoH) > 4) {
+			const std::string svgPath = FileSystem::JoinPathBelow(FileSystem::GetDataDir(), "icons/logo.svg");
+			m_ssLogoTex = reinterpret_cast<void *>(PiGui::RenderSVG(m_renderer, svgPath, logoW, logoH));
+			m_ssLogoTexH = logoH;
+		}
+		if (m_ssLogoTex) {
+			const float pad = std::max(12.0f, winH * 0.025f);
+			const ImVec2 p0(winW - pad - float(logoW), winH - pad - float(logoH));
+			const ImVec2 p1(winW - pad, winH - pad);
+			bg->AddImage(reinterpret_cast<ImTextureID>(m_ssLogoTex), p0, p1);
+		}
+	}
+
+	if (m_ssHideUI)
+		return;
+
+	const float panelW = 310.0f;
+	ImGui::SetNextWindowPos(ImVec2(winW - panelW - 14.0f, 14.0f), ImGuiCond_FirstUseEver);
+	ImGui::SetNextWindowSize(ImVec2(panelW, 0.0f), ImGuiCond_Always);
+	if (ImGui::Begin("Screenshot Mode##WorldViewPhoto", nullptr, ImGuiWindowFlags_NoResize)) {
+		const bool paused = m_game->IsPaused();
+		if (ImGui::Button(paused ? "Resume World [P]" : "Pause World [P]", ImVec2(-1, 0))) {
+			m_game->RequestTimeAccel(paused ? Game::TIMEACCEL_1X : Game::TIMEACCEL_PAUSED, true);
+		}
+
+		ImGui::Separator();
+		ImGui::TextUnformatted("Camera");
+		if (ImGui::RadioButton("Free Fly", !m_ssOrbitMode)) {
+			if (m_ssOrbitMode) {
+				m_ssOrbitMode = false;
+				m_ssFreeRefOrient = m_ssCamOrient;
+				m_ssFreeYaw = 0.0;
+				m_ssFreePitch = 0.0;
+			}
+		}
+		ImGui::SameLine();
+		if (ImGui::RadioButton("Orbit Ship", m_ssOrbitMode)) {
+			m_ssOrbitMode = true;
+			if (Pi::player) {
+				const vector3d rel = m_ssCamPos - Pi::player->GetInterpPosition();
+				m_ssOrbitDist = std::max(4.0, rel.Length());
+				m_ssOrbitYaw = std::atan2(rel.x, rel.z);
+				m_ssOrbitPitch = std::asin(Clamp(rel.y / m_ssOrbitDist, -0.98, 0.98));
+			}
+		}
+
+		if (m_ssOrbitMode) {
+			float distF = float(m_ssOrbitDist);
+			if (ImGui::SliderFloat("Orbit Dist (m)", &distF, 4.0f, 50000.0f, "%.1f", ImGuiSliderFlags_Logarithmic)) {
+				m_ssOrbitDist = double(distF);
+			}
+		} else {
+			ImGui::SliderFloat("Fly Speed (m/s)", &m_ssMoveSpeed, 0.5f, 100000.0f, "%.1f", ImGuiSliderFlags_Logarithmic);
+		}
+		ImGui::SliderFloat("FOV (deg)", &m_ssFov, 25.0f, 110.0f, "%.1f");
+		ImGui::SliderFloat("Roll (deg)", &m_ssRollDeg, -180.0f, 180.0f, "%.1f");
+
+		if (ImGui::Button("Reset Roll"))
+			m_ssRollDeg = 0.0f;
+		ImGui::SameLine();
+		if (ImGui::Button("Reset to Ship") && Pi::player) {
+			const double rad = std::max(Pi::player->GetClipRadius(), 8.0);
+			const matrix3x3d shipOrient = Pi::player->GetInterpOrient();
+			const vector3d shipPos = Pi::player->GetInterpPosition();
+			m_ssCamPos = shipPos + shipOrient * vector3d(0.0, rad * 0.45, rad * 2.5);
+			const vector3d lookDir = (shipPos - m_ssCamPos).NormalizedSafe();
+			const vector3d right = lookDir.Cross(shipOrient.VectorY()).NormalizedSafe();
+			const vector3d up = right.Cross(lookDir).NormalizedSafe();
+			m_ssCamOrient = matrix3x3d::FromVectors(right, up, -lookDir);
+			m_ssFreeRefOrient = m_ssCamOrient;
+			m_ssFreeYaw = 0.0;
+			m_ssFreePitch = 0.0;
+			m_ssRollDeg = 0.0f;
+		}
+
+		ImGui::Separator();
+		ImGui::TextUnformatted("Output Resolution");
+		ImGui::RadioButton("Scale", &m_ssResMode, 0);
+		ImGui::SameLine();
+		ImGui::RadioButton("Preset", &m_ssResMode, 1);
+
+		const int maxTex = std::max(2048, m_renderer->GetMaxTextureSize());
+		int reqW = int(winW), reqH = int(winH);
+		if (m_ssResMode == 0) {
+			ImGui::RadioButton("1x", &m_ssScaleIndex, 0);
+			ImGui::SameLine();
+			ImGui::RadioButton("2x", &m_ssScaleIndex, 1);
+			ImGui::SameLine();
+			ImGui::RadioButton("4x", &m_ssScaleIndex, 2);
+			const int scales[3] = { 1, 2, 4 };
+			reqW = int(winW) * scales[Clamp(m_ssScaleIndex, 0, 2)];
+			reqH = int(winH) * scales[Clamp(m_ssScaleIndex, 0, 2)];
+		} else {
+			ImGui::RadioButton("1080p", &m_ssPresetIndex, 0);
+			ImGui::SameLine();
+			ImGui::RadioButton("1440p", &m_ssPresetIndex, 1);
+			ImGui::SameLine();
+			ImGui::RadioButton("4K", &m_ssPresetIndex, 2);
+			ImGui::SameLine();
+			ImGui::RadioButton("8K", &m_ssPresetIndex, 3);
+			const int pw[4] = { 1920, 2560, 3840, 7680 };
+			const int ph[4] = { 1080, 1440, 2160, 4320 };
+			reqW = pw[Clamp(m_ssPresetIndex, 0, 3)];
+			reqH = ph[Clamp(m_ssPresetIndex, 0, 3)];
+		}
+		int outW = reqW, outH = reqH;
+		ScreenshotOverlay::ClampCaptureDimensions(reqW, reqH, maxTex, outW, outH);
+		ImGui::TextDisabled("Output: %dx%d", outW, outH);
+
+		ImGui::Separator();
+		ImGui::TextUnformatted("Text Overlays");
+		ImGui::Checkbox("Body & System Header", &m_ssIncludeLabel);
+		ImGui::Checkbox("Telemetry Footer", &m_ssIncludeTelemetry);
+		ImGui::Checkbox("Orbital Body Labels", &m_ssIncludeOrbitalLabels);
+		ImGui::Checkbox("Game Logo", &m_ssIncludeLogo);
+
+		ImGui::Separator();
+		if (ImGui::Button("Capture Screenshot [Enter]", ImVec2(-1, 0))) {
+			m_ssPendingCapture = true;
+		}
+		if (ImGui::Button("Hide UI [H]")) {
+			m_ssHideUI = true;
+		}
+		ImGui::SameLine();
+		if (ImGui::Button("Exit [F10 / Esc]")) {
+			SetScreenshotMode(false);
+		}
+		if (!m_ssLastMsg.empty()) {
+			ImGui::TextWrapped("%s", m_ssLastMsg.c_str());
+		}
+		ImGui::Separator();
+		ImGui::TextDisabled("WASD/Space/C: Move  |  Q/E: Roll\nRMB/LMB Drag: Look  |  Wheel: Speed/Dist");
+	}
+	ImGui::End();
 }

@@ -280,6 +280,25 @@ static int l_systemview_atlas_view_pixel_per_unit(lua_State *l)
 	return 1;
 }
 
+static int l_systemview_project_body_offset(lua_State *l)
+{
+	SystemView *sv = LuaObject<SystemView>::CheckFromLua(1);
+	SystemBody *sbody = LuaObject<SystemBody>::GetFromLua(2);
+	const double ox = LuaPull<double>(l, 3);
+	const double oy = LuaPull<double>(l, 4);
+	const double oz = LuaPull<double>(l, 5);
+	const bool rotating = lua_toboolean(l, 6) != 0;
+
+	vector3f screenPos;
+	if (sv->GetMap()->ProjectBodyOffset(sbody, vector3d(ox, oy, oz), rotating, screenPos)) {
+		lua_pushboolean(l, true);
+		LuaPush(l, vector2d(screenPos.x, screenPos.y));
+		return 2;
+	}
+	lua_pushboolean(l, false);
+	return 1;
+}
+
 static int l_systemview_get_display_mode(lua_State *l)
 {
 	SystemView *sv = LuaObject<SystemView>::CheckFromLua(1);
@@ -392,6 +411,7 @@ void LuaObject<SystemView>::RegisterClass()
 		{ "GetSystem", l_systemview_get_system },
 		{ "ClearSelectedObject", l_systemview_clear_selected_object },
 		{ "GetProjectedGrouped", l_systemview_get_projected_grouped },
+		{ "ProjectBodyOffset", l_systemview_project_body_offset },
 		{ "GetSelectedObject", l_systemview_get_selected_object },
 		{ "GetOrbitPlannerStartTime", l_systemview_get_orbit_planner_start_time },
 		{ "GetOrbitPlannerTime", l_systemview_get_orbit_planner_time },

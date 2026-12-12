@@ -32,6 +32,16 @@ local utils           = require 'utils'
 ---@field route_to SystemPath?
 ---@field commodity string?
 ---@field note string?
+---@field label string?
+---@field favorite boolean?
+---@field isHome boolean?
+---@field kind string?
+---@field offset table?
+---@field rotating boolean?
+---@field lat number?
+---@field lon number?
+---@field alt number?
+---@field isSurface boolean?
 
 local PlayerState = {}
 
@@ -39,6 +49,8 @@ local PlayerState = {}
 ---@type table<BookmarkID, SystemBookmark>
 local bookmarks = {}
 local bookmarkIdx = 0
+---@type table<string, boolean>
+local systemFavorites = {}
 
 -- Store player financial status:
 local finances = {
@@ -146,6 +158,81 @@ end
 -- Return an iterable table of bookmarks
 function PlayerState.GetBookmarks()
 	return bookmarks
+end
+
+-- Function: GetSystemKey
+--
+-- Return a stable string key for the star system of a SystemPath
+---@param path SystemPath
+---@return string?
+function PlayerState.GetSystemKey(path)
+	if not path then return nil end
+	return "{sectorX}.{sectorY}.{sectorZ}.{systemIndex}" % path
+end
+
+-- Function: IsSystemFavorite
+--
+-- Return whether a star system is starred as favorite
+---@param path SystemPath
+---@return boolean
+function PlayerState.IsSystemFavorite(path)
+	local key = PlayerState.GetSystemKey(path)
+	return key ~= nil and systemFavorites[key] == true
+end
+
+-- Function: SetSystemFavorite
+--
+-- Set favorite status for a star system
+---@param path SystemPath
+---@param isFav boolean
+function PlayerState.SetSystemFavorite(path, isFav)
+	local key = PlayerState.GetSystemKey(path)
+	if not key then return end
+	if isFav then
+		systemFavorites[key] = true
+	else
+		systemFavorites[key] = nil
+	end
+	Event.Queue("onBookmarkChanged", key, nil)
+end
+
+-- Function: ToggleSystemFavorite
+--
+-- Toggle favorite status for a star system
+---@param path SystemPath
+---@return boolean
+function PlayerState.ToggleSystemFavorite(path)
+	local nextState = not PlayerState.IsSystemFavorite(path)
+	PlayerState.SetSystemFavorite(path, nextState)
+	return nextState
+end
+
+-- Function: ToggleBookmarkFavorite
+--
+-- Toggle favorite status on an individual bookmark
+---@param id BookmarkID
+---@return boolean
+function PlayerState.ToggleBookmarkFavorite(id)
+	local bookmark = bookmarks[id]
+	if not bookmark then return false end
+	bookmark.favorite = not (bookmark.favorite == true)
+	Event.Queue("onBookmarkChanged", id, bookmark)
+	return bookmark.favorite
+end
+
+-- Function: FindBookmarkByPath
+--
+-- Find the first non-position, non-route bookmark matching a SystemPath
+---@param path SystemPath
+---@return BookmarkID?, SystemBookmark?
+function PlayerState.FindBookmarkByPath(path)
+	if not path then return nil, nil end
+	for id, b in pairs(bookmarks) do
+		if b and b.path == path and b.kind ~= "POSITION" and not b.route_to then
+			return id, b
+		end
+	end
+	return nil, nil
 end
 
 --=============================================================================
@@ -391,6 +478,7 @@ end
 local function onGameEnd()
 	bookmarkIdx = 0
 	bookmarks = {}
+	systemFavorites = {}
 	finances.cash = 0
 
 	crime_record = setmetatable({}, automagic_record)
@@ -402,6 +490,7 @@ local function serialize()
 	local data = {
 		bookmarkIdx = bookmarkIdx,
 		bookmarks = bookmarks,
+		systemFavorites = systemFavorites,
 		finances = finances,
 		crime_record = crime_record,
 		past_record = past_record,
@@ -413,7 +502,8 @@ end
 ---@param data table
 local function unserialize(data)
 	bookmarkIdx = data.bookmarkIdx
-	bookmarks = data.bookmarks
+	bookmarks = data.bookmarks or {}
+	systemFavorites = data.systemFavorites or {}
 	finances = data.finances
 
 	crime_record = setmetatable(data.crime_record, automagic_record)

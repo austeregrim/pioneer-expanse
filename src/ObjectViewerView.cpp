@@ -14,6 +14,7 @@
 #include "Planet.h"
 #include "Player.h"
 #include "PngWriter.h"
+#include "ScreenshotOverlay.h"
 #include "SectorView.h"
 #include "Space.h"
 #include "SpaceStation.h"
@@ -36,15 +37,10 @@
 #include "graphics/TextureBuilder.h"
 #include "graphics/VertexArray.h"
 #include "imgui/imgui.h"
-#include "nanosvg/nanosvg.h"
-#include "nanosvg/nanosvgrast.h"
 #include "pigui/LuaPiGui.h"
 #include "planet/WeatherSystem.h"
 #include "profiler/Profiler.h"
 #include "utils.h"
-
-#include <ft2build.h>
-#include FT_FREETYPE_H
 
 #include <algorithm>
 #include <cmath>
@@ -123,142 +119,6 @@ namespace {
 			}
 		}
 	};
-
-	static void BlendPixelRGB(Uint8 *dst, Uint8 r, Uint8 g, Uint8 b, Uint8 alpha)
-	{
-		if (alpha == 0)
-			return;
-		const uint32_t a = alpha;
-		const uint32_t inv = 255 - a;
-		dst[0] = Uint8((dst[0] * inv + r * a) / 255);
-		dst[1] = Uint8((dst[1] * inv + g * a) / 255);
-		dst[2] = Uint8((dst[2] * inv + b * a) / 255);
-	}
-
-	static void DrawTextToScreendump(
-		Graphics::ScreendumpState &sd,
-		const std::string &text,
-		int startX,
-		int topY,
-		int pixelSize,
-		Uint8 r,
-		Uint8 g,
-		Uint8 b)
-	{
-		if (text.empty() || !sd.pixels || sd.width <= 0 || sd.height <= 0)
-			return;
-
-		static RefCountedPtr<FileSystem::FileData> s_fontData;
-		static FT_Library s_ftLib = nullptr;
-		static FT_Face s_ftFace = nullptr;
-		static bool s_ftInitTried = false;
-
-		if (!s_ftInitTried) {
-			s_ftInitTried = true;
-			s_fontData = FileSystem::gameDataFiles.ReadFile("fonts/PionilliumText22L-Medium.ttf");
-			if (s_fontData && FT_Init_FreeType(&s_ftLib) == 0) {
-				if (FT_New_Memory_Face(s_ftLib,
-						reinterpret_cast<const FT_Byte *>(s_fontData->GetData()),
-						FT_Long(s_fontData->GetSize()), 0, &s_ftFace) != 0) {
-					s_ftFace = nullptr;
-				}
-			}
-		}
-		if (!s_ftFace)
-			return;
-
-		FT_Set_Pixel_Sizes(s_ftFace, 0, FT_UInt(std::max(8, pixelSize)));
-		const int baselineTopY = topY + int(s_ftFace->size->metrics.ascender >> 6);
-		const int shadowOffset = std::max(1, pixelSize / 14);
-
-		int penX = startX;
-		for (unsigned char ch : text) {
-			if (FT_Load_Char(s_ftFace, ch, FT_LOAD_RENDER) != 0)
-				continue;
-
-			const FT_GlyphSlot slot = s_ftFace->glyph;
-			const FT_Bitmap &bmp = slot->bitmap;
-			const int gx0 = penX + slot->bitmap_left;
-			const int gy0 = baselineTopY - slot->bitmap_top;
-
-			// Drop shadow pass + foreground pass (ScreendumpState is bottom-up RGB)
-			for (int pass = 0; pass < 2; ++pass) {
-				const int ox = (pass == 0) ? shadowOffset : 0;
-				const int oy = (pass == 0) ? shadowOffset : 0;
-				const Uint8 cr = (pass == 0) ? 0 : r;
-				const Uint8 cg = (pass == 0) ? 0 : g;
-				const Uint8 cb = (pass == 0) ? 0 : b;
-				const int alphaScale = (pass == 0) ? 210 : 255;
-
-				for (unsigned int row = 0; row < bmp.rows; ++row) {
-					const int imgTopY = gy0 + int(row) + oy;
-					if (imgTopY < 0 || imgTopY >= int(sd.height))
-						continue;
-					const int bufY = (int(sd.height) - 1) - imgTopY;
-					const Uint8 *srcRow = bmp.buffer + row * bmp.pitch;
-					Uint8 *dstRow = sd.pixels.get() + size_t(bufY) * size_t(sd.stride);
-
-					for (unsigned int col = 0; col < bmp.width; ++col) {
-						const int imgX = gx0 + int(col) + ox;
-						if (imgX < 0 || imgX >= int(sd.width))
-							continue;
-						const Uint8 a = Uint8((uint32_t(srcRow[col]) * uint32_t(alphaScale)) / 255u);
-						BlendPixelRGB(dstRow + imgX * sd.bpp, cr, cg, cb, a);
-					}
-				}
-			}
-
-			penX += int(slot->advance.x >> 6);
-		}
-	}
-
-	static void DrawLogoToScreendump(Graphics::ScreendumpState &sd, int targetHeight, int padding)
-	{
-		if (!sd.pixels || sd.width <= 0 || sd.height <= 0 || targetHeight <= 0)
-			return;
-
-		const std::string svgPath = FileSystem::JoinPathBelow(FileSystem::GetDataDir(), "icons/logo.svg");
-		NSVGimage *image = nsvgParseFromFile(svgPath.c_str(), "px", 96.0f);
-		if (!image)
-			return;
-
-		const float srcH = std::max(1.0f, image->height);
-		const float srcW = std::max(1.0f, image->width);
-		const float scale = float(targetHeight) / srcH;
-		const int logoH = std::max(1, targetHeight);
-		const int logoW = std::max(1, int(std::round(srcW * scale)));
-
-		NSVGrasterizer *rast = nsvgCreateRasterizer();
-		if (!rast) {
-			nsvgDelete(image);
-			return;
-		}
-
-		std::vector<Uint8> rgba(size_t(logoW) * size_t(logoH) * 4, 0);
-		nsvgRasterize(rast, image, 0.0f, 0.0f, scale, rgba.data(), logoW, logoH, logoW * 4);
-		nsvgDeleteRasterizer(rast);
-		nsvgDelete(image);
-
-		const int dstX0 = int(sd.width) - padding - logoW;
-		const int dstY0 = int(sd.height) - padding - logoH;
-
-		for (int row = 0; row < logoH; ++row) {
-			const int imgTopY = dstY0 + row;
-			if (imgTopY < 0 || imgTopY >= int(sd.height))
-				continue;
-			const int bufY = (int(sd.height) - 1) - imgTopY;
-			const Uint8 *srcRow = rgba.data() + size_t(row) * size_t(logoW) * 4;
-			Uint8 *dstRow = sd.pixels.get() + size_t(bufY) * size_t(sd.stride);
-
-			for (int col = 0; col < logoW; ++col) {
-				const int imgX = dstX0 + col;
-				if (imgX < 0 || imgX >= int(sd.width))
-					continue;
-				const Uint8 *px = srcRow + size_t(col) * 4;
-				BlendPixelRGB(dstRow + imgX * sd.bpp, px[0], px[1], px[2], px[3]);
-			}
-		}
-	}
 
 	static double GetOrbitRefRadius(const Body *body, const SystemBody *sbody)
 	{
@@ -1013,7 +873,7 @@ void ObjectViewerView::Draw3D()
 					}
 					const int margin = std::max(12, int(std::round(20.0 * scaleFactor)));
 					const int fontPx = std::max(16, int(std::round(24.0 * scaleFactor)));
-					DrawTextToScreendump(sd, labelText, margin, margin, fontPx, 245, 248, 255);
+					ScreenshotOverlay::DrawText(sd, labelText, margin, margin, fontPx, 245, 248, 255);
 				}
 
 				if (m_ssIncludeTelemetry) {
@@ -1037,13 +897,13 @@ void ObjectViewerView::Draw3D()
 					const int marginX = std::max(12, int(std::round(20.0 * scaleFactor)));
 					const int fontPx = std::max(11, int(std::round(14.0 * scaleFactor)));
 					const int topY = std::max(8, capH - int(std::round(28.0 * scaleFactor)));
-					DrawTextToScreendump(sd, teleText, marginX, topY, fontPx, 215, 224, 238);
+					ScreenshotOverlay::DrawTelemetryFooter(sd, teleText, marginX, topY, fontPx);
 				}
 
 				if (m_ssIncludeLogo) {
 					const int logoH = std::max(16, int(std::round(double(capH) / 5.0)));
 					const int pad = std::max(12, int(std::round(double(capH) * 0.025)));
-					DrawLogoToScreendump(sd, logoH, pad);
+					ScreenshotOverlay::DrawLogo(sd, logoH, pad);
 				}
 
 				char buf[256];

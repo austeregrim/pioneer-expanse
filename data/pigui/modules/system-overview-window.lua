@@ -40,7 +40,7 @@ function SystemOverviewWidget:Constructor()
 	self.shouldShowStations = false
 	self.shouldShowMoons = false
 	self.shouldAllowShips = false
-	self.shouldShowShips = true
+	self.shouldShowShips = false
 	self.focusSearchResults = false
 	self.visible = false
 	self.filterText = ""
@@ -205,7 +205,7 @@ function SystemOverviewWidget:renderEntry(entry, indent)
 			ui.icon(icons.spacestation, style.bodyIconSize, colors.font)
 			ui.sameLine(0,0.01)
 		end
-		if (entry.has_ships or entry.has_hidden_ships) and self.shouldAllowShips and (not self.shouldShowShips or entry.has_hidden_ships or not entry.children_visible) then
+		if (entry.has_ships or entry.has_hidden_ships) and self.shouldAllowShips and (not self.shouldShowShips or entry.has_hidden_ships or not entry.selected) then
 			ui.icon(icons.ship, style.bodyIconSize, colors.font)
 			ui.sameLine(0,0.01)
 		end
@@ -236,7 +236,11 @@ function SystemOverviewWidget:showEntry(entry, indent, sortFunction)
 	local isVisible = entry.children_visible and not self.focusSearchResults
 	table.sort(entry.children, sortFunction)
 	for _, v in pairs(entry.children) do
-		if v.visible or isVisible then
+		if v.isShip then
+			if v.visible or (entry.selected and not self.focusSearchResults) then
+				self:showEntry(v, indent + 1, sortFunction)
+			end
+		elseif v.visible or isVisible then
 			self:showEntry(v, indent + 1, sortFunction)
 		end
 	end
@@ -370,7 +374,10 @@ function SystemOverviewWidget:display(system, root, selected)
 
 			for _, ship in ipairs(Space.GetBodies("Ship")) do
 				if ship and ship ~= player and ship:exists() then
-					local naturallyVisible = player.CanSeeShip and player:CanSeeShip(ship) or false
+					local dockedStation = (ship.IsDocked and ship:IsDocked()) and ship:GetDockedWith() or nil
+					local hasDockedStation = dockedStation and dockedStation:exists() or false
+					local dockedManifestVisible = hasDockedStation and (not ship.GetTransponder or ship:GetTransponder())
+					local naturallyVisible = (player.CanSeeShip and player:CanSeeShip(ship)) or dockedManifestVisible or false
 					if naturallyVisible or debugShowAll then
 						local isDebugOnly = not naturallyVisible
 						local label = ship:GetLabel() or "SHIP"
@@ -381,7 +388,7 @@ function SystemOverviewWidget:display(system, root, selected)
 						local matchesFilter = (not filterLower) or (string.find(label:lower(), filterLower, 1, true) ~= nil)
 						local shipVisible = isSelected or (matchesFilter and (self.shouldShowShips or self.focusSearchResults))
 
-						local parentEntry, dockedStation = resolveShipParentEntry(ship, tree, sbodyToEntry)
+						local parentEntry, resolvedDocked = resolveShipParentEntry(ship, tree, sbodyToEntry)
 						parentEntry.has_ships = true
 						local anc = parentEntry
 						while anc and not anc.visible do
@@ -391,8 +398,8 @@ function SystemOverviewWidget:display(system, root, selected)
 							end
 						end
 
-						if shipVisible then
-							if isSelected or self.focusSearchResults then
+						if (not self.focusSearchResults) or matchesFilter or isSelected then
+							if shipVisible and (isSelected or self.focusSearchResults) then
 								local p = parentEntry
 								while p do
 									p.visible = true
@@ -404,12 +411,12 @@ function SystemOverviewWidget:display(system, root, selected)
 								isShip = true,
 								ship = ship,
 								body = ship,
-								dockedStation = dockedStation,
+								dockedStation = resolvedDocked,
 								label = label,
 								isDebugOnly = isDebugOnly,
 								parent = parentEntry,
 								children = {},
-								visible = true,
+								visible = shipVisible,
 								children_visible = isSelected,
 								selected = isSelected,
 							}

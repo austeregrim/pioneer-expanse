@@ -40,10 +40,14 @@ local SystemPath      = package.core['SystemPath']
 local CAPTAIN_SIGNING_BONUS        = 1500
 local FERRY_BASE_FEE               = 250
 local FERRY_PER_LY_FEE             = 180
-local MAX_LOG_ENTRIES              = 80
+local MAX_LOG_ENTRIES              = 240
+local MAX_CREW_COMMS               = 80
 local TICK_INTERVAL_SEC            = 2
 local WAGE_PERIOD_SEC              = 604800 -- 7 days (matches CrewContracts)
 local MAX_PAYROLL_PERIODS_PER_STEP = 12
+local CREW_DAY_SEC                 = 24 * 3600 -- Normal 24-hour day
+local CREW_MAX_AWAKE_SEC           = 8 * 3600  -- 8-hour work shift before going off-duty
+local CREW_REST_DURATION_SEC       = 16 * 3600 -- 16-hour off-duty rest completing the 24-hour day
 
 local SHIP_SELL_RATIO       = 0.65
 local EQUIP_SELL_RATIO      = 0.80
@@ -69,11 +73,21 @@ local TRADE_SCAN_CATCHUP_MARKETS     = 14
 local MARKET_CACHE_MAX_ENTRIES       = 1500
 local SATURATION_HALF_LIFE_SEC       = 3.5 * 86400
 
-local TRADE_CANDIDATE_COMMS = {
-	"metal_alloys", "precious_metals", "computers", "robots", "medicines",
-	"consumer_goods", "plastics", "grain", "fruit_and_veg", "textiles",
-	"mining_machinery", "industrial_machinery", "liquor", "metal_ore"
-}
+local cachedTradeCandidateComms = nil
+local function getTradeCandidateComms()
+	if cachedTradeCandidateComms then
+		return cachedTradeCandidateComms
+	end
+	local list = {}
+	for cname, comm in pairs(Commodities) do
+		if comm and comm.purchasable ~= false and (comm.price or 0) > 0 then
+			table.insert(list, cname)
+		end
+	end
+	table.sort(list)
+	cachedTradeCandidateComms = list
+	return cachedTradeCandidateComms
+end
 
 ---@class PlayerFleet
 local PlayerFleet = {}
@@ -99,8 +113,26 @@ local fleetState = {
 	tradeBudget = 50000,
 	totalProfit = 0,
 	logs = {},
+	crewComms = {},
 	marketSaturation = {},
 }
+
+local function addCrewComm(crewName, shipName, category, message, timestamp)
+	table.insert(fleetState.crewComms, 1, {
+		time = timestamp or Game.time or 0,
+		crewName = crewName or "Crew",
+		shipName = shipName or "Flagship",
+		category = category or "INFO",
+		message = message or "",
+	})
+	while #fleetState.crewComms > MAX_CREW_COMMS do
+		table.remove(fleetState.crewComms)
+	end
+end
+
+function PlayerFleet.GetCrewComms()
+	return fleetState.crewComms or {}
+end
 
 local tickTimerActive = false
 local liveOrderRuntime = {}
@@ -267,6 +299,11 @@ local function normalizeFleetCrewForEntry(entry, anchorTime)
 		member.activeWeeks = math.max(0, math.floor(tonumber(member.activeWeeks) or 0))
 		member.lastPayOps = math.max(0, math.floor(tonumber(member.lastPayOps) or member.completedOps))
 		member.fleetOwed = math.max(0, math.floor(tonumber(member.fleetOwed) or 0))
+		member.awakeSec = math.max(0, tonumber(member.awakeSec) or 0)
+		member.disgruntledLevel = math.max(0, tonumber(member.disgruntledLevel) or 0)
+		if member.GetAge then
+			member:GetAge(anchorTime or (Game and Game.time))
+		end
 
 		local targetWage = PlayerFleet.ComputeTargetFleetWage(member, isCap)
 		if type(member.fleetWage) ~= "number" or member.fleetWage <= 0 then
@@ -281,7 +318,6 @@ local function normalizeFleetCrewForEntry(entry, anchorTime)
 				if type(member.fleetPayday) ~= "number" or member.fleetPayday <= anchorTime then
 					member.fleetPayday = anchorTime + WAGE_PERIOD_SEC
 				end
-				member.fleetWage = math.max(member.fleetWage, targetWage)
 				member.payrollInitialized = true
 			elseif type(member.fleetPayday) ~= "number" or member.fleetPayday <= 0 then
 				member.fleetPayday = anchorTime + WAGE_PERIOD_SEC
@@ -297,6 +333,7 @@ local function normalizeFleetState(data)
 	if type(s.tradeBudget) ~= "number" then s.tradeBudget = 50000 end
 	if type(s.totalProfit) ~= "number" then s.totalProfit = 0 end
 	if type(s.logs) ~= "table" then s.logs = {} end
+	if type(s.crewComms) ~= "table" then s.crewComms = {} end
 	if type(s.marketSaturation) ~= "table" then s.marketSaturation = {} end
 	for _, entry in ipairs(s.ships) do
 		if entry.liveShip and (type(entry.liveShip) ~= "userdata" or not entry.liveShip:exists()) then
@@ -378,22 +415,62 @@ local maintainFleetShipAtStation
 local applyOOSHyperjumpWear
 local applyOperationalFlightWear
 local resolveOOSPirateEncounter
+local evaluatePostPirateRest
 
 -- ============================================================================
 -- Helpers & Logging
 -- ============================================================================
 
-local function addLog(shipName, message, deltaCredits, eventTime)
+local function addLog(shipName, message, deltaCredits, eventTime, meta)
 	fleetState.logs = fleetState.logs or {}
-	table.insert(fleetState.logs, 1, {
+	local rec = {
 		time = eventTime or Game.time or 0,
 		shipName = shipName or "Fleet Command",
 		message = message,
 		delta = deltaCredits or 0,
-	})
+	}
+	if type(meta) == "table" then
+		rec.shipUid = meta.shipUid
+		rec.kind = meta.kind
+		rec.qty = meta.qty
+		rec.unitPrice = meta.unitPrice
+		rec.total = meta.total
+		rec.profit = meta.profit
+		rec.profitPct = meta.profitPct
+		rec.tax = meta.tax
+	end
+	table.insert(fleetState.logs, 1, rec)
 	while #fleetState.logs > MAX_LOG_ENTRIES do
 		table.remove(fleetState.logs)
 	end
+end
+
+local function formatBuyLogMessage(qty, commDisplay, unitPrice, totalSpend, locationName)
+	return string.format("BUY %dt %s @ %s/t | Total: -%s | %s",
+		qty,
+		commDisplay or "cargo",
+		Format.Money(unitPrice or 0, false),
+		Format.Money(totalSpend or 0, false),
+		locationName or "station")
+end
+
+local function formatSellLogMessage(qty, commDisplay, unitPrice, gross, costBasis, tax, locationName, isMined)
+	local profit = (gross or 0) - (costBasis or 0)
+	local profitSign = profit >= 0 and "+" or ""
+	local pctVal = (not isMined and costBasis and costBasis > 0) and ((profit / costBasis) * 100) or nil
+	local pctStr = isMined and "Mined" or (pctVal and string.format("%+.1f%%", pctVal) or "N/A")
+	local taxStr = (tax and tax > 0) and (" | Tax: " .. Format.Money(tax, false)) or ""
+	local msg = string.format("SELL %dt %s @ %s/t | Total: +%s | Profit: %s%s (%s)%s | %s",
+		qty,
+		commDisplay or "cargo",
+		Format.Money(unitPrice or 0, false),
+		Format.Money(gross or 0, false),
+		profitSign,
+		Format.Money(profit, false),
+		pctStr,
+		taxStr,
+		locationName or "station")
+	return msg, profit, pctVal
 end
 
 local function formatPathName(path)
@@ -558,6 +635,10 @@ local function enterSafeHoldingOrbit(ship, stationBody)
 		return false
 	end
 	local okSb, sbody = pcall(function() return stationBody.path and stationBody.path:GetSystemBody() end)
+	if okSb and sbody and sbody.type == "STARPORT_ORBITAL" then
+		local okSt = pcall(function() ship:AIEnterLowOrbit(stationBody) end)
+		if okSt then return true end
+	end
 	local parentBody = (okSb and sbody and sbody.parent) and Space.GetBody(sbody.parent.index) or nil
 	if not parentBody or not parentBody:exists() then
 		return false
@@ -755,6 +836,18 @@ end
 function PlayerFleet.GetLogs()
 	fleetState.logs = fleetState.logs or {}
 	return fleetState.logs
+end
+
+function PlayerFleet.GetLogsForShip(entry)
+	fleetState.logs = fleetState.logs or {}
+	if not entry then return {} end
+	local out = {}
+	for _, item in ipairs(fleetState.logs) do
+		if (item.shipUid and item.shipUid == entry.uid) or (not item.shipUid and item.shipName == entry.shipName) then
+			table.insert(out, item)
+		end
+	end
+	return out
 end
 
 function PlayerFleet.GetTradeBudget()
@@ -1962,9 +2055,16 @@ function PlayerFleet.RenameShip(uid, newName)
 	if #trimmed > 48 then
 		trimmed = trimmed:sub(1, 48):match("^%s*(.-)%s*$")
 	end
+	local oldName = entry.shipName
 	entry.shipName = trimmed
 	if entry.liveShip and entry.liveShip:exists() then
 		entry.liveShip:SetShipName("[FLEET] " .. trimmed)
+	end
+	for _, item in ipairs(fleetState.logs or {}) do
+		if item.shipUid == uid or (not item.shipUid and item.shipName == oldName) then
+			item.shipName = trimmed
+			item.shipUid = uid
+		end
 	end
 	return true
 end
@@ -2277,6 +2377,419 @@ function PlayerFleet.PayCrewArrears(crewMember)
 	return true, string.format("Paid %s arrears to %s.", Format.Money(paid, false), crewMember.name)
 end
 
+local function getMemberWage(member, isFlagship)
+	if not member then return 0 end
+	if not isFlagship then
+		return math.max(0, math.floor(tonumber(member.fleetWage) or 0))
+	end
+	if member.contract and member.contract.wage then
+		return math.max(0, math.floor(tonumber(member.contract.wage) or 0))
+	end
+	return math.max(0, math.floor(tonumber(member.fleetWage) or 0))
+end
+
+local function setMemberWage(member, newWage, isFlagship)
+	if not member then return end
+	local w = math.max(10, math.floor(tonumber(newWage) or 10))
+	if isFlagship and member.contract then
+		member.contract.wage = w
+		return
+	end
+	member.fleetWage = w
+end
+
+local function getMemberOwed(member, isFlagship)
+	if not member then return 0 end
+	if isFlagship and member.contract then
+		return math.max(0, math.floor(tonumber(member.contract.outstanding) or 0))
+	end
+	return math.max(0, math.floor(tonumber(member.fleetOwed) or 0))
+end
+
+local function evaluateCrewRaiseRequest(member, isCap, shipName, now, silentComms, isFlagship)
+	if not member or member.dead or member.pendingQuitReason then return end
+	now = now or Game.time or 0
+	local curWage = math.max(10, getMemberWage(member, isFlagship))
+	if member.pendingRaiseRequest then
+		local elapsed = now - (member.pendingRaiseRequest.requestedAt or now)
+		if elapsed >= WAGE_PERIOD_SEC and (now - (member.pendingRaiseRequest.lastRemindedAt or 0)) >= WAGE_PERIOD_SEC then
+			member.pendingRaiseRequest.lastRemindedAt = now
+			member.disgruntledLevel = (member.disgruntledLevel or 0) + 1
+			member.playerRelationship = (member.playerRelationship or 0) - 1
+			addCrewComm(member.name, shipName, "RAISE",
+				string.format("Still awaiting response on %s/wk pay raise request. Morale is dropping.",
+					Format.Money(member.pendingRaiseRequest.requestedWage or curWage, false)), now)
+		end
+		return
+	end
+
+	if (now - (member.lastRaiseCheckAt or 0)) < WAGE_PERIOD_SEC then return end
+	member.lastRaiseCheckAt = now
+
+	local targetWage = PlayerFleet.ComputeTargetFleetWage(member, isCap)
+	local underpaid = targetWage > math.floor(curWage * 1.10)
+	local chance = underpaid and 0.40 or 0.12
+	if Engine.rand:Number(0, 1) < chance then
+		local reqWage = math.max(curWage + 15, math.floor(math.max(targetWage, curWage * 1.15)))
+		local reason = underpaid and "Skill & market rate adjustment" or "Service tenure review"
+		member.pendingRaiseRequest = {
+			requestedWage = reqWage,
+			currentWage = curWage,
+			requestedAt = now,
+			reason = reason,
+		}
+		addCrewComm(member.name, shipName, "RAISE_REQUEST",
+			string.format("Requesting raise from %s/wk to %s/wk (%s).",
+				Format.Money(curWage, false), Format.Money(reqWage, false), reason), now)
+		if not silentComms and Comms and Comms.Message then
+			Comms.Message(string.format("%s (%s) is requesting a pay raise to %s/wk.",
+				member.name, shipName, Format.Money(reqWage, false)), "Crew Oversight")
+		end
+	end
+end
+
+local function evaluateCrewRetention(member, isCap, shipName, now, isFlagship)
+	if not member or member.dead or member.pendingQuitReason then return end
+	now = now or Game.time or 0
+	local age = member.GetAge and member:GetAge(now) or 35
+	local wage = math.max(10, getMemberWage(member, isFlagship))
+	local owed = getMemberOwed(member, isFlagship)
+	local rel = member.playerRelationship or 0
+	local disgruntled = member.disgruntledLevel or 0
+
+	if age >= 65 then
+		local retireChance = math.min(0.85, 0.10 + (age - 65) * 0.05)
+		if Engine.rand:Number(0, 1) < retireChance then
+			member.pendingQuitReason = string.format("Retired at age %d after years of spaceflight.", age)
+		end
+	end
+
+	if not member.pendingQuitReason and (disgruntled >= 2 or rel <= -3 or (owed > 0 and owed >= wage * 2)) then
+		local quitChance = math.min(0.85, 0.25 + disgruntled * 0.15 + (owed >= wage * 2 and 0.20 or 0))
+		if Engine.rand:Number(0, 1) < quitChance then
+			member.pendingQuitReason = (owed > 0)
+				and "Quit over unpaid wages and broken trust."
+				or "Quit due to pay disputes and low morale."
+		end
+	end
+
+	if not member.pendingQuitReason and Engine.rand:Number(0, 1) < 0.025 then
+		member.pendingQuitReason = "Resigned to pursue personal ventures."
+	end
+
+	if member.pendingQuitReason then
+		addCrewComm(member.name, shipName, "NOTICE",
+			string.format("Giving notice: %s Will disembark at the next station.", member.pendingQuitReason), now)
+	end
+end
+
+local function executePendingQuitsIfDocked(entry, now, silentComms)
+	if not entry or entry.status ~= "DOCKED" then return end
+	local anyQuit = false
+	for i = #(entry.crew or {}), 1, -1 do
+		local member = entry.crew[i]
+		if member and member.pendingQuitReason then
+			anyQuit = true
+			local isCap = (member == entry.captain)
+			local reason = member.pendingQuitReason
+			member.pendingQuitReason = nil
+			table.remove(entry.crew, i)
+			if isCap then
+				entry.captain = nil
+			end
+			local loc = entry.locationName or "station"
+			addCrewComm(member.name, entry.shipName, "QUIT",
+				string.format("Disembarked at %s. (%s)", loc, reason), now)
+			addLog(entry.shipName,
+				string.format("%s %s quit at %s (%s).", isCap and "Captain" or "Crew", member.name, loc, reason), 0, now)
+			if not silentComms and Comms and Comms.ImportantMessage then
+				Comms.ImportantMessage(
+					string.format("%s %s has quit and disembarked from %s at %s.",
+						isCap and "Captain" or "Crew", member.name, entry.shipName, loc),
+					"Crew Oversight")
+			end
+		end
+	end
+
+	if anyQuit then
+		if #(entry.crew or {}) == 0 and not entry.captain then
+			entry.order = "IDLE"
+			entry.status = "DOCKED"
+			entry.transit = nil
+			entry.orderParams = entry.orderParams or {}
+			entry.orderParams.abandoned = true
+			entry.orderParams.abandonedAt = entry.locationName or "station"
+			addLog(entry.shipName, string.format("SHIP ABANDONED at %s — no crew remaining.", entry.orderParams.abandonedAt), 0, now)
+		elseif not entry.captain then
+			entry.order = "IDLE"
+			entry.status = "DOCKED"
+			entry.transit = nil
+			addLog(entry.shipName, string.format("Captain departed at %s — ship standing by for a new Captain.", entry.locationName or "station"), 0, now)
+		end
+	end
+end
+
+function PlayerFleet.GetCrewWage(member)
+	if not member then return 0 end
+	local entry = PlayerFleet.FindCrewAssignment(member)
+	return getMemberWage(member, entry == nil)
+end
+
+function PlayerFleet.GetCrewOwed(member)
+	if not member then return 0 end
+	local entry = PlayerFleet.FindCrewAssignment(member)
+	return getMemberOwed(member, entry == nil)
+end
+
+function PlayerFleet.GetCrewPayday(member)
+	if not member then return nil end
+	local entry = PlayerFleet.FindCrewAssignment(member)
+	if entry then
+		return member.fleetPayday
+	end
+	if member.contract then
+		return member.contract.payday
+	end
+	return member.fleetPayday
+end
+
+function PlayerFleet.ComputeExpectedCrewWage(member, isCap)
+	return PlayerFleet.ComputeTargetFleetWage(member, isCap)
+end
+
+function PlayerFleet.GetCrewMoraleInfo(member, entry)
+	if not member then
+		return { label = "Unknown", colorKey = "NORMAL", disgruntled = 0, owed = 0, relationship = 0 }
+	end
+	local isFlagship = (entry == nil)
+	local owed = getMemberOwed(member, isFlagship)
+	local wage = math.max(10, getMemberWage(member, isFlagship))
+	local rel = member.playerRelationship or 0
+	local disgruntled = member.disgruntledLevel or 0
+
+	local label = "Content"
+	local colorKey = "NORMAL"
+	if member.pendingQuitReason then
+		label = "Leaving"
+		colorKey = "DANGER"
+	elseif disgruntled >= 2 or rel <= -3 or (owed > 0 and owed >= wage * 2) then
+		label = "Disgruntled"
+		colorKey = "DANGER"
+	elseif disgruntled >= 1 or rel < 0 or owed > 0 then
+		label = "Restless"
+		colorKey = "WARN"
+	elseif rel >= 6 then
+		label = "Loyal"
+		colorKey = "GOOD"
+	end
+
+	return {
+		label = label,
+		colorKey = colorKey,
+		disgruntled = disgruntled,
+		owed = owed,
+		relationship = rel,
+		pendingRequest = member.pendingRaiseRequest,
+		pendingQuitReason = member.pendingQuitReason,
+	}
+end
+
+function PlayerFleet.GetCrewDutyInfo(member, entry, now)
+	now = now or Game.time or 0
+	local awakeSec = math.max(0, tonumber(member and member.awakeSec) or 0)
+	local ratio = math.min(1.0, awakeSec / CREW_MAX_AWAKE_SEC)
+	local isResting = false
+	local restUntil = nil
+	local statusLabel = "On Duty"
+
+	if entry then
+		local op = entry.orderParams or {}
+		if op.abandoned then
+			statusLabel = "Ship Abandoned"
+		elseif op.restTransit then
+			statusLabel = "Heading to Rest"
+		elseif op.restUntil and op.restUntil > now then
+			isResting = true
+			restUntil = op.restUntil
+			statusLabel = "Off-Duty Rest"
+		elseif entry.status == "DOCKED" and entry.order == "IDLE" then
+			statusLabel = "On Duty (Standby)"
+		elseif entry.status == "HYPERSPACE" or (entry.transit and entry.transit.state == "HYPERSPACE") then
+			statusLabel = "Hyperspace (Paused)"
+		end
+	else
+		if Game.InHyperspace and Game.InHyperspace() then
+			statusLabel = "Hyperspace (Paused)"
+		elseif Game.player and Game.player.IsDocked and Game.player:IsDocked() then
+			statusLabel = "Docked"
+		end
+	end
+
+	return {
+		awakeSec = awakeSec,
+		maxAwakeSec = CREW_MAX_AWAKE_SEC,
+		ratio = ratio,
+		isResting = isResting,
+		restUntil = restUntil,
+		pirateRestPending = (entry and entry.orderParams and entry.orderParams.pirateRestPending == true) or false,
+		restTransit = (entry and entry.orderParams and entry.orderParams.restTransit == true) or false,
+		statusLabel = statusLabel,
+	}
+end
+
+function PlayerFleet.AdjustCrewWage(member, newWage)
+	if not member then return false, "No crew member selected." end
+	local entry = PlayerFleet.FindCrewAssignment(member)
+	local isFlagship = (entry == nil)
+	local shipName = entry and entry.shipName or "Flagship"
+	local oldWage = getMemberWage(member, isFlagship)
+	local w = math.max(10, math.floor(tonumber(newWage) or oldWage))
+	setMemberWage(member, w, isFlagship)
+	if w > oldWage then
+		member.playerRelationship = (member.playerRelationship or 0) + 1
+		member.disgruntledLevel = math.max(0, (member.disgruntledLevel or 0) - 1)
+		if member.pendingRaiseRequest and w >= (member.pendingRaiseRequest.requestedWage or w) then
+			member.pendingRaiseRequest = nil
+		end
+		addCrewComm(member.name, shipName, "PAY",
+			string.format("Salary increased from %s/wk to %s/wk.", Format.Money(oldWage, false), Format.Money(w, false)), Game.time)
+	elseif w < oldWage then
+		member.playerRelationship = (member.playerRelationship or 0) - 2
+		member.disgruntledLevel = (member.disgruntledLevel or 0) + 1
+		addCrewComm(member.name, shipName, "PAY",
+			string.format("Salary cut from %s/wk to %s/wk. Morale dropped.", Format.Money(oldWage, false), Format.Money(w, false)), Game.time)
+	end
+	return true, string.format("Updated %s wage to %s/wk.", member.name, Format.Money(w, false))
+end
+
+function PlayerFleet.RespondRaiseRequest(member, action)
+	if not member or not member.pendingRaiseRequest then
+		return false, "No pending raise request."
+	end
+	local entry = PlayerFleet.FindCrewAssignment(member)
+	local isFlagship = (entry == nil)
+	local shipName = entry and entry.shipName or "Flagship"
+	local req = member.pendingRaiseRequest
+	local curWage = getMemberWage(member, isFlagship)
+	local reqWage = math.max(curWage + 1, math.floor(tonumber(req.requestedWage) or curWage))
+	member.pendingRaiseRequest = nil
+
+	if action == "APPROVE" then
+		setMemberWage(member, reqWage, isFlagship)
+		member.playerRelationship = (member.playerRelationship or 0) + 2
+		member.disgruntledLevel = math.max(0, (member.disgruntledLevel or 0) - 1)
+		addCrewComm(member.name, shipName, "RAISE",
+			string.format("Raise approved to %s/wk. Thank you, Commander.", Format.Money(reqWage, false)), Game.time)
+		return true, string.format("Approved %s raise to %s/wk.", member.name, Format.Money(reqWage, false))
+	elseif action == "COUNTER" then
+		local counterWage = math.max(curWage + 5, math.floor(curWage * 1.10))
+		setMemberWage(member, counterWage, isFlagship)
+		member.playerRelationship = (member.playerRelationship or 0) + 1
+		addCrewComm(member.name, shipName, "RAISE",
+			string.format("Accepted counter-offer of %s/wk.", Format.Money(counterWage, false)), Game.time)
+		return true, string.format("Countered %s raise at %s/wk.", member.name, Format.Money(counterWage, false))
+	else
+		member.playerRelationship = (member.playerRelationship or 0) - 2
+		member.disgruntledLevel = (member.disgruntledLevel or 0) + 1
+		addCrewComm(member.name, shipName, "RAISE",
+			"Raise request declined. Crew member is displeased.", Game.time)
+		return true, string.format("Declined %s's raise request.", member.name)
+	end
+end
+
+function PlayerFleet.GiveCrewBonus(member, amount)
+	if not member then return false, "No crew member selected." end
+	local amt = math.max(50, math.floor(tonumber(amount) or 500))
+	if PlayerState.GetMoney() < amt then
+		return false, "Insufficient funds for bonus."
+	end
+	local entry = PlayerFleet.FindCrewAssignment(member)
+	local shipName = entry and entry.shipName or "Flagship"
+	PlayerState.AddMoney(-amt)
+	member.playerRelationship = (member.playerRelationship or 0) + 2
+	member.disgruntledLevel = math.max(0, (member.disgruntledLevel or 0) - 1)
+	addCrewComm(member.name, shipName, "BONUS",
+		string.format("Received %s bonus. Appreciates the recognition.", Format.Money(amt, false)), Game.time)
+	return true, string.format("Paid %s bonus to %s.", Format.Money(amt, false), member.name)
+end
+
+evaluatePostPirateRest = function(entry, simNow, silentComms)
+	if not entry or entry.status == "DESTROYED" then return end
+	local cap = entry.captain or (entry.crew and entry.crew[1])
+	if not cap then return end
+	local now = simNow or Game.time or 0
+	entry.orderParams = entry.orderParams or {}
+	if entry.orderParams.pirateRestPending then return end
+	if entry.orderParams.restUntil and entry.orderParams.restUntil > now then return end
+
+	local morale = PlayerFleet.GetCrewMoraleInfo(cap, entry)
+	local restChance = 0.60
+	if morale.label == "Loyal" then
+		restChance = 0.30
+	elseif morale.label == "Restless" then
+		restChance = 0.80
+	elseif morale.label == "Disgruntled" or morale.label == "Leaving" then
+		restChance = 0.95
+	end
+
+	if Engine.rand:Number(0, 1) < restChance then
+		local worked = math.min(CREW_MAX_AWAKE_SEC, math.max(0, tonumber(cap.awakeSec) or 0))
+		local dayOffDur = math.max(CREW_REST_DURATION_SEC, CREW_DAY_SEC - worked)
+		entry.orderParams.pirateRestPending = true
+		entry.orderParams.pirateRestDuration = dayOffDur
+		addCrewComm(cap.name, entry.shipName, "REST",
+			string.format("Shaken by pirate encounter — taking the rest of the day off (%.1fh) upon reaching destination.", dayOffDur / 3600), now)
+		if not silentComms and Comms and Comms.Message then
+			Comms.Message(string.format("%s crew will take the rest of the day off after pirate encounter upon docking.", entry.shipName), "Crew Oversight")
+		end
+	else
+		addCrewComm(cap.name, entry.shipName, "INFO",
+			"Shook off pirate encounter — high morale, staying on shift.", now)
+	end
+end
+
+function PlayerFleet.OrderCrewRest(member)
+	if not member then return false, "No crew member selected." end
+	local entry = PlayerFleet.FindCrewAssignment(member)
+	if not entry then
+		member.awakeSec = 0
+		addCrewComm(member.name, "Flagship", "REST", "Crew logged rest cycle.", Game.time)
+		return true, string.format("%s rest timer reset.", member.name)
+	end
+	local now = Game.time or 0
+	entry.orderParams = entry.orderParams or {}
+	if entry.status == "DOCKED" then
+		entry.orderParams.restUntil = now + CREW_REST_DURATION_SEC
+		entry.orderParams.restReason = "Manual Off-Duty Rest"
+		entry.orderParams.restPending = nil
+		entry.orderParams.restTransit = nil
+		for _, m in ipairs(entry.crew or {}) do
+			m.awakeSec = 0
+		end
+		addCrewComm(member.name, entry.shipName, "REST",
+			string.format("Standing down for 16h off-duty rest at %s.", entry.locationName or "station"), now)
+		return true, string.format("%s entering 16h off-duty rest at %s.", entry.shipName, entry.locationName or "station")
+	else
+		entry.orderParams.restPending = true
+		addCrewComm(member.name, entry.shipName, "REST",
+			"Will head to nearest station for 16h off-duty rest.", now)
+		return true, string.format("%s queued for 16h off-duty rest.", entry.shipName)
+	end
+end
+
+function PlayerFleet.EvaluateFlagshipCrewPayroll(member, wagePaid, contract, now)
+	if not member or member.dead then return end
+	now = now or Game.time or 0
+	member.awakeSec = math.max(0, tonumber(member.awakeSec) or 0)
+	member.disgruntledLevel = math.max(0, tonumber(member.disgruntledLevel) or 0)
+	if member.GetAge then member:GetAge(now) end
+	if contract and (contract.outstanding or 0) > 0 then
+		member.disgruntledLevel = (member.disgruntledLevel or 0) + 1
+	end
+	evaluateCrewRaiseRequest(member, false, "Flagship", now, false, true)
+	evaluateCrewRetention(member, false, "Flagship", now, true)
+end
+
 function PlayerFleet.AwardCaptainXP(entry, primarySkill)
 	if not entry then return end
 	normalizeFleetCrewForEntry(entry, Game.time)
@@ -2307,12 +2820,7 @@ function PlayerFleet.AwardCaptainXP(entry, primarySkill)
 		end
 
 		if skilledUp or (member.completedOps % 5 == 0) then
-			local newWage = PlayerFleet.ComputeTargetFleetWage(member, isCap)
-			if newWage > (member.fleetWage or 0) then
-				member.fleetWage = newWage
-				addLog(entry.shipName, string.format("%s %s earned a salary increase to %s/wk.",
-					isCap and "Captain" or "Crew", member.name, Format.Money(newWage, false)), 0)
-			end
+			evaluateCrewRaiseRequest(member, isCap, entry.shipName, Game.time, false, false)
 		end
 	end
 end
@@ -2560,13 +3068,9 @@ local function processFleetPayroll(now, silentComms)
 						if curAttr < 65 and Engine.rand:Number(0, 1) < 0.25 then
 							member[attr] = curAttr + 1
 						end
-						local targetWage = PlayerFleet.ComputeTargetFleetWage(member, isCap)
-						if targetWage > (member.fleetWage or 0) then
-							member.fleetWage = targetWage
-							addLog(entry.shipName, string.format("%s %s promoted to %s/wk salary (%d wks active service).",
-								isCap and "Captain" or "Crew", member.name, Format.Money(targetWage, false), member.activeWeeks), 0, payTime)
-						end
+						evaluateCrewRaiseRequest(member, isCap, entry.shipName, payTime, silentComms, false)
 					end
+					evaluateCrewRetention(member, isCap, entry.shipName, payTime, false)
 					member.lastPayOps = member.completedOps or 0
 					member.fleetPayday = payTime + WAGE_PERIOD_SEC
 				end
@@ -2575,6 +3079,8 @@ local function processFleetPayroll(now, silentComms)
 					member.fleetPayday = now + WAGE_PERIOD_SEC
 				end
 			end
+
+			executePendingQuitsIfDocked(entry, now, silentComms)
 
 			if shipPaid > 0 then
 				entry.stats.wagesPaid = (entry.stats.wagesPaid or 0) + shipPaid
@@ -2828,99 +3334,52 @@ local function recordFleetMarketImpact(stationPath, commName, deltaTons, now, st
 		})
 	end
 
-	fleetState.marketSaturation = fleetState.marketSaturation or {}
-	local sKey = stationPathKey(stationPath)
-	fleetState.marketSaturation[sKey] = fleetState.marketSaturation[sKey] or {}
-	local stMap = fleetState.marketSaturation[sKey]
-	local cur = getDecayedNetSupply(stationPath, commName, tNow, sysPop)
-	local nextVal = math.clamp(cur + deltaTons, -1200, 1200)
-	if math.abs(nextVal) < 0.25 then
-		stMap[commName] = nil
-		if next(stMap) == nil then
-			fleetState.marketSaturation[sKey] = nil
+	-- Authoritative market mutation in Economy (handles both live in-system and OOS stations)
+	local applied = deltaTons
+	if Economy and Economy.ApplyStationTrade then
+		local okA, resApplied = pcall(Economy.ApplyStationTrade, stationPath, commName, deltaTons, tNow)
+		if okA and type(resApplied) == "number" then
+			applied = resApplied
 		end
-	else
-		stMap[commName] = {
-			netSupply = nextVal,
-			updatedAt = tNow,
-			stationName = stationName or (sbody and sbody.name) or formatPathName(stationPath),
-		}
 	end
 
-	-- Sync into Economy persistent market if this station has one active
-	if Economy and Economy.GetStationMarket then
-		local okM, mkt = pcall(function() return Economy.GetStationMarket(stationPath) end)
-		if okM and mkt and mkt.stock and next(mkt.stock) ~= nil then
-			mkt.stock[commName] = math.max(0, math.floor((mkt.stock[commName] or 0) + deltaTons))
-			if mkt.history then
-				mkt.history[commName] = (mkt.history[commName] or 0) + deltaTons
+	-- Lightweight telemetry mirror for GetMarketSaturationSnapshot (not used for pricing)
+	if applied ~= 0 then
+		fleetState.marketSaturation = fleetState.marketSaturation or {}
+		local sKey = stationPathKey(stationPath)
+		fleetState.marketSaturation[sKey] = fleetState.marketSaturation[sKey] or {}
+		local stMap = fleetState.marketSaturation[sKey]
+		local cur = getDecayedNetSupply(stationPath, commName, tNow, sysPop)
+		local nextVal = math.clamp(cur + applied, -1200, 1200)
+		if math.abs(nextVal) < 0.25 then
+			stMap[commName] = nil
+			if next(stMap) == nil then
+				fleetState.marketSaturation[sKey] = nil
 			end
+		else
+			stMap[commName] = {
+				netSupply = nextVal,
+				updatedAt = tNow,
+				stationName = stationName or (sbody and sbody.name) or formatPathName(stationPath),
+			}
 		end
 	end
-end
-
-local function getMacroCrisisCommodityMult(sysName, commName, isBuy)
-	if not sysName or not commName then return 1.0 end
-	local MacroEngine = getMacroEngine()
-	if MacroEngine and MacroEngine.GetCommodityMultiplier then
-		local m = MacroEngine.GetCommodityMultiplier(sysName, commName, isBuy)
-		if type(m) == "number" and m > 0 then
-			return m
-		end
-	end
-	return 1.0
 end
 
 local function getEffectiveStationCommodityQuote(sysOrMeta, stationPath, comm, now, basePriceOverride, preFetchedMarket)
-	if not comm then return 10, 10, 0 end
-	local basePrice = basePriceOverride or (sysOrMeta and getSystemCommodityPrice(sysOrMeta, comm)) or math.max(1, math.floor(comm.price or 10))
-	local sysName = (type(sysOrMeta) == "table" and sysOrMeta.sysName) or (sysOrMeta and sysOrMeta.name) or nil
-	local sysPop = (type(sysOrMeta) == "table" and sysOrMeta.population) or (sysOrMeta and sysOrMeta.population) or 0.01
-
-	local capScale = math.clamp(45.0 + math.log(1.0 + math.max(0.0, sysPop) * 1000000.0) * 26.0, 45.0, 420.0)
-	local netSupply = getDecayedNetSupply(stationPath, comm.name, now, sysPop)
-	local satRatio = netSupply / capScale
-
-	local buySatMult = 1.0
-	local sellSatMult = 1.0
-	if satRatio > 0 then
-		-- Station flooded by deliveries: sell price falls sharply, buy price eases slightly
-		sellSatMult = math.max(0.45, 1.0 / (1.0 + satRatio * 0.55))
-		buySatMult = math.max(0.75, 1.0 / (1.0 + satRatio * 0.20))
-	elseif satRatio < 0 then
-		-- Station drained by purchases: buy price rises and stock becomes scarce
-		buySatMult = math.min(1.65, 1.0 + (-satRatio) * 0.45)
-		sellSatMult = math.min(1.30, 1.0 + (-satRatio) * 0.20)
+	if not comm then return nil, nil, 0 end
+	local target = stationPath or sysOrMeta
+	if not target then
+		local fallback = math.max(1, math.floor(comm.price or 10))
+		return fallback, fallback, 0
 	end
-
-	local crisisBuyMult = getMacroCrisisCommodityMult(sysName, comm.name, true)
-	local crisisSellMult = getMacroCrisisCommodityMult(sysName, comm.name, false)
-
-	local buyPrice = math.max(1, math.floor(basePrice * buySatMult * crisisBuyMult + 0.5))
-	local sellPrice = math.max(1, math.floor(basePrice * sellSatMult * crisisSellMult + 0.5))
-	local availStock = math.max(0, math.floor(capScale * 0.85 + netSupply))
-
-	-- Respect station trade permissions (Major Imports & pure consumers do not sell to haulers)
-	if Economy and Economy.GetStationTradePermissions and stationPath then
-		local okPerm, canSellToPlayer = pcall(Economy.GetStationTradePermissions, stationPath, comm.name)
-		if okPerm and canSellToPlayer == false then
-			availStock = 0
-		end
-	end
-
-	-- If live Economy persistent market exists for this station, use its actual stock count
-	if availStock > 0 and preFetchedMarket ~= false then
-		local mkt = preFetchedMarket
-		if mkt == nil and Economy and Economy.GetStationMarket and stationPath then
-			local okM, resM = pcall(function() return Economy.GetStationMarket(stationPath) end)
-			if okM then mkt = resM end
-		end
-		if type(mkt) == "table" and mkt.stock and type(mkt.stock[comm.name]) == "number" then
-			availStock = math.max(0, math.floor(mkt.stock[comm.name]))
-		end
-	end
-
-	return buyPrice, sellPrice, availStock
+	local buyPrice = Economy.GetStationBuyPrice and Economy.GetStationBuyPrice(target, comm.name) or nil
+	local sellPrice = Economy.GetStationSellPrice and Economy.GetStationSellPrice(target, comm.name) or nil
+	local availStock = (buyPrice ~= nil and Economy.GetStationAvailableStock)
+		and Economy.GetStationAvailableStock(target, comm.name) or 0
+	return buyPrice and math.max(1, math.floor(buyPrice + 0.5)) or nil,
+		sellPrice and math.max(1, math.floor(sellPrice + 0.5)) or nil,
+		availStock
 end
 
 function PlayerFleet.GetMarketSaturationSnapshot()
@@ -2993,19 +3452,17 @@ getOrScanSystemMarket = function(sysPath)
 		return rec
 	end
 
-	local prices = {}
 	local legal = {}
-	for _, cname in ipairs(TRADE_CANDIDATE_COMMS) do
+	for _, cname in ipairs(getTradeCandidateComms()) do
 		local comm = Commodities[cname]
 		if comm and comm.price and comm.price > 0 then
-			prices[cname] = getSystemCommodityPrice(sys, comm)
 			local okL, isLeg = pcall(function() return sys:IsCommodityLegal(cname) end)
 			legal[cname] = (not okL) or (isLeg ~= false)
 		end
 	end
 
 	local stationOrbitalDist = {}
-	for i = 1, math.min(#stPaths, 6) do
+	for i = 1, #stPaths do
 		local sp = stPaths[i]
 		stationOrbitalDist[stationPathKey(sp)] = estimateBodyOrbitalDistMeters(sp)
 	end
@@ -3019,7 +3476,6 @@ getOrScanSystemMarket = function(sysPath)
 		lawlessness = sys.lawlessness or 0.15,
 		stationPaths = stPaths,
 		stationOrbitalDist = stationOrbitalDist,
-		prices = prices,
 		legal = legal,
 		lastAccessSeq = systemMarketAccessSeq,
 	}
@@ -3050,46 +3506,182 @@ local function estimateStationSCDurationSec(entry, marketMeta, stationPath)
 	return math.max(210, math.floor((scTransit + undockAndDock) / getSkillMultiplier(entry, "piloting", 0.20)))
 end
 
-local function buildBuyQuotesForScan(scan)
-	scan.buyQuotes = {}
-	if not scan.buyMarket or not scan.buyMarket.hasStations or not scan.buyPath then
-		return
-	end
-	local buyMktObj = false
-	if Economy and Economy.GetStationMarket then
-		local okM, mkt = pcall(function() return Economy.GetStationMarket(scan.buyPath) end)
-		if okM and mkt then
-			buyMktObj = mkt
+local function recordCandidateRoute(scan, buyPath, sellPath, buySysPath, sellSysPath, comm, buyPrice, sellPrice, buyStock, distLy, tripHours, estFuelCost)
+	local margin = sellPrice - buyPrice
+	local minMargin = math.max(4, buyPrice * 0.02)
+	if margin <= minMargin or buyStock < 1 then return end
+
+	local freeCap = math.max(1, scan.freeCap or 1)
+	local unitMass = comm.mass or 1
+	local maxBySpace = math.floor(freeCap / unitMass)
+	local qtyAny = math.min(maxBySpace, buyStock)
+	if qtyAny < 1 then return end
+
+	local destEiStock = (Economy.GetStationStockEquilibriumFast and sellPath)
+		and Economy.GetStationStockEquilibriumFast(sellPath, comm.name)
+		or 40
+
+	local function pickBestBatch(maxQ)
+		if maxQ < 1 then return nil end
+		local candidates = { maxQ }
+		local q75 = math.floor(destEiStock * 0.75)
+		local q35 = math.floor(destEiStock * 0.35)
+		if q75 >= 1 and q75 < maxQ then table.insert(candidates, q75) end
+		if q35 >= 1 and q35 < (candidates[#candidates] or maxQ) then table.insert(candidates, q35) end
+
+		local bestNet, bestScore, bestQ, bestBuyAvg, bestSellAvg = -math.huge, 0, nil, buyPrice, sellPrice
+		for _, q in ipairs(candidates) do
+			local bCost, bAvg = Economy.GetBatchBuyCost(buyPath, comm.name, q)
+			local sRev, sAvg = Economy.GetBatchSellRevenue(sellPath, comm.name, q)
+			if bCost and sRev and sRev > bCost * 1.02 then
+				local net = (sRev - bCost) - estFuelCost
+				local score = net / tripHours
+				if net > 150 and score > bestScore then
+					bestScore = score
+					bestNet = net
+					bestQ = q
+					bestBuyAvg = bAvg or (bCost / q)
+					bestSellAvg = sAvg or (sRev / q)
+				end
+			end
 		end
+		return bestQ, bestNet, bestScore, bestBuyAvg, bestSellAvg
 	end
-	local now = scan.now or Game.time or 0
-	for _, cname in ipairs(TRADE_CANDIDATE_COMMS) do
-		local comm = Commodities[cname]
-		local baseBuyP = scan.buyMarket.prices[cname]
-		local buyLegal = scan.buyMarket.legal[cname] ~= false
-		if comm and baseBuyP and buyLegal then
-			local buyPrice, _, buyStock = getEffectiveStationCommodityQuote(scan.buyMarket, scan.buyPath, comm, now, baseBuyP, buyMktObj)
-			scan.buyQuotes[cname] = {
-				buyPrice = buyPrice,
+
+	local bestAnyQ, _, scoreAny, anyBuyAvg, anySellAvg = pickBestBatch(qtyAny)
+	if bestAnyQ and scoreAny > scan.bestAnyScore then
+		scan.bestAnyScore = scoreAny
+		scan.bestAny = {
+			buyPath = buyPath,
+			sellPath = sellPath,
+			buySysPath = buySysPath,
+			sellSysPath = sellSysPath,
+			comm = comm,
+			buyPrice = anyBuyAvg,
+			sellPrice = anySellAvg,
+			buyStock = buyStock,
+			recommendedQty = bestAnyQ,
+			distLy = distLy,
+			scorePerHr = scoreAny,
+		}
+	end
+
+	local maxByCash = math.floor(scan.budgetCap / math.max(1, buyPrice))
+	local qtyAff = math.min(qtyAny, maxByCash)
+	if qtyAff >= 1 then
+		local bestAffQ, _, scoreAff, affBuyAvg, affSellAvg = pickBestBatch(qtyAff)
+		if bestAffQ and scoreAff > scan.bestAffordableScore then
+			scan.bestAffordableScore = scoreAff
+			scan.bestAffordable = {
+				buyPath = buyPath,
+				sellPath = sellPath,
+				buySysPath = buySysPath,
+				sellSysPath = sellSysPath,
+				comm = comm,
+				buyPrice = affBuyAvg,
+				sellPrice = affSellAvg,
 				buyStock = buyStock,
+				recommendedQty = bestAffQ,
+				distLy = distLy,
+				scorePerHr = scoreAff,
 			}
 		end
 	end
 end
 
-local function evaluateSellMarket(scan, sellMarket, distLy)
+local function buildLocalMarketIndex(scan)
+	scan.localStations = {}
+	scan.localBestBuy = {}
+	scan.localBestSell = {}
+	if not scan.buyMarket or not scan.buyMarket.hasStations then
+		return
+	end
+	local commNames = getTradeCandidateComms()
+	for _, stPath in ipairs(scan.buyMarket.stationPaths or {}) do
+		local buys = {}
+		local sells = {}
+		for _, cname in ipairs(commNames) do
+			local comm = Commodities[cname]
+			if comm and scan.buyMarket.legal[cname] ~= false then
+				local buyP, sellP, stock = getEffectiveStationCommodityQuote(scan.buyMarket, stPath, comm, scan.now)
+				if buyP and stock and stock >= 1 then
+					buys[cname] = { buyPrice = buyP, buyStock = stock }
+					local prev = scan.localBestBuy[cname]
+					if (not prev) or (buyP < prev.buyPrice) then
+						scan.localBestBuy[cname] = { path = stPath, buyPrice = buyP, buyStock = stock }
+					end
+				end
+				if sellP then
+					sells[cname] = sellP
+					local prevS = scan.localBestSell[cname]
+					if (not prevS) or (sellP > prevS.sellPrice) then
+						scan.localBestSell[cname] = { path = stPath, sellPrice = sellP }
+					end
+				end
+			end
+		end
+		table.insert(scan.localStations, {
+			path = stPath,
+			buys = buys,
+			sells = sells,
+		})
+	end
+end
+
+local function evaluateLocalSystemTrades(scan)
 	if not scan.buyMarket or not scan.buyMarket.hasStations then return end
-	if not sellMarket or not sellMarket.hasStations then return end
-	if not scan.buyQuotes then
-		buildBuyQuotesForScan(scan)
+	if not scan.localStations then
+		buildLocalMarketIndex(scan)
+	end
+	if #scan.localStations < 2 then return end
+
+	local commNames = getTradeCandidateComms()
+	for _, originSt in ipairs(scan.localStations) do
+		local isCurrentOrigin = (scan.buyPath and samePath(originSt.path, scan.buyPath))
+		local deadheadSec = isCurrentOrigin and 0 or estimateStationSCDurationSec(scan.entry, scan.buyMarket, originSt.path)
+		for _, destSt in ipairs(scan.localStations) do
+			if not samePath(originSt.path, destSt.path) then
+				local scSec = estimateStationSCDurationSec(scan.entry, scan.buyMarket, destSt.path)
+				local tripHours = math.max(0.12, (deadheadSec + scSec + 180.0) / 3600.0)
+				for _, cname in ipairs(commNames) do
+					local bq = originSt.buys[cname]
+					local sellP = destSt.sells[cname]
+					local comm = Commodities[cname]
+					if comm and bq and sellP then
+						recordCandidateRoute(
+							scan,
+							originSt.path, destSt.path,
+							scan.buyMarket.sysPath, scan.buyMarket.sysPath,
+							comm, bq.buyPrice, sellP, bq.buyStock,
+							0, tripHours, 15
+						)
+					end
+				end
+			end
+		end
+	end
+end
+
+local function evaluateSellMarket(scan, remoteMarket, distLy)
+	if not scan.buyMarket or not scan.buyMarket.hasStations then return end
+	if not remoteMarket or not remoteMarket.hasStations then return end
+	if sameSystem(scan.buyMarket.sysPath, remoteMarket.sysPath) then
+		evaluateLocalSystemTrades(scan)
+		return
+	end
+	if scan.shipRange <= 0 then return end
+	if not scan.localStations then
+		buildLocalMarketIndex(scan)
 	end
 
-	local isLocalRoute = sameSystem(scan.buyMarket.sysPath, sellMarket.sysPath)
-	if (not isLocalRoute) and scan.shipRange <= 0 then return end
+	local okSys, remoteSys = pcall(function() return remoteMarket.sysPath:GetStarSystem() end)
+	if not okSys or not remoteSys then return end
+	local remoteSummary = Economy.GetSystemTradeSummary(remoteSys)
+	if not remoteSummary then return end
 
 	local jumpSec = 0
 	local estFuelCost = 15
-	if (not isLocalRoute) and distLy > 0.01 then
+	if distLy > 0.01 then
 		local effHopRange = math.max(1.5, scan.shipRange * 0.96)
 		local hops = math.max(1, math.ceil(distLy / effHopRange))
 		local avgHop = distLy / hops
@@ -3098,79 +3690,66 @@ local function evaluateSellMarket(scan, sellMarket, distLy)
 		estFuelCost = hops * computeJumpFuelUse(scan.entry, avgHop) * 18.0 + 20.0
 	end
 
-	local freeCap = math.max(1, scan.freeCap or 1)
-	local now = scan.now or Game.time or 0
-	local maxStations = math.min(#(sellMarket.stationPaths or {}), 6)
+	local curStationEntry = nil
+	for _, st in ipairs(scan.localStations) do
+		if scan.buyPath and samePath(st.path, scan.buyPath) then
+			curStationEntry = st
+			break
+		end
+	end
 
-	for stIdx = 1, maxStations do
-		local sellPath = sellMarket.stationPaths[stIdx]
-		if not samePath(scan.buyPath, sellPath) then
-			local scSec = estimateStationSCDurationSec(scan.entry, sellMarket, sellPath)
-			local tripHours = math.max(0.12, (jumpSec + scSec + 180.0) / 3600.0)
+	for _, cname in ipairs(getTradeCandidateComms()) do
+		local comm = Commodities[cname]
+		local rSum = remoteSummary[cname]
+		if comm and rSum and scan.buyMarket.legal[cname] ~= false and remoteMarket.legal[cname] ~= false then
+			-- 1. Outbound Export Route (Local -> Remote)
+			if rSum.bestSellPath and rSum.bestSellPrice then
+				local sellPrice = math.max(1, math.floor(rSum.bestSellPrice + 0.5))
+				local scSec = estimateStationSCDurationSec(scan.entry, remoteMarket, rSum.bestSellPath)
 
-			for _, cname in ipairs(TRADE_CANDIDATE_COMMS) do
-				local comm = Commodities[cname]
-				local bq = scan.buyQuotes[cname]
-				local baseSellP = sellMarket.prices[cname]
-				local sellLegal = sellMarket.legal[cname] ~= false
-				local canSellHere = true
-				if comm and bq and bq.buyStock >= 1 and baseSellP and sellLegal and Economy and Economy.GetStationTradePermissions and sellPath then
-					local okPerm, _, canBuyFromPlayer = pcall(Economy.GetStationTradePermissions, sellPath, comm.name)
-					if okPerm and canBuyFromPlayer == false then
-						canSellHere = false
-					end
+				-- Direct from current docked station
+				local curBq = curStationEntry and curStationEntry.buys[cname]
+				if curBq and curBq.buyStock >= 1 then
+					local tripHours = math.max(0.12, (jumpSec + scSec + 180.0) / 3600.0)
+					recordCandidateRoute(
+						scan,
+						scan.buyPath, rSum.bestSellPath,
+						scan.buyMarket.sysPath, remoteMarket.sysPath,
+						comm, curBq.buyPrice, sellPrice, curBq.buyStock,
+						distLy, tripHours, estFuelCost
+					)
 				end
-				if comm and bq and bq.buyStock >= 1 and baseSellP and sellLegal and canSellHere then
-					local buyPrice = bq.buyPrice
-					local buyStock = bq.buyStock
-					local _, sellPrice, _ = getEffectiveStationCommodityQuote(sellMarket, sellPath, comm, now, baseSellP, false)
-					local margin = sellPrice - buyPrice
-					if margin > 8 and buyStock >= 1 then
-						local unitMass = comm.mass or 1
-						local maxBySpace = math.floor(freeCap / unitMass)
-						local qtyAny = math.min(maxBySpace, buyStock)
-						if qtyAny >= 1 then
-							local netAny = (qtyAny * margin) - estFuelCost
-							local scoreAny = netAny / tripHours
-							if netAny > 150 and scoreAny > scan.bestAnyScore then
-								scan.bestAnyScore = scoreAny
-								scan.bestAny = {
-									buyPath = scan.buyPath,
-									sellPath = sellPath,
-									buySysPath = scan.buyMarket.sysPath,
-									sellSysPath = sellMarket.sysPath,
-									comm = comm,
-									buyPrice = buyPrice,
-									sellPrice = sellPrice,
-									buyStock = buyStock,
-									distLy = distLy,
-									scorePerHr = scoreAny,
-								}
-							end
 
-							local maxByCash = math.floor(scan.budgetCap / math.max(1, buyPrice))
-							local qtyAff = math.min(qtyAny, maxByCash)
-							if qtyAff >= 1 then
-								local netAff = (qtyAff * margin) - estFuelCost
-								local scoreAff = netAff / tripHours
-								if netAff > 150 and scoreAff > scan.bestAffordableScore then
-									scan.bestAffordableScore = scoreAff
-									scan.bestAffordable = {
-										buyPath = scan.buyPath,
-										sellPath = sellPath,
-										buySysPath = scan.buyMarket.sysPath,
-										sellSysPath = sellMarket.sysPath,
-										comm = comm,
-										buyPrice = buyPrice,
-										sellPrice = sellPrice,
-										buyStock = buyStock,
-										distLy = distLy,
-										scorePerHr = scoreAff,
-									}
-								end
-							end
-						end
-					end
+				-- Or deadhead to best local exporter then jump out
+				local bestEx = scan.localBestBuy[cname]
+				if bestEx and (not scan.buyPath or not samePath(bestEx.path, scan.buyPath)) then
+					local deadheadSec = estimateStationSCDurationSec(scan.entry, scan.buyMarket, bestEx.path)
+					local tripHours = math.max(0.12, (deadheadSec + jumpSec + scSec + 240.0) / 3600.0)
+					recordCandidateRoute(
+						scan,
+						bestEx.path, rSum.bestSellPath,
+						scan.buyMarket.sysPath, remoteMarket.sysPath,
+						comm, bestEx.buyPrice, sellPrice, bestEx.buyStock,
+						distLy, tripHours, estFuelCost
+					)
+				end
+			end
+
+			-- 2. External Pull / Import Route (Remote -> Local)
+			if rSum.bestBuyPath and rSum.bestBuyPrice and (rSum.bestBuyStock or 0) >= 1 then
+				local bestLocalIm = scan.localBestSell[cname]
+				if bestLocalIm then
+					local remoteBuyP = math.max(1, math.floor(rSum.bestBuyPrice + 0.5))
+					local scRemote = estimateStationSCDurationSec(scan.entry, remoteMarket, rSum.bestBuyPath)
+					local scLocal = estimateStationSCDurationSec(scan.entry, scan.buyMarket, bestLocalIm.path)
+					local roundTripHours = math.max(0.25, (jumpSec * 2 + scRemote + scLocal + 240.0) / 3600.0)
+					recordCandidateRoute(
+						scan,
+						rSum.bestBuyPath, bestLocalIm.path,
+						remoteMarket.sysPath, scan.buyMarket.sysPath,
+						comm, remoteBuyP, bestLocalIm.sellPrice, rSum.bestBuyStock,
+						distLy, roundTripHours, estFuelCost * 2
+					)
 				end
 			end
 		end
@@ -3178,48 +3757,7 @@ local function evaluateSellMarket(scan, sellMarket, distLy)
 end
 
 local function finalizeTradeScan(scan)
-	local best = scan.bestAffordable or scan.bestAny
-	if best then
-		return best
-	end
-
-	if scan.buyMarket and scan.buyMarket.hasStations and scan.buyPath then
-		local destPath = nil
-		local destSysPath = nil
-		local distLy = 0
-		if scan.shipRange > 0 and scan.firstNeighborMarket and scan.firstNeighborMarket.stationPaths[1] then
-			destPath = scan.firstNeighborMarket.stationPaths[1]
-			destSysPath = scan.firstNeighborMarket.sysPath
-			distLy = scan.firstNeighborDist or 0
-		elseif #(scan.buyMarket.stationPaths or {}) >= 2 then
-			for _, sp in ipairs(scan.buyMarket.stationPaths) do
-				if not samePath(sp, scan.buyPath) then
-					destPath = sp
-					destSysPath = scan.buyMarket.sysPath
-					break
-				end
-			end
-		end
-		if destPath then
-			local comm = Commodities.consumer_goods or Commodities.metal_alloys
-			if comm then
-				local now = scan.now or Game.time or 0
-				local buyP, _, buyStock = getEffectiveStationCommodityQuote(scan.buyMarket, scan.buyPath, comm, now, scan.buyMarket.prices[comm.name])
-				return {
-					buyPath = scan.buyPath,
-					sellPath = destPath,
-					buySysPath = scan.buyMarket.sysPath,
-					sellSysPath = destSysPath,
-					comm = comm,
-					buyPrice = buyP,
-					sellPrice = math.ceil(buyP * 1.18),
-					buyStock = math.max(1, buyStock),
-					distLy = distLy,
-				}
-			end
-		end
-	end
-	return nil
+	return scan.bestAffordable or scan.bestAny
 end
 
 local function createTradeScanState(entry, isCatchUp, silentComms, simNow)
@@ -3282,10 +3820,10 @@ local function createTradeScanState(entry, isCatchUp, silentComms, simNow)
 		silentComms = silentComms,
 	}
 
-	-- Precompute buy quotes once, then evaluate intra-system stations before neighbor jumps
-	buildBuyQuotesForScan(scan)
+	-- Build local station index once, then evaluate intra-system routes before neighbor jumps
+	buildLocalMarketIndex(scan)
 	if buyMarket and buyMarket.hasStations and #(buyMarket.stationPaths or {}) >= 2 then
-		evaluateSellMarket(scan, buyMarket, 0)
+		evaluateLocalSystemTrades(scan)
 	end
 
 	return scan
@@ -3303,7 +3841,7 @@ local function stepTradeScanState(scan, budgetMs)
 			if not scan.buyMarket or not scan.buyMarket.hasStations then
 				scan.buyMarket = mkt
 				scan.buyPath = mkt.stationPaths[1]
-				buildBuyQuotesForScan(scan)
+				buildLocalMarketIndex(scan)
 			else
 				scan.marketsFound = scan.marketsFound + 1
 				if not scan.firstNeighborMarket then
@@ -4672,6 +5210,15 @@ resolveOOSPirateEncounter = function(entry, sysPath, context, simTime, silentCom
 	return "RETREATED_DAMAGED"
 end
 
+local resolveOOSPirateEncounterCore = resolveOOSPirateEncounter
+resolveOOSPirateEncounter = function(entry, sysPath, context, simTime, silentComms)
+	local outcome = resolveOOSPirateEncounterCore(entry, sysPath, context, simTime, silentComms)
+	if outcome and outcome ~= "NONE" and outcome ~= "SHIP_DESTROYED" then
+		evaluatePostPirateRest(entry, simTime, silentComms)
+	end
+	return outcome
+end
+
 local function updateEscortAI(entry)
 	if not Game.system or Game.InHyperspace() then return end
 	if not entry.captain then return end
@@ -4860,21 +5407,49 @@ local function liquidateCargoAtCurrentStation(entry, simNow, silentComms)
 	local totalSale = 0
 	local totalCostBasis = 0
 	local totalTons = 0
+	local singleCommLabel = nil
+	local mixedCargo = false
 
 	for cname, qty in pairs(entry.cargo or {}) do
 		if qty and qty > 0 then
 			local comm = Commodities[cname] or (CommodityType and CommodityType.GetCommodity(cname))
-			local unitPrice = 10
-			if comm and sys then
-				unitPrice = getSystemCommodityPrice(sys, comm)
-			elseif comm and comm.price then
-				unitPrice = comm.price
+			local label = (comm and comm.GetName and comm:GetName()) or cname
+			if not singleCommLabel then
+				singleCommLabel = label
+			elseif singleCommLabel ~= label then
+				mixedCargo = true
+			end
+			local batchRev = (stPath and Economy and Economy.GetBatchSellRevenue)
+				and Economy.GetBatchSellRevenue(stPath, cname, qty, true) or nil
+			local saleAmt
+			if batchRev then
+				saleAmt = math.max(0, math.floor(batchRev + 0.5))
+			else
+				local unitPrice = 10
+				if comm and stPath and Economy and Economy.GetStationSellPrice then
+					local liveP = Economy.GetStationSellPrice(stPath, cname, true)
+					if liveP then
+						unitPrice = math.max(1, math.floor(liveP + 0.5))
+					elseif sys then
+						unitPrice = getSystemCommodityPrice(sys, comm)
+					elseif comm.price then
+						unitPrice = comm.price
+					end
+				elseif comm and sys then
+					unitPrice = getSystemCommodityPrice(sys, comm)
+				elseif comm and comm.price then
+					unitPrice = comm.price
+				end
+				saleAmt = unitPrice * qty
 			end
 			local legBasis = adjustEntryCargoCostBasis(entry, cname, -qty)
 			totalCostBasis = totalCostBasis + legBasis
-			totalSale = totalSale + unitPrice * qty
+			totalSale = totalSale + saleAmt
 			totalTons = totalTons + qty
 			entry.cargo[cname] = nil
+			if stPath then
+				recordFleetMarketImpact(stPath, cname, qty, now, entry.locationName or formatPathName(stPath))
+			end
 		end
 	end
 	if entry.liveShip and entry.liveShip:exists() then
@@ -4890,8 +5465,19 @@ local function liquidateCargoAtCurrentStation(entry, simNow, silentComms)
 		entry.stats.cargoHauled = (entry.stats.cargoHauled or 0) + totalTons
 		entry.stats.runsCompleted = (entry.stats.runsCompleted or 0) + 1
 		local locStr = entry.locationName or (stPath and formatPathName(stPath)) or "Station"
-		local taxNote = (tax and tax > 0) and string.format(" | Tax %s", Format.Money(tax, false)) or ""
-		addLog(entry.shipName, string.format("Liquidated %dt cargo hold at %s (+%s%s).", totalTons, locStr, Format.Money(totalSale, false), taxNote), totalSale, now)
+		local commLabel = mixedCargo and "mixed cargo" or (singleCommLabel or "cargo")
+		local avgUnit = math.max(1, math.floor((totalSale / math.max(1, totalTons)) + 0.5))
+		local logMsg, logProfit, logPct = formatSellLogMessage(totalTons, commLabel, avgUnit, totalSale, totalCostBasis, tax, locStr, false)
+		addLog(entry.shipName, logMsg, totalSale, now, {
+			shipUid = entry.uid,
+			kind = "TRADE_SELL",
+			qty = totalTons,
+			unitPrice = avgUnit,
+			total = totalSale,
+			profit = logProfit,
+			profitPct = logPct,
+			tax = tax or 0,
+		})
 		if not silentComms then
 			Comms.ImportantMessage(string.format("%s liquidated %dt cargo hold at %s (+%s)", entry.shipName, totalTons, locStr, Format.Money(totalSale, false)), entry.captain and entry.captain.name or "Fleet Operations")
 		end
@@ -5535,13 +6121,19 @@ end
 
 local function applyTradeRouteDecision(entry, route, now, isCatchUp, silentComms)
 	local p = entry.orderParams
+	local accel = Game.GetTimeAcceleration and Game.GetTimeAcceleration() or "1x"
+	local highAccel = (accel == "1000x" or accel == "10000x")
 	if not route then
 		entry.status = "DOCKED"
 		entry.orderProgress = 0
 		entry.orderEta = 0
-		entry.orderPhase = "No profitable route found; waiting"
+		if PlayerFleet.GetTradeRange(entry) <= 0 then
+			entry.orderPhase = "Local markets saturated/depleted; awaiting restock or wider trade range"
+		else
+			entry.orderPhase = "No profitable route in range; waiting for restock"
+		end
 		p.tradeState = "SEEKING"
-		p.nextSeekTime = now + (isCatchUp and 120 or 20)
+		p.nextSeekTime = now + ((isCatchUp or highAccel) and 600 or 120)
 		return
 	end
 
@@ -5553,31 +6145,81 @@ local function applyTradeRouteDecision(entry, route, now, isCatchUp, silentComms
 		return
 	end
 
+	local cname = route.comm.name
+	local liveBuyP = (Economy.GetStationBuyPrice and Economy.GetStationBuyPrice(route.buyPath, cname))
+	local liveStock = (Economy.GetStationAvailableStock and Economy.GetStationAvailableStock(route.buyPath, cname)) or 0
+	local liveSellP = (Economy.GetStationSellPrice and Economy.GetStationSellPrice(route.sellPath, cname))
+	if not liveBuyP or liveStock < 1 or (liveSellP and liveSellP <= liveBuyP) then
+		entry.status = "DOCKED"
+		entry.orderProgress = 0
+		entry.orderEta = 0
+		entry.orderPhase = (liveStock < 1)
+			and "Station stock depleted; waiting for restock"
+			or "Route margin vanished; re-evaluating markets"
+		p.tradeState = "SEEKING"
+		p.nextSeekTime = now + ((isCatchUp or highAccel) and 300 or 60)
+		return
+	end
+	local effBuyPrice = math.max(1, math.floor(liveBuyP + 0.5))
+	local effSellPrice = liveSellP and math.max(1, math.floor(liveSellP + 0.5)) or route.sellPrice
+
 	local freeCap = PlayerFleet.GetCargoFree(entry)
 	local unitMass = (route.comm.mass or 1)
 	local maxUnitsBySpace = math.floor(freeCap / unitMass)
 	local budgetCap = math.max(0, PlayerState.GetMoney() - 1000)
-	local maxUnitsByCash = math.floor(budgetCap / math.max(1, route.buyPrice))
-	local maxUnitsByStock = (route.buyStock and route.buyStock > 0) and route.buyStock or maxUnitsBySpace
-	local buyQty = math.min(maxUnitsBySpace, maxUnitsByCash, maxUnitsByStock)
+	local maxUnitsByCash = math.floor(budgetCap / math.max(1, effBuyPrice))
+	local recCap = (route.recommendedQty and route.recommendedQty >= 1) and route.recommendedQty or maxUnitsBySpace
+	local buyQty = math.min(maxUnitsBySpace, maxUnitsByCash, liveStock, recCap)
 
 	if buyQty < 1 then
 		entry.status = "DOCKED"
 		entry.orderProgress = 0
 		entry.orderEta = 0
-		entry.orderPhase = (maxUnitsByStock < 1)
-			and "Station stock depleted; waiting for restock"
-			or ("Awaiting trade capital (" .. Format.Money(route.buyPrice, false) .. "/t needed)")
+		entry.orderPhase = "Awaiting trade capital (" .. Format.Money(effBuyPrice, false) .. "/t needed)"
 		p.tradeState = "SEEKING"
-		p.nextSeekTime = now + (isCatchUp and 120 or 15)
+		p.nextSeekTime = now + ((isCatchUp or highAccel) and 300 or 30)
 		return
 	end
 
-	local totalSpend = buyQty * route.buyPrice
+	local batchBuyCost, avgBuyP = Economy.GetBatchBuyCost(route.buyPath, cname, buyQty)
+	if batchBuyCost and batchBuyCost > budgetCap then
+		for _ = 1, 3 do
+			if buyQty < 1 or not batchBuyCost or batchBuyCost <= budgetCap then break end
+			local estAvg = math.max(1, batchBuyCost / buyQty)
+			buyQty = math.min(buyQty - 1, math.floor(budgetCap / estAvg))
+			if buyQty >= 1 then
+				batchBuyCost, avgBuyP = Economy.GetBatchBuyCost(route.buyPath, cname, buyQty)
+			end
+		end
+	end
+
+	if buyQty < 1 or not batchBuyCost or batchBuyCost > budgetCap then
+		entry.status = "DOCKED"
+		entry.orderProgress = 0
+		entry.orderEta = 0
+		entry.orderPhase = "Awaiting trade capital (" .. Format.Money(effBuyPrice, false) .. "/t needed)"
+		p.tradeState = "SEEKING"
+		p.nextSeekTime = now + ((isCatchUp or highAccel) and 300 or 30)
+		return
+	end
+
+	local batchSellRev, avgSellP = Economy.GetBatchSellRevenue(route.sellPath, cname, buyQty)
+	if not batchSellRev or (batchSellRev - batchBuyCost) <= 100 then
+		entry.status = "DOCKED"
+		entry.orderProgress = 0
+		entry.orderEta = 0
+		entry.orderPhase = "Route batch margin vanished; re-evaluating markets"
+		p.tradeState = "SEEKING"
+		p.nextSeekTime = now + ((isCatchUp or highAccel) and 300 or 60)
+		return
+	end
+
+	local totalSpend = math.max(1, math.floor(batchBuyCost + 0.5))
+	local avgBuyUnit = math.max(1, math.floor((totalSpend / buyQty) + 0.5))
+	local avgSellUnit = math.max(1, math.floor((avgSellP or (batchSellRev / buyQty)) + 0.5))
 	PlayerState.AddMoney(-totalSpend)
-	local cname = route.comm.name
 	entry.cargo[cname] = (entry.cargo[cname] or 0) + buyQty
-	adjustEntryCargoCostBasis(entry, cname, buyQty, route.buyPrice)
+	adjustEntryCargoCostBasis(entry, cname, buyQty, totalSpend / buyQty)
 	recordFleetMarketImpact(route.buyPath, cname, -buyQty, now, formatPathName(route.buyPath))
 	if entry.liveShip and entry.liveShip:exists() then
 		applyCargoToShip(entry.liveShip, entry.cargo)
@@ -5590,13 +6232,20 @@ local function applyTradeRouteDecision(entry, route, now, isCatchUp, silentComms
 		commName = cname,
 		commDisplay = route.comm:GetName(),
 		qty = buyQty,
-		buyPrice = route.buyPrice,
-		sellPrice = route.sellPrice,
+		buyPrice = avgBuyUnit,
+		sellPrice = avgSellUnit,
 		sellPath = route.sellPath,
 		sellPathName = formatPathName(route.sellPath),
 		spent = totalSpend,
 	}
-	addLog(entry.shipName, string.format("Bought %dt %s @ %s/t at %s", buyQty, p.activeTrade.commDisplay, Format.Money(route.buyPrice, false), formatPathName(route.buyPath)), -totalSpend, now)
+	local buyLocName = formatPathName(route.buyPath)
+	addLog(entry.shipName, formatBuyLogMessage(buyQty, p.activeTrade.commDisplay, avgBuyUnit, totalSpend, buyLocName), -totalSpend, now, {
+		shipUid = entry.uid,
+		kind = "TRADE_BUY",
+		qty = buyQty,
+		unitPrice = avgBuyUnit,
+		total = totalSpend,
+	})
 	startFleetTransit(entry, route.sellPath, p.activeTrade.sellPathName .. " [Sell " .. p.activeTrade.commDisplay .. "]", "TRADE_SELL", now, isCatchUp)
 end
 
@@ -5725,8 +6374,16 @@ tickAutoTrade = function(entry, simNow, isCatchUp, silentComms)
 			local firstComm, firstQty = next(entry.cargo or {})
 			if firstComm and Commodities[firstComm] then
 				local sys = (entry.locationPath and entry.locationPath:GetStarSystem()) or Game.system
-				local _, sellP = getEffectiveStationCommodityQuote(sys, entry.locationPath, Commodities[firstComm], now)
-				local rev = sellP * firstQty
+				local batchRev = (entry.locationPath and Economy.GetBatchSellRevenue)
+					and Economy.GetBatchSellRevenue(entry.locationPath, firstComm, firstQty, true) or nil
+				local rev
+				if batchRev then
+					rev = math.max(0, math.floor(batchRev + 0.5))
+				else
+					local liveSell = (entry.locationPath and Economy.GetStationSellPrice) and Economy.GetStationSellPrice(entry.locationPath, firstComm, true) or nil
+					local sellP = liveSell and math.max(1, math.floor(liveSell + 0.5)) or getSystemCommodityPrice(sys, Commodities[firstComm])
+					rev = sellP * firstQty
+				end
 				local basis = adjustEntryCargoCostBasis(entry, firstComm, -firstQty)
 				entry.cargo[firstComm] = nil
 				if entry.liveShip and entry.liveShip:exists() then
@@ -5738,8 +6395,18 @@ tickAutoTrade = function(entry, simNow, isCatchUp, silentComms)
 				entry.stats.netProfit = (entry.stats.netProfit or 0) + rev
 				fleetState.totalProfit = (fleetState.totalProfit or 0) + rev
 				recordFleetMarketImpact(entry.locationPath, firstComm, firstQty, now, entry.locationName)
-				local taxNote = (tax and tax > 0) and string.format(" (Tax %s)", Format.Money(tax, false)) or ""
-				addLog(entry.shipName, string.format("Liquidated %dt %s hold%s.", firstQty, Commodities[firstComm]:GetName(), taxNote), rev, now)
+				local avgUnit = math.max(1, math.floor((rev / math.max(1, firstQty)) + 0.5))
+				local logMsg, logProfit, logPct = formatSellLogMessage(firstQty, Commodities[firstComm]:GetName(), avgUnit, rev, basis, tax, entry.locationName or "station", false)
+				addLog(entry.shipName, logMsg, rev, now, {
+					shipUid = entry.uid,
+					kind = "TRADE_SELL",
+					qty = firstQty,
+					unitPrice = avgUnit,
+					total = rev,
+					profit = logProfit,
+					profitPct = logPct,
+					tax = tax or 0,
+				})
 				if entry.locationPath then
 					maintainFleetShipAtStation(entry, entry.locationPath, now, silentComms)
 				end
@@ -5797,9 +6464,18 @@ tickAutoTrade = function(entry, simNow, isCatchUp, silentComms)
 		if tr then
 			local sellQty = math.min(tr.qty or 0, entry.cargo[tr.commName] or 0)
 			if sellQty > 0 then
-				local sellSys = (tr.sellPath and tr.sellPath:GetStarSystem()) or Game.system
-				local _, curSellP = getEffectiveStationCommodityQuote(sellSys, tr.sellPath, Commodities[tr.commName], now, tr.sellPrice)
-				local gross = sellQty * curSellP
+				local batchRev = (tr.sellPath and Economy.GetBatchSellRevenue)
+					and Economy.GetBatchSellRevenue(tr.sellPath, tr.commName, sellQty, true) or nil
+				local gross
+				if batchRev then
+					gross = math.max(0, math.floor(batchRev + 0.5))
+				else
+					local liveSell = (tr.sellPath and Economy.GetStationSellPrice) and Economy.GetStationSellPrice(tr.sellPath, tr.commName, true) or nil
+					local curSellP = liveSell and math.max(1, math.floor(liveSell + 0.5))
+						or (Commodities[tr.commName] and math.max(1, math.floor(Commodities[tr.commName].price + 0.5)))
+						or 1
+					gross = sellQty * curSellP
+				end
 				local basisSum = adjustEntryCargoCostBasis(entry, tr.commName, -sellQty)
 				local unitBasis = (tr.spent and tr.qty and tr.qty > 0) and (tr.spent / tr.qty) or tr.buyPrice
 				local costBasis = (sellQty == tr.qty and tr.spent and tr.spent > 0) and tr.spent or (basisSum > 0 and basisSum or (sellQty * (unitBasis or 0)))
@@ -5822,8 +6498,18 @@ tickAutoTrade = function(entry, simNow, isCatchUp, silentComms)
 				entry.locationName = tr.sellPathName
 				recordFleetMarketImpact(tr.sellPath, tr.commName, sellQty, now, tr.sellPathName)
 
-				local taxNote = (tax and tax > 0) and string.format(", Tax %s", Format.Money(tax, false)) or ""
-				addLog(entry.shipName, string.format("Sold %dt %s at %s (Net %s%s).", sellQty, tr.commDisplay, tr.sellPathName, Format.Money(legNet, false), taxNote), gross, now)
+				local avgSellUnit = math.max(1, math.floor((gross / math.max(1, sellQty)) + 0.5))
+				local logMsg, logProfit, logPct = formatSellLogMessage(sellQty, tr.commDisplay, avgSellUnit, gross, costBasis, tax, tr.sellPathName, false)
+				addLog(entry.shipName, logMsg, gross, now, {
+					shipUid = entry.uid,
+					kind = "TRADE_SELL",
+					qty = sellQty,
+					unitPrice = avgSellUnit,
+					total = gross,
+					profit = logProfit,
+					profitPct = logPct,
+					tax = tax or 0,
+				})
 				if not silentComms and legNet >= 500 then
 					Comms.Message(string.format("%s completed trade at %s (Net profit: %s)", entry.shipName, tr.sellPathName, Format.Money(legNet, false)), entry.captain and entry.captain.name or "Fleet Trade")
 				end
@@ -5938,13 +6624,30 @@ tickAutoMine = function(entry, simNow, isCatchUp, silentComms)
 		local sys = (stPath and stPath:GetStarSystem()) or Game.system
 		local totalSale = 0
 		local totalTons = 0
+		local singleOreLabel = nil
+		local mixedOre = false
 
 		for cname, qty in pairs(entry.cargo or {}) do
 			local comm = Commodities[cname]
 			if comm and qty > 0 then
-				local _, unitPrice = getEffectiveStationCommodityQuote(sys, stPath, comm, now)
+				local oreName = (comm.GetName and comm:GetName()) or cname
+				if not singleOreLabel then
+					singleOreLabel = oreName
+				elseif singleOreLabel ~= oreName then
+					mixedOre = true
+				end
+				local batchRev = (stPath and Economy.GetBatchSellRevenue)
+					and Economy.GetBatchSellRevenue(stPath, cname, qty, true) or nil
+				local legSale
+				if batchRev then
+					legSale = math.max(0, math.floor(batchRev + 0.5))
+				else
+					local liveSell = (stPath and Economy.GetStationSellPrice) and Economy.GetStationSellPrice(stPath, cname, true) or nil
+					local unitPrice = liveSell and math.max(1, math.floor(liveSell + 0.5)) or getSystemCommodityPrice(sys, comm)
+					legSale = unitPrice * qty
+				end
 				adjustEntryCargoCostBasis(entry, cname, -qty)
-				totalSale = totalSale + unitPrice * qty
+				totalSale = totalSale + legSale
 				totalTons = totalTons + qty
 				entry.cargo[cname] = nil
 				recordFleetMarketImpact(stPath, cname, qty, now, formatPathName(stPath))
@@ -5964,8 +6667,18 @@ tickAutoMine = function(entry, simNow, isCatchUp, silentComms)
 			entry.stats.runsCompleted = (entry.stats.runsCompleted or 0) + 1
 			entry.locationPath = stPath
 			entry.locationName = formatPathName(stPath)
-			local taxNote = (tax and tax > 0) and string.format(", Tax %s", Format.Money(tax, false)) or ""
-			addLog(entry.shipName, string.format("Sold %dt ring ore at %s (+%s%s).", totalTons, entry.locationName, Format.Money(totalSale, false), taxNote), totalSale, now)
+			local oreLabel = mixedOre and "ring ore" or (singleOreLabel or "ring ore")
+			local avgUnit = math.max(1, math.floor((totalSale / math.max(1, totalTons)) + 0.5))
+			local logMsg, logProfit = formatSellLogMessage(totalTons, oreLabel, avgUnit, totalSale, 0, tax, entry.locationName, true)
+			addLog(entry.shipName, logMsg, totalSale, now, {
+				shipUid = entry.uid,
+				kind = "TRADE_SELL",
+				qty = totalTons,
+				unitPrice = avgUnit,
+				total = totalSale,
+				profit = logProfit,
+				tax = tax or 0,
+			})
 			if not silentComms then
 				Comms.Message(string.format("%s sold %dt mined ore (+%s)", entry.shipName, totalTons, Format.Money(totalSale, false)), entry.captain and entry.captain.name or "Fleet Mining")
 			end
@@ -6283,7 +6996,153 @@ local function findEntryByShipOrLabel(ship)
 	return nil
 end
 
+local function updateCrewAwakeTime(entry, simNow)
+	if not entry or entry.status == "DESTROYED" then return end
+	simNow = simNow or Game.time or 0
+	if not entry.lastAwakeTickTime or entry.lastAwakeTickTime > simNow then
+		entry.lastAwakeTickTime = simNow
+		return
+	end
+	local dt = math.max(0, simNow - entry.lastAwakeTickTime)
+	entry.lastAwakeTickTime = simNow
+	if dt <= 0 then return end
+
+	-- Hyperspace is instantaneous to crew; do not accumulate awake time during hyperspace jump
+	if entry.status == "HYPERSPACE" or (entry.transit and entry.transit.state == "HYPERSPACE") then
+		return
+	end
+
+	local p = entry.orderParams or {}
+	if p.abandoned or (p.restUntil and p.restUntil > simNow) then
+		return
+	end
+
+	for _, m in ipairs(entry.crew or {}) do
+		m.awakeSec = (m.awakeSec or 0) + dt
+	end
+end
+
+local function checkAndHandleCrewRest(entry, simNow, isCatchUp, silentComms)
+	if not entry or not entry.orderParams then return false end
+	simNow = simNow or Game.time or 0
+	local p = entry.orderParams
+
+	if p.abandoned then
+		entry.order = "IDLE"
+		entry.status = "DOCKED"
+		entry.transit = nil
+		entry.orderProgress = 0
+		entry.orderEta = 0
+		entry.orderPhase = "SHIP ABANDONED at " .. (p.abandonedAt or entry.locationName or "station")
+		return true
+	end
+
+	-- Step A: Diverting to nearest station for off-duty rest
+	if p.restTransit then
+		local arrived = updateFleetTransit(entry, simNow, isCatchUp, silentComms)
+		if not arrived then
+			entry.orderPhase = string.format("[OFF-DUTY] Heading to nearest station (%s) for 16h rest", p.restDestName or "station")
+			return true
+		end
+		entry.transit = nil
+		entry.status = "DOCKED"
+		p.restTransit = nil
+		p.restDestName = nil
+	end
+
+	-- Step B: Currently resting at station
+	if p.restUntil then
+		if simNow < p.restUntil then
+			entry.status = "DOCKED"
+			entry.orderProgress = 0
+			entry.orderEta = p.restUntil
+			local rem = math.max(0, p.restUntil - simNow)
+			local remStr = (Format and Format.Duration) and Format.Duration(rem) or string.format("%dm", math.ceil(rem / 60))
+			entry.orderPhase = string.format("[OFF-DUTY REST] %s at %s (%s remaining)", p.restReason or "Off-duty", entry.locationName or "station", remStr)
+			return true
+		else
+			p.restUntil = nil
+			p.restPending = nil
+			p.pirateRestPending = nil
+			p.pirateRestDuration = nil
+			p.restReason = nil
+			for _, m in ipairs(entry.crew or {}) do
+				m.awakeSec = 0
+			end
+			if entry.captain then
+				addCrewComm(entry.captain.name, entry.shipName, "REST", "Off-duty rest complete. Starting fresh 8h shift.", simNow)
+			end
+		end
+	end
+
+	-- Step C: Trigger rest when shift ends, manual rest requested, or post-pirate day off queued
+	local shiftEnded = false
+	for _, m in ipairs(entry.crew or {}) do
+		if (m.awakeSec or 0) >= CREW_MAX_AWAKE_SEC then
+			shiftEnded = true
+			break
+		end
+	end
+	local manualRest = (p.restPending == true)
+	local pirateRest = (p.pirateRestPending == true)
+
+	if entry.status == "DOCKED" and (shiftEnded or manualRest or pirateRest) then
+		local dur = (pirateRest and (p.pirateRestDuration or 0) > 0) and p.pirateRestDuration or CREW_REST_DURATION_SEC
+		local reason = pirateRest and "Post-Pirate Day Off" or (p.restReason or "Off-Duty (16h Rest)")
+		p.restUntil = simNow + dur
+		p.restPending = nil
+		p.pirateRestPending = nil
+		p.pirateRestDuration = nil
+		p.restTransit = nil
+		p.restDestName = nil
+		p.restReason = reason
+		for _, m in ipairs(entry.crew or {}) do
+			m.awakeSec = 0
+		end
+		entry.orderProgress = 0
+		entry.orderEta = p.restUntil
+		entry.orderPhase = string.format("[OFF-DUTY REST] %s at %s", reason, entry.locationName or "station")
+		if entry.captain then
+			addCrewComm(entry.captain.name, entry.shipName, "REST",
+				string.format("%s: resting at %s for %.1fh.", reason, entry.locationName or "station", dur / 3600), simNow)
+		end
+		if not silentComms and Comms and Comms.Message then
+			Comms.Message(string.format("%s crew off-duty (%s) at %s.", entry.shipName, reason, entry.locationName or "station"), "Crew Oversight")
+		end
+		return true
+	elseif entry.status ~= "DOCKED" and (shiftEnded or manualRest) and entry.order ~= "IDLE" and entry.order ~= "FOLLOW" then
+		local notFlyingToStation = (entry.transit == nil)
+			or (entry.order == "PATROL")
+			or (entry.order == "AUTO_MINE" and p.mineState ~= "RETURN_SELL")
+		if notFlyingToStation then
+			local restSt = findNearestStationPath(entry.locationPath, p.homePath)
+			if restSt then
+				if entry.order == "AUTO_MINE" and p.mineState == "MINING" then
+					p.mineState = "RESUPPLY_PAUSE"
+					p.pauseUntil = 0
+				end
+				p.restTransit = true
+				p.restDestName = formatPathName(restSt)
+				p.restReason = "8h Shift Complete (16h Off-Duty)"
+				startFleetTransit(entry, restSt, p.restDestName, "CREW_REST", simNow, isCatchUp)
+				if entry.captain then
+					addCrewComm(entry.captain.name, entry.shipName, "REST",
+						string.format("8h shift complete. Heading to nearest station (%s) for 16h off-duty rest.", p.restDestName), simNow)
+				end
+				return true
+			end
+		end
+	end
+
+	return false
+end
+
 local function advanceFleetEntryAtTime(entry, simNow, isCatchUp, silentComms)
+	updateCrewAwakeTime(entry, simNow)
+	executePendingQuitsIfDocked(entry, simNow, silentComms)
+	if checkAndHandleCrewRest(entry, simNow, isCatchUp, silentComms) then
+		return
+	end
 	if entry.order == "FOLLOW" then
 		if not isCatchUp then
 			updateEscortAI(entry)
@@ -6323,6 +7182,9 @@ local function getNextOOSEventTime(entry)
 	end
 	local ord = entry.order
 	local p = entry.orderParams or {}
+	if p.restUntil and p.restUntil > 0 then
+		return p.restUntil
+	end
 	if ord == "AUTO_TRADE" then
 		if (p.tradeState or "SEEKING") == "SEEKING" and p.nextSeekTime and p.nextSeekTime > 0 then
 			return p.nextSeekTime
@@ -6353,11 +7215,13 @@ local function reanchorFutureTimers(entry, shiftSec)
 		if t.phaseEndTime then t.phaseEndTime = t.phaseEndTime + shiftSec end
 	end
 	if entry.orderEta and entry.orderEta > 0 then entry.orderEta = entry.orderEta + shiftSec end
+	if entry.lastAwakeTickTime and entry.lastAwakeTickTime > 0 then entry.lastAwakeTickTime = entry.lastAwakeTickTime + shiftSec end
 	local p = entry.orderParams
 	if p then
 		if p.nextSeekTime and p.nextSeekTime > 0 then p.nextSeekTime = p.nextSeekTime + shiftSec end
 		if p.startTime and p.startTime > 0 then p.startTime = p.startTime + shiftSec end
 		if p.pauseUntil and p.pauseUntil > 0 then p.pauseUntil = p.pauseUntil + shiftSec end
+		if p.restUntil and p.restUntil > 0 then p.restUntil = p.restUntil + shiftSec end
 		if p.siteStartTime and p.siteStartTime > 0 then p.siteStartTime = p.siteStartTime + shiftSec end
 		if p.siteEndTime and p.siteEndTime > 0 then p.siteEndTime = p.siteEndTime + shiftSec end
 	end
@@ -6624,6 +7488,10 @@ Event.Register("onShipDocked", function(ship, starport)
 		entry.locationName = formatPathName(starport.path)
 	end
 	entry.status = "DOCKED"
+	executePendingQuitsIfDocked(entry, Game.time, false)
+	if checkAndHandleCrewRest(entry, Game.time, false, false) then
+		return
+	end
 	if entry.order == "AUTO_TRADE" then
 		tickAutoTrade(entry)
 	elseif entry.order == "AUTO_MINE" then
@@ -6835,6 +7703,9 @@ Event.Register("onInterdictionDrop", function(attacker, victim, submitted)
 			addLog(entry.shipName, string.format("Interdicted in %s [FLEE]: dropped %dt cargo while breaking away.", sysName, dropped), 0)
 		end
 	end
+	if entry.status ~= "DESTROYED" then
+		evaluatePostPirateRest(entry, Game.time, false)
+	end
 end)
 
 Event.Register("onShipHit", function(ship, attacker)
@@ -6860,14 +7731,31 @@ end)
 Event.Register("onShipDestroyed", function(ship, attacker)
 	for i, entry in ipairs(fleetState.ships or {}) do
 		if entry.liveShip == ship then
+			local fs = tostring(ship.flightState or "?")
+			local aiCmd = tostring(getShipAICommand(ship) or "NONE")
+			local okV, vel = pcall(function() return ship:GetVelocity() end)
+			local spd = (okV and vel and vel.length) and vel:length() or 0
+			local isCollisionBody = attacker and (attacker:isa("SpaceStation") or attacker:isa("Planet") or attacker:isa("Star"))
+			local dist = -1
+			if attacker and attacker:exists() then
+				local okD, d = pcall(function() return ship:DistanceTo(attacker) end)
+				if okD and d then dist = d end
+			end
 			activeTradeScans[entry.uid] = nil
 			entry.liveShip = nil
 			entry.transit = nil
 			local salvagePayout = entry.isCharterStarter and 0 or math.floor((ShipDef[entry.shipId] and ShipDef[entry.shipId].basePrice or 10000) * 0.5)
 			PlayerState.AddMoney(salvagePayout)
 			local killerName = (attacker and attacker.shipName ~= "" and attacker.shipName) or (attacker and attacker.label) or "hostile fire"
-			addLog(entry.shipName, string.format("DESTROYED in action vs %s. Insurance payout +%s.", killerName, Format.Money(salvagePayout, false)), salvagePayout)
-			Comms.ImportantMessage(string.format("MAYDAY: Fleet ship %s was destroyed by %s! Insurance settlement: +%s.", entry.shipName, killerName, Format.Money(salvagePayout, false)), "Fleet Command")
+			print(string.format("[PlayerFleet] Ship destroyed: %s (%s) vs %s | flightState=%s ai=%s speed=%.1f m/s dist=%.1f m order=%s",
+				tostring(entry.shipName), tostring(entry.shipId), tostring(killerName), fs, aiCmd, spd, dist, tostring(entry.order)))
+			if isCollisionBody then
+				addLog(entry.shipName, string.format("DESTROYED in collision with %s (state: %s, %.0f m/s). Insurance payout +%s.", killerName, fs, spd, Format.Money(salvagePayout, false)), salvagePayout)
+				Comms.ImportantMessage(string.format("MAYDAY: Fleet ship %s collided with %s (%s, %.0f m/s)! Insurance settlement: +%s.", entry.shipName, killerName, fs, spd, Format.Money(salvagePayout, false)), "Fleet Command")
+			else
+				addLog(entry.shipName, string.format("DESTROYED in action vs %s. Insurance payout +%s.", killerName, Format.Money(salvagePayout, false)), salvagePayout)
+				Comms.ImportantMessage(string.format("MAYDAY: Fleet ship %s was destroyed by %s! Insurance settlement: +%s.", entry.shipName, killerName, Format.Money(salvagePayout, false)), "Fleet Command")
+			end
 			table.remove(fleetState.ships, i)
 			break
 		end
@@ -6909,6 +7797,7 @@ Serializer:Register("PlayerFleet", function()
 		tradeBudget = fleetState.tradeBudget,
 		totalProfit = fleetState.totalProfit,
 		logs = fleetState.logs,
+		crewComms = fleetState.crewComms,
 		marketSaturation = fleetState.marketSaturation,
 	}
 end, function(data)

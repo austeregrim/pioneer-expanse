@@ -6,7 +6,9 @@
 #include "InputBindings.h"
 #include "LuaPiGuiInternal.h"
 
+#include "Camera.h"
 #include "EnumStrings.h"
+#include "Frame.h"
 #include "Game.h"
 #include "HyperspaceCloud.h"
 #include "LuaColor.h"
@@ -20,7 +22,9 @@
 #include <SDL_keycode.h>
 #include <SDL_scancode.h>
 #include "Space.h"
+#include "TerrainBody.h"
 #include "WorldView.h"
+#include "galaxy/StarSystem.h"
 #include "graphics/Graphics.h"
 #include "graphics/Renderer.h"
 #include "imgui/backends/imgui_impl_sdl2.h"
@@ -2478,6 +2482,144 @@ PiGui::TScreenSpace lua_world_space_to_screen_space(const Body *body)
 	}
 }
 
+static int l_pigui_get_player_relative_position(lua_State *l)
+{
+	PROFILE_SCOPED()
+	if (!Pi::game || !Pi::player || Pi::game->IsHyperspace() || !Pi::game->GetSpace()) {
+		lua_pushnil(l);
+		return 1;
+	}
+
+	Space *space = Pi::game->GetSpace();
+	FrameId playerFrameId = Pi::player->GetFrame();
+	Frame *pf = playerFrameId.valid() ? Frame::GetFrame(playerFrameId) : nullptr;
+	Frame *f = pf;
+	while (f && (!f->GetBody() || !f->GetSystemBody())) {
+		f = f->GetParent().valid() ? Frame::GetFrame(f->GetParent()) : nullptr;
+	}
+
+	Body *anchor = f ? f->GetBody() : nullptr;
+	if (!anchor && space->GetStarSystem() && space->GetStarSystem()->GetRootBody()) {
+		anchor = space->FindBodyForPath(&space->GetStarSystem()->GetRootBody()->GetPath());
+	}
+	if (!anchor || !anchor->GetSystemBody()) {
+		lua_pushnil(l);
+		return 1;
+	}
+
+	const SystemBody *sbody = anchor->GetSystemBody();
+	const bool rotating = (pf && pf->IsRotFrame() && pf->GetBody() == anchor);
+
+	vector3d offset(0.0);
+	if (rotating) {
+		// Player is inside the anchor body's rotating frame
+		offset = Pi::player->GetPositionRelTo(anchor->GetFrame());
+		if (anchor->GetFrame() != pf->GetId()) {
+			offset = anchor->GetOrient().Transpose() * Pi::player->GetPositionRelTo(anchor);
+		}
+	} else {
+		FrameId anchorFrameId = anchor->GetFrame();
+		Frame *af = anchorFrameId.valid() ? Frame::GetFrame(anchorFrameId) : nullptr;
+		FrameId nonRotId = af ? af->GetNonRotFrame() : space->GetRootFrame();
+		offset = Pi::player->GetPositionRelTo(nonRotId) - anchor->GetPositionRelTo(nonRotId);
+	}
+
+	lua_newtable(l);
+	LuaPush(l, sbody->GetPath());
+	lua_setfield(l, -2, "bodyPath");
+	LuaPush(l, anchor->GetLabel());
+	lua_setfield(l, -2, "bodyName");
+
+	lua_newtable(l);
+	lua_pushnumber(l, offset.x);
+	lua_setfield(l, -2, "x");
+	lua_pushnumber(l, offset.y);
+	lua_setfield(l, -2, "y");
+	lua_pushnumber(l, offset.z);
+	lua_setfield(l, -2, "z");
+	lua_setfield(l, -2, "offset");
+
+	lua_pushboolean(l, rotating);
+	lua_setfield(l, -2, "rotating");
+
+	bool isSurface = false;
+	if (anchor->IsType(ObjectType::TERRAINBODY)) {
+		vector3d localPos = rotating ? offset : (anchor->GetOrient().Transpose() * offset);
+		vector3d dir = localPos.NormalizedSafe();
+		const double latDeg = RAD2DEG(std::asin(Clamp(dir.y, -1.0, 1.0)));
+		const double lonDeg = RAD2DEG(std::atan2(dir.z, dir.x));
+		const double surfR = static_cast<const TerrainBody *>(anchor)->GetTerrainHeight(dir);
+		const double altM = localPos.Length() - surfR;
+		isSurface = (altM < std::max(50000.0, sbody->GetRadius() * 0.15));
+
+		lua_pushnumber(l, latDeg);
+		lua_setfield(l, -2, "lat");
+		lua_pushnumber(l, lonDeg);
+		lua_setfield(l, -2, "lon");
+		lua_pushnumber(l, altM);
+		lua_setfield(l, -2, "alt");
+	}
+	lua_pushboolean(l, isSurface);
+	lua_setfield(l, -2, "isSurface");
+
+	return 1;
+}
+
+static int l_pigui_project_body_offset_to_screen(lua_State *l)
+{
+	PROFILE_SCOPED()
+	Body *body = LuaObject<Body>::GetFromLua(1);
+	const double ox = LuaPull<double>(l, 2);
+	const double oy = LuaPull<double>(l, 3);
+	const double oz = LuaPull<double>(l, 4);
+	const bool rotating = lua_toboolean(l, 5) != 0;
+
+	if (!body || !Pi::game || !Pi::game->GetWorldView() || !Pi::player) {
+		lua_pushnil(l);
+		return 1;
+	}
+
+	const WorldView *wv = Pi::game->GetWorldView();
+	const FrameId camParentFrame = wv->GetCameraContext()->GetCameraFrame();
+	if (!camParentFrame.valid()) {
+		lua_pushnil(l);
+		return 1;
+	}
+
+	const vector3d offset(ox, oy, oz);
+	vector3d worldOffset(0.0);
+	if (rotating) {
+		worldOffset = body->GetInterpOrientRelTo(camParentFrame) * offset;
+	} else {
+		Frame *bf = Frame::GetFrame(body->GetFrame());
+		FrameId nonRotId = bf ? bf->GetNonRotFrame() : Pi::game->GetSpace()->GetRootFrame();
+		matrix4x4d f2c;
+		Frame::GetFrameTransform(nonRotId, camParentFrame, f2c);
+		worldOffset = f2c.GetOrient() * offset;
+	}
+
+	const vector3d targetPosInCamFrame = body->GetInterpPositionRelTo(camParentFrame) + worldOffset;
+	const vector3d playerPosInCamFrame = Pi::player->GetInterpPositionRelTo(camParentFrame);
+	const double dist = (targetPosInCamFrame - playerPosInCamFrame).Length();
+
+	const vector3d p = wv->WorldSpaceToScreenSpace(targetPosInCamFrame);
+	const int width = Pi::renderer->GetWindowWidth();
+	const int height = Pi::renderer->GetWindowHeight();
+	const vector3d direction = (p - vector3d(width / 2.0, height / 2.0, 0)).NormalizedSafe();
+	const bool offScreen = (vector3d::Zero == p || p.x < 0 || p.y < 0 || p.x > width || p.y > height || p.z > 0);
+
+	lua_newtable(l);
+	lua_pushboolean(l, !offScreen);
+	lua_setfield(l, -2, "onScreen");
+	LuaPush(l, offScreen ? vector2d(0.0, 0.0) : vector2d(p.x, p.y));
+	lua_setfield(l, -2, "screenPos");
+	LuaPush(l, direction * (p.z > 0 ? -1.0 : 1.0));
+	lua_setfield(l, -2, "direction");
+	lua_pushnumber(l, dist);
+	lua_setfield(l, -2, "distance");
+	return 1;
+}
+
 bool PiGui::first_body_is_more_important_than(Body *body, Body *other)
 {
 
@@ -4054,6 +4196,8 @@ void LuaObject<PiGui::Instance>::RegisterClass()
 		{ "GetTargetsNearby", l_pigui_get_targets_nearby },
 		{ "GetProjectedBodies", l_pigui_get_projected_bodies },
 		{ "GetProjectedBodiesGrouped", l_pigui_get_projected_bodies_grouped },
+		{ "GetPlayerRelativePosition", l_pigui_get_player_relative_position },
+		{ "ProjectBodyOffsetToScreen", l_pigui_project_body_offset_to_screen },
 		{ "CalcTextAlignment", l_pigui_calc_text_alignment },
 		{ "ShouldShowLabels", l_pigui_should_show_labels },
 		{ "LowThrustButton", l_pigui_low_thrust_button },

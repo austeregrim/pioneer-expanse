@@ -305,6 +305,11 @@ double SupercruiseController::GetExclusionZoneRadiusAtDir(const Body *body, cons
 	return GetExclusionZoneRadius(body);
 }
 
+double SupercruiseController::GetStationMassLockRadius(const Body *station)
+{
+	return ComputeStationMassLockRadius(station ? station->GetClipRadius() : 0.0, STATION_MASS_LOCK_DIST);
+}
+
 bool SupercruiseController::IsMassLocked(std::string *outReason, Body **outLockBody) const
 {
 	if (outLockBody)
@@ -317,7 +322,7 @@ bool SupercruiseController::IsMassLocked(std::string *outReason, Body **outLockB
 			continue;
 
 		const double dist = m_ship->GetPositionRelTo(b).Length();
-		if (dist < STATION_MASS_LOCK_DIST) {
+		if (dist < GetStationMassLockRadius(b)) {
 			if (outReason)
 				*outReason = "MASS LOCKED BY " + b->GetLabel();
 			if (outLockBody)
@@ -1006,7 +1011,13 @@ void SupercruiseController::DropIntoRing(Planet *planet, const std::string &reas
 
 	m_ship->SetFlightState(Ship::FLYING);
 	EnsureShipAboveTerrainAndSyncFrame();
-	ApplyExitForwardMomentum(vector3d(0.0), DROP_EXIT_FORWARD_SPEED, false, false);
+	const double normalExitSpeed = ComputeSupercruiseExitSpeed(
+		m_ship->IsType(ObjectType::PLAYER),
+		false,
+		false,
+		DROP_EXIT_FORWARD_SPEED,
+		Pi::game ? double(Pi::game->GetTimeStep()) : 0.0);
+	ApplyExitForwardMomentum(vector3d(0.0), normalExitSpeed, false, false);
 	m_ship->SetAngVelocity(vector3d(0.0));
 	m_ship->ClearThrusterState();
 	m_ship->CalcExternalForce();
@@ -1155,7 +1166,7 @@ void SupercruiseController::SafeDisengage()
 			// Orbital Station Drop-In: switch to station frame, 12 km out (or keep if closer)
 			// preserving the ship's exact Supercruise approach vector and orientation
 			m_ship->SwitchToFrame(station->GetFrame());
-			const double minClearDist = station->GetClipRadius() + m_ship->GetClipRadius() + 250.0;
+			const double minClearDist = station->GetClipRadius() + m_ship->GetClipRadius() + 1200.0;
 			const SupercruiseDropResult drop = ComputeOrbitalStationDropIn(
 				station->GetPosition(), m_ship->GetPosition(), m_ship->GetOrient(),
 				12000.0, minClearDist);
@@ -1261,7 +1272,13 @@ void SupercruiseController::SafeDisengage()
 	if (!orbitalInsertion && velRefTarget) {
 		baseRefVel = velRefTarget->GetVelocityRelTo(m_ship->GetFrame());
 	}
-	ApplyExitForwardMomentum(baseRefVel, DROP_EXIT_FORWARD_SPEED, orbitalInsertion, dockAfterDrop);
+	const double exitSpeed = ComputeSupercruiseExitSpeed(
+		m_ship->IsType(ObjectType::PLAYER),
+		dockAfterDrop,
+		velRefTarget && velRefTarget->IsType(ObjectType::SPACESTATION),
+		DROP_EXIT_FORWARD_SPEED,
+		Pi::game ? double(Pi::game->GetTimeStep()) : 0.0);
+	ApplyExitForwardMomentum(baseRefVel, exitSpeed, orbitalInsertion, dockAfterDrop);
 	m_ship->SetAngVelocity(vector3d(0.0));
 	m_ship->SnapInterpTransform();
 	m_ship->ClearThrusterState();
@@ -1336,7 +1353,13 @@ void SupercruiseController::NormalDrop(const std::string &reason)
 
 	m_ship->SetFlightState(Ship::FLYING);
 	EnsureShipAboveTerrainAndSyncFrame();
-	ApplyExitForwardMomentum(vector3d(0.0), DROP_EXIT_FORWARD_SPEED, false, false);
+	const double normalExitSpeed = ComputeSupercruiseExitSpeed(
+		m_ship->IsType(ObjectType::PLAYER),
+		false,
+		false,
+		DROP_EXIT_FORWARD_SPEED,
+		Pi::game ? double(Pi::game->GetTimeStep()) : 0.0);
+	ApplyExitForwardMomentum(vector3d(0.0), normalExitSpeed, false, false);
 	m_ship->SetAngVelocity(vector3d(0.0));
 	m_ship->ClearThrusterState();
 	m_ship->CalcExternalForce();
@@ -1380,7 +1403,13 @@ void SupercruiseController::EmergencyDrop(const std::string &reason)
 
 	m_ship->SetFlightState(Ship::FLYING);
 	EnsureShipAboveTerrainAndSyncFrame();
-	ApplyExitForwardMomentum(vector3d(0.0), EMERGENCY_DROP_FORWARD_SPEED, false, false);
+	const double emergencyExitSpeed = ComputeSupercruiseExitSpeed(
+		m_ship->IsType(ObjectType::PLAYER),
+		false,
+		false,
+		EMERGENCY_DROP_FORWARD_SPEED,
+		Pi::game ? double(Pi::game->GetTimeStep()) : 0.0);
+	ApplyExitForwardMomentum(vector3d(0.0), emergencyExitSpeed, false, false);
 	const bool suppressHighAccelTumble = !m_ship->IsType(ObjectType::PLAYER) && Pi::game && Pi::game->GetTimeStep() > 0.05f;
 	m_ship->SetAngVelocity(suppressHighAccelTumble ? vector3d(0.0) : vector3d(0.18, -0.09, 0.14));
 	m_ship->ClearThrusterState();

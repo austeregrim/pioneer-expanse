@@ -204,18 +204,10 @@ function CommodityMarketWidget.New(id, title, config)
 	-- how much of this item do we have in stock?
     config.getStock = config.getStock or function (self, commodity)
 		if not self.station or (self.station.exists and not self.station:exists()) then return 0 end
-		local canSellToPlayer = GetStationTradePermissions(self.station, commodity.name)
-		if not canSellToPlayer then
-			return 0
-		end
-		local okPenal, PenalSystem = pcall(require, 'modules.Penal.PenalSystem')
-		if okPenal and PenalSystem and PenalSystem.IsPrisonStation(self.station) then
-			if PenalSystem.IsPrisonExport(commodity.name) then
-				return math.max(30, self.station:GetCommodityStock(commodity))
-			end
-		end
-        return self.station:GetCommodityStock(commodity)
+		return Economy.GetStationAvailableStock(self.station, commodity.name)
     end
+
+	local usesDefaultPricing = (config.getBuyPrice == nil and config.getSellPrice == nil)
 
     -- what do we charge for this item if we are buying
     config.getBuyPrice = config.getBuyPrice or function (self, commodity)
@@ -290,6 +282,7 @@ function CommodityMarketWidget.New(id, title, config)
     end)
 
 	self.icons = {}
+	self._usesDefaultPricing = usesDefaultPricing
 	self.tradeModeBuy = true
 	self.selectedItem = nil
 	self.tradeAmount = 0
@@ -323,6 +316,26 @@ function CommodityMarketWidget.New(id, title, config)
 
 	self:SetSize(self.style.size)
 	return self
+end
+
+local function getBatchBuyTotal(self, item, qty)
+	if qty <= 0 then return 0, 0 end
+	if self._usesDefaultPricing and self.station and (not self.station.exists or self.station:exists()) and Economy.GetBatchBuyCost then
+		local tot, avg = Economy.GetBatchBuyCost(self.station, item.name, qty, true)
+		if tot then return tot, avg end
+	end
+	local unitP = self.funcs.getBuyPrice(self, item)
+	return unitP * qty, unitP
+end
+
+local function getBatchSellTotal(self, item, qty)
+	if qty <= 0 then return 0, 0 end
+	if self._usesDefaultPricing and self.station and (not self.station.exists or self.station:exists()) and Economy.GetBatchSellRevenue then
+		local tot, avg = Economy.GetBatchSellRevenue(self.station, item.name, qty, true)
+		if tot then return tot, avg end
+	end
+	local unitP = self.funcs.getSellPrice(self, item)
+	return unitP * qty, unitP
 end
 
 function CommodityMarketWidget:ChangeTradeAmount(delta)
@@ -364,7 +377,9 @@ function CommodityMarketWidget:ChangeTradeAmount(delta)
 	local wantamount = math.clamp(self.tradeAmount + delta, 0, stock)
 
 	--how much would the desired amount of merchandise cost?
-	local tradecost = wantamount * price
+	local tradecost = self.tradeModeBuy
+		and getBatchBuyTotal(self, self.selectedItem, wantamount)
+		or getBatchSellTotal(self, self.selectedItem, wantamount)
 
 	--another empty initialized
 	self.tradeText = ''
@@ -372,13 +387,22 @@ function CommodityMarketWidget:ChangeTradeAmount(delta)
 		-- TODO: use a volume-based metric rather than a mass-based metric
 		local playerfreecargo = self.cargoMgr:GetFreeSpace()
 
-		if tradecost > playerCash then
-			wantamount =  math.min(wantamount, math.floor(playerCash / price))
-		end
-
 		local tradecargo = (self.selectedItem.mass or 1) * wantamount
 		if playerfreecargo < tradecargo then
 			wantamount = math.min(wantamount, math.floor(playerfreecargo / self.selectedItem.mass))
+			tradecost = getBatchBuyTotal(self, self.selectedItem, wantamount)
+		end
+
+		if tradecost > playerCash then
+			for _ = 1, 3 do
+				if wantamount <= 0 or tradecost <= playerCash then break end
+				local estUnit = math.max(1, tradecost / math.max(1, wantamount))
+				wantamount = math.min(wantamount - 1, math.floor(playerCash / estUnit))
+				tradecost = getBatchBuyTotal(self, self.selectedItem, wantamount)
+			end
+			if tradecost > playerCash and wantamount > 0 then
+				wantamount = math.max(0, wantamount - 1)
+			end
 		end
 		self.tradeText = l.MARKET_BUYLINE
 	else --mode = sell
@@ -396,7 +420,9 @@ function CommodityMarketWidget:ChangeTradeAmount(delta)
 	self.tradeAmount = wantamount
 
 	--current cost of market order if user confirms the deal
-	tradecost = self.tradeAmount * price
+	tradecost = self.tradeModeBuy
+		and getBatchBuyTotal(self, self.selectedItem, self.tradeAmount)
+		or getBatchSellTotal(self, self.selectedItem, self.tradeAmount)
 
 	--its possible to get to this line without tradetext being initialized unless done 30 rows up
 	self.tradeText = string.interp(self.tradeText,{ amount = string.format("%d", self.tradeAmount), price = Format.Money(tradecost)})
@@ -407,10 +433,9 @@ end
 function CommodityMarketWidget:DoBuy(customQty)
 	local qty = customQty or self.tradeAmount
 	if qty <= 0 then return end
-	local price = self.funcs.getBuyPrice(self, self.selectedItem)
+	local orderAmount, price = getBatchBuyTotal(self, self.selectedItem, qty)
 	local stock = self.funcs.getStock(self, self.selectedItem)
 	local playerfreecargo = self.cargoMgr:GetFreeSpace()
-	local orderAmount = price * qty
 
 	if orderAmount > PlayerState.GetMoney() then
 		self.popup.msg = l.YOU_NOT_ENOUGH_MONEY
@@ -474,8 +499,7 @@ function CommodityMarketWidget:DoSell(customQty)
 	qty = math.min(qty, owned)
 	if qty <= 0 then return end
 
-	local price = self.funcs.getSellPrice(self, self.selectedItem)
-	local orderamount = price * qty
+	local orderamount, price = getBatchSellTotal(self, self.selectedItem, qty)
 
 	if orderamount < 0 and (PlayerState.GetMoney() + orderamount) < 0 then
 		self.popup.msg = l.YOU_NOT_ENOUGH_MONEY

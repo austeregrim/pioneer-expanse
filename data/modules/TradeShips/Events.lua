@@ -7,7 +7,10 @@ local Event = require 'Event'
 local Game = require 'Game'
 local ShipDef = require 'ShipDef'
 local utils = require 'utils'
+local Commodities = require 'Commodities'
 local CommodityType = require 'CommodityType'
+local Economy = require 'Economy'
+local TradeNetwork = require 'Economy.TradeNetwork'
 
 local Core         = require 'modules.TradeShips.Core'
 local Flow         = require 'modules.TradeShips.Flow'
@@ -124,9 +127,23 @@ local onShipLeaveSystem = function (ship)
 		end
 		Core.log:add(nil, 'onLeaveSystem:total:'..total..',removed:'..removed)
 	elseif Core.ships[ship] ~= nil then
-		local system = Core.ships[ship]['dest_path']:GetStarSystem()
+		local trader = Core.ships[ship]
+		local system = trader['dest_path']:GetStarSystem()
 		Core.log:add(ship, 'Left '..Game.system.name..' for '.. system.name)
-		ShipRegistry.MarkInTransit(ship:GetLabel(), Core.ships[ship]['dest_path'])
+		local accel = Game.GetTimeAcceleration and Game.GetTimeAcceleration() or "1x"
+		if accel ~= "1000x" and accel ~= "10000x" and trader.tradeCorridor and trader.tradeCorridor.kind == 'export' and trader.tradeCorridor.toPath then
+			local mkt = Economy.GetStationMarket(trader.tradeCorridor.toPath)
+			if mkt and mkt.stock and next(mkt.stock) ~= nil and (trader.tradeCorridor.qty or 0) > 0 then
+				local eiStock = Economy.GetStationStockEquilibriumFast(trader.tradeCorridor.toPath, trader.tradeCorridor.commodityId, mkt)
+				local curStock = mkt.stock[trader.tradeCorridor.commodityId] or 0
+				local headroom = math.max(0, math.ceil(eiStock * 1.45) - curStock)
+				local addQty = math.min(trader.tradeCorridor.qty, headroom)
+				if addQty > 0 then
+					Economy.ApplyStationTrade(trader.tradeCorridor.toPath, trader.tradeCorridor.commodityId, addQty, Game.time)
+				end
+			end
+		end
+		ShipRegistry.MarkInTransit(ship:GetLabel(), trader['dest_path'])
 		Flow.cleanTradeShipsTable()
 	elseif Core.attackers.check(ship) then
 		for t_ship, trader in pairs(Core.ships) do
@@ -173,8 +190,14 @@ onShipDocked = function (ship, starport)
 	local cargoMgr = ship:GetComponent('CargoManager')
 
 	local okSE, StockExchange = pcall(require, 'modules.Economy.StockExchange')
-	local commerceKind = trader.fromMining and "NPC_MINE" or "NPC_TRADE"
+	local wasMining = trader.fromMining == true
+	local commerceKind = wasMining and "NPC_MINE" or "NPC_TRADE"
+	local activeCorridor = trader.tradeCorridor
 	trader.fromMining = nil
+	trader.tradeCorridor = nil
+
+	local accel = Game.GetTimeAcceleration and Game.GetTimeAcceleration() or "1x"
+	local highAccel = (accel == "1000x" or accel == "10000x")
 
 	local recordedAny = false
 	for name, info in pairs(cargoMgr.commodities) do
@@ -188,7 +211,23 @@ onShipDocked = function (ship, starport)
 			recordedAny = true
 		end
 		local commodity = CommodityType.GetCommodity(name)
-		cargoMgr:RemoveCommodity(commodity, count)
+		if commodity and count > 0 then
+			local eiStock = Economy.GetStationStockEquilibriumFast(starport.path, name)
+			local curStock = starport:GetCommodityStock(commodity) or 0
+			local headroom = math.max(0, math.ceil(eiStock * 1.45) - curStock)
+			local addQty = 0
+			if activeCorridor and activeCorridor.commodityId == name then
+				addQty = math.min(count, headroom, 60)
+			elseif wasMining then
+				addQty = math.min(math.max(1, math.floor(count * 0.5)), math.max(1, math.floor(eiStock * 0.20)), headroom)
+			elseif not highAccel and count >= 4 then
+				addQty = math.min(math.floor(count * 0.25), headroom)
+			end
+			if addQty > 0 then
+				starport:AddCommodityStock(commodity, addQty)
+			end
+			cargoMgr:RemoveCommodity(commodity, count)
+		end
 	end
 	if not recordedAny and okSE and StockExchange and StockExchange.RecordLocalCommerce then
 		StockExchange.RecordLocalCommerce({ kind = "NPC_DOCK", tons = 0 })
@@ -239,10 +278,10 @@ local onShipUndocked = function (ship, starport)
 	if Core.ships[ship] == nil then return end
 	local trader = Core.ships[ship]
 
-	-- Ensure departing ship has full hyperdrive fuel and export cargo before leaving station
+	-- Ensure departing ship has full hyperdrive fuel before leaving station
 	Trader.addHyperdriveFuel(ship)
 	ship:SetFuelPercent()
-	Trader.addCargo(ship, 'export')
+	trader.tradeCorridor = nil
 
 	-- Set departure status and engage station departure corridor autopilot
 	trader['status'] = 'departing'
@@ -269,25 +308,89 @@ local onShipUndocked = function (ship, starport)
 
 	-- 2. In-system inter-station transport lanes (70% of departing traders in multi-station systems)
 	local otherPorts = {}
+	local portByPath = {}
 	if Core.params and Core.params.ports then
 		for _, port in ipairs(Core.params.ports) do
-			if port ~= starport and port:exists() and ship:DistanceTo(port) > 300000 and Trader.isStarportAcceptableForShip(port, ship) then
-				table.insert(otherPorts, port)
+			if port and port:exists() and port.path then
+				portByPath[port.path] = port
+				if port ~= starport and ship:DistanceTo(port) > 300000 and Trader.isStarportAcceptableForShip(port, ship) then
+					table.insert(otherPorts, port)
+				end
 			end
 		end
 	end
-	if #otherPorts > 0 and (Engine.rand:Number(1) < 0.70 or not ship:GetInstalledHyperdrive()) then
+
+	local drive = ship:GetInstalledHyperdrive()
+	local network = Core.params and Core.params.tradeNetwork or nil
+	local cargoMgr = ship:GetComponent('CargoManager')
+	local freeSpace = cargoMgr and cargoMgr:GetFreeSpace() or 0
+
+	if #otherPorts > 0 and (Engine.rand:Number(1) < 0.70 or not drive) then
+		if network and starport and starport.path and freeSpace > 0 then
+			local acceptableSet = {}
+			for _, p in ipairs(otherPorts) do
+				if p.path then acceptableSet[p.path] = true end
+			end
+			local localRoute, availStock = TradeNetwork.PickLiveLocalRoute(network, starport.path, function(toPath)
+				return acceptableSet[toPath] == true
+			end)
+			if localRoute and portByPath[localRoute.toStationPath] then
+				local destPort = portByPath[localRoute.toStationPath]
+				local destEi = Economy.GetStationStockEquilibriumFast(destPort.path, localRoute.commodityId)
+				local qty = math.min(freeSpace, math.max(2, math.floor(availStock * 0.45)), math.max(2, math.floor(destEi * 0.35)), 60)
+				local added = Trader.addCorridorCargo(ship, localRoute.commodityId, qty)
+				if added > 0 then
+					local comm = Commodities[localRoute.commodityId]
+					if comm then
+						starport:AddCommodityStock(comm, -added)
+					end
+					trader.tradeCorridor = {
+						kind = 'local',
+						commodityId = localRoute.commodityId,
+						fromPath = starport.path,
+						toPath = destPort.path,
+						qty = added,
+					}
+					trader.assignment = { type = 'interstation', to = destPort }
+					return
+				end
+			end
+		end
+		-- Fallback: reposition empty (no phantom stock created/removed)
 		local destPort = otherPorts[Engine.rand:Integer(1, #otherPorts)]
 		trader.assignment = { type = 'interstation', to = destPort }
 		return
 	end
 
-	if not ship:GetInstalledHyperdrive() then
+	if not drive then
 		trader.assignment = { type = 'interstation', to = starport }
 		return
 	end
 
-	-- 3. Outbound interstellar export along primary star / outer transport corridor
+	-- 3. Outbound interstellar export along dedicated export corridor or primary star
+	if network and starport and starport.path and freeSpace > 0 then
+		local maxJumpRange = math.min(drive:GetMaximumRange(ship) or 15, 30)
+		local exportCorr, availStock = TradeNetwork.PickLiveExportCorridor(network, starport.path, maxJumpRange)
+		if exportCorr then
+			local destEi = Economy.GetStationStockEquilibriumFast(exportCorr.toStationPath, exportCorr.commodityId)
+			local qty = math.min(freeSpace, math.max(2, math.floor(availStock * 0.45)), math.max(2, math.floor(destEi * 0.35)), 60)
+			local added = Trader.addCorridorCargo(ship, exportCorr.commodityId, qty)
+			if added > 0 then
+				local comm = Commodities[exportCorr.commodityId]
+				if comm then
+					starport:AddCommodityStock(comm, -added)
+				end
+				trader.tradeCorridor = {
+					kind = 'export',
+					commodityId = exportCorr.commodityId,
+					fromPath = starport.path,
+					toPath = exportCorr.toStationPath,
+					qty = added,
+				}
+			end
+		end
+	end
+
 	local primaryStar = (Game.system and Game.system:GetStars() and Game.system:GetStars()[1] and Game.system:GetStars()[1].body)
 		or trader.starport:GetSystemBody().system:GetStars()[1].body
 	local farBody = primaryStar

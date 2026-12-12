@@ -923,7 +923,7 @@ void PlayerShipController::ResetMouseCapture()
 bool PlayerShipController::AreControlsLocked()
 {
 	const bool inFlight = (m_ship->GetFlightState() == Ship::FLYING || m_ship->GetFlightState() == Ship::SUPERCRUISE);
-	return (Pi::game->IsPaused() || Pi::player->IsDead() || !inFlight || !InputBindings.active || (Pi::GetView() != Pi::game->GetWorldView() && Pi::GetView() != Pi::game->GetSystemView()));
+	return (Pi::game->IsPaused() || Pi::player->IsDead() || !inFlight || !InputBindings.active || (Pi::GetView() != Pi::game->GetWorldView() && Pi::GetView() != Pi::game->GetSystemView()) || (Pi::game->GetWorldView() && Pi::game->GetWorldView()->IsScreenshotMode()));
 }
 
 vector3d PlayerShipController::GetMouseDir() const

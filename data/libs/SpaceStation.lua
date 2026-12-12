@@ -853,6 +853,7 @@ end
 local expiryTimerActive = false
 local systemUpdateTimerActive = false
 local lastHeavyStationUpdateWall = 0
+local lastMarketUpdateWall = 0
 
 local function updateSystem ()
 	if not Game.player then
@@ -867,6 +868,7 @@ local function updateSystem ()
 	local stations = Space.GetBodies("SpaceStation")
 	local accel = Game.GetTimeAcceleration and Game.GetTimeAcceleration() or "1x"
 	local runHeavy = true
+	local runMarket = true
 	if accel == "1000x" or accel == "10000x" then
 		local wallNow = Engine.ticks or 0
 		if wallNow > 0 and (wallNow - lastHeavyStationUpdateWall) < 1.5 then
@@ -874,15 +876,24 @@ local function updateSystem ()
 		else
 			lastHeavyStationUpdateWall = wallNow
 		end
+		if wallNow > 0 and (wallNow - lastMarketUpdateWall) < 0.25 then
+			runMarket = false
+		else
+			lastMarketUpdateWall = wallNow
+		end
 	end
 
-	for i, station in ipairs(stations) do
-		Economy.UpdateStationMarket(assert(station:GetSystemBody()), station:GetCommodityMarket())
+	if runMarket or runHeavy then
+		for i, station in ipairs(stations) do
+			if runMarket then
+				Economy.UpdateStationMarket(assert(station:GetSystemBody()), station:GetCommodityMarket())
+			end
 
-		if runHeavy and visited[station] then
-			restockEquipment(station)
-			updateShipsOnSale(station)
-			updateAdverts(station)
+			if runHeavy and visited[station] then
+				restockEquipment(station)
+				updateShipsOnSale(station)
+				updateAdverts(station)
+			end
 		end
 	end
 	return false
@@ -1067,6 +1078,7 @@ end, true)
 Event.Register("onEnterSystem", function(ship)
 	if ship ~= Game.player then return end
 	lastHeavyStationUpdateWall = 0
+	lastMarketUpdateWall = 0
 	createSystem()
 end)
 
@@ -1088,6 +1100,7 @@ Event.Register("onGameEnd", function ()
 	expiryTimerActive = false
 	systemUpdateTimerActive = false
 	lastHeavyStationUpdateWall = 0
+	lastMarketUpdateWall = 0
 	destroySystem()
 
 	-- XXX clean up for next game

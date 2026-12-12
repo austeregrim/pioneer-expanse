@@ -5,6 +5,7 @@
 #define _WORLDVIEW_H
 
 #include "ConnectionTicket.h"
+#include "Game.h"
 #include "graphics/Drawables.h"
 #include "ship/ShipViewController.h"
 #include "View.h"
@@ -70,9 +71,14 @@ public:
 
 	void SetSurfaceScanOverlay(const Body *body, bool active, float coverage, const std::string &grid);
 
+	bool IsScreenshotMode() const { return m_screenshotMode; }
+	bool ShouldSuppressEscMenu() const { return m_ssBlockEscMenuUntilUp || m_ssEscGraceFrames > 0; }
+	void SetScreenshotMode(bool enable);
+
 protected:
 	void OnSwitchTo() override;
 	void OnSwitchFrom() override;
+	void DrawUIContents() override;
 
 private:
 	void InitObject();
@@ -103,6 +109,10 @@ private:
 
 	void OnToggleLabels();
 	void OnDiscoveryScan();
+	void OnToggleScreenshotMode();
+	void UpdateScreenshotMode();
+	void CaptureScreenshot();
+	void BuildScreenshotContext(std::string &outHeader, std::string &outTelemetry) const;
 
 	void DrawCombatTargetIndicator(const Indicator &target, const Indicator &lead, const Color &c);
 	void DrawEdgeMarker(const Indicator &marker, const Color &c);
@@ -158,6 +168,7 @@ private:
 	ConnectionTicket m_onIncTimeAccelCon;
 	ConnectionTicket m_onDecTimeAccelCon;
 	ConnectionTicket m_onDiscoveryScanCon;
+	ConnectionTicket m_onScreenshotModeCon;
 
 	RefCountedPtr<CameraContext> m_cameraContext;
 	std::unique_ptr<Camera> m_camera;
@@ -174,6 +185,42 @@ private:
 	std::unique_ptr<Graphics::RenderTarget> m_hyperResolveRT;
 	float m_hyperBaseFov = 65.0f;
 
+	// In-game Screenshot / Photo Mode state
+	bool m_screenshotMode = false;
+	Game::TimeAccel m_ssPrevTimeAccel = Game::TIMEACCEL_1X;
+	float m_ssPrevFov = 65.0f;
+	bool m_ssHideUI = false;
+	bool m_ssOrbitMode = false;
+	FrameId m_ssCamFrame = FrameId::Invalid;
+	vector3d m_ssCamPos = vector3d::Zero;
+	matrix3x3d m_ssCamOrient = matrix3x3d::Identity;
+	matrix3x3d m_ssFreeRefOrient = matrix3x3d::Identity;
+	double m_ssFreeYaw = 0.0;
+	double m_ssFreePitch = 0.0;
+	double m_ssOrbitDist = 50.0;
+	double m_ssOrbitYaw = 0.0;
+	double m_ssOrbitPitch = 0.25;
+	float m_ssMoveSpeed = 25.0f;
+	float m_ssFov = 65.0f;
+	float m_ssRollDeg = 0.0f;
+	int m_ssResMode = 0; // 0 = Scale, 1 = Preset
+	int m_ssScaleIndex = 0; // 0=1x, 1=2x, 2=4x
+	int m_ssPresetIndex = 0; // 0=1080p, 1=1440p, 2=4K, 3=8K
+	bool m_ssIncludeLabel = true;
+	bool m_ssIncludeTelemetry = true;
+	bool m_ssIncludeOrbitalLabels = false;
+	bool m_ssIncludeLogo = false;
+	bool m_ssPendingCapture = false;
+	bool m_ssIgnoreEscFirstFrame = false;
+	bool m_ssBlockEscMenuUntilUp = false;
+	int m_ssEscGraceFrames = 0;
+	bool m_ssPrevHDown = false;
+	bool m_ssPrevPDown = false;
+	bool m_ssPrevEnterDown = false;
+	std::string m_ssLastMsg;
+	void *m_ssLogoTex = nullptr;
+	int m_ssLogoTexH = 0;
+
 	struct InputBinding : public Input::InputFrame {
 		using InputFrame::InputFrame;
 
@@ -181,6 +228,7 @@ private:
 		Action *increaseTimeAcceleration;
 		Action *decreaseTimeAcceleration;
 		Action *discoveryScan;
+		Action *screenshotMode;
 
 		void RegisterBindings() override;
 	} InputBindings;

@@ -450,3 +450,81 @@ bool ShouldCompleteFlyToWithEndVel(
 		return true;
 	return (timestep > 0.05 && targdist <= arrivalThreshold * 2.0);
 }
+
+double ComputeStationMassLockRadius(
+	double stationClipRadius,
+	double baseMassLockDist)
+{
+	return std::max(baseMassLockDist, std::max(0.0, stationClipRadius) + 1500.0);
+}
+
+double ComputeSupercruiseExitSpeed(
+	bool isPlayer,
+	bool autoDocking,
+	bool isStationTarget,
+	double baseExitSpeed,
+	double timeStep)
+{
+	if (isPlayer && !autoDocking)
+		return baseExitSpeed;
+	if (timeStep > 0.05)
+		return 0.0;
+	if (isStationTarget || autoDocking)
+		return std::min(baseExitSpeed, 40.0);
+	return std::min(baseExitSpeed, 120.0);
+}
+
+bool ComputeStationEscapeDirection(
+	const vector3d &shipPos,
+	const vector3d &stationPos,
+	double stationClipRadius,
+	double shipClipRadius,
+	const vector3d &desiredDir,
+	double lookaheadDist,
+	vector3d &outSafeDir)
+{
+	const double clearR = std::max(300.0, std::max(0.0, stationClipRadius) + std::max(0.0, shipClipRadius) + 400.0);
+	const vector3d relFromSt = shipPos - stationPos;
+	const double dist = relFromSt.Length();
+	vector3d d = desiredDir.NormalizedSafe();
+	const vector3d away = (dist > 1.0) ? (relFromSt / dist) : d;
+	if (d.LengthSqr() < 0.1)
+		d = away;
+
+	if (dist < clearR) {
+		if (d.Dot(away) < 0.707) {
+			outSafeDir = away;
+			return true;
+		}
+		outSafeDir = d;
+		return false;
+	}
+
+	const vector3d toSt = stationPos - shipPos;
+	const double proj = toSt.Dot(d);
+	if (proj <= 0.0 || (proj - clearR) > std::max(0.0, lookaheadDist)) {
+		outSafeDir = d;
+		return false;
+	}
+
+	const double tStar = std::clamp(proj, 0.0, std::max(0.0, lookaheadDist) + clearR);
+	const vector3d closestVec = (shipPos + d * tStar) - stationPos;
+	if (closestVec.Length() >= clearR) {
+		outSafeDir = d;
+		return false;
+	}
+
+	vector3d lat = d - away * d.Dot(away);
+	if (lat.LengthSqr() < 1e-4)
+		lat = MathUtil::OrthogonalDirection(away);
+	lat = lat.NormalizedSafe();
+
+	if (dist < clearR * 1.25) {
+		outSafeDir = (lat * 0.85 + away * 0.52).NormalizedSafe();
+	} else {
+		const double sinTheta = std::min(1.0, (clearR * 1.15) / dist);
+		const double cosTheta = std::sqrt(std::max(0.0, 1.0 - sinTheta * sinTheta));
+		outSafeDir = (-away * cosTheta + lat * sinTheta).NormalizedSafe();
+	}
+	return true;
+}

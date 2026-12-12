@@ -600,7 +600,7 @@ local onGameStart = function ()
 
 		-- 1. Clean up stale hunts and drive sub-light cargo scan / demand state machine
 		for p, s in pairs(pirates) do
-			if p:exists() then
+			if p:exists() and p:GetFlightState() ~= "HYPERSPACE" then
 				local fuelPct = p.fuel or 100
 				if fuelPct < 20 then
 					if fuelPct <= 0.1 and not s.emergencyRefuelUsed then
@@ -622,7 +622,7 @@ local onGameStart = function ()
 				end
 				if s.status == 'SCAN_CARGO' then
 					local v = s.target
-					if not v or not v:exists() or v:IsDocked() or v:GetFlightState() == "SUPERCRUISE" or p:GetFlightState() == "SUPERCRUISE" or Game.time > (s.demandDeadline or 0) then
+					if not v or not v:exists() or v:IsDocked() or v:GetFlightState() == "HYPERSPACE" or v:GetFlightState() == "SUPERCRUISE" or p:GetFlightState() == "SUPERCRUISE" or Game.time > (s.demandDeadline or 0) then
 						p:CancelAI()
 						s.status = 'ORBIT'
 						s.target = nil
@@ -654,7 +654,7 @@ local onGameStart = function ()
 					end
 				elseif s.status == 'DEMAND_CARGO' then
 					local v = s.target
-					if not v or not v:exists() or v:IsDocked() then
+					if not v or not v:exists() or v:IsDocked() or v:GetFlightState() == "HYPERSPACE" then
 						s.status = 'ORBIT'
 						s.target = nil
 						s.planet = assignSupercruisePatrol(p, s.planet)
@@ -685,10 +685,11 @@ local onGameStart = function ()
 					end
 				elseif s.status == 'ATTACK' and s.target and s.target ~= Game.player then
 					s.attackStartTime = s.attackStartTime or Game.time
-					local victimValid = s.target:exists()
+					local victimFS = s.target:exists() and s.target:GetFlightState() or nil
+					local victimValid = (victimFS ~= nil and victimFS ~= "HYPERSPACE")
 					local victimTethered = victimValid and p.GetInterdictionPeer and (p:GetInterdictionPeer() == s.target)
-					local victimInSC = victimValid and (s.target:GetFlightState() == "SUPERCRUISE")
-					local timedOut = (Game.time - s.attackStartTime) > 180.0 and p:DistanceTo(s.target) > 25000.0
+					local victimInSC = victimValid and (victimFS == "SUPERCRUISE")
+					local timedOut = victimValid and (Game.time - s.attackStartTime) > 180.0 and p:DistanceTo(s.target) > 25000.0
 					if not victimValid or timedOut or (p:GetFlightState() == "SUPERCRUISE" and not victimTethered and not victimInSC) then
 						if p.SetHardpointsDeployed and p:AreHardpointsDeployed() then
 							p:SetHardpointsDeployed(false)
@@ -752,6 +753,7 @@ local onGameStart = function ()
 					-- Dark ambush near station/lane: wait for any visible victim (above c, transponder on, or inside dark-sensor array)
 					for _, victim in ipairs(allShips) do
 						if victim ~= p and not pirates[victim] and victim.shipId ~= policeId and
+							victim:GetFlightState() ~= "HYPERSPACE" and
 							not victim:IsDocked() and not victim:IsLanded() and not (victim.IsWanted and victim:IsWanted()) and
 							(not victim:IsPlayer() or countPlayerHunters() < MAX_PLAYER_ATTACKERS) and
 							(p.CanSeeShip and p:CanSeeShip(victim)) then

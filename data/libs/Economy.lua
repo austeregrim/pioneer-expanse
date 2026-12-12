@@ -67,7 +67,7 @@ local kStockDeviation = 0.15
 -- Time period for the station commodity stock value, in multiples of kMarketUpdateTick
 -- Commodity stock values at a station are expected to wander with a std.dev. of kStockDeviation
 -- (relative to the current equilibrium) over this time period.
-local kStockUpdateScale = 10
+local kStockUpdateScale = 18
 
 -- Duration of a single "market update" step, primarily used when in-system for regular market updates.
 -- When returning to a system, commodity markets will be extrapolated based on the various duration
@@ -140,7 +140,7 @@ local supplyGroupCache = utils.automagic()
 local persistentMarket = {}
 
 -- Bounded cache of remote systems precached for Sector View / System Trade Stats
-local MAX_REMOTE_PRECACHED_SYSTEMS = 32
+local MAX_REMOTE_PRECACHED_SYSTEMS = 64
 local remotePrecachedQueue = {}
 local remotePrecachedSet = {}
 local tradeSummaryCache = {}
@@ -505,29 +505,25 @@ end
 --
 --    equilibrium - number, total commodity stock expected to be present at this station
 --
-function Economy.GetCommodityStockTargetEquilibrium(sbody, commodityId, supply, demand)
-	local import = flowToAmount(Economy.GetLocalSupply(sbody, commodityId))
-	-- The amount of imported goods is related to the demand at this station.
-	-- With no demand, minimal quantities will be in stock.
+-- Pure-math stock equilibrium helper (avoids repeated SystemBody/GetLocalSupply lookups)
+local function computeTargetStockEquilibrium(localSupplyFlow, supply, demand)
+	local import = flowToAmount(localSupplyFlow or 0)
 	local import_avail = math.min(demand * math.exp(-1), import)
-
-	-- The 'median' value is the amount of commodities available on the market when the station production
-	-- is equal to its consumption rate.
-	-- The station arbitrage market opportunistically imports goods to cover temporary production shortfalls,
-	-- and thus a minimal amount of goods are available.
 	local median = supply * 0.33 + import_avail
 
 	if supply >= demand then
-		-- If we produce much more than we consume, the full production is available on the market with no imports.
-		-- If we produce in equilibrium with the demand, a portion of our production plus imports is available on the market.
+		if supply <= 0 then return import_avail end
 		return math.lerp(supply - demand + import_avail, median, demand / supply)
 	else
-		-- If we consume more than we locally produce, the station arbitrage market buys in advance. The amount of commodities
-		-- available from the arbitrage market reduces as the ratio of production to consumption decreases.
 		local avail = (supply + demand + import_avail) * math.exp(-1)
-
+		if demand <= 0 then return avail end
 		return math.lerp(avail, median, supply / demand)
 	end
+end
+
+function Economy.GetCommodityStockTargetEquilibrium(sbody, commodityId, supply, demand)
+	local localSupplyFlow = (sbody and sbody.path) and Economy.GetLocalSupply(sbody.path, commodityId) or 0
+	return computeTargetStockEquilibrium(localSupplyFlow, supply, demand)
 end
 
 -- Function: GetCommodityPriceMod
@@ -545,6 +541,43 @@ end
 --
 --    pricemod - number, percentage modification of the commodity price.
 --
+local function computeCommodityPriceModAtState(local_supply, baseSupply, demand, stock, hist, commPrice)
+	local supply = (baseSupply or 0) + (hist or 0)
+	demand = demand or 0
+
+	local imported = math.max(demand - supply, 0)
+	local nearby_import = math.min(imported, flowToAmount(local_supply or 0))
+	local est_max_flow = Economy.GetMaxFlowForPrice(commPrice)
+
+	local basePriceMod
+	if supply >= demand then
+		basePriceMod = math.clamp(invFlow(supply - demand) / est_max_flow, 0, 2) * -kMaxCommodityVariance
+	else
+		local pricemod = math.clamp(invFlow(imported) / est_max_flow, 0, 2) * kMaxCommodityVariance
+		-- scale price based on proportion of imported goods available nearby; 1x at fully imported,
+		-- 0.5x when all demand is sourced from nearby starports
+		basePriceMod = pricemod * (1.0 - nearby_import / (imported * 2))
+	end
+
+	if type(stock) == "number" then
+		local eiStock = math.max(10, computeTargetStockEquilibrium(local_supply, baseSupply or 0, demand))
+		local scale = math.max(25, eiStock)
+		local stockDelta = (stock - eiStock) / scale
+		local stockPressureMod = 0
+		if stockDelta > 0 then
+			local surplusFrac = stockDelta / (1.0 + stockDelta * 0.65)
+			stockPressureMod = -surplusFrac * 24.0
+		elseif stockDelta < 0 then
+			local deficit = math.min(1.0, -stockDelta)
+			local histDrain = math.max(0, -(hist or 0)) / scale
+			stockPressureMod = deficit * 14.0 + math.min(8.0, histDrain * 6.0)
+		end
+		return math.clamp(basePriceMod + stockPressureMod, -45.0, 45.0)
+	end
+
+	return basePriceMod
+end
+
 ---@param path SystemPath
 ---@param commodityId string
 ---@param market Economy.StationMarket?
@@ -552,32 +585,27 @@ function Economy.GetCommodityPriceMod(path, commodityId, market)
 	local local_supply = Economy.GetLocalSupply(path, commodityId)
 	market = market or persistentMarket[path] or sEmptyMarket
 
-	-- TODO: allow affecting demand values with transient events
+	local baseSupply = market.supply[commodityId] or 0
+	local hist = market.history[commodityId] or 0
+	local demand = market.demand[commodityId] or 0
+	local stock = (market ~= sEmptyMarket and type(market.stock[commodityId]) == "number")
+		and market.stock[commodityId] or nil
 
-	-- NOTE: this is not the current commodity stock value, but rather the persistent
-	-- supply adjusted for the effects of repeated purchases and local events.
-	-- The effective supply value can go negative if the player has purchased enough
-	-- commodities from the local market in a short enough period of time.
-	local supply = (market.supply[commodityId] or 0) + (market.history[commodityId] or 0)
-	local demand = (market.demand[commodityId] or 0)
+	return computeCommodityPriceModAtState(local_supply, baseSupply, demand, stock, hist, Commodities[commodityId].price)
+end
 
-	-- TODO: approximation of instantaneous import satisfaction based on import capacity
-	local imported = math.max(demand - supply, 0)
-	local nearby_import = math.min(imported, flowToAmount(local_supply))
-
-	local est_max_flow = Economy.GetMaxFlowForPrice(Commodities[commodityId].price)
-
-	-- TODO: handle surplus (greater supply than interstellar export capacity)
-	-- TODO: handle deficit (greater demand than interstellar import capacity)
-
-	if supply >= demand then
-		return math.clamp(invFlow(supply - demand) / est_max_flow, 0, 2) * -kMaxCommodityVariance
-	else
-		local pricemod = math.clamp(invFlow(imported) / est_max_flow, 0, 2) * kMaxCommodityVariance
-		-- scale price based on proportion of imported goods available nearby; 1x at fully imported,
-		-- 0.5x when all demand is sourced from nearby starports
-		return pricemod * (1.0 - nearby_import / (imported * 2))
+function Economy.GetStationStockEquilibriumFast(path, commodityId, market)
+	if not path or not commodityId then return 25 end
+	local local_supply = Economy.GetLocalSupply(path, commodityId)
+	local mkt = market or persistentMarket[path]
+	if mkt and mkt.supply and mkt.demand then
+		return math.max(10, computeTargetStockEquilibrium(local_supply, mkt.supply[commodityId] or 0, mkt.demand[commodityId] or 0))
 	end
+	local sbody = path.GetSystemBody and path:GetSystemBody() or nil
+	if sbody then
+		return math.max(10, Economy.GetCommodityStockEquilibrium(sbody, commodityId))
+	end
+	return 25
 end
 
 ---@param sbody SystemBody
@@ -658,6 +686,65 @@ function Economy.NormalizeCommodityPriceMod(basePrice, pricemod)
 	return pricemod
 end
 
+local function getFreshPersistentMarket(sbody, simNow)
+	if not sbody or not sbody.path then return nil end
+	local mkt = persistentMarket[sbody.path]
+	if mkt then
+		local now = simNow or Game.time or 0
+		if (now - (mkt.updated or 0)) > kMarketUpdateTick then
+			Economy.UpdateStationMarket(sbody, mkt, now)
+		end
+	end
+	return mkt
+end
+
+---@param sbody SystemBody
+---@param commodityId string
+---@return number?
+local function getStationStructuralPriceMod(sbody, commodityId)
+	if not sbody or not commodityId then return nil end
+
+	if isPrisonSbody(sbody) then
+		local okPenal, PenalSystem = pcall(require, 'modules.Penal.PenalSystem')
+		if okPenal and PenalSystem then
+			if PenalSystem.IsPrisonExport(commodityId) then
+				return -10.0
+			elseif PenalSystem.IsPrisonImport(commodityId) then
+				return 5.0
+			end
+		end
+		return nil
+	end
+
+	local system = sbody.system
+	ensureSystemPrecached(system)
+
+	local totalMod = nil
+	if sbody.body and sbody.body.exists and sbody.body:exists() and sbody.body.GetCommodityPriceOverride then
+		local override = sbody.body:GetCommodityPriceOverride(commodityId)
+		local comm = Commodities[commodityId]
+		if override and comm and comm.price and comm.price ~= 0 then
+			totalMod = (override / comm.price - 1.0) * 100.0
+		end
+	end
+
+	if totalMod == nil then
+		totalMod = computeEquilibriumPriceMod(sbody, commodityId) + system:GetCommodityBasePriceAlterations(commodityId)
+	end
+
+	local mult = getCrisisAverageMultiplier(system.name, commodityId)
+	if mult ~= 1.0 then
+		totalMod = ((1.0 + totalMod * 0.01) * mult - 1.0) * 100.0
+	end
+
+	local comm = Commodities[commodityId]
+	if comm and comm.price then
+		totalMod = Economy.NormalizeCommodityPriceMod(comm.price, totalMod)
+	end
+
+	return totalMod
+end
+
 -- Returns the total effective price modifier percentage for a commodity at a station,
 -- including station supply/demand, system base alteration, price overrides, and active crisis/staging effects.
 ---@param sbody SystemBody
@@ -691,7 +778,7 @@ function Economy.GetStationTotalPriceMod(sbody, commodityId)
 	end
 
 	if totalMod == nil then
-		local market = persistentMarket[sbody.path]
+		local market = getFreshPersistentMarket(sbody)
 		if not market and sbody.body and sbody.body.exists and sbody.body:exists() and sbody.body.GetCommodityMarket then
 			market = sbody.body:GetCommodityMarket()
 		end
@@ -710,6 +797,34 @@ function Economy.GetStationTotalPriceMod(sbody, commodityId)
 	end
 
 	return totalMod
+end
+
+local function getStationDemandReserve(station, sbody, commodityId)
+	if not sbody or not commodityId then
+		return 0, 0, 0, 0, false
+	end
+	local market = getFreshPersistentMarket(sbody)
+	if not market and station and station.exists and station:exists() and station.GetCommodityMarket then
+		market = station:GetCommodityMarket()
+	end
+
+	local supply, demand, stock
+	if market then
+		supply = (market.supply and market.supply[commodityId]) or 0
+		demand = (market.demand and market.demand[commodityId]) or 0
+		stock = (market.stock and market.stock[commodityId]) or 0
+	else
+		local fS, fD = Economy.GetCommodityFlowParams(sbody, commodityId)
+		supply = flowToAmount(fS)
+		demand = flowToAmount(fD)
+		stock = computeTargetStockEquilibrium(Economy.GetLocalSupply(sbody.path, commodityId), supply, demand)
+	end
+
+	local netDemand = math.max(0, demand - supply)
+	local hasNetDemand = (netDemand >= 1)
+	local eiStock = computeTargetStockEquilibrium(Economy.GetLocalSupply(sbody.path, commodityId), supply, demand)
+	local reserveThreshold = math.max(math.ceil(eiStock * 1.15), math.ceil(netDemand))
+	return supply, demand, stock, reserveThreshold, hasNetDemand
 end
 
 ---Determine whether a station sells a commodity to the player and/or buys it from the player.
@@ -760,17 +875,21 @@ function Economy.GetStationTradePermissions(stationOrSbody, commodityId)
 	-- 3. General Station Economy: strict Importer / Flat Market / Exporter permissions
 	if sbody then
 		ensureSystemPrecached(sbody.system)
-		local totalMod = Economy.GetStationTotalPriceMod(sbody, commodityId)
+		local totalMod = getStationStructuralPriceMod(sbody, commodityId)
 		if totalMod then
-			if totalMod >= Economy.MajorImportThreshold then
-				return false, true, "Starport is a major importer of this commodity; local supply is not sold", nil
-			elseif totalMod >= Economy.MinorImportThreshold then
-				return false, true, "Starport imports this commodity; local supply is not sold", nil
-			elseif totalMod <= Economy.MajorExportThreshold then
+			if totalMod <= Economy.MajorExportThreshold then
 				return true, false, nil, "Starport is a major exporter of this commodity; does not purchase from haulers"
 			elseif totalMod <= Economy.MinorExportThreshold then
 				return true, false, nil, "Starport exports this commodity; does not purchase from haulers"
 			end
+		end
+
+		local _, _, stock, reserveThreshold, hasNetDemand = getStationDemandReserve(station, sbody, commodityId)
+		if hasNetDemand or (totalMod and totalMod >= Economy.MinorImportThreshold) then
+			if stock > reserveThreshold then
+				return true, true, nil, nil
+			end
+			return false, true, "Starport requires this commodity for local industry demand; stock is not sold until demand is met", nil
 		end
 	end
 
@@ -786,7 +905,7 @@ local function getStationRawMarketPrice(station, sbody, commodityId)
 		if override then return override end
 	end
 
-	local market = sbody and persistentMarket[sbody.path]
+	local market = sbody and getFreshPersistentMarket(sbody)
 	if not market and station and station.exists and station:exists() and station.GetCommodityMarket then
 		market = station:GetCommodityMarket()
 	end
@@ -860,6 +979,115 @@ function Economy.GetStationSellPrice(stationOrSbody, commodityId, ignorePermissi
 	return math.floor(baseCost * mult * 100) / 100
 end
 
+local function computeBatchQuote(stationOrSbody, commodityId, qty, isBuy, ignorePermissions)
+	if not stationOrSbody or not commodityId or not qty or qty <= 0 then
+		return nil, nil
+	end
+	local comm = Commodities[commodityId]
+	if not comm then return nil, nil end
+
+	if not ignorePermissions then
+		local canSellToPlayer, canBuyFromPlayer = Economy.GetStationTradePermissions(stationOrSbody, commodityId)
+		if isBuy and not canSellToPlayer then return nil, nil end
+		if (not isBuy) and not canBuyFromPlayer then return nil, nil end
+	end
+
+	local station, sbody = resolveStationAndSbody(stationOrSbody)
+	local okPenal, PenalSystem = pcall(require, 'modules.Penal.PenalSystem')
+	local isPrison = (station and okPenal and PenalSystem and PenalSystem.IsPrisonStation and PenalSystem.IsPrisonStation(station))
+		or (sbody and isPrisonSbody(sbody))
+	if isPrison then
+		local unitP
+		if isBuy then
+			unitP = math.floor(comm.price * 0.90)
+		elseif okPenal and PenalSystem and PenalSystem.IsPrisonImport(commodityId) then
+			unitP = math.floor(comm.price * 1.05)
+		else
+			unitP = math.floor(comm.price * 0.80)
+		end
+		return math.floor(unitP * qty * 100) / 100, unitP
+	end
+
+	if station and station.exists and station:exists() and station.GetCommodityPriceOverride then
+		local override = station:GetCommodityPriceOverride(commodityId)
+		if override then
+			local sysName = (sbody and sbody.system and sbody.system.name) or (Game.system and Game.system.name)
+			local feeSign = isBuy and 1.0 or -1.0
+			local baseCost = override * (1.0 + feeSign * math.sign(override) * Economy.TradeFeeSplit * 0.01)
+			local mult = getCrisisDirectionalMultiplier(sysName, commodityId, isBuy)
+			local unitP = math.floor(baseCost * mult * 100) / 100
+			return math.floor(unitP * qty * 100) / 100, unitP
+		end
+	end
+
+	if not sbody then
+		return nil, nil
+	end
+
+	ensureSystemPrecached(sbody.system)
+	local market = getFreshPersistentMarket(sbody)
+	if not market and station and station.exists and station:exists() and station.GetCommodityMarket then
+		market = station:GetCommodityMarket()
+	end
+
+	local local_supply = Economy.GetLocalSupply(sbody.path, commodityId)
+	local baseSupply, demand, stock0, hist0
+	if market then
+		baseSupply = market.supply[commodityId] or 0
+		demand = market.demand[commodityId] or 0
+		stock0 = market.stock[commodityId] or 0
+		hist0 = market.history[commodityId] or 0
+	else
+		local fS, fD = Economy.GetCommodityFlowParams(sbody, commodityId)
+		baseSupply = flowToAmount(fS)
+		demand = flowToAmount(fD)
+		stock0 = computeTargetStockEquilibrium(local_supply, baseSupply, demand)
+		hist0 = 0
+	end
+
+	local sysAlter = (sbody.system and sbody.system:GetCommodityBasePriceAlterations(commodityId)) or 0
+	local steps = math.min(4, math.max(1, math.floor(qty)))
+	local sumRaw = 0
+	local sign = isBuy and -1 or 1
+
+	for i = 1, steps do
+		local d = qty * (i - 0.5) / steps
+		local s_i = math.max(0, stock0 + sign * d)
+		local h_i = hist0 + sign * d
+		local mod_i = computeCommodityPriceModAtState(local_supply, baseSupply, demand, s_i, h_i, comm.price)
+		sumRaw = sumRaw + Economy.GetMarketPrice(comm.price, mod_i + sysAlter)
+	end
+
+	local avgRaw = sumRaw / steps
+	local sysName = (sbody.system and sbody.system.name) or (Game.system and Game.system.name)
+	local feeSign = isBuy and 1.0 or -1.0
+	local effUnit = avgRaw * (1.0 + feeSign * math.sign(avgRaw) * Economy.TradeFeeSplit * 0.01)
+	local mult = getCrisisDirectionalMultiplier(sysName, commodityId, isBuy)
+	local avgUnit = math.floor(effUnit * mult * 100) / 100
+	local total = math.floor(avgUnit * qty * 100) / 100
+	return total, avgUnit
+end
+
+---@param stationOrSbody SpaceStation|SystemBody|SystemPath
+---@param commodityId string
+---@param qty number
+---@param ignorePermissions boolean?
+---@return number? totalCredits
+---@return number? avgUnitPrice
+function Economy.GetBatchBuyCost(stationOrSbody, commodityId, qty, ignorePermissions)
+	return computeBatchQuote(stationOrSbody, commodityId, qty, true, ignorePermissions)
+end
+
+---@param stationOrSbody SpaceStation|SystemBody|SystemPath
+---@param commodityId string
+---@param qty number
+---@param ignorePermissions boolean?
+---@return number? totalCredits
+---@return number? avgUnitPrice
+function Economy.GetBatchSellRevenue(stationOrSbody, commodityId, qty, ignorePermissions)
+	return computeBatchQuote(stationOrSbody, commodityId, qty, false, ignorePermissions)
+end
+
 ---@param stationOrSbody SpaceStation|SystemBody|SystemPath
 ---@param commodityId string
 ---@return integer
@@ -871,10 +1099,11 @@ function Economy.GetStationAvailableStock(stationOrSbody, commodityId)
 	local station, sbody = resolveStationAndSbody(stationOrSbody)
 	local comm = Commodities[commodityId]
 	local stock = 0
+	local mkt = sbody and getFreshPersistentMarket(sbody) or nil
 	if station and station.exists and station:exists() and station.GetCommodityStock and comm then
 		stock = station:GetCommodityStock(comm) or 0
-	elseif sbody and persistentMarket[sbody.path] and persistentMarket[sbody.path].stock then
-		stock = persistentMarket[sbody.path].stock[commodityId] or 0
+	elseif mkt and mkt.stock then
+		stock = mkt.stock[commodityId] or 0
 	elseif sbody then
 		stock = math.max(0, math.ceil(Economy.GetCommodityStockEquilibrium(sbody, commodityId)))
 	end
@@ -884,6 +1113,11 @@ function Economy.GetStationAvailableStock(stationOrSbody, commodityId)
 		or (sbody and isPrisonSbody(sbody))
 	if isPrison and okPenal and PenalSystem and PenalSystem.IsPrisonExport(commodityId) then
 		stock = math.max(30, stock)
+	elseif sbody and not isPrison then
+		local _, _, _, reserveThreshold, hasNetDemand = getStationDemandReserve(station, sbody, commodityId)
+		if hasNetDemand then
+			stock = math.max(0, math.floor(stock - reserveThreshold))
+		end
 	end
 
 	return math.max(0, math.floor(stock))
@@ -896,7 +1130,7 @@ function Economy.GetSystemTradeSummary(system)
 	if not system then return {} end
 
 	local cached = tradeSummaryCache[system.path]
-	if cached and math.abs((Game.time or 0) - cached.time) < 30 then
+	if cached and math.abs((Game.time or 0) - cached.time) < kMarketUpdateTick then
 		return cached.summary
 	end
 
@@ -921,8 +1155,8 @@ function Economy.GetSystemTradeSummary(system)
 		local count = 0
 		local minMod, maxMod
 		local minStation, maxStation
-		local bestBuyPrice, bestBuyStation
-		local bestSellPrice, bestSellStation
+		local bestBuyPrice, bestBuyStation, bestBuyPath, bestBuyStock
+		local bestSellPrice, bestSellStation, bestSellPath
 
 		for _, st in ipairs(stations) do
 			local mod = Economy.GetStationTotalPriceMod(st.sbody, name)
@@ -941,10 +1175,13 @@ function Economy.GetSystemTradeSummary(system)
 			end
 
 			local buyP = Economy.GetStationBuyPrice(st.sbody, name)
-			if buyP ~= nil and Economy.GetStationAvailableStock(st.sbody, name) > 0 then
-				if bestBuyPrice == nil or buyP < bestBuyPrice then
+			if buyP ~= nil then
+				local avail = Economy.GetStationAvailableStock(st.sbody, name)
+				if avail > 0 and (bestBuyPrice == nil or buyP < bestBuyPrice) then
 					bestBuyPrice = buyP
 					bestBuyStation = st.sbody.name
+					bestBuyPath = st.sbody.path
+					bestBuyStock = avail
 				end
 			end
 
@@ -953,6 +1190,7 @@ function Economy.GetSystemTradeSummary(system)
 				if bestSellPrice == nil or sellP > bestSellPrice then
 					bestSellPrice = sellP
 					bestSellStation = st.sbody.name
+					bestSellPath = st.sbody.path
 				end
 			end
 		end
@@ -966,8 +1204,11 @@ function Economy.GetSystemTradeSummary(system)
 				maxStation = maxStation,
 				bestBuyPrice = bestBuyPrice,
 				bestBuyStation = bestBuyStation,
+				bestBuyPath = bestBuyPath,
+				bestBuyStock = bestBuyStock,
 				bestSellPrice = bestSellPrice,
 				bestSellStation = bestSellStation,
+				bestSellPath = bestSellPath,
 				stationCount = count
 			}
 		else
@@ -1094,12 +1335,14 @@ end
 -- system which would affect the supply/demand/stock values.
 ---@param sbody SystemBody
 ---@param market Economy.StationMarket
-function Economy.UpdateStationMarket(sbody, market)
+---@param simNow number?
+function Economy.UpdateStationMarket(sbody, market, simNow)
 
 	if not market then return end
 
+	local now = simNow or Game.time
 	local lastStockUpdate = market.updated
-	local timeSinceUpdate = Game.time - lastStockUpdate
+	local timeSinceUpdate = now - lastStockUpdate
 	if timeSinceUpdate <= kMarketUpdateTick then return end
 
 	-- make sure the next tick happens at the correct time
@@ -1111,54 +1354,93 @@ function Economy.UpdateStationMarket(sbody, market)
 	-- this ensures that each restock uses a different random number based on game start time
 	local randRestock = Rand.New(sbody.seed .. '-stockMarketUpdate-' .. math.floor(lastStockUpdate))
 
+	local econ = Economy.GetStationEconomy(sbody)
+	local localGroup = neighborhoodCache[sbody.path]
+	local localSupplyMap = localGroup and localGroup.supply or nil
+	local dT = delta / (kSupplyDemandScale * kMarketUpdateTick)
+	local dR = delta / (kStockUpdateScale * kMarketUpdateTick)
+	local historyDecayFactor = 0.5 ^ (delta / (24 * 3600))
+
 	for _, id in ipairs(CommodityList) do
 
-		-- Delta for supply/demand random walk
-		local dT = delta / (kSupplyDemandScale * kMarketUpdateTick)
-		-- Delta for stock quantity random walk
-		local dR = delta / (kStockUpdateScale * kMarketUpdateTick)
-
-		local fS, fD = Economy.GetCommodityFlowParams(sbody, id)
-		local eStock = Economy.GetCommodityStockEquilibrium(sbody, id)
+		local fS = econ.supply[id] or 0
+		local fD = econ.demand[id] or 0
+		local localSupplyFlow = localSupplyMap and localSupplyMap[id] or 0
+		local eStock = computeTargetStockEquilibrium(localSupplyFlow, flowToAmount(fS), flowToAmount(fD))
 
 		-- Go on a random walk to determine what the local supply/demand values are at the station
-		-- TODO: allow events to influence the outcomes of these walks
 		market.supply[id] = extrapolate_bounded_sd_walk(randRestock, market.supply[id], dT, fS)
 		market.demand[id] = extrapolate_bounded_sd_walk(randRestock, market.demand[id], dT, fD)
 
 		-- Instantaneous stock quantity equilibrium based on current supply/demand value
-		local eiStock = Economy.GetCommodityStockTargetEquilibrium(sbody, id, market.supply[id], market.demand[id])
+		local eiStock = computeTargetStockEquilibrium(localSupplyFlow, market.supply[id], market.demand[id])
 		-- sigma stock, std deviation of stock value wander step size
-		local sStock = eStock * kStockDeviation
+		local sStock = math.max(1, eStock * kStockDeviation)
 		-- sigma stock bounds, std deviation of instantaneous stock quantity
-		local siStock = eiStock * kStockDeviation
+		local siStock = math.max(1, eiStock * kStockDeviation)
+
+		-- Local industry demand naturally consumes surplus stock above equilibrium
+		local netDemand = math.max(0, (market.demand[id] or 0) - (market.supply[id] or 0))
+		if netDemand > 0 and (market.stock[id] or 0) > eiStock then
+			local excess = market.stock[id] - eiStock
+			local industryBurn = netDemand * (delta / 86400)
+			local glutDrain = math.max(0, excess - netDemand) * (1.0 - 0.5 ^ (delta / (12 * 3600))) * 0.5
+			local consumed = math.min(excess, industryBurn + glutDrain)
+			market.stock[id] = math.max(eiStock, market.stock[id] - consumed)
+			if (market.history[id] or 0) > 0 then
+				market.history[id] = math.max(0, market.history[id] - consumed)
+			end
+		end
 
 		-- Update the current commodity stock value, tending to stay within +- 2*siStock of the current stock equilibrium
-		-- based on the instantaneous supply/demand of the commodity at this station.
-		-- This random walk uses the current commodity stock value and handles "decay" of commodities sold/purchased by the player.
-		-- TODO: should the history value have a persistent effect on the equilibrium available stock?
-		market.stock[id] = math.ceil(extrapolate_bounded_walk(randRestock, market.stock[id], dR, sStock, eiStock, siStock))
+		market.stock[id] = math.max(0, math.ceil(extrapolate_bounded_walk(randRestock, market.stock[id], dR, sStock, eiStock, siStock)))
 
 		if market.history[id] then
-
-			local history = math.abs(market.history[id])
-
-			-- This step causes the player's effect on the persistent market to decay over time.
-			-- We do this by sampling a normal distribution, with a std. deviation proportional to the std. deviation of the "restock" step.
-			-- The last scalar causes large history magnitudes to decay more quickly than small history magnitudes.
-			local variance = sStock^2 * math.exp(-1) * math.max(history / (eStock * 4), 1)^2
-
-			history = history - math.abs(randRestock:Normal(0, math.sqrt(dR * variance)))
-
-			-- Clamp the walk to prevent it crossing below 0
-			market.history[id] = history > 0 and math.sign(market.history[id]) * history or nil
-
+			local decayed = market.history[id] * historyDecayFactor
+			market.history[id] = (math.abs(decayed) >= 0.5) and decayed or nil
 		end
 
 	end
 
 	Economy.InvalidateSystemTradeSummary(sbody.system.path)
 
+end
+
+---@param stationPath SystemPath
+---@param commodityId string
+---@param deltaTons number
+---@param simNow number?
+---@return number appliedTons
+---@return number newStock
+function Economy.ApplyStationTrade(stationPath, commodityId, deltaTons, simNow)
+	if not stationPath or not commodityId or not deltaTons or deltaTons == 0 then
+		return 0, 0
+	end
+	local okSb, sbody = pcall(function() return stationPath:GetSystemBody() end)
+	if not okSb or not sbody or sbody.superType ~= "STARPORT" then
+		return 0, 0
+	end
+
+	ensureSystemPrecached(sbody.system)
+	local market = Economy.InitPersistentMarket(sbody)
+	Economy.UpdateStationMarket(sbody, market, simNow)
+
+	local curStock = market.stock[commodityId] or 0
+	local applied = deltaTons
+	if deltaTons < 0 then
+		applied = math.max(0, curStock + deltaTons) - curStock
+	end
+
+	local newStock = math.max(0, math.floor(curStock + applied + 0.5))
+	market.stock[commodityId] = newStock
+
+	local fS, fD = Economy.GetCommodityFlowParams(sbody, commodityId)
+	local eStock = math.max(25, computeTargetStockEquilibrium(Economy.GetLocalSupply(sbody.path, commodityId), flowToAmount(fS), flowToAmount(fD)))
+	local histCap = math.max(2000, eStock * 6)
+	market.history[commodityId] = math.clamp((market.history[commodityId] or 0) + applied, -histCap, histCap)
+
+	Economy.InvalidateSystemTradeSummary(sbody.system.path)
+	return applied, newStock
 end
 
 -- Function: CreateStationMarket

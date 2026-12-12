@@ -1318,6 +1318,47 @@ double SystemMapViewport::ProjectedSize(double size, vector3d pos)
 	return result;
 }
 
+bool SystemMapViewport::ProjectBodyOffset(const SystemBody *sbody, const vector3d &offset, bool rotating, vector3f &outScreenPos) const
+{
+	if (!sbody || !m_system || !m_renderer || m_displayMode != SystemView::Mode::Orrery)
+		return false;
+
+	const Projectable *foundTrack = nullptr;
+	for (const auto &track : m_objectTracks) {
+		if (track.type == Projectable::OBJECT && track.base == Projectable::SYSTEMBODY && track.ref.sbody == sbody) {
+			foundTrack = &track;
+			break;
+		}
+	}
+	if (!foundTrack)
+		return false;
+
+	vector3d worldOffset = offset;
+	if (rotating) {
+		const SystemBody::BodySuperType st = sbody->GetSuperType();
+		if (st == SystemBody::SUPERTYPE_ROCKY_PLANET || st == SystemBody::SUPERTYPE_GAS_GIANT) {
+			matrix3x3d rot = matrix3x3d::RotateX(sbody->GetAxialTilt());
+			if (sbody->HasRotationPhase())
+				rot = rot * matrix3x3d::RotateY(sbody->GetRotationPhaseAtStart());
+			if (sbody->GetRotationPeriod() > 0.0) {
+				const double ang = std::fmod((2.0 * M_PI / sbody->GetRotationPeriod()) * m_time, 2.0 * M_PI);
+				if (!is_zero_exact(ang))
+					rot = rot * matrix3x3d::RotateY(-ang);
+			}
+			worldOffset = rot * offset;
+		}
+	}
+
+	const vector3d viewpos = (foundTrack->worldpos + worldOffset) - m_trans;
+	m_renderer->SetTransform(m_cameraSpace);
+	vector3d pos = Graphics::ProjectToScreen(m_renderer, viewpos);
+	if (pos.z > 0.0)
+		return false;
+	pos.y = m_renderer->GetViewport().h - pos.y;
+	outScreenPos = vector3f(pos);
+	return true;
+}
+
 float SystemMapViewport::GetZoom() const
 {
 	return m_displayMode == SystemView::Mode::Orrery ? 1.0 / m_zoom : m_atlasZoom;
