@@ -8,14 +8,14 @@ This directory centralizes all implementation plans, technical designs, and stra
 
 | File | Title | Description | Status |
 | :--- | :--- | :--- | :--- |
-| **[`01_EXPANSE_LONG_TERM_ROADMAP.md`](./01_EXPANSE_LONG_TERM_ROADMAP.md)** | **Expanse Long-Term Master Roadmap & Priority Index** | Executive charter, architecture dependency graph, and sequenced priority matrix linking Core Plans `02`–`04` and Pillar Plans `A`–`L`. | **Master Index** |
+| **[`01_EXPANSE_LONG_TERM_ROADMAP.md`](./01_EXPANSE_LONG_TERM_ROADMAP.md)** | **Expanse Long-Term Master Roadmap & Priority Index** | Executive charter, architecture dependency graph, and sequenced priority matrix linking Core Plans `02`–`04` and Pillar Plans `A`–`M`. | **Master Index** |
 | **[`02_PIONEER_EXPANSE_FOUNDATION_PLAN.md`](./Completed/02_PIONEER_EXPANSE_FOUNDATION_PLAN.md)** | **Core Foundation Implementation Plan** | Groundwork and foundational milestones (Phases 1–8: Native build, 1080p UI, Allegiance starts, Cross-System Target Memory, Macro Galactic Map, FSD Supercruise, Real-Time Economy, Crises, InterCast, ISX, Lottery, Taxes, Penal & SAR Rebuy). | **Completed** |
 | **[`03_VOLUMETRIC_RINGS_AND_MINING_PLAN.md`](./Completed/03_VOLUMETRIC_RINGS_AND_MINING_PLAN.md)** | **Volumetric Planetary Rings & Asteroid Mining** | Planetary ring lifecycle: astrophysical frost-line/Roche generation, self-shadowing shaders, close-range 2D fade-out, Supercruise planar drops, 3-tier LOD 3D asteroid field (`RingField`), physical collisions, and laser mining. | **Completed** |
 | **[`04_NPC_SUPERCRUISE_INTERDICTION_PLAN.md`](./Completed/04_NPC_SUPERCRUISE_INTERDICTION_PLAN.md)** | **NPC Supercruise & Interdiction Plan** | Universal NPC Supercruise traffic, station occlusion, active patrol/pirate spawns, FSD interdictor tug-of-war mechanics, NPC evasion steering, low-wake drops, and security-scaled interdiction pacing. | **Completed** |
 
 ---
 
-## Lettered Expansion Pillar Plans (`A`–`L`)
+## Lettered Expansion Pillar Plans (`A`–`M`)
 
 | File | Pillar | Scope & Key Systems | Priority | Status |
 | :--- | :--- | :--- | :--- | :--- |
@@ -29,6 +29,7 @@ This directory centralizes all implementation plans, technical designs, and stra
 | **[`G_PLAN_EXPLORATION_ALIENS.md`](./G_PLAN_EXPLORATION_ALIENS.md)** | **Plan G** | **Completed**: Universal Cartographics, Discovery Scanner & Plan K prospect integration. **Queued**: Waveform FSS scanner, orbital DSS probes (POIs & ring hotspots), VIP liners & burning-station evacs; **Asset-Gated**: Alien fleets (tying into Distant Science Outposts). | **P6** | **Partially Done (FSS/DSS/Evacs Queued)** |
 | **[`B_PLAN_COCKPITS_AND_SRV_OPERATIONS.md`](./B_PLAN_COCKPITS_AND_SRV_OPERATIONS.md)** | **Plan B** | Ship & SRV 3D cockpit interiors, seated pilot framing, diegetic holographic MFDs, dynamic canopy glass (`cockpit_glass.*`), `GroundVehicle` raycast suspension, amphibious waterjet mode, SRV bay deploy/dismissal (`> 2.5 km`)/recall (`< 500 m`), surface boulder scatter (Plan E `SurfaceScatter`) & acoustic-spectral waterfall scanner. | **Asset-Gated** | **Ready for Assets (Cockpit & SRV Models)** |
 | **[`L_PLAN_ASTEROID_BELTS.md`](./L_PLAN_ASTEROID_BELTS.md)** | **Plan L** | Seed-safe procedural in-system asteroid belts, navigable `BeltCluster` beacons, volumetric `AsteroidBeltField` mining, Plan C material drops & Supercruise cluster drop-in. | **Queued** | **Queued** |
+| **[`M_PLAN_GALACTIC_POLITICS_AND_GOVERNANCE.md`](./M_PLAN_GALACTIC_POLITICS_AND_GOVERNANCE.md)** | **Plan M** | 6-layer government tree, 6 governance models, parties/leanings & hidden leader motives, integer-indexed `PoliticalNames.lua` & mortality, market/crisis strain, fear-masked polls, issue-activated bundled voting, active leader directives (station/outpost charters, takeovers, wars & surges), lobbying & unrest-gated assassinations. | **Queued** | **Queued (Design Approved)** |
 | **[`D_PLAN_HACKING_INFILTRATION.md`](./D_PLAN_HACKING_INFILTRATION.md)** | **Plan D** | Line-of-sight `DatalinkScanner`, two-phase waveform/node-routing frequency-bypass puzzle, non-dockable orbital `Megaship` complexes, and settlement trespass escalation + Skimmer drones. | **Queued / Assets** | **Queued** |
 | **[`H_PLAN_CAPITAL_SHIPS_AND_EMPIRE_BUILDING.md`](./H_PLAN_CAPITAL_SHIPS_AND_EMPIRE_BUILDING.md)** | **Plan H** | Capital ships & mobile Fleet Carriers, multi-turret fire control, player modular station construction (extending Plan K `ConstructedStationRecord`), NPC Station Managers, closed-loop production chains & two-tier sector sovereignty. | **Endgame** | **Queued (Endgame)** |
 

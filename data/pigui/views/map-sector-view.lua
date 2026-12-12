@@ -534,6 +534,26 @@ local function drawMacroGalacticDossier()
 				end
 			end
 
+			local okPE, PoliticsEngine = pcall(require, 'modules.MacroGalaxy.PoliticsEngine')
+			if okPE and PoliticsEngine and PoliticsEngine.GetFactionDossierSummary then
+				local pol = PoliticsEngine.GetFactionDossierSummary(activeFaction.name)
+				if pol then
+					ui.spacing()
+					ui.textColored(Color(235, 210, 120, 255), "Government & Leadership:")
+					ui.textWrapped(string.format("  Style: %s", pol.govLabel or "Unknown"))
+					ui.textWrapped(string.format("  Leader: %s (Age %d, Term %d)", pol.leaderFullName or "Vacant", pol.leaderAge or 45, pol.termNumber or 1))
+					if pol.heirName then
+						ui.textWrapped(string.format("  Heir: %s", pol.heirName))
+					end
+					ui.textWrapped(string.format("  Institution: %s", pol.institutionalSummary or pol.rulingPartyName or "Council"))
+					ui.textWrapped(string.format("  Mandate: %s", pol.activeMandateName or "Stability"))
+					ui.textWrapped(string.format("  Approval: %d%% | Unrest: %s", pol.reportedApproval or 50, pol.unrestLabel or "Calm"))
+					if pol.nextEventDays then
+						ui.textWrapped(string.format("  %s: %d days", pol.nextEventLabel or "Next Cycle", pol.nextEventDays))
+					end
+				end
+			end
+
 			if okMG and MacroGalaxyEngine and MacroGalaxyEngine.GetExpansionProjectsForFaction then
 				local exps = MacroGalaxyEngine.GetExpansionProjectsForFaction(activeFaction.name, true)
 				if exps and #exps > 0 then
@@ -749,6 +769,27 @@ local infoView = {
 				textIcon(icons.gavel, lui.FACTION)
 				ui.text(system.faction.name)
 			end)
+
+			if (system.population or 0) > 0 and system.faction and system.faction.name then
+				local okPE, PoliticsEngine = pcall(require, 'modules.MacroGalaxy.PoliticsEngine')
+				if okPE and PoliticsEngine then
+					local pol = PoliticsEngine.GetFactionDossierSummary and PoliticsEngine.GetFactionDossierSummary(system.faction.name)
+					if pol then
+						local nextTxt = pol.nextEventDays and string.format(" | %s: %dd", pol.nextEventLabel or "Next", pol.nextEventDays) or ""
+						textIcon(icons.comms, "Faction Governance")
+						ui.textWrapped(string.format("%s (%s)", pol.leaderFullName or "Vacant", pol.govLabel or "Unknown"))
+						ui.textWrapped(string.format("  Mandate: %s | Approval: %d%% (%s)%s",
+							pol.activeMandateName or "Stability", pol.reportedApproval or 50, pol.unrestLabel or "Calm", nextTxt))
+					end
+					if PoliticsEngine.GetLocalOfficial then
+						local rep = PoliticsEngine.GetLocalOfficial(path:SystemOnly(), 0, "SYSTEM_REP")
+						if rep then
+							textIcon(icons.info, "System Representative")
+							ui.textWrapped(string.format("System Official: %s (Pop %d%%)", rep.fullTitleName, rep.popularity or 50))
+						end
+					end
+				end
+			end
 
 			ui.withTooltip(lui.SYSTEM_SECURITY_TOOLTIP, function()
 				textIcon(icons.shield)
