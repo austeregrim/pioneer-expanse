@@ -347,6 +347,14 @@ function TaxAuthority.GetEffectiveTaxRate()
 	return info.effectiveRate, info.baselineRate, info.systemModifier
 end
 
+function TaxAuthority.GetFactionTaxRate(factionName, systemName)
+	local baseline = getFactionBaseline(factionName)
+	if baseline == 0 then return 0 end
+	local mod = getSystemModifier(systemName)
+	local taxScale = UniverseOptions.GetValue("taxScale") or 1.0
+	return math.max(0, (baseline + mod) * taxScale)
+end
+
 function TaxAuthority.CanChangeResidency()
 	local info = TaxAuthority.GetResidencyInfo()
 	return info.canChange, info.remainingDays

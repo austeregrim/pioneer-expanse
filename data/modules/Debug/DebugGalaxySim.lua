@@ -18,9 +18,12 @@ local DebugGalaxySim = {
 		expandAllDrivers = true,
 		onlyStocksWithDrivers = false,
 		showEmergencyJumpReticle = false,
+		politicsMajorOnly = false,
 	},
 	selectedCrisisIdx = 0,
 	spawnStatusMsg = nil,
+	politicsStatusMsg = nil,
+	politicsCache = { lastRefresh = -1, allPol = {}, upcomingEvs = {}, strainCount = 0 },
 	crisisCategoryFilter = "ALL",
 }
 
@@ -320,6 +323,180 @@ local function drawDebugGalaxySim()
 					end
 					ui.endTable()
 				end
+			end
+		end
+	end
+
+	-- 6. Galactic Politics & Elections (Plan M)
+	local okPE, PoliticsEngine = pcall(require, 'modules.MacroGalaxy.PoliticsEngine')
+	if okPE and PoliticsEngine and PoliticsEngine.GetAllFactionSummaries then
+		local peState = PoliticsEngine._GetState and PoliticsEngine._GetState() or {}
+		local facCount = 0
+		for _ in pairs(peState.factions or {}) do facCount = facCount + 1 end
+		local header = string.format("Galactic Politics & Elections (Plan M: %d factions | %d queued events)##dbg_politics",
+			facCount, #(peState.eventQueue or {}))
+
+		if ui.collapsingHeader(header) then
+			local wallNow = (ui.getTime and ui.getTime()) or os.clock()
+			if DebugGalaxySim.politicsCache.lastRefresh < 0 or (wallNow - DebugGalaxySim.politicsCache.lastRefresh) >= 0.5 then
+				DebugGalaxySim.politicsCache.lastRefresh = wallNow
+				DebugGalaxySim.politicsCache.allPol = PoliticsEngine.GetAllFactionSummaries()
+				DebugGalaxySim.politicsCache.upcomingEvs = PoliticsEngine.GetUpcomingEvents and PoliticsEngine.GetUpcomingEvents(25) or {}
+				local sc = 0
+				for _ in pairs(peState.systemStrain or {}) do sc = sc + 1 end
+				DebugGalaxySim.politicsCache.strainCount = sc
+			end
+			local allPol = DebugGalaxySim.politicsCache.allPol
+			local upcomingEvs = DebugGalaxySim.politicsCache.upcomingEvs
+			local strainCount = DebugGalaxySim.politicsCache.strainCount
+
+			local pPending = PoliticsEngine.GetPendingCatchupDays and PoliticsEngine.GetPendingCatchupDays() or 0
+			if pPending > 0.02 then
+				ui.textColored(colors.alertYellow, string.format("Politics Clock: Catching up (%.2f days pending) | Schema v%s | Sparse Strain: %d",
+					pPending, tostring(peState.schemaVersion or 1), strainCount))
+			else
+				ui.textColored(colors.econProfit, string.format("Politics Clock: Synced | Schema v%s | Sparse Strain Entries: %d",
+					tostring(peState.schemaVersion or 1), strainCount))
+			end
+
+			if ui.button("Sync / Migrate Factions", Vector2(180, 0)) then
+				local added = PoliticsEngine.SyncAllFactions and PoliticsEngine.SyncAllFactions(Game.time or 0) or 0
+				DebugGalaxySim.politicsCache.lastRefresh = -1
+				DebugGalaxySim.politicsStatusMsg = string.format("Synced factions (%d newly initialized).", added)
+			end
+			ui.sameLine()
+			if ui.button("Flush Politics Catch-up", Vector2(180, 0)) then
+				if PoliticsEngine.FlushPendingSimulation then PoliticsEngine.FlushPendingSimulation() end
+				DebugGalaxySim.politicsCache.lastRefresh = -1
+				DebugGalaxySim.politicsStatusMsg = "Flushed pending politics catch-up."
+			end
+			ui.sameLine()
+			if ui.button("Advance Politics (+30d)", Vector2(180, 0)) then
+				local tNow = Game.time or 0
+				PoliticsEngine.AdvancePoliticsTick(30, tNow + 30 * 86400)
+				DebugGalaxySim.politicsCache.lastRefresh = -1
+				DebugGalaxySim.politicsStatusMsg = "Advanced PoliticsEngine +30 days."
+			end
+			ui.sameLine()
+			if ui.button("Advance Politics (+180d)", Vector2(180, 0)) then
+				local tNow = Game.time or 0
+				PoliticsEngine.AdvancePoliticsTick(180, tNow + 180 * 86400)
+				DebugGalaxySim.politicsCache.lastRefresh = -1
+				DebugGalaxySim.politicsStatusMsg = "Advanced PoliticsEngine +180 days."
+			end
+
+			if DebugGalaxySim.politicsStatusMsg then
+				ui.textColored(colors.alertYellow, DebugGalaxySim.politicsStatusMsg)
+			end
+
+			-- Current System Politics Inspector
+			if Game.system then
+				ui.spacing()
+				ui.separator()
+				ui.textColored(colors.uiPrimaryLight, string.format("Current System: %s (%s)", Game.system.name or "?", Game.system.govtype or "NONE"))
+				local s = PoliticsEngine.GetSystemStrain(Game.system)
+				local o = PoliticsEngine.GetSystemOpinion(Game.system)
+				ui.text(string.format("Strain: Fuel %.1f | Food %.1f | Ind %.1f | Civil %.1f  [%s]",
+					s.fuel or 0, s.food or 0, s.ind or 0, s.civil or 0, s.perturbed and "PERTURBED (Saved)" or "Baseline (0 bytes)"))
+				local maskTxt = o.fearMasked and " [FEAR MASKED]" or ""
+				ui.textColored(o.fearMasked and colors.alertYellow or colors.white,
+					string.format("Opinion: True %d%% | Reported %d%%%s | Unrest Risk %d%% | Top Issue: %s",
+						o.trueSentiment or 50, o.reportedApproval or 50, maskTxt, o.unrestRisk or 0, o.topIssue or "civil"))
+
+				local rep = PoliticsEngine.GetLocalOfficial and PoliticsEngine.GetLocalOfficial(Game.system, 0, "SYSTEM_REP")
+				local council = PoliticsEngine.GetLocalOfficial and PoliticsEngine.GetLocalOfficial(Game.system, 1, "PLANET_COUNCIL")
+				local port = PoliticsEngine.GetLocalOfficial and PoliticsEngine.GetLocalOfficial(Game.system, 1, "PORT_DIRECTOR")
+				if rep then
+					ui.text(string.format("  Layer 3: %s (gen %d, pop %d%%)", rep.fullTitleName, rep.gen or 0, rep.popularity or 50))
+				end
+				if council then
+					ui.text(string.format("  Layer 4: %s (gen %d, pop %d%%)", council.fullTitleName, council.gen or 0, council.popularity or 50))
+				end
+				if port then
+					ui.text(string.format("  Layer 5: %s (gen %d, pop %d%%)", port.fullTitleName, port.gen or 0, port.popularity or 50))
+				end
+
+				if ui.button("Spike Fuel Strain (+40)", Vector2(180, 0)) then
+					PoliticsEngine.ApplyStrainDelta(Game.system, { fuel = 40 }, Game.time or 0)
+					DebugGalaxySim.politicsStatusMsg = "Applied +40 fuelStrain to " .. (Game.system.name or "system")
+				end
+				ui.sameLine()
+				if ui.button("Relieve Strain (-25)", Vector2(170, 0)) then
+					PoliticsEngine.ApplyStrainDelta(Game.system, { fuel = -25, food = -25, ind = -25, civil = -25 }, Game.time or 0)
+					DebugGalaxySim.politicsStatusMsg = "Relieved strain (-25 all axes) in " .. (Game.system.name or "system")
+				end
+				ui.sameLine()
+				if ui.button("Promote Port Director", Vector2(175, 0)) then
+					local facName = (Game.system.faction and Game.system.faction.name) or "Solar Federation"
+					local prom = PoliticsEngine.PromoteLocalOfficial(facName, Game.system, 1, "PORT_DIRECTOR", Game.time or 0)
+					DebugGalaxySim.politicsStatusMsg = prom and ("Promoted local Port Director into " .. facName .. " roster (id=" .. tostring(prom.id) .. ").") or "Promotion skipped (ungoverned)."
+				end
+				ui.sameLine()
+				if ui.button("Walkout Check (CIW)", Vector2(175, 0)) then
+					local trig = PoliticsEngine.TriggerParliamentaryWalkoutCheck("Commonwealth of Independent Worlds", Game.time or 0, "debug_test")
+					DebugGalaxySim.politicsStatusMsg = trig and "Triggered CIW No-Confidence Snap Election! Check InterCast." or "CIW coalition held (>50 seats)."
+				end
+			end
+
+			ui.spacing()
+			ui.separator()
+			local chMaj, valMaj = ui.checkbox("Show Major Powers Only##dbg_pol_maj", DebugGalaxySim.flags.politicsMajorOnly)
+			if chMaj then DebugGalaxySim.flags.politicsMajorOnly = valMaj end
+
+			if ui.beginTable("##DbgPoliticsFactions", 7) then
+				ui.tableSetupColumn("Faction", { "WidthStretch" })
+				ui.tableSetupColumn("Governance", { "WidthStretch" })
+				ui.tableSetupColumn("Leader (Age / Death)", { "WidthStretch" })
+				ui.tableSetupColumn("Mandate & Institution", { "WidthStretch" })
+				ui.tableSetupColumn("Approval", { "WidthFixed" })
+				ui.tableSetupColumn("Next Clock", { "WidthFixed" })
+				ui.tableSetupColumn("Scandal", { "WidthFixed" })
+				ui.tableHeadersRow()
+				for _, f in ipairs(allPol) do
+					if not DebugGalaxySim.flags.politicsMajorOnly or f.isMajor then
+						ui.tableNextRow()
+						ui.tableNextColumn()
+						ui.textColored(f.isMajor and colors.alertYellow or colors.white, f.name)
+						ui.tableNextColumn()
+						ui.text(f.govLabel or "?")
+						ui.tableNextColumn()
+						ui.text(string.format("%s (%d / d.%s)", f.leaderFullName or "?", f.leaderAge or 0, tostring(f.deathYear or "?")))
+						ui.tableNextColumn()
+						ui.text(string.format("%s | %s", f.activeMandateName or "?", f.institutionalSummary or "?"))
+						ui.tableNextColumn()
+						local appTxt = f.fearMasked and string.format("%d%% (T:%d%% MASK)", f.reportedApproval, f.trueSentiment)
+							or string.format("%d%% (%s)", f.reportedApproval, f.unrestLabel)
+						ui.textColored(f.fearMasked and colors.alertYellow or colors.white, appTxt)
+						ui.tableNextColumn()
+						local clkTxt = f.nextEventDays and string.format("%s: %dd", f.nextEventLabel, f.nextEventDays) or "Life Tenure"
+						if f.nextMidtermDays then
+							clkTxt = clkTxt .. string.format(" (Mid:%dd)", f.nextMidtermDays)
+						end
+						ui.text(clkTxt)
+						ui.tableNextColumn()
+						ui.text(string.format("%d (Exp:%d)", f.scandalPenalty or 0, math.floor(f.exposureRisk or 0)))
+					end
+				end
+				ui.endTable()
+			end
+
+			ui.spacing()
+			ui.textColored(colors.uiPrimaryLight, string.format("Upcoming Chronological Event Queue (Next %d):", #upcomingEvs))
+			if ui.beginTable("##DbgPoliticsQueue", 3) then
+				ui.tableSetupColumn("In Days", { "WidthFixed" })
+				ui.tableSetupColumn("Event", { "WidthFixed" })
+				ui.tableSetupColumn("Faction", { "WidthStretch" })
+				ui.tableHeadersRow()
+				for _, ev in ipairs(upcomingEvs) do
+					ui.tableNextRow()
+					ui.tableNextColumn()
+					ui.text(string.format("%d d", ev.daysUntil or 0))
+					ui.tableNextColumn()
+					ui.text(ev.kind or "?")
+					ui.tableNextColumn()
+					ui.text(ev.factionName or "?")
+				end
+				ui.endTable()
 			end
 		end
 	end

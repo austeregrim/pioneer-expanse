@@ -1440,6 +1440,12 @@ function Economy.ApplyStationTrade(stationPath, commodityId, deltaTons, simNow)
 	market.history[commodityId] = math.clamp((market.history[commodityId] or 0) + applied, -histCap, histCap)
 
 	Economy.InvalidateSystemTradeSummary(sbody.system.path)
+	if applied ~= 0 then
+		local okPE, PoliticsEngine = pcall(require, 'modules.MacroGalaxy.PoliticsEngine')
+		if okPE and PoliticsEngine and PoliticsEngine.RecordMarketTrade then
+			pcall(PoliticsEngine.RecordMarketTrade, sbody.system.path, commodityId, applied, "FLEET_OR_NPC_TRADE", simNow)
+		end
+	end
 	return applied, newStock
 end
 

@@ -243,6 +243,10 @@ function CommodityMarketWidget.New(id, title, config)
 				signedTons = count,
 			})
 		end
+		local okPE, PoliticsEngine = pcall(require, 'modules.MacroGalaxy.PoliticsEngine')
+		if okPE and PoliticsEngine and PoliticsEngine.RecordMarketTrade and self.station and self.station.path then
+			pcall(PoliticsEngine.RecordMarketTrade, self.station.path:SystemOnly(), commodity and commodity.name, -count, "PLAYER_TRADE")
+		end
     end
 
     config.sold = config.sold or function (self, commodity, tradeamount)
@@ -256,6 +260,10 @@ function CommodityMarketWidget.New(id, title, config)
 				tons = count,
 				signedTons = -count,
 			})
+		end
+		local okPE, PoliticsEngine = pcall(require, 'modules.MacroGalaxy.PoliticsEngine')
+		if okPE and PoliticsEngine and PoliticsEngine.RecordMarketTrade and self.station and self.station.path then
+			pcall(PoliticsEngine.RecordMarketTrade, self.station.path:SystemOnly(), commodity and commodity.name, count, "PLAYER_TRADE")
 		end
     end
 

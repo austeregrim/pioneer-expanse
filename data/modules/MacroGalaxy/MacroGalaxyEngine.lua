@@ -15,6 +15,15 @@ local MacroGalaxyEngine = {}
 local macroTimerActive = false
 local factionNeighborCache = nil
 local factionSystemCache = {}
+local cachedPoliticsEngine = false
+
+local function getPoliticsEngine()
+	if cachedPoliticsEngine == false then
+		local ok, mod = pcall(require, 'modules.MacroGalaxy.PoliticsEngine')
+		cachedPoliticsEngine = ok and mod or nil
+	end
+	return cachedPoliticsEngine
+end
 
 ---@class MacroCrisis
 ---@field id string
@@ -1722,6 +1731,10 @@ local function concludeCampaign(camp)
 		if victor and loser and targetPath and not isStatelessFaction(victor) then
 			local okSet = pcall(Game.SetSystemFaction, targetPath, victor)
 			if okSet then
+				local pe = getPoliticsEngine()
+				if pe and pe.OnSystemOwnershipChanged then
+					pcall(pe.OnSystemOwnershipChanged, targetPath, victor, loser, now)
+				end
 				if Game.AdjustFactionRadius then
 					pcall(Game.AdjustFactionRadius, victor, 1.2)
 					pcall(Game.AdjustFactionRadius, loser, -1.2)
@@ -1790,6 +1803,10 @@ local function concludeCampaign(camp)
 				})
 				if okCreate and fac then
 					createdSplinter = splinterName
+					local pe = getPoliticsEngine()
+					if pe and pe.OnSystemOwnershipChanged then
+						pcall(pe.OnSystemOwnershipChanged, sp, splinterName, camp.factionName, now)
+					end
 					if Game.AdjustFactionRadius then
 						pcall(Game.AdjustFactionRadius, camp.factionName, -0.8)
 					end
@@ -1815,6 +1832,10 @@ local function concludeCampaign(camp)
 
 			if not createdSplinter and Game.SetSystemFaction then
 				pcall(Game.SetSystemFaction, sp, "Independent")
+				local pe = getPoliticsEngine()
+				if pe and pe.OnSystemOwnershipChanged then
+					pcall(pe.OnSystemOwnershipChanged, sp, "Independent", camp.factionName, now)
+				end
 				if Game.RefreshGalaxyBorders then
 					pcall(Game.RefreshGalaxyBorders)
 				end
@@ -3091,6 +3112,11 @@ local function completeExpansionProject(proj, now, dateStr)
 		})
 	end
 
+	local pe = getPoliticsEngine()
+	if pe and pe.OnExpansionCompleted then
+		pcall(pe.OnExpansionCompleted, proj, now)
+	end
+
 	local borderNote = ""
 	if proj.isDistantOutpost then
 		table.insert(distantOutposts, {
@@ -3549,6 +3575,10 @@ local function tryAdvanceDistantOutpostIncidents(deltaDays, geoScale, now, dateS
 			local sp = deserializePath(outp.systemPath)
 			if sp and Game.SetSystemFaction then
 				pcall(Game.SetSystemFaction, sp, "Independent")
+				local pe = getPoliticsEngine()
+				if pe and pe.OnSystemOwnershipChanged then
+					pcall(pe.OnSystemOwnershipChanged, sp, "Independent", outp.ownerFaction, now)
+				end
 				if Game.RefreshGalaxyBorders then pcall(Game.RefreshGalaxyBorders) end
 				outp.flipped = true
 				outp.incidentType = (rand:Number(0, 1) < 0.5) and "MUTINY" or "SYNDICATE_RAID"
@@ -3734,6 +3764,10 @@ function MacroGalaxyEngine.ReclaimDistantOutpost(systemName, ownerFaction)
 			local sp = deserializePath(outp.systemPath)
 			if sp and Game.SetSystemFaction and targetFaction then
 				pcall(Game.SetSystemFaction, sp, targetFaction)
+				local pe = getPoliticsEngine()
+				if pe and pe.OnSystemOwnershipChanged then
+					pcall(pe.OnSystemOwnershipChanged, sp, targetFaction, "Independent", Game.time or 0)
+				end
 				if Game.RefreshGalaxyBorders then pcall(Game.RefreshGalaxyBorders) end
 				outp.flipped = false
 				outp.incidentType = nil
@@ -4076,6 +4110,10 @@ function MacroGalaxyEngine.AdvanceMacroTick(deltaDays, simTimeOverride)
 
 			-- Crisis has reached 100% completion
 			if crisis.progress >= 100.0 then
+				local pe = getPoliticsEngine()
+				if pe and pe.OnCrisisResolved then
+					pcall(pe.OnCrisisResolved, crisis, now)
+				end
 				table.insert(toRemove, idx)
 			end
 		end
@@ -4161,6 +4199,12 @@ function MacroGalaxyEngine.AdvanceMacroTick(deltaDays, simTimeOverride)
 	local okLotto, NavLocusLottery = pcall(require, 'modules.Economy.NavLocusLottery')
 	if okLotto and NavLocusLottery and NavLocusLottery.OnMacroTick then
 		NavLocusLottery.OnMacroTick(now)
+	end
+
+	-- Inform Galactic Politics & Governance Engine of the macro tick
+	local pe = getPoliticsEngine()
+	if pe and pe.OnMacroTick then
+		pcall(pe.OnMacroTick, deltaDays, activeCrises, now, activeCampaigns)
 	end
 end
 

@@ -34,6 +34,7 @@ graph TD
         PC["1. Plan F (Core): Turrets, Hardpoints & Countermeasures (No Pips)"]
         PG["2. Plan G (M1-M3): FSS/DSS Probes & Crisis Evacuations"]
         PL["3. Plan L: Procedural In-System Asteroid Belts"]
+        PM["4. Plan M: Galactic Politics, Governance & Living Elections"]
     end
 
     subgraph AssetGated["3D-Asset & Endgame Pillars"]
@@ -65,6 +66,7 @@ graph TD
 | **Plan G** | **[`G_PLAN_EXPLORATION_ALIENS.md`](./G_PLAN_EXPLORATION_ALIENS.md)** | **Completed**: Universal Cartographics, Discovery Scanner & Scan Manager. **Queued**: FSS waveform tuning, DSS orbital probes (surface POIs & ring hotspots), VIP liners & burning-station evacs; **Asset-Gated**: Alien fleets | Plan 03, C, D | **Partially Done (FSS/DSS/Evacs Queued)** |
 | **Plan B** | **[`B_PLAN_COCKPITS_AND_SRV_OPERATIONS.md`](./B_PLAN_COCKPITS_AND_SRV_OPERATIONS.md)** | Ship & SRV 3D cockpit interiors, seated pilot framing, diegetic holographic MFDs, dynamic canopy glass (`cockpit_glass.*`), `GroundVehicle` suspension physics, amphibious sea mode, SRV bay deploy/dismiss/recall, boulder colliders & acoustic-spectral wave scanner *(requires Blender/AI cockpit & SRV 3D models)* | Plan E | **Asset-Gated (Needs Cockpit & SRV Models)** |
 | **Plan L** | **[`L_PLAN_ASTEROID_BELTS.md`](./L_PLAN_ASTEROID_BELTS.md)** | Seed-safe procedural in-system asteroid belts (inner main belts & outer Kuiper/debris belts), navigable `BeltCluster` beacons, volumetric `AsteroidBeltField` mining & Supercruise drop-in | Plan 03 & Plan E | **Queued** |
+| **Plan M** | **[`M_PLAN_GALACTIC_POLITICS_AND_GOVERNANCE.md`](./M_PLAN_GALACTIC_POLITICS_AND_GOVERNANCE.md)** | 6-layer government tree, 6 governance models (US/UK/Corporate/Dictatorship/Monarchy/Planned), parties/leanings & hidden leader motives, integer-indexed `PoliticalNames.lua` & mortality, market/crisis strain, fear-masked polls, issue-activated bundled voting, active leader directives (station/outpost charters, takeovers, wars & surges), lobbying & unrest-gated assassinations | Plans J3, K, I, TaxAuthority & InterCast | **Queued (Design Approved)** |
 | **Plan D** | **[`D_PLAN_HACKING_INFILTRATION.md`](./D_PLAN_HACKING_INFILTRATION.md)** | Datalink Scanner & two-phase frequency-bypass puzzle, non-dockable orbital Megaships (cargo hatches/uplinks/relays), settlement trespass & Skimmer drones | Plan B & Plan F | **Queued / Asset-Gated** |
 | **Plan H** | **[`H_PLAN_CAPITAL_SHIPS_AND_EMPIRE_BUILDING.md`](./H_PLAN_CAPITAL_SHIPS_AND_EMPIRE_BUILDING.md)** | Playable/AI Capital Ships & Fleet Carriers, multi-turret fire control, modular player station construction, NPC Station Managers, closed-loop industry & sector sovereignty | Plan A, Plan F, Plan G | **Queued (Endgame)** |
 
@@ -77,7 +79,7 @@ graph TD
 2. **Step 2 — Plan K: Living Galaxy Expansion (Completed)**:
    * Implemented cartography-driven prospect queues, nearest-station staging depots, NPC + player/fleet construction logistics, builder convoy escorts/sabotage, persistent constructed orbital/surface/distant science outposts, 80/20 two-tier adaptive border growth, Independent takeovers, and `FRONTIER` living-galaxy InterCast dispatches.
 3. **Step 3 — Code-First Pillars (Next Up)**:
-   * Discuss and implement **Plan F** (turrets, hardpoints, countermeasures—without `SYS/ENG/WEP` pips), **Plan G M1–M3** (FSS/DSS probes & crisis evacuations, integrated with Plan K prospecting and Distant Outposts), and **Plan L** (seed-safe procedural in-system asteroid belts).
+   * Discuss and implement **Plan F** (turrets, hardpoints, countermeasures—without `SYS/ENG/WEP` pips), **Plan G M1–M3** (FSS/DSS probes & crisis evacuations, integrated with Plan K prospecting and Distant Outposts), **Plan L** (seed-safe procedural in-system asteroid belts), and **Plan M** (Galactic Politics, Governance & Living Elections).
 4. **Step 4 — 3D-Asset & Endgame Pillars**:
    * Prepare Blender/AI-assisted `.glb` assets for **Plan B** (3D Cockpits & SRVs), **Plan D** (Megaships), **Plan G M4** (Aliens), and **Plan H** (Capital Ships & Empire Building).
 
