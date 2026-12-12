@@ -322,8 +322,14 @@ function TaxAuthority.GetResidencyInfo()
 
 	local baseline = getFactionBaseline(state.homeFaction)
 	local mod = getSystemModifier(state.homeSystemName)
+	local polDelta = 0
+	local okPE, PoliticsEngine = pcall(require, 'modules.MacroGalaxy.PoliticsEngine')
+	if okPE and PoliticsEngine and PoliticsEngine.GetFactionTaxDelta and state.homeFaction then
+		local okD, d = pcall(PoliticsEngine.GetFactionTaxDelta, state.homeFaction)
+		if okD and type(d) == "number" then polDelta = d end
+	end
 	local taxScale = UniverseOptions.GetValue("taxScale") or 1.0
-	local effectiveRate = math.max(0, (baseline + mod) * taxScale)
+	local effectiveRate = math.max(0, (baseline + mod + polDelta) * taxScale)
 	if baseline == 0 then effectiveRate = 0 end
 
 	return {
@@ -338,6 +344,7 @@ function TaxAuthority.GetResidencyInfo()
 		progress = progress,
 		baselineRate = baseline,
 		systemModifier = mod,
+		politicalTaxDelta = polDelta,
 		effectiveRate = effectiveRate,
 	}
 end
@@ -351,8 +358,14 @@ function TaxAuthority.GetFactionTaxRate(factionName, systemName)
 	local baseline = getFactionBaseline(factionName)
 	if baseline == 0 then return 0 end
 	local mod = getSystemModifier(systemName)
+	local polDelta = 0
+	local okPE, PoliticsEngine = pcall(require, 'modules.MacroGalaxy.PoliticsEngine')
+	if okPE and PoliticsEngine and PoliticsEngine.GetFactionTaxDelta and factionName then
+		local okD, d = pcall(PoliticsEngine.GetFactionTaxDelta, factionName)
+		if okD and type(d) == "number" then polDelta = d end
+	end
 	local taxScale = UniverseOptions.GetValue("taxScale") or 1.0
-	return math.max(0, (baseline + mod) * taxScale)
+	return math.max(0, (baseline + mod + polDelta) * taxScale)
 end
 
 function TaxAuthority.CanChangeResidency()

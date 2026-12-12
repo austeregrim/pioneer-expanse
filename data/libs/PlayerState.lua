@@ -281,6 +281,7 @@ end
 --
 local CRIME_STANDING_PENALTY = {
 	MURDER                = -18,
+	HIGH_TREASON          = -45,
 	PIRACY                = -10,
 	TRADING_ILLEGAL_GOODS = -6,
 	CONTRACT_FRAUD        = -5,

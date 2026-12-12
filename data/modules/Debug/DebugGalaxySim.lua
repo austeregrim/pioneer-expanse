@@ -100,6 +100,63 @@ local function drawDebugGalaxySim()
 	ui.separator()
 	ui.spacing()
 
+	-- 2b. Game Loop Performance & Spike Profiler (High-Speed Diagnostics)
+	local okProf, LoopProfiler = pcall(require, 'LoopProfiler')
+	if okProf and LoopProfiler and LoopProfiler.GetStats then
+		local spikes = LoopProfiler.GetSpikes() or {}
+		local profHeader = string.format("Game Loop Performance & Spike Profiler (%d spikes >= 8ms)##dbg_loop_prof", #spikes)
+		if ui.collapsingHeader(profHeader) then
+			if ui.button("Reset Profiler##dbg_prof_reset", Vector2(140, 0)) then
+				LoopProfiler.Reset()
+			end
+			ui.sameLine()
+			local curAccel = (Game.GetTimeAcceleration and Game.GetTimeAcceleration()) or "1x"
+			ui.textColored(colors.fontDim, "Current Time Accel: " .. tostring(curAccel))
+
+			local pStats = LoopProfiler.GetStats() or {}
+			if #pStats > 0 and ui.beginTable("##DbgLoopProfTable", 5) then
+				ui.tableSetupColumn("Loop", { "WidthStretch" })
+				ui.tableSetupColumn("Calls", { "WidthFixed" })
+				ui.tableSetupColumn("Last (ms)", { "WidthFixed" })
+				ui.tableSetupColumn("Max (ms)", { "WidthFixed" })
+				ui.tableSetupColumn("Avg (ms)", { "WidthFixed" })
+				ui.tableHeadersRow()
+				for _, s in ipairs(pStats) do
+					ui.tableNextRow()
+					ui.tableNextColumn()
+					ui.text(s.label)
+					ui.tableNextColumn()
+					ui.text(tostring(s.calls))
+					ui.tableNextColumn()
+					ui.text(string.format("%.2f", s.lastMs or 0))
+					ui.tableNextColumn()
+					local maxCol = ((s.maxMs or 0) >= 16.0 and colors.alertRed) or (((s.maxMs or 0) >= 8.0 and colors.alertYellow) or colors.econProfit)
+					ui.textColored(maxCol, string.format("%.2f", s.maxMs or 0))
+					ui.tableNextColumn()
+					ui.text(string.format("%.2f", s.avgMs or 0))
+				end
+				ui.endTable()
+			else
+				ui.textColored(colors.fontDim, "No profiled loop calls recorded yet.")
+			end
+
+			if #spikes > 0 then
+				ui.spacing()
+				ui.textColored(colors.alertYellow, "Recent Frame Spikes (>= 8.0 ms):")
+				for i = 1, math.min(12, #spikes) do
+					local sp = spikes[i]
+					local col = (sp.ms >= 16.0) and colors.alertRed or colors.alertYellow
+					ui.textColored(col, string.format("  • %.1f ms | %s [%s]%s",
+						sp.ms, sp.label, sp.accel or "1x",
+						(sp.detail and sp.detail ~= "") and (" — " .. sp.detail) or ""))
+				end
+			end
+		end
+		ui.spacing()
+		ui.separator()
+		ui.spacing()
+	end
+
 	-- 3. Active Macro Crises & Exact Effects
 	local crises = (okMacro and MacroEngine and MacroEngine.GetActiveCrises) and MacroEngine.GetActiveCrises() or {}
 	local targetCrises = (okMacro and MacroEngine and MacroEngine.GetTargetGalaxyCrises) and MacroEngine.GetTargetGalaxyCrises() or 50
@@ -435,6 +492,37 @@ local function drawDebugGalaxySim()
 				if ui.button("Walkout Check (CIW)", Vector2(175, 0)) then
 					local trig = PoliticsEngine.TriggerParliamentaryWalkoutCheck("Commonwealth of Independent Worlds", Game.time or 0, "debug_test")
 					DebugGalaxySim.politicsStatusMsg = trig and "Triggered CIW No-Confidence Snap Election! Check InterCast." or "CIW coalition held (>50 seats)."
+				end
+
+				local curFac = (Game.system.faction and Game.system.faction.name) or "Solar Federation"
+				if ui.button("Propose Fuel Charter", Vector2(165, 0)) then
+					local res = PoliticsEngine.ProposeDirective and PoliticsEngine.ProposeDirective(curFac, "FUEL_EXTRACTION_CHARTER", Game.time or 0, { force = true })
+					DebugGalaxySim.politicsStatusMsg = res and res.directive and ("Fuel Charter: " .. res.directive.status) or "Failed"
+				end
+				ui.sameLine()
+				if ui.button("Propose Colony Charter", Vector2(175, 0)) then
+					local res = PoliticsEngine.ProposeDirective and PoliticsEngine.ProposeDirective(curFac, "HABITABLE_COLONY_CHARTER", Game.time or 0, { force = true })
+					DebugGalaxySim.politicsStatusMsg = res and res.directive and ("Colony Charter: " .. res.directive.status) or "Failed"
+				end
+				ui.sameLine()
+				if ui.button("Open Voting Window", Vector2(165, 0)) then
+					local w = PoliticsEngine.OpenVotingWindow and PoliticsEngine.OpenVotingWindow(curFac, Game.time or 0)
+					DebugGalaxySim.politicsStatusMsg = w and ("Opened Early Voting window for " .. curFac) or (curFac .. " does not hold citizen elections.")
+				end
+				ui.sameLine()
+				if ui.button("Trigger NPC Assassination", Vector2(185, 0)) then
+					local nl = PoliticsEngine.KillLeader and PoliticsEngine.KillLeader(curFac, "NPC_ASSASSINATION", { killer = "debug" }, Game.time or 0)
+					DebugGalaxySim.politicsStatusMsg = nl and ("Killed leader of " .. curFac .. "; caretaker installed.") or "Failed."
+				end
+				ui.sameLine()
+				if ui.button("War Surge", Vector2(105, 0)) then
+					local res = PoliticsEngine.ProposeDirective and PoliticsEngine.ProposeDirective(curFac, "WAR_SURGE", Game.time or 0, { force = true })
+					DebugGalaxySim.politicsStatusMsg = res and res.directive and ("War Surge: " .. res.directive.status) or "No active war."
+				end
+				ui.sameLine()
+				if ui.button("Peace Summit", Vector2(115, 0)) then
+					local res = PoliticsEngine.ProposeDirective and PoliticsEngine.ProposeDirective(curFac, "PEACE_SUMMIT", Game.time or 0, { force = true })
+					DebugGalaxySim.politicsStatusMsg = res and res.directive and ("Peace Summit: " .. res.directive.status) or "No active war."
 				end
 			end
 

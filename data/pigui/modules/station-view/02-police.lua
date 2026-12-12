@@ -465,9 +465,24 @@ local policeTabs = {
 			ui.textWrapped(l.THESE_ITEMS_ARE_PUNISHABLE_BY_FINE .. ":")
 			ui.spacing()
 
-			-- Build a list of illegal goods in this system
+			-- Build a list of illegal goods in this system (including effective political contraband edicts)
+			local facName = Game.system and Game.system.faction and Game.system.faction.name
+			local pol = nil
+			if facName then
+				local okPE, PoliticsEngine = pcall(require, 'modules.MacroGalaxy.PoliticsEngine')
+				if okPE and PoliticsEngine and PoliticsEngine.GetContrabandPolicy then
+					local okP, resP = pcall(PoliticsEngine.GetContrabandPolicy, facName)
+					if okP then pol = resP end
+				end
+			end
+
 			local illegal = utils.map_array(utils.build_array(pairs(Commodities)), function(comm)
-				return not Game.system:IsCommodityLegal(comm.name) and comm:GetProperName() or nil
+				local isLeg = Game.system:IsCommodityLegal(comm.name)
+				if pol then
+					if pol.extraIllegal and pol.extraIllegal[comm.name] then isLeg = false
+					elseif pol.loosened and pol.loosened[comm.name] then isLeg = true end
+				end
+				return (not isLeg) and comm:GetProperName() or nil
 			end)
 
 			-- Sort the list lexicographically
@@ -475,6 +490,17 @@ local policeTabs = {
 
 			for _, name in ipairs(illegal) do
 				ui.text(name)
+			end
+
+			if pol and pol.mode ~= "NORMAL" then
+				ui.spacing()
+				ui.textColored(colors.uiPrimaryLight, string.format("Active Customs Posture: %s (Scan Freq x%.2f)", pol.mode, pol.scanChanceMult or 1.0))
+			end
+			if pol and pol.pending and #pol.pending > 0 then
+				ui.spacing()
+				for _, p in ipairs(pol.pending) do
+					ui.textColored(colors.alertYellow, string.format("7-Day Grace Notice: %s takes effect in %d days (licences/missions grandfathered).", p.reason or p.kind, p.daysLeft))
+				end
 			end
 		end
 	},

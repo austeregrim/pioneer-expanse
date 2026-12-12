@@ -40,6 +40,7 @@ Legal.CrimeType["WEAPONS_DISCHARGE"] = {basefine = 5e2, name = l.UNLAWFUL_WEAPON
 Legal.CrimeType["ECM_DISCHARGE"] = {basefine = 7.5e2, name = l.UNLAWFUL_ECM_DISCHARGE}
 Legal.CrimeType["CONTRACT_FRAUD"] = {basefine = 5e2, name = l.CONTRACT_FRAUD}
 Legal.CrimeType["TRANSPONDER_OFF"] = {basefine = 1.5e3, name = l.TRANSPONDER_OFF or "Transponder Offline"}
+Legal.CrimeType["HIGH_TREASON"] = {basefine = 5e6, name = "High Treason"}
 
 -- Returns true if the given (or current) star system requires transponders in open space and at stations.
 function Legal.IsTransponderRequired(system)
@@ -152,7 +153,7 @@ local function handleDeputyAndMilitaryCrimeConsequences(ship, crime, system)
 	local okFine, _, totalFine = pcall(PlayerState.GetCrimeOutstanding)
 	totalFine = (okFine and type(totalFine) == "number") and totalFine or 0
 	local isWanted = (ship.IsWanted and ship:IsWanted()) or (totalFine > 5500)
-	local isSevere = (crime == "MURDER" or crime == "PIRACY")
+	local isSevere = (crime == "MURDER" or crime == "PIRACY" or crime == "HIGH_TREASON")
 
 	if FactionRoles.HasActiveRole(factionName, "deputy") then
 		if isSevere or crime == "TRADING_ILLEGAL_GOODS" or isWanted then

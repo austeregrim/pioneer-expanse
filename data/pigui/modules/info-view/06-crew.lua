@@ -21,6 +21,8 @@ local colors = ui.theme.colors
 
 local itemSpacing = ui.rescaleUI(Vector2(5, 8), Vector2(1920, 1080))
 local childFlags = ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders' }
+local portraitSize = ui.rescaleUI(Vector2(420, 260), Vector2(1920, 1080))
+local profileWinFlags = ui.WindowFlags { 'AlwaysVerticalScrollbar' }
 
 local selectedCrewMember = nil
 local lastActionFeedback = ""
@@ -212,7 +214,7 @@ local function drawCrewProfilePanel(roster)
 	-- Portrait at top of right panel (original full-size layout)
 	if cachedFaceCrew ~= displayChar then
 		cachedFaceCrew = displayChar
-		cachedFace = PiGuiFace.New(displayChar, nil, false)
+		cachedFace = PiGuiFace.New(displayChar, { size = portraitSize }, false)
 	end
 
 	if cachedFace then
@@ -440,7 +442,7 @@ InfoView:registerView({
 					drawCrewListPanel(roster)
 				end, function()
 					drawCrewProfilePanel(roster)
-				end)
+				end, { rightWinFlags = profileWinFlags })
 			end)
 		end)
 	end,

@@ -601,13 +601,10 @@ local function drawShipRepair()
 			end)
 			ui.spacing()
 
-			ui.withFont(pionillium.heading, function()
+			ui.withFont(pionillium.body, function()
 				local paintshopAvailable = determinePaintshopAvailability()
-
-				if (paintshopAvailable) then
-					if ui.button(l.VISIT_PAINTSHOP, Vector2(280 * rescaleVector.x, 36 * rescaleVector.y)) then
-						activeTab = 1
-					end
+				if paintshopAvailable then
+					ui.textColored(colors.fontDim, "Custom hull livery & paintshop available via the Paintshop tab above.")
 				else
 					ui.text(l.PAINTSHOP_NOT_AVAILABLE)
 				end
@@ -638,13 +635,6 @@ local function drawPaintshop()
 
 	ui.withStyleVars({ItemSpacing = widgetSizes.itemSpacing}, function ()
 		PageLayout.drawSinglePanel("PaintshopMain", "RepairsContactPane", function()
-			ui.withFont(pionillium.heading, function()
-				if ui.button("RETURN TO MAINTENANCE SERVICES", Vector2(320 * rescaleVector.x, 36 * rescaleVector.y)) then
-					activeTab = 0
-					return
-				end
-			end)
-
 			local available = determinePaintshopAvailability()
 			if not available then
 				ui.text(l.PAINTSHOP_NOT_AVAILABLE)
@@ -767,11 +757,13 @@ StationView:registerView({
 	showView = true,
 	draw = function()
 		ui.withFont(pionillium.body, function()
-			if (activeTab == 0) then
-				drawShipRepair()
-			else
-				drawPaintshop()
+			local repairTabs = {
+				{ name = "Maintenance & Repair###repMain", draw = drawShipRepair },
+			}
+			if determinePaintshopAvailability() then
+				table.insert(repairTabs, { name = "Paintshop###repPaint", draw = drawPaintshop })
 			end
+			ui.tabBarFont("repairTabs", repairTabs, pionillium.heading)
 		end)
 	end,
 	refresh = function ()

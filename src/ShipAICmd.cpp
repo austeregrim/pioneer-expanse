@@ -3008,8 +3008,23 @@ bool AICmdDepart::TimeStepUpdate()
 			if (ship->GetFrame() != m_station->GetFrame()) {
 				ship->SwitchToFrame(m_station->GetFrame());
 			}
+			double gravMag = 9.81;
+			if (Frame *stFrame = Frame::GetFrame(m_station->GetFrame())) {
+				Body *parentBody = stFrame->GetBody();
+				if (!parentBody && stFrame->GetParent().valid()) {
+					if (Frame *pFrame = Frame::GetFrame(stFrame->GetParent()))
+						parentBody = pFrame->GetBody();
+				}
+				if (parentBody && parentBody->GetMass() > 0.0) {
+					const double rSqr = std::max(1.0, m_station->GetPosition().LengthSqr());
+					gravMag = Clamp(G * parentBody->GetMass() / rSqr, 0.5, 40.0);
+				}
+			}
+			const double clearAlt = Clamp(600.0 + 0.55 * gravMag * timestep * timestep, 600.0, 250000.0);
+			const double upSpeed = Clamp(gravMag * timestep * 1.15, 120.0, 2500.0);
+
 			const vector3d stUp = m_station->GetOrient().VectorY().NormalizedSafe();
-			ship->SetPosition(m_station->GetPosition() + stUp * 600.0);
+			ship->SetPosition(m_station->GetPosition() + stUp * clearAlt);
 			vector3d rightAxis = m_station->GetOrient().VectorX().NormalizedSafe();
 			vector3d backAxis = rightAxis.Cross(stUp).NormalizedSafe();
 			if (backAxis.LengthSqr() < 0.1) {
@@ -3017,7 +3032,7 @@ bool AICmdDepart::TimeStepUpdate()
 				rightAxis = stUp.Cross(backAxis).NormalizedSafe();
 			}
 			ship->SetOrient(matrix3x3d::FromVectors(rightAxis, backAxis, -stUp));
-			ship->SetVelocity(m_station->GetVelocityRelTo(ship->GetFrame()) + stUp * 120.0);
+			ship->SetVelocity(m_station->GetVelocityRelTo(ship->GetFrame()) + stUp * upSpeed);
 			ship->SetAngVelocity(vector3d(0.0));
 			ship->ClearThrusterState();
 			ship->SnapInterpTransform();

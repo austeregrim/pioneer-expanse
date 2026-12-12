@@ -415,33 +415,49 @@ static int l_starsystem_get_nearby_system_paths(lua_State *l)
 	std::vector<NearbyPathEntry> entries;
 	entries.reserve(maxResults > 0 ? std::min<size_t>(maxResults * 2, 512) : 128);
 
-	for (int x = here_x - diff_sec; x <= here_x + diff_sec; x++) {
-		for (int y = here_y - diff_sec; y <= here_y + diff_sec; y++) {
-			for (int z = here_z - diff_sec; z <= here_z + diff_sec; z++) {
-				if (sectorMinDistSqr(here_pos, x, y, z) > sec_dist_sqr)
-					continue;
-
-				RefCountedPtr<const Sector> sec = s->m_galaxy->GetSector(SystemPath(x, y, z));
-				for (unsigned int idx = 0; idx < sec->m_systems.size(); idx++) {
-					if (!isVoid && x == here_x && y == here_y && z == here_z && idx == here_idx)
+	for (int r = 0; r <= diff_sec; ++r) {
+		for (int dx = -r; dx <= r; ++dx) {
+			for (int dy = -r; dy <= r; ++dy) {
+				for (int dz = -r; dz <= r; ++dz) {
+					if (std::max({ std::abs(dx), std::abs(dy), std::abs(dz) }) != r)
 						continue;
 
-					const Sector::System &secSys = sec->m_systems[idx];
-					if (inhabitableOnly &&
-						secSys.GetPopulation() <= fixed(0) &&
-						secSys.GetExplored() != StarSystem::eEXPLORED_AT_START &&
-						secSys.GetCustomSystem() == nullptr)
+					const int x = here_x + dx;
+					const int y = here_y + dy;
+					const int z = here_z + dz;
+					if (sectorMinDistSqr(here_pos, x, y, z) > sec_dist_sqr)
 						continue;
 
-					const float dSqr = isVoid
-						? (secSys.GetFullPosition() - here_pos).LengthSqr()
-						: Sector::DistanceBetweenSqr(here_sec, here_idx, sec, idx);
-					if (dSqr > dist_sqr)
-						continue;
+					RefCountedPtr<const Sector> sec = s->m_galaxy->GetSector(SystemPath(x, y, z));
+					for (unsigned int idx = 0; idx < sec->m_systems.size(); idx++) {
+						if (!isVoid && x == here_x && y == here_y && z == here_z && idx == here_idx)
+							continue;
 
-					entries.push_back({ secSys.GetPath(), dSqr });
+						const Sector::System &secSys = sec->m_systems[idx];
+						if (inhabitableOnly &&
+							secSys.GetPopulation() <= fixed(0) &&
+							secSys.GetExplored() != StarSystem::eEXPLORED_AT_START &&
+							secSys.GetCustomSystem() == nullptr)
+							continue;
+
+						const float dSqr = isVoid
+							? (secSys.GetFullPosition() - here_pos).LengthSqr()
+							: Sector::DistanceBetweenSqr(here_sec, here_idx, sec, idx);
+						if (dSqr > dist_sqr)
+							continue;
+
+						entries.push_back({ secSys.GetPath(), dSqr });
+					}
 				}
 			}
+		}
+
+		if (!isVoid && r >= 1 && maxResults > 0 && entries.size() >= maxResults) {
+			std::nth_element(entries.begin(), entries.begin() + (maxResults - 1), entries.end(),
+				[](const NearbyPathEntry &a, const NearbyPathEntry &b) { return a.distSqr < b.distSqr; });
+			const float minNextDist = float(r) * Sector::SIZE;
+			if (entries[maxResults - 1].distSqr <= minNextDist * minNextDist)
+				break;
 		}
 	}
 

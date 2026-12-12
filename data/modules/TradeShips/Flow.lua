@@ -1236,7 +1236,7 @@ Flow.run = function()
 	local accel = Game.GetTimeAcceleration and Game.GetTimeAcceleration() or "1x"
 	local highAccel = (accel == "1000x" or accel == "10000x")
 	if highAccel then
-		local wallNow = Engine.ticks or 0
+		local wallNow = (Engine and (Engine.nowTime or (Engine.ticks and Engine.ticks * 0.001))) or 0
 		if wallNow > 0 and (wallNow - lastFlowRunWall) < 0.25 then
 			local minInterval = (accel == "10000x") and 600 or 180
 			Core.last_spawn_interval = minInterval
@@ -1245,6 +1245,9 @@ Flow.run = function()
 		end
 		lastFlowRunWall = wallNow
 	end
+
+	local okProf, lp = pcall(require, 'LoopProfiler')
+	local profT = (okProf and lp and lp.Begin) and lp.Begin() or nil
 
 	Flow.cleanTradeShipsTable()
 	Flow.recoverIdleTraders()
@@ -1349,6 +1352,9 @@ Flow.run = function()
 		Core.last_spawn_interval = math.max(Core.last_spawn_interval, (accel == "10000x") and 600 or 180)
 	end
 	Trader.callInThisSystem(Game.time + Core.last_spawn_interval, Flow.run)
+	if profT and lp and lp.End then
+		lp.End("TradeShips.Flow", profT, accel)
+	end
 end
 
 Flow.cleanTradeShipsTable = function()

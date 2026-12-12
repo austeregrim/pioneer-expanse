@@ -512,20 +512,11 @@ local function drawFleetShipDetail(entry, totalFleetCount, station)
 		ui.spacing()
 		ui.separator()
 		ui.spacing()
-		if ui.button("Cargo Transfer##xfer_mode_cargo", Vector2(0, 0), activeHangarXfer == "CARGO" and ui.theme.buttonColors.selected or ui.theme.buttonColors.card) then
-			activeHangarXfer = "CARGO"
-		end
-		ui.sameLine()
-		if ui.button("Module Transfer##xfer_mode_mod", Vector2(0, 0), activeHangarXfer == "MODULES" and ui.theme.buttonColors.selected or ui.theme.buttonColors.card) then
-			activeHangarXfer = "MODULES"
-		end
-		ui.spacing()
-
-		if activeHangarXfer == "MODULES" then
-			drawModuleTransferPane(entry, station)
-		else
-			drawCargoTransferPane(entry, station)
-		end
+		local xferTabs = {
+			{ name = "Cargo Transfer###hxCargo", draw = function() drawCargoTransferPane(entry, station) end },
+			{ name = "Module Transfer###hxMod",  draw = function() drawModuleTransferPane(entry, station) end },
+		}
+		ui.tabBarFont("hangarXferTabs", xferTabs, pionillium.heading)
 	end
 end
 
@@ -836,68 +827,68 @@ local function drawHangarView()
 			or ((localVault and not StationStorage.IsVaultEmpty(localVault)) and " [WITHDRAW]" or "")
 
 		PageLayout.drawTwoPanel("HangarLeftPane", "HangarRightPane", function()
-			local availW = ui.getContentRegion().x
-			local gap = 6
-			local btnW = math.floor((availW - gap) * 0.5)
-			if ui.button("STATION HANGAR (" .. #localShips .. ")##mode_fleet", Vector2(btnW, 28), activeViewMode == "FLEET" and ui.theme.buttonColors.selected or ui.theme.buttonColors.card) then
-				activeViewMode = "FLEET"
-			end
-			ui.sameLine(0, gap)
-			if ui.button("STORAGE VAULT" .. vaultBadge .. "##mode_vault", Vector2(btnW, 28), activeViewMode == "VAULT" and ui.theme.buttonColors.selected or ui.theme.buttonColors.card) then
-				activeViewMode = "VAULT"
-			end
-			ui.spacing()
+			local hangarModeTabs = {
+				{
+					name = string.format("Station Hangar (%d)###hangarTabFleet", #localShips),
+					draw = function()
+						activeViewMode = "FLEET"
+						drawFleetShipList(localShips, #allShips, station)
+					end,
+				},
+				{
+					name = "Storage Vault" .. vaultBadge .. "###hangarTabVault",
+					draw = function()
+						activeViewMode = "VAULT"
+						local resInfo = TaxAuthority.GetResidencyInfo()
+						local maxCargo, maxMods = StationStorage.GetLimits()
+						local usedCargo = StationStorage.GetVaultCargoUsed(localVault)
+						local usedMods = StationStorage.GetVaultModuleCount(localVault)
+						local remoteVaults = StationStorage.GetRemoteVaults(station)
 
-			if activeViewMode == "VAULT" then
-				local resInfo = TaxAuthority.GetResidencyInfo()
-				local maxCargo, maxMods = StationStorage.GetLimits()
-				local usedCargo = StationStorage.GetVaultCargoUsed(localVault)
-				local usedMods = StationStorage.GetVaultModuleCount(localVault)
-				local remoteVaults = StationStorage.GetRemoteVaults(station)
-
-				ui.withFont(orbiteer.heading, function()
-					ui.textColored(colors.uiPrimaryLight, "RESIDENT STORAGE STATUS")
-				end)
-				ui.separator()
-				ui.spacing()
-				ui.text(string.format("Cargo Vault: %dt / %dt", usedCargo, maxCargo))
-				ui.text(string.format("Module Locker: %d / %d", usedMods, maxMods))
-				ui.textColored(colors.fontDim, string.format("Home Port: %s", resInfo.isResident and resInfo.homeStationName or "None"))
-				ui.spacing()
-				if depositAllowed or (usedCargo > 0 or usedMods > 0) then
-					if ui.button("Equipment Market (Store/Install)##vault_to_equip_l", Vector2(-1, 26), ui.theme.buttonColors.dark) then
-						StationView:SwitchTo("equipmentMarketView")
-					end
-					if ui.button("Commodity Market (Cargo)##vault_to_comm_l", Vector2(-1, 26), ui.theme.buttonColors.dark) then
-						StationView:SwitchTo("commodityMarket")
-					end
-				else
-					if ui.button("Open Station Lobby (Residency)##vault_to_lobby_l", Vector2(-1, 26), ui.theme.buttonColors.default) then
-						StationView:SwitchTo("lobby")
-					end
-				end
-
-				if #remoteVaults > 0 then
-					ui.spacing()
-					ui.separator()
-					ui.spacing()
-					ui.textColored(colors.uiPrimaryLight, string.format("REMOTE VAULTS (%d)", #remoteVaults))
-					for _, rv in ipairs(remoteVaults) do
-						local rCargo = StationStorage.GetVaultCargoUsed(rv)
-						local rMods = StationStorage.GetVaultModuleCount(rv)
-						ui.textWrapped(string.format("%s (%s) — %dt, %d mods", rv.stationName or "Starport", rv.systemName or "System", rCargo, rMods))
-						if depositAllowed then
-							local fee = StationStorage.EstimateCourierFee(rv.stationKey, station)
-							if ui.button(string.format("Courier Here (%s)##courier_l_%s", Format.Money(fee, false), rv.stationKey), Vector2(-1, 24), ui.theme.buttonColors.selected) then
-								local _, msg = StationStorage.CourierTransferVault(rv.stationKey, station)
-								setStatus(msg)
+						ui.withFont(orbiteer.heading, function()
+							ui.textColored(colors.uiPrimaryLight, "RESIDENT STORAGE STATUS")
+						end)
+						ui.separator()
+						ui.spacing()
+						ui.text(string.format("Cargo Vault: %dt / %dt", usedCargo, maxCargo))
+						ui.text(string.format("Module Locker: %d / %d", usedMods, maxMods))
+						ui.textColored(colors.fontDim, string.format("Home Port: %s", resInfo.isResident and resInfo.homeStationName or "None"))
+						ui.spacing()
+						if depositAllowed or (usedCargo > 0 or usedMods > 0) then
+							if ui.button("Equipment Market (Store/Install)##vault_to_equip_l", Vector2(-1, 26), ui.theme.buttonColors.dark) then
+								StationView:SwitchTo("equipmentMarketView")
+							end
+							if ui.button("Commodity Market (Cargo)##vault_to_comm_l", Vector2(-1, 26), ui.theme.buttonColors.dark) then
+								StationView:SwitchTo("commodityMarket")
+							end
+						else
+							if ui.button("Open Station Lobby (Residency)##vault_to_lobby_l", Vector2(-1, 26), ui.theme.buttonColors.default) then
+								StationView:SwitchTo("lobby")
 							end
 						end
-					end
-				end
-			else
-				drawFleetShipList(localShips, #allShips, station)
-			end
+
+						if #remoteVaults > 0 then
+							ui.spacing()
+							ui.separator()
+							ui.spacing()
+							ui.textColored(colors.uiPrimaryLight, string.format("REMOTE VAULTS (%d)", #remoteVaults))
+							for _, rv in ipairs(remoteVaults) do
+								local rCargo = StationStorage.GetVaultCargoUsed(rv)
+								local rMods = StationStorage.GetVaultModuleCount(rv)
+								ui.textWrapped(string.format("%s (%s) — %dt, %d mods", rv.stationName or "Starport", rv.systemName or "System", rCargo, rMods))
+								if depositAllowed then
+									local fee = StationStorage.EstimateCourierFee(rv.stationKey, station)
+									if ui.button(string.format("Courier Here (%s)##courier_l_%s", Format.Money(fee, false), rv.stationKey), Vector2(-1, 24), ui.theme.buttonColors.selected) then
+										local _, msg = StationStorage.CourierTransferVault(rv.stationKey, station)
+										setStatus(msg)
+									end
+								end
+							end
+						end
+					end,
+				},
+			}
+			ui.tabBarFont("hangarModeTabs", hangarModeTabs, pionillium.heading)
 		end, function()
 			drawFlagshipBanner(station)
 			if activeViewMode == "VAULT" then
