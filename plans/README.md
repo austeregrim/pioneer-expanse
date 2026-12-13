@@ -15,7 +15,7 @@ This directory centralizes all implementation plans, technical designs, and stra
 
 ---
 
-## Lettered Expansion Pillar Plans (`A`–`M`)
+## Lettered Expansion Pillar Plans (`A`–`N`)
 
 | File | Pillar | Scope & Key Systems | Priority | Status |
 | :--- | :--- | :--- | :--- | :--- |
@@ -30,6 +30,7 @@ This directory centralizes all implementation plans, technical designs, and stra
 | **[`B_PLAN_COCKPITS_AND_SRV_OPERATIONS.md`](./B_PLAN_COCKPITS_AND_SRV_OPERATIONS.md)** | **Plan B** | Ship & SRV 3D cockpit interiors, seated pilot framing, diegetic holographic MFDs, dynamic canopy glass (`cockpit_glass.*`), `GroundVehicle` raycast suspension, amphibious waterjet mode, SRV bay deploy/dismissal (`> 2.5 km`)/recall (`< 500 m`), surface boulder scatter (Plan E `SurfaceScatter`) & acoustic-spectral waterfall scanner. | **Asset-Gated** | **Ready for Assets (Cockpit & SRV Models)** |
 | **[`L_PLAN_ASTEROID_BELTS.md`](./Completed/L_PLAN_ASTEROID_BELTS.md)** | **Plan L** | Seed-safe procedural in-system asteroid belts, navigable `BeltCluster` beacons, volumetric `AsteroidBeltField` mining, Plan C material drops & Supercruise cluster drop-in. | **Shipped** | **Completed** |
 | **[`M_PLAN_GALACTIC_POLITICS_AND_GOVERNANCE.md`](./Completed/M_PLAN_GALACTIC_POLITICS_AND_GOVERNANCE.md)** | **Plan M** | 6-layer government tree, 6 governance models, parties/leanings & hidden leader motives, integer-indexed `PoliticalNames.lua` & mortality, market/crisis strain, fear-masked polls, issue-activated bundled voting, active leader directives (station/outpost charters, takeovers, wars & surges), lobbying & unrest-gated assassinations. | **Shipped** | **Completed** |
+| **[`N_PLAN_LIVING_POLITICS_NEWS_AND_MAP_OVERLAYS.md`](./N_PLAN_LIVING_POLITICS_NEWS_AND_MAP_OVERLAYS.md)** | **Plan N** | Two-tier InterCast news (`MAJOR`/`REGIONAL`), latest-week rolling snapshot, zero-meta journalism, active Major & Minor leader promises with real trade-offs (prices, taxes, docking fees, bounties), player-tilted outcomes, recurring rivals, diegetic governance UI, and 8-lens Galactic Map + stackable News Activity Dots. | **Active** | **Planned (Ready for M1)** |
 | **[`D_PLAN_HACKING_INFILTRATION.md`](./D_PLAN_HACKING_INFILTRATION.md)** | **Plan D** | Line-of-sight `DatalinkScanner`, two-phase waveform/node-routing frequency-bypass puzzle, non-dockable orbital `Megaship` complexes, and settlement trespass escalation + Skimmer drones. | **Queued / Assets** | **Queued** |
 | **[`H_PLAN_CAPITAL_SHIPS_AND_EMPIRE_BUILDING.md`](./H_PLAN_CAPITAL_SHIPS_AND_EMPIRE_BUILDING.md)** | **Plan H** | Capital ships & mobile Fleet Carriers, multi-turret fire control, player modular station construction (extending Plan K `ConstructedStationRecord`), NPC Station Managers, closed-loop production chains & two-tier sector sovereignty. | **Endgame** | **Queued (Endgame)** |
 
