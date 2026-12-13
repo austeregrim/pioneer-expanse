@@ -3,7 +3,7 @@
 **Document Version**: 2.0
 **Status**: Completed (Code-First; Spun Out from Plan E Track 2)
 **Priority Tier**: Small Code-First Pillar (Reuses & Upgrades Plan 03 `RingField` & Plan C/A Mining)
-**Parent Roadmap**: [`01_EXPANSE_LONG_TERM_ROADMAP.md`](./01_EXPANSE_LONG_TERM_ROADMAP.md)
+**Parent Roadmap**: [`01_EXPANSE_LONG_TERM_ROADMAP.md`](../01_EXPANSE_LONG_TERM_ROADMAP.md)
 **Target Files**:
 * `src/galaxy/AsteroidBelt.h`, `src/galaxy/AsteroidBelt.cpp` *(NEW — `AsteroidBelt`, `BeltCluster`, gap/Hill-sphere/frost-line/multi-star/Sol generator)*
 * `src/galaxy/StarSystem.h`, `src/galaxy/StarSystem.cpp`, `src/galaxy/StarSystemGenerator.cpp` *(seed-safe post-pass belt generation at end of `PopulateStarSystemGenerator::Apply`)*
