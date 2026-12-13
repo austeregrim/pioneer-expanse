@@ -127,6 +127,7 @@ namespace SceneGraph {
 
 		//materials used in the nodes should be accessible from here for convenience
 		RefCountedPtr<Graphics::Material> GetMaterialByIndex(const int) const;
+		RefCountedPtr<Graphics::Material> GetMaterialByName(std::string_view name) const;
 		unsigned int GetNumMaterials() const { return static_cast<Uint32>(m_materials.size()); }
 
 		// Utilities for iterating the array of model tags

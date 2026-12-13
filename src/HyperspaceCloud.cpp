@@ -20,16 +20,13 @@
 
 using namespace Graphics;
 
-/** How long does a hyperspace cloud last for? 2 Days? */
-#define HYPERCLOUD_DURATION (60.0 * 60.0 * 24.0 * 2.0)
-
 // TODO: having these as a static pointer isn't great; find a better way to handle this
 std::unique_ptr<Graphics::Material> HyperspaceCloud::s_cloudMat;
 std::unique_ptr<Graphics::MeshObject> HyperspaceCloud::s_cloudMeshArriving;
 std::unique_ptr<Graphics::MeshObject> HyperspaceCloud::s_cloudMeshLeaving;
 
 HyperspaceCloud::HyperspaceCloud(Ship *s, double dueDate, bool isArrival) :
-	m_duration(HYPERCLOUD_DURATION),
+	m_duration(s ? DEFAULT_DURATION : REMNANT_DURATION),
 	m_isLowWake(false),
 	m_isBeingKilled(false)
 {
@@ -62,7 +59,7 @@ HyperspaceCloud *HyperspaceCloud::SpawnLowWake(Space *space, FrameId frame, cons
 
 HyperspaceCloud::HyperspaceCloud(const Json &jsonObj, Space *space) :
 	Body(jsonObj, space),
-	m_duration(HYPERCLOUD_DURATION),
+	m_duration(DEFAULT_DURATION),
 	m_isLowWake(false),
 	m_isBeingKilled(false)
 {
@@ -72,7 +69,7 @@ HyperspaceCloud::HyperspaceCloud(const Json &jsonObj, Space *space) :
 		m_vel = hyperspaceCloudObj["vel"];
 		m_birthdate = hyperspaceCloudObj["birth_date"];
 		m_due = hyperspaceCloudObj["due"];
-		m_duration = hyperspaceCloudObj.value("duration", HYPERCLOUD_DURATION);
+		m_duration = hyperspaceCloudObj.value("duration", DEFAULT_DURATION);
 		m_isLowWake = hyperspaceCloudObj.value("is_low_wake", false);
 
 		m_ship = nullptr;
@@ -81,6 +78,13 @@ HyperspaceCloud::HyperspaceCloud(const Json &jsonObj, Space *space) :
 			m_ship = static_cast<Ship *>(Body::FromJson(shipObj, space));
 		}
 		SetIsArrival(hyperspaceCloudObj["is_arrival"]);
+		if (!m_isLowWake) {
+			if (!m_ship) {
+				m_duration = std::min(m_duration, REMNANT_DURATION);
+			} else if (!m_isArrival) {
+				m_duration = std::min(m_duration, DEFAULT_DURATION);
+			}
+		}
 		if (m_isLowWake && hyperspaceCloudObj.count("wake_label")) {
 			SetLabel(hyperspaceCloudObj["wake_label"].get<std::string>());
 		}
@@ -162,11 +166,13 @@ void HyperspaceCloud::TimeStepUpdate(const float timeStep)
 		}
 
 		m_ship = nullptr;
+		m_birthdate = Pi::game->GetTime();
+		m_duration = REMNANT_DURATION;
 		SetLabel(Lang::HYPERSPACE_ARRIVAL_CLOUD_REMNANT);
 	}
 
 	// cloud expiration
-	if (m_birthdate + m_duration <= Pi::game->GetTime()) {
+	if (IsExpiredAt(Pi::game->GetTime())) {
 		if (!m_isLowWake)
 			Pi::game->RemoveHyperspaceCloud(this);
 		Pi::game->GetSpace()->KillBody(this);
@@ -174,10 +180,20 @@ void HyperspaceCloud::TimeStepUpdate(const float timeStep)
 	}
 }
 
+bool HyperspaceCloud::IsExpiredAt(double now) const
+{
+	if (m_isArrival && m_ship != nullptr && m_due > now)
+		return false;
+	return (m_birthdate + m_duration <= now);
+}
+
 Ship *HyperspaceCloud::EvictShip()
 {
 	Ship *s = m_ship;
 	m_ship = nullptr;
+	if (Pi::game)
+		m_birthdate = Pi::game->GetTime();
+	m_duration = REMNANT_DURATION;
 	SetLabel(Lang::HYPERSPACE_ARRIVAL_CLOUD_REMNANT);
 	return s;
 }

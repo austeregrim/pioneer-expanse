@@ -2,6 +2,7 @@
 // Licensed under the terms of the GPL v3. See licenses/GPL-3.txt
 
 #include "WorldView.h"
+#include "BeltClusterBody.h"
 
 #include "DateTime.h"
 #include "FileSystem.h"
@@ -25,6 +26,7 @@
 #include "SpeedLines.h"
 #include "Star.h"
 #include "TerrainBody.h"
+#include "planet/AsteroidBeltField.h"
 #include "planet/WeatherEffects.h"
 #include "planet/WeatherSystem.h"
 #include "graphics/Graphics.h"
@@ -39,6 +41,7 @@
 #include "MathUtil.h"
 #include "Space.h"
 #include "SpaceStation.h"
+#include "galaxy/RingStyle.h"
 #include "galaxy/StarSystem.h"
 #include "galaxy/SystemBody.h"
 #include "pigui/PiGui.h"
@@ -130,7 +133,7 @@ void WorldView::InitObject()
 	Graphics::RenderStateDesc scGlowRsd;
 	scGlowRsd.blendMode = Graphics::BLEND_ALPHA_ONE;
 	scGlowRsd.depthWrite = false;
-	scGlowRsd.depthTest = false;
+	scGlowRsd.depthTest = true;
 	scGlowRsd.cullMode = Graphics::CULL_NONE;
 	Graphics::MaterialDescriptor scGlowDesc;
 	scGlowDesc.textures = 1;
@@ -1016,6 +1019,26 @@ void WorldView::DrawStarLensFlare()
 				}
 			}
 		}
+		if (visibility > 0.005f) {
+			if (const AsteroidBeltField *beltField = m_game->GetSpace()->GetAsteroidBeltField()) {
+				if (beltField->IsRayOccluded(camFrameId, starDir, dist)) {
+					visibility = 0.0f;
+				}
+			}
+		}
+		if (visibility > 0.005f) {
+			const Frame *camFrame = Frame::GetFrame(camFrameId);
+			const Frame *camParent = camFrame ? Frame::GetFrame(camFrame->GetParent()) : nullptr;
+			if (camParent && camParent->GetBody() && camParent->GetBody()->IsType(ObjectType::PLANET)) {
+				Planet *planet = static_cast<Planet *>(camParent->GetBody());
+				if (planet->GetSystemBody() && planet->GetSystemBody()->HasRings()) {
+					double ringHitDist = 0.0;
+					if (planet->TraceRingRay(camFrameId, vector3d::Zero, starDir, std::min(dist, 50000.0), false, ringHitDist)) {
+						visibility = 0.0f;
+					}
+				}
+			}
+		}
 		if (visibility <= 0.005f)
 			continue;
 
@@ -1099,6 +1122,10 @@ void WorldView::DrawSupercruiseShips()
 				}
 			}
 		}
+		if (const AsteroidBeltField *beltField = m_game->GetSpace()->GetAsteroidBeltField()) {
+			if (beltField->IsRayOccluded(camFrameId, dir, targetDist))
+				return true;
+		}
 		return false;
 	};
 
@@ -1109,11 +1136,24 @@ void WorldView::DrawSupercruiseShips()
 
 	Graphics::VertexArray glowVerts(Graphics::ATTRIB_POSITION | Graphics::ATTRIB_DIFFUSE | Graphics::ATTRIB_UV0);
 
-	auto addGlowQuad = [&](float cx, float cy, float halfSize, const Color &col) {
-		const vector3f p0(cx - halfSize, cy - halfSize, 0.0f);
-		const vector3f p1(cx + halfSize, cy - halfSize, 0.0f);
-		const vector3f p2(cx + halfSize, cy + halfSize, 0.0f);
-		const vector3f p3(cx - halfSize, cy + halfSize, 0.0f);
+	const double tanHalfFov = std::tan(DEG2RAD(double(m_cameraContext->GetFovAng())) * 0.5);
+	constexpr double MAX_DEPTH_CLAMP = 5000000.0; // 5,000 km inside 10,000 km log zFar
+
+	auto toDrawPos = [&](const vector3d &camPos, double d) -> vector3f {
+		const double scale = (d > MAX_DEPTH_CLAMP) ? (MAX_DEPTH_CLAMP / std::max(d, 1.0)) : 1.0;
+		return vector3f(camPos * scale);
+	};
+
+	auto pxToWorld = [&](const vector3f &drawPos, float px) -> float {
+		return px * float((2.0 * std::max(0.1, double(-drawPos.z)) * tanHalfFov) / double(std::max(1.0f, winH)));
+	};
+
+	auto addGlowQuad = [&](const vector3f &center, float halfPx, const Color &col) {
+		const float halfSize = pxToWorld(center, halfPx);
+		const vector3f p0 = center + vector3f(-halfSize, -halfSize, 0.0f);
+		const vector3f p1 = center + vector3f(halfSize, -halfSize, 0.0f);
+		const vector3f p2 = center + vector3f(halfSize, halfSize, 0.0f);
+		const vector3f p3 = center + vector3f(-halfSize, halfSize, 0.0f);
 		glowVerts.Add(p0, col, vector2f(0.0f, 0.0f));
 		glowVerts.Add(p1, col, vector2f(1.0f, 0.0f));
 		glowVerts.Add(p2, col, vector2f(1.0f, 1.0f));
@@ -1122,17 +1162,19 @@ void WorldView::DrawSupercruiseShips()
 		glowVerts.Add(p3, col, vector2f(0.0f, 1.0f));
 	};
 
-	auto addOrientedGlowQuad = [&](float cx, float cy, float dirX, float dirY, float halfLen, float halfWidth, const Color &col) {
+	auto addOrientedGlowQuad = [&](const vector3f &center, float dirX, float dirY, float halfLenPx, float halfWidthPx, const Color &col) {
+		const float halfLen = pxToWorld(center, halfLenPx);
+		const float halfWidth = pxToWorld(center, halfWidthPx);
 		const float perpX = -dirY;
 		const float perpY = dirX;
 		const float lx = dirX * halfLen;
 		const float ly = dirY * halfLen;
 		const float wx = perpX * halfWidth;
 		const float wy = perpY * halfWidth;
-		const vector3f p0(cx - lx - wx, cy - ly - wy, 0.0f);
-		const vector3f p1(cx + lx - wx, cy + ly - wy, 0.0f);
-		const vector3f p2(cx + lx + wx, cy + ly + wy, 0.0f);
-		const vector3f p3(cx - lx + wx, cy - ly + wy, 0.0f);
+		const vector3f p0 = center + vector3f(-lx - wx, -ly - wy, 0.0f);
+		const vector3f p1 = center + vector3f(lx - wx, ly - wy, 0.0f);
+		const vector3f p2 = center + vector3f(lx + wx, ly + wy, 0.0f);
+		const vector3f p3 = center + vector3f(-lx + wx, -ly + wy, 0.0f);
 		glowVerts.Add(p0, col, vector2f(0.0f, 0.0f));
 		glowVerts.Add(p1, col, vector2f(1.0f, 0.0f));
 		glowVerts.Add(p2, col, vector2f(1.0f, 1.0f));
@@ -1145,6 +1187,29 @@ void WorldView::DrawSupercruiseShips()
 		if (!b)
 			continue;
 
+		// Asteroid Belt Cluster navigation beacon (visible in Supercruise within 8 AU or when targeted)
+		if (pState == Ship::SUPERCRUISE && b->IsType(ObjectType::BELTCLUSTER)) {
+			const BeltClusterBody *cb = static_cast<const BeltClusterBody *>(b);
+			const vector3d clCamPos = b->GetInterpPositionRelTo(camFrameId);
+			if (clCamPos.z <= zClip) {
+				const double dist = clCamPos.Length();
+				const bool isTarget = (Pi::player && Pi::player->GetNavTarget() == b);
+				if (dist >= 250.0 && (isTarget || dist <= 8.0 * AU) && !isOccluded(clCamPos, dist)) {
+					const vector3d screenHead = projectToScreenSpace(clCamPos, m_cameraContext, false);
+					if (screenHead.x >= -80.0 && screenHead.x <= winW + 80.0 &&
+						screenHead.y >= -80.0 && screenHead.y <= winH + 80.0) {
+						const vector3f center = toDrawPos(clCamPos, dist);
+						const bool isIcy = AsteroidBelt::IsIcyComposition(cb->GetComposition());
+						const Color glowCol = isIcy ? Color(120, 220, 255, 165) : Color(230, 175, 95, 165);
+						const Color coreCol = isIcy ? Color(220, 248, 255, 240) : Color(255, 232, 185, 240);
+						addGlowQuad(center, isTarget ? 10.5f : 7.5f, glowCol);
+						addGlowQuad(center, isTarget ? 4.5f : 3.2f, coreCol);
+					}
+				}
+			}
+			continue;
+		}
+
 		// Low Wake / Distress Signal beacon (visible in Supercruise)
 		if (pState == Ship::SUPERCRUISE && b->IsType(ObjectType::HYPERSPACECLOUD) && static_cast<const HyperspaceCloud *>(b)->IsLowWake()) {
 			const vector3d wakeCamPos = b->GetInterpPositionRelTo(camFrameId);
@@ -1154,11 +1219,10 @@ void WorldView::DrawSupercruiseShips()
 					const vector3d screenHead = projectToScreenSpace(wakeCamPos, m_cameraContext, false);
 					if (screenHead.x >= -80.0 && screenHead.x <= winW + 80.0 &&
 						screenHead.y >= -80.0 && screenHead.y <= winH + 80.0) {
-						const float cx = float(screenHead.x);
-						const float cy = float(screenHead.y);
+						const vector3f center = toDrawPos(wakeCamPos, dist);
 						const float pulse = 0.75f + 0.25f * float(std::sin(m_game->GetTime() * 5.0));
-						addGlowQuad(cx, cy, 13.0f * pulse, Color(255, 165, 45, 195));
-						addGlowQuad(cx, cy, 5.0f, Color(255, 235, 185, 255));
+						addGlowQuad(center, 13.0f * pulse, Color(255, 165, 45, 195));
+						addGlowQuad(center, 5.0f, Color(255, 235, 185, 255));
 					}
 				}
 			}
@@ -1185,8 +1249,7 @@ void WorldView::DrawSupercruiseShips()
 					const vector3d flashScreen = projectToScreenSpace(flashCamPos, m_cameraContext, false);
 					if (flashScreen.x >= -120.0 && flashScreen.x <= winW + 120.0 &&
 						flashScreen.y >= -120.0 && flashScreen.y <= winH + 120.0) {
-						const float fx = float(flashScreen.x);
-						const float fy = float(flashScreen.y);
+						const vector3f fCenter = toDrawPos(flashCamPos, flashDist);
 						const float u = Clamp(sc->GetEntryFlashTimer() / SupercruiseController::ENTRY_FLASH_DURATION, 0.0f, 1.0f);
 						const float distFade = (flashDist <= 100000.0)
 							? 1.0f
@@ -1200,11 +1263,11 @@ void WorldView::DrawSupercruiseShips()
 						const Uint8 streakA = Uint8(Clamp(int(210.0f * fade), 0, 255));
 						const Uint8 coreA = Uint8(Clamp(int(255.0f * fade), 0, 255));
 						if (coreA > 2) {
-							addGlowQuad(fx, fy, 18.0f * scale, Color(90, 200, 255, outerA));
-							addGlowQuad(fx, fy, 8.5f * scale, Color(185, 235, 255, midA));
-							addOrientedGlowQuad(fx, fy, 1.0f, 0.0f, 34.0f * scale, 1.85f, Color(135, 220, 255, streakA));
-							addOrientedGlowQuad(fx, fy, 0.0f, 1.0f, 18.0f * scale, 1.35f, Color(180, 235, 255, streakA));
-							addGlowQuad(fx, fy, 3.2f * scale, Color(255, 255, 255, coreA));
+							addGlowQuad(fCenter, 18.0f * scale, Color(90, 200, 255, outerA));
+							addGlowQuad(fCenter, 8.5f * scale, Color(185, 235, 255, midA));
+							addOrientedGlowQuad(fCenter, 1.0f, 0.0f, 34.0f * scale, 1.85f, Color(135, 220, 255, streakA));
+							addOrientedGlowQuad(fCenter, 0.0f, 1.0f, 18.0f * scale, 1.35f, Color(180, 235, 255, streakA));
+							addGlowQuad(fCenter, 3.2f * scale, Color(255, 255, 255, coreA));
 						}
 					}
 				}
@@ -1333,15 +1396,14 @@ void WorldView::DrawSupercruiseShips()
 					const int steps = std::max(1, int(std::ceil(useLen / 1.8f)));
 					for (int k = 1; k <= steps; ++k) {
 						const float frac = (float(k) / float(steps)) * (useLen / segLen);
-						const float px = prevX + dx * frac;
-						const float py = prevY + dy * frac;
+						const vector3d trailCamPt = prevCam + (camPt - prevCam) * double(frac);
 						const float d = accumPix + useLen * (float(k) / float(steps));
 						const float norm = Clamp(d / maxTrailPix, 0.0f, 1.0f);
 						const float fade = std::pow(1.0f - norm, 2.0f);
 						const float puffRadius = (1.15f + 0.35f * float(speedLog)) * (1.0f - 0.72f * norm);
 						const Uint8 baseAlpha = Uint8(Clamp(int(105.0f * fade), 0, 255));
 						if (baseAlpha > 2) {
-							addGlowQuad(px, py, puffRadius, makeDopplerColor(baseAlpha));
+							addGlowQuad(toDrawPos(trailCamPt, trailCamPt.Length()), puffRadius, makeDopplerColor(baseAlpha));
 						}
 					}
 					accumPix += useLen;
@@ -1354,27 +1416,32 @@ void WorldView::DrawSupercruiseShips()
 			}
 		}
 
+		const vector3f shipCenter = toDrawPos(shipCamPos, dist);
+
 		// 1. Soft Doppler-shifted outer glare halo & inner corona
-		addGlowQuad(cx, cy, outerHaloHalf, makeDopplerColor(inAtmosphere ? 65 : 85));
-		addGlowQuad(cx, cy, midHaloHalf, makeDopplerColor(inAtmosphere ? 130 : 165));
+		addGlowQuad(shipCenter, outerHaloHalf, makeDopplerColor(inAtmosphere ? 65 : 85));
+		addGlowQuad(shipCenter, midHaloHalf, makeDopplerColor(inAtmosphere ? 130 : 165));
 
 		// 2. Optical diffraction glare spikes (anamorphic horizontal streak + vertical & diagonal starburst rays)
 		const float horizGlareLen = (17.0f + 13.0f * float(speedLog)) * glareScale;
 		const float vertGlareLen = (10.5f + 8.0f * float(speedLog)) * glareScale;
 		const float diagGlareLen = (7.0f + 5.5f * float(speedLog)) * glareScale;
-		addOrientedGlowQuad(cx, cy, 1.0f, 0.0f, horizGlareLen, 1.35f, makeDopplerColor(inAtmosphere ? 115 : 155));
-		addOrientedGlowQuad(cx, cy, 1.0f, 0.0f, horizGlareLen * 0.48f, 0.85f, makeDopplerCoreColor(inAtmosphere ? 150 : 195));
-		addOrientedGlowQuad(cx, cy, 0.0f, 1.0f, vertGlareLen, 1.10f, makeDopplerColor(inAtmosphere ? 95 : 130));
-		addOrientedGlowQuad(cx, cy, 0.70710678f, 0.70710678f, diagGlareLen, 0.90f, makeDopplerColor(inAtmosphere ? 65 : 95));
-		addOrientedGlowQuad(cx, cy, 0.70710678f, -0.70710678f, diagGlareLen, 0.90f, makeDopplerColor(inAtmosphere ? 65 : 95));
+		addOrientedGlowQuad(shipCenter, 1.0f, 0.0f, horizGlareLen, 1.35f, makeDopplerColor(inAtmosphere ? 115 : 155));
+		addOrientedGlowQuad(shipCenter, 1.0f, 0.0f, horizGlareLen * 0.48f, 0.85f, makeDopplerCoreColor(inAtmosphere ? 150 : 195));
+		addOrientedGlowQuad(shipCenter, 0.0f, 1.0f, vertGlareLen, 1.10f, makeDopplerColor(inAtmosphere ? 95 : 130));
+		addOrientedGlowQuad(shipCenter, 0.70710678f, 0.70710678f, diagGlareLen, 0.90f, makeDopplerColor(inAtmosphere ? 65 : 95));
+		addOrientedGlowQuad(shipCenter, 0.70710678f, -0.70710678f, diagGlareLen, 0.90f, makeDopplerColor(inAtmosphere ? 65 : 95));
 
 		// 3. Razor-sharp pinpoint core
-		addGlowQuad(cx, cy, pinpointInnerHalf, makeDopplerCoreColor(240));
-		addGlowQuad(cx, cy, pinpointSharpHalf, makeDopplerCoreColor(255));
+		addGlowQuad(shipCenter, pinpointInnerHalf, makeDopplerCoreColor(240));
+		addGlowQuad(shipCenter, pinpointSharpHalf, makeDopplerCoreColor(255));
 	}
 
 	if (!glowVerts.IsEmpty()) {
+		m_cameraContext->ApplyDrawTransforms(m_renderer);
 		m_renderer->DrawBuffer(&glowVerts, m_scGlowMat.get());
+		m_renderer->SetProjection(matrix4x4f::OrthoFrustum(0, m_renderer->GetWindowWidth(), m_renderer->GetWindowHeight(), 0, 0, 1));
+		m_renderer->SetTransform(matrix4x4f::Identity);
 	}
 }
 
@@ -2077,14 +2144,26 @@ void WorldView::BuildScreenshotContext(std::string &outHeader, std::string &outT
 	Space *space = m_game->GetSpace();
 	const StarSystem *sys = space->GetStarSystem().Get();
 
-	// Find nearest body for header AND nearest TerrainBody for orbital/surface telemetry
+	// Find nearest body for header AND nearest TerrainBody / BeltClusterBody for telemetry
 	const Body *refBody = nullptr;
 	double bestAlt = 1.0e30;
 	const TerrainBody *nearestTerrain = nullptr;
 	double bestTerrainAlt = 1.0e30;
+	const BeltClusterBody *nearestCluster = nullptr;
+	double bestClusterAlt = 1.0e30;
 	for (const Body *b : space->GetBodies()) {
 		if (!b || b->IsDead())
 			continue;
+		if (b->IsType(ObjectType::BELTCLUSTER)) {
+			const BeltClusterBody *cb = static_cast<const BeltClusterBody *>(b);
+			const vector3d rel = cb->GetInterpPositionRelTo(m_ssCamFrame) - m_ssCamPos;
+			const double alt = rel.Length() - cb->GetAnchorRadiusM();
+			if (alt < bestClusterAlt) {
+				bestClusterAlt = alt;
+				nearestCluster = cb;
+			}
+			continue;
+		}
 		if (!b->IsType(ObjectType::TERRAINBODY) && !b->IsType(ObjectType::STAR) && !b->IsType(ObjectType::SPACESTATION))
 			continue;
 		const vector3d rel = b->GetInterpPositionRelTo(m_ssCamFrame) - m_ssCamPos;
@@ -2107,7 +2186,21 @@ void WorldView::BuildScreenshotContext(std::string &outHeader, std::string &outT
 		}
 	}
 
-	if (refBody) {
+	AsteroidBeltField::BeltProximityInfo beltProx;
+	if (const AsteroidBeltField *beltField = space->GetAsteroidBeltField()) {
+		beltProx = beltField->EvaluateProximity(m_ssCamFrame, m_ssCamPos);
+	}
+
+	const bool useBeltContext = (!nearestTerrain || (nearestCluster && bestClusterAlt < bestTerrainAlt));
+	const bool nearBeltCluster = useBeltContext && nearestCluster != nullptr &&
+		(bestClusterAlt < std::max(nearestCluster->GetClusterRadiusM() * 6.0, 250000.0) || beltProx.inCluster);
+	const bool inBeltRegion = useBeltContext && !nearBeltCluster && beltProx.inBelt;
+
+	if (nearBeltCluster) {
+		outHeader = nearestCluster->GetLabel();
+	} else if (inBeltRegion && !beltProx.beltName.empty()) {
+		outHeader = beltProx.beltName;
+	} else if (refBody) {
 		outHeader = refBody->GetLabel();
 	} else {
 		outHeader = Pi::player->GetLabel();
@@ -2123,7 +2216,28 @@ void WorldView::BuildScreenshotContext(std::string &outHeader, std::string &outT
 		timeStr.erase(dot);
 	}
 
-	if (nearestTerrain) {
+	if (nearBeltCluster) {
+		outTelemetry = fmt::format(
+			"{} ({})  DIST {}  FOV {:.0f} deg  ROLL {:+.1f} deg  |  {} {}",
+			nearestCluster->GetBeltName(),
+			RingStyle::GetCompositionName(nearestCluster->GetComposition()),
+			format_distance(std::max(0.0, bestClusterAlt)),
+			m_ssFov, m_ssRollDeg,
+			dt.ToDateString(), timeStr);
+	} else if (inBeltRegion) {
+		vector3d rootPos = m_ssCamPos;
+		if (m_ssCamFrame.valid()) {
+			matrix4x4d f2r;
+			Frame::GetFrameTransform(m_ssCamFrame, space->GetRootFrame(), f2r);
+			rootPos = f2r * m_ssCamPos;
+		}
+		const double distAu = rootPos.Length() / AU;
+		outTelemetry = fmt::format(
+			"ASTEROID BELT ({})  DIST {:.3f} AU  FOV {:.0f} deg  ROLL {:+.1f} deg  |  {} {}",
+			RingStyle::GetCompositionName(beltProx.composition),
+			distAu, m_ssFov, m_ssRollDeg,
+			dt.ToDateString(), timeStr);
+	} else if (nearestTerrain) {
 		const vector3d camRelBody = nearestTerrain->GetInterpOrientRelTo(m_ssCamFrame).Transpose() *
 			(m_ssCamPos - nearestTerrain->GetInterpPositionRelTo(m_ssCamFrame));
 		const vector3d dir = camRelBody.NormalizedSafe();

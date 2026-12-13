@@ -67,6 +67,8 @@ local function getBodyIcon(body, forWorld)
 		end
 	elseif body:IsHyperspaceCloud() then
 		return icons.hyperspace -- TODO: better icon
+	elseif body.IsBeltCluster and body:IsBeltCluster() then
+		return icons.asteroid_hollow
 	elseif body:IsMissile() then
 		return icons.bullseye -- TODO: better icon
 	elseif body:IsCargoContainer() then

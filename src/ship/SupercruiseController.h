@@ -24,6 +24,7 @@ public:
 	static constexpr double AGILITY_REF_SPEED = 2001.0 * LIGHT_SPEED; // Reference speed for rotational agility scaling
 	static constexpr double MAX_SPEED = 1000000.0 * LIGHT_SPEED; // 1,000,000c numeric safety ceiling (gravity wells govern speed)
 	static constexpr double SAFE_DISENGAGE_DIST = 350000.0;   // 350 km
+	static constexpr double BELT_CLUSTER_SAFE_DROP_DIST = 1000000.0; // 1,000 km asteroid belt cluster drop bubble
 	static constexpr double SAFE_DISENGAGE_SPEED = 1000000.0; // 1,000 km/s
 	static constexpr double SUBLIGHT_AUTOPILOT_MAX_DIST = 2500000.0; // 2,500 km (covers safe drop-in envelope + approach buffer)
 	static constexpr float CHARGE_DURATION = 5.0f;            // 5s FSD charge-up
@@ -45,6 +46,11 @@ public:
 	static constexpr double RING_CORE_APPROACH_NORMAL = 0.02; // ~1.1 deg descent when inside physical ring core
 	static constexpr double RING_ASSIST_CLEAR_Y = 15000.0;    // 15 km vertical clearance buffer for Supercruise Assist ring skimming
 	static constexpr float RING_ENTRY_GRACE_DURATION = 2.0f;  // 2s grace on Supercruise entry to climb out of a ring without instant re-drop
+	static constexpr double BELT_SAFE_DROP_Y = 35000.0;        // 35 km vertical range for manual belt Safe Disengage
+	static constexpr double BELT_DROP_SLAB_MIN_Y = 5000.0;     // 5 km minimum vertical half-slab for forced belt immersion / emergency drop
+	static constexpr double BELT_DRAG_MAX_Y = 18000000.0;      // 18,000 km vertical extent of minor belt gravity strain & speed regulation
+	static constexpr double BELT_ASSIST_CLEAR_Y = 18000.0;     // 18 km vertical clearance buffer for Supercruise Assist belt skimming
+	static constexpr double BELT_MAX_GRAVITY_STRAIN = 0.35;    // Minor gravity strain cap for asteroid belts
 
 	enum Status {
 		SC_READY,
@@ -487,6 +493,49 @@ public:
 		return res;
 	}
 
+	static constexpr double BELT_CLUSTER_DRAG_RADIUS = 2500000.0; // 2,500 km minor gravity strain envelope around dense planetoid pockets
+
+	// Pure spherical asteroid belt planetoid & tight debris pocket proximity evaluation in host-frame coordinates.
+	static inline RingProximityResult EvaluateBeltClusterProximity(
+		const vector3d &relFromCluster,
+		const vector3d &fwdUnit,
+		double speed,
+		double anchorRadiusM,
+		double clusterRadiusM)
+	{
+		RingProximityResult res;
+		const double hazardR = std::max(clusterRadiusM * 1.05, anchorRadiusM + 2500.0);
+		const double dist = relFromCluster.Length();
+		if (dist > BELT_CLUSTER_DRAG_RADIUS)
+			return res;
+
+		const vector3d outDir = (dist > 1.0) ? (relFromCluster / dist) : vector3d(0.0, 1.0, 0.0);
+		const double outboundDot = fwdUnit.Dot(outDir);
+
+		const double alt = std::max(dist - hazardR, 0.0);
+		double beltVMax = (alt <= 50000.0)
+			? (SAFE_DISENGAGE_SPEED * 0.90)
+			: (SAFE_DISENGAGE_SPEED * 0.90 + 0.35 * (alt - 50000.0));
+		double beltStrain = BELT_MAX_GRAVITY_STRAIN / (1.0 + std::pow(alt / 300000.0, 1.25));
+		if (outboundDot > 0.05) {
+			beltVMax = std::min(MAX_SPEED, beltVMax * (1.0 + 3.0 * outboundDot));
+			beltStrain *= (1.0 - 0.65 * outboundDot);
+		}
+		res.inRingDrag = true;
+		res.maxSpeed = beltVMax;
+		res.strain = beltStrain;
+
+		if (dist <= BELT_CLUSTER_SAFE_DROP_DIST && speed <= SAFE_DISENGAGE_SPEED) {
+			res.safeDisengageReady = true;
+		}
+
+		if (dist <= hazardR && outboundDot < 0.25) {
+			res.dropTrigger = (speed <= SAFE_DISENGAGE_SPEED) ? RING_DROP_SAFE_IMMERSION : RING_DROP_EMERGENCY;
+		}
+
+		return res;
+	}
+
 	// Swept check along a single Supercruise timestep in ring-local coordinates to prevent high-speed tunneling
 	// through the tight 6 km drop slab while never dropping ships climbing away from the ring.
 	static inline bool EvaluateRingSweptCrossing(
@@ -780,6 +829,7 @@ private:
 	void EnsureShipAboveTerrainAndSyncFrame();
 	void ApplyExitForwardMomentum(const vector3d &baseRefVel, double forwardSpeed, bool preserveOrbitalVelocity = false, bool autoDocking = false);
 	void DropIntoRing(Planet *planet, const std::string &reason);
+	void DropIntoBeltCluster(uint32_t beltId, uint32_t clusterId, const std::string &reason, bool isEmergency);
 	Body *GetActiveTarget() const;
 	bool GetActiveTargetPosRelToShip(vector3d &outPosRelToShip) const;
 
@@ -817,6 +867,15 @@ private:
 	double GetActiveOrbitRadius(const Body *body) const;
 	Planet *m_ringDropPlanet = nullptr;
 	Planet *m_ringImmersionPlanet = nullptr;
+	uint32_t m_beltDropId = 0;
+	uint32_t m_beltDropClusterId = 0;
+	std::string m_beltDropName;
+	uint32_t m_beltImmersionId = 0;
+	uint32_t m_beltImmersionClusterId = 0;
+	std::string m_beltImmersionName;
+	uint32_t m_beltEmergencyId = 0;
+	uint32_t m_beltEmergencyClusterId = 0;
+	std::string m_beltEmergencyName;
 
 	double m_heatSpike = 0.0;
 	bool m_fsdOffline = false;

@@ -298,6 +298,15 @@ void Projectile::StaticUpdate(const float timeStep)
 		}
 	}
 
+	if (Space *sp = Pi::game ? Pi::game->GetSpace() : nullptr; sp && sp->HasAsteroidBelts()) {
+		double beltHitDist = vel.Length();
+		if (sp->TraceAsteroidBeltRay(GetFrame(), GetPosition(), vel.Normalized(), beltHitDist, m_mining, beltHitDist)) {
+			SfxManager::Add(this, TYPE_DAMAGE);
+			Pi::game->GetSpace()->KillBody(this);
+			return;
+		}
+	}
+
 	if (m_mining) // mining lasers can break off chunks of terrain
 	{
 		// need to test for terrain hit

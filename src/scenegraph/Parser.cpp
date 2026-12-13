@@ -375,6 +375,8 @@ namespace SceneGraph {
 					Log::Warning("{} Unknown cull mode '{}'", parser->MakeLineInfo(), state.range);
 					return Result::ParseFailure;
 				}
+
+				return Result::Parsed;
 			}
 
 			if (tok.isKeyword("depth_test")) {

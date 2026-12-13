@@ -23,6 +23,8 @@
 #include "ShipAICmd.h"
 #include "Space.h"
 #include "SpaceStationType.h"
+#include "StationDayCycle.h"
+#include "StationRimLights.h"
 #include "StringF.h"
 #include "galaxy/Polit.h"
 #include "galaxy/StarSystem.h"
@@ -297,6 +299,10 @@ void SpaceStation::InitStation()
 
 	m_navLights.reset(new NavLights(model, 2.2f));
 	m_navLights->SetEnabled(true);
+	if (!ground)
+		m_rimLights.reset(new StationRimLights(model));
+	else
+		m_rimLights.reset();
 
 	if (ground) SetClipRadius(CityOnPlanet::RADIUS); // overrides setmodel
 
@@ -1923,9 +1929,27 @@ void SpaceStation::Render(Graphics::Renderer *r, const Camera *camera, const vec
 
 	if (!b->IsType(ObjectType::PLANET)) {
 		// orbital spaceport -- don't make city turds or change lighting based on atmosphere
+		if (SceneGraph::Model *model = GetModel()) {
+			static const size_t s_stationCycleHash = "stationCycle"_hash;
+			static const size_t s_stationAxisHash = "stationAxis"_hash;
+			const double gameTimeSec = Pi::game ? Pi::game->GetTime() : 0.0;
+			const StationCycleProfile profile = StationDayCycle::ProfileFromModelName(m_type ? m_type->ModelName() : std::string_view{});
+			const StationCycleState cycle = StationDayCycle::Evaluate(profile, StationDayCycle::ComputeGalacticHour(gameTimeSec));
+			const matrix4x4d stationToCam = viewTransform * GetInterpMatrix();
+			const vector3f viewSpinAxis = vector3f(stationToCam.GetOrient().VectorY()).NormalizedSafe();
+
+			if (RefCountedPtr<Graphics::Material> ringMat = model->GetMaterialByName("ring"))
+				ringMat->SetPushConstant(s_stationCycleHash, vector3f(cycle.interiorLight, cycle.windowActivity, cycle.spectrumMode), 1.0f);
+			if (RefCountedPtr<Graphics::Material> glassMat = model->GetMaterialByName("ring_glass")) {
+				glassMat->SetPushConstant(s_stationCycleHash, vector3f(cycle.interiorLight, cycle.windowActivity, cycle.spectrumMode), 2.0f);
+				glassMat->SetPushConstant(s_stationAxisHash, viewSpinAxis, 1.0f);
+			}
+		}
 		RenderModel(r, camera, viewCoords, viewTransform);
 		RenderHangarBays(r, viewCoords, viewTransform);
 		m_navLights->Render(r);
+		if (m_rimLights)
+			m_rimLights->Render(r, viewTransform * GetInterpMatrix());
 		r->GetStats().AddToStatCount(Graphics::Stats::STAT_SPACESTATIONS, 1);
 	} else {
 		// don't render city if too far away

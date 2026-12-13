@@ -2,6 +2,7 @@
 // Licensed under the terms of the GPL v3. See licenses/GPL-3.txt
 
 #include "Body.h"
+#include "BeltClusterBody.h"
 #include "EnumStrings.h"
 #include "Frame.h"
 #include "Game.h"
@@ -51,7 +52,8 @@ static LuaFlags<ObjectType> s_bodyFlags ({
 	{ "CargoBody", ObjectType::CARGOBODY },
 	{ "Projectile", ObjectType::PROJECTILE },
 	{ "Missile", ObjectType::MISSILE },
-	{ "HyperspaceCloud", ObjectType::HYPERSPACECLOUD }
+	{ "HyperspaceCloud", ObjectType::HYPERSPACECLOUD },
+	{ "BeltCluster", ObjectType::BELTCLUSTER }
 });
 
 /*
@@ -263,6 +265,37 @@ static int l_body_is_hyperspace_cloud(lua_State *l)
 {
 	Body *body = LuaObject<Body>::CheckFromLua(1);
 	LuaPush<bool>(l, body->GetType() == ObjectType::HYPERSPACECLOUD);
+	return 1;
+}
+
+static int l_body_is_belt_cluster(lua_State *l)
+{
+	Body *body = LuaObject<Body>::CheckFromLua(1);
+	LuaPush<bool>(l, body->GetType() == ObjectType::BELTCLUSTER);
+	return 1;
+}
+
+static int l_body_get_belt_cluster_info(lua_State *l)
+{
+	Body *body = LuaObject<Body>::CheckFromLua(1);
+	if (body->GetType() != ObjectType::BELTCLUSTER) {
+		lua_pushnil(l);
+		return 1;
+	}
+	const BeltClusterBody *cb = static_cast<const BeltClusterBody *>(body);
+	lua_newtable(l);
+	LuaTable t(l, -1);
+	t.Set("beltId", cb->GetBeltId());
+	t.Set("clusterId", cb->GetClusterId());
+	t.Set("beltName", cb->GetBeltName());
+	t.Set("beltType", std::string(AsteroidBelt::GetBeltTypeName(cb->GetBeltType())));
+	t.Set("composition", std::string(RingStyle::GetCompositionName(cb->GetComposition())));
+	t.Set("reserveGrade", std::string(RingStyle::GetReserveGradeName(cb->GetReserveGrade())));
+	t.Set("radiusAU", cb->GetRadiusAU());
+	t.Set("anchorRadiusM", cb->GetAnchorRadiusM());
+	t.Set("anchorRadiusKm", cb->GetAnchorRadiusM() * 0.001);
+	t.Set("clusterRadiusKm", cb->GetClusterRadiusM() * 0.001);
+	t.Set("isIcy", AsteroidBelt::IsIcyComposition(cb->GetComposition()));
 	return 1;
 }
 
@@ -760,6 +793,9 @@ static bool push_body_to_lua(Body *body)
 	case ObjectType::HYPERSPACECLOUD:
 		LuaObject<HyperspaceCloud>::PushToLua(static_cast<HyperspaceCloud *>(body));
 		break;
+	case ObjectType::BELTCLUSTER:
+		LuaObject<Body>::PushToLua(body);
+		break;
 	default:
 		return false;
 	}
@@ -878,6 +914,8 @@ void LuaObject<Body>::RegisterClass()
 		{ "IsPlanet", l_body_is_planet },
 		{ "IsShip", l_body_is_ship },
 		{ "IsHyperspaceCloud", l_body_is_hyperspace_cloud },
+		{ "IsBeltCluster", l_body_is_belt_cluster },
+		{ "GetBeltClusterInfo", l_body_get_belt_cluster_info },
 		{ "IsMissile", l_body_is_missile },
 		{ "IsStation", l_body_is_station },
 		{ "IsSpaceStation", l_body_is_space_station },

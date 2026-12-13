@@ -73,6 +73,8 @@ local function getColorFor(item)
 		return colors.radarShip
 	elseif body:IsHyperspaceCloud() then
 		return colors.radarCloud
+	elseif body.IsBeltCluster and body:IsBeltCluster() then
+		return colors.radarStation
 	elseif body:IsMissile() then
 		return colors.radarMissile
 	elseif body:IsStation() then

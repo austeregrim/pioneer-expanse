@@ -28,6 +28,7 @@ local PhysicsObjectType = {
 	STAR = 7,
 	CARGOBODY = 8,
 	MISSILE = 9,
+	BELTCLUSTER = 10,
 }
 
 ---@type PhysicsObjectType[]
@@ -126,6 +127,7 @@ local ShipAICmdName = {
 	CMD_HOLDPOSITION = 7,
 	CMD_FORMATION = 8,
 	CMD_DEPART = 9,
+	CMD_LAND = 10,
 }
 
 ---@type ShipAICmdName[]

@@ -1,114 +1,95 @@
 # Technical Implementation Plan: Procedural In-System Asteroid Belts
 
-**Document Version**: 1.0  
-**Status**: Queued (Code-First; Spun Out from Plan E Track 2)  
-**Priority Tier**: Small Code-First Pillar (Reuses Plan 03 `RingField` & Plan C/A Mining)  
-**Parent Roadmap**: [`01_EXPANSE_LONG_TERM_ROADMAP.md`](./01_EXPANSE_LONG_TERM_ROADMAP.md)  
+**Document Version**: 2.0
+**Status**: Completed (Code-First; Spun Out from Plan E Track 2)
+**Priority Tier**: Small Code-First Pillar (Reuses & Upgrades Plan 03 `RingField` & Plan C/A Mining)
+**Parent Roadmap**: [`01_EXPANSE_LONG_TERM_ROADMAP.md`](./01_EXPANSE_LONG_TERM_ROADMAP.md)
 **Target Files**:
-* `src/galaxy/AsteroidBelt.h` *(NEW — `AsteroidBelt`, `BeltCluster` data structures)*
-* `src/galaxy/StarSystem.h`, `src/galaxy/StarSystem.cpp`, `src/galaxy/StarSystemGenerator.cpp` *(seed-safe post-pass belt generation)*
-* `src/planet/AsteroidBeltField.h`, `src/planet/AsteroidBeltField.cpp` *(NEW — volumetric 3D belt instanced field mirroring `RingField`)*
-* `src/Space.h`, `src/Space.cpp`, `src/WorldView.cpp` *(active belt field lifecycle, rendering, ray-trace hooks)*
-* `src/Beam.cpp`, `src/Projectile.cpp`, `src/ship/SupercruiseController.cpp` *(belt mining raycasts & Supercruise cluster safe disengage)*
-* `src/SystemView.cpp`, `src/lua/LuaStarSystem.cpp`, `data/pigui/modules/system-view-ui.lua` *(belt annulus + navigable cluster markers)*
-* `data/modules/Mining.lua`, `data/modules/PlayerFleet/PlayerFleet.lua` *(belt yields, Plan C materials, `AUTO_MINE` belt targeting)*
-* `src/test/TestAsteroidBelts.cpp` *(NEW — seed-preservation & generation unit tests)*
+* `src/galaxy/AsteroidBelt.h`, `src/galaxy/AsteroidBelt.cpp` *(NEW — `AsteroidBelt`, `BeltCluster`, gap/Hill-sphere/frost-line/multi-star/Sol generator)*
+* `src/galaxy/StarSystem.h`, `src/galaxy/StarSystem.cpp`, `src/galaxy/StarSystemGenerator.cpp` *(seed-safe post-pass belt generation at end of `PopulateStarSystemGenerator::Apply`)*
+* `src/BeltClusterBody.h`, `src/BeltClusterBody.cpp`, `src/Body.h`, `src/Body.cpp` *(NEW — targetable zero-mass `ObjectType::BELTCLUSTER` body)*
+* `src/planet/AsteroidBeltField.h`, `src/planet/AsteroidBeltField.cpp` *(NEW — 5-tier multi-scale 3D instanced belt field, distant dust ribbon, dirty dust & icy snow-dust particles, depletion persistence)*
+* `src/planet/RingField.h`, `src/planet/RingField.cpp` *(upgraded rock scale variety, dirty dust clouds & near-field grit/ice-snow particle pass)*
+* `src/Space.h`, `src/Space.cpp`, `src/Camera.cpp`, `src/WorldView.cpp`, `src/sound/AmbientSounds.cpp` *(active belt field lifecycle, rendering, audio)*
+* `src/Beam.cpp`, `src/Projectile.cpp`, `src/ship/SupercruiseController.h`, `src/ship/SupercruiseController.cpp`, `src/ship/PlayerShipController.cpp` *(belt mining raycasts, gentle drag, rock-free 1,000 km safe disengage)*
+* `src/SystemView.h`, `src/SystemView.cpp`, `src/lua/LuaStarSystem.cpp`, `src/lua/LuaSpace.cpp`, `src/lua/LuaBody.cpp`, `src/lua/LuaPiGui.cpp`, `data/pigui/modules/system-view-ui.lua` *(belt annulus + navigable cluster markers)*
+* `data/modules/Mining.lua`, `data/modules/Engineering/Materials.lua`, `data/modules/PlayerFleet/PlayerFleet.lua`, `data/modules/TradeShips/Flow.lua`, `data/modules/TradeShips/Events.lua` *(belt yields, Plan C materials, `AUTO_MINE` & NPC miners)*
+* `src/test/TestAsteroidBelts.cpp` *(NEW — gap/Hill-sphere, determinism, geometry, seed-preservation, Sol, and depletion JSON unit tests)*
 
 ---
 
 ## 1. Design Goal & Non-Negotiable Seed Constraint
 
-Add localized, navigable, minable **in-system procedural asteroid belts**—inner rocky/metallic main belts between terrestrial and gas-giant orbits, outer icy Kuiper-style belts beyond the stellar frost line, and optional custom-system belts (such as Sol's Main Asteroid Belt)—**without altering existing `StarSystemGenerator` body counts, `SystemPath` indices, or planetary/station RNG seeds**.
+Add localized, navigable, minable **in-system procedural asteroid belts**—inner rocky/metallic main belts between terrestrial and gas-giant orbits, outer icy Kuiper-style belts beyond the stellar frost line, and canonical Sol belts—**without altering existing `StarSystemGenerator` body counts, `SystemPath` indices, or planetary/station RNG seeds**.
 
-### Strict Seed-Preservation Rule
+### Strict Seed-Preservation & Save-Compatibility Rule
 * Store `std::vector<AsteroidBelt>` as a sidecar collection on `StarSystem` rather than inserting `SystemBody` nodes into `StarSystem::m_bodies`.
-* Populate belts in a **post-pass at the very end of `StarSystemGenerator::Generate`** using an **isolated local `Random` instance** seeded from `system->GetSeed() ^ 0xA57E201Du` (never consuming the main generator RNG).
+* Populate belts at the very end of `PopulateStarSystemGenerator::Apply` using an **isolated local `Random` instance** seeded from `system->GetSeed() ^ 0xA57E201Du` (never consuming the main generator RNG, and without adding a new `StarSystemGeneratorStage` so `GalaxyGenerator::FromJson` stage counts remain 100% compatible).
 * Existing save games, `SystemPath` indices, station placements, and planet terrain seeds remain 100% deterministic and unchanged.
 
 ---
 
-## 2. Data Model & Orbital Placement (`src/galaxy/AsteroidBelt.h`)
+## 2. Data Model, Frame Ownership & Orbital Placement
 
-```cpp
-struct BeltCluster {
-    uint32_t id;
-    std::string name;             // e.g., "Main Belt Cluster Alpha"
-    double orbitalAngleRad;       // Mean anomaly along belt centerline
-    double radiusAU;              // Cluster center radius (AU)
-    double verticalOffsetKm;      // Local Z/Y offset within belt thickness
-    RingReserveGrade reserveGrade;// Reuses src/galaxy/RingStyle.h
-    uint32_t seed;
-};
+### 2.1 Frame & `BeltClusterBody` Ownership
+* Each `AsteroidBelt` stores `parentStarPath` (resolving to the host star's non-rotating orbital `FrameId`, or root `TYPE_GRAVPOINT` for circumbinary belts).
+* `Space` owns `std::unique_ptr<AsteroidBeltField> m_asteroidBeltField` and synthesizes lightweight `BeltClusterBody` (`ObjectType::BELTCLUSTER`) beacons in `Space::SyncAsteroidBeltClusters()` (including on save-load fixup for legacy saves).
+* Because `BeltClusterBody` is a `Body`, it integrates cleanly with `GetNavTarget()`, `SystemView`, HUD reticles, `PlayerShipController`, and `SupercruiseController`.
 
-struct AsteroidBelt {
-    uint32_t id;
-    std::string name;
-    SystemPath parentStarPath;
-    double innerRadiusAU;
-    double outerRadiusAU;
-    double thicknessKm;           // Vertical scatter (500 - 5,000 km)
-    double inclinationRad;
-    RingComposition composition;  // Reuses src/galaxy/RingStyle.h
-    RingReserveGrade reserveGrade;
-    uint32_t seed;
-    std::vector<BeltCluster> clusters; // 2-6 navigable prospecting/mining beacons
-};
-```
-
-1. **Orbital Gap Detection**:
-   * Scan primary star's direct planetary orbits (semi-major axis in AU) to identify clear gaps:
-     * **Inner Main Belt**: Placed in the largest gap between the outermost terrestrial/barren planet and innermost gas giant (if Hill-sphere clearance is satisfied).
-     * **Outer Kuiper/Debris Belt**: Placed beyond the frost line and outermost major planet on systems with sufficient metallicity/mass.
-   * Skip belt generation if no gap satisfies minimum Hill-sphere clearance from neighboring planets.
-2. **Cluster Beacons**:
-   * Generate 2–6 deterministic `BeltCluster` points per belt at spaced orbital angles so players and NPCs have concrete navigable destinations without needing to blindly fly into empty space.
+### 2.2 Orbital Gap, Hill-Sphere & Multi-Star Rules (`src/galaxy/AsteroidBelt.*`)
+* **Frost Line**: $r_{\text{frost}} = 2.7 \sqrt{\max(L / L_\odot, 10^{-4})}\text{ AU}$.
+* **Forbidden Intervals**: Ignore minor/dwarf bodies (`TYPE_PLANET_ASTEROID`, mass $< 0.002 M_\oplus$, or radius $< 600\text{ km}$). For each major planet, compute periapsis $q = a(1-e)$, apoapsis $Q = a(1+e)$, Hill radius $R_H = q (M_p / (3 M_{\text{host}}))^{1/3}$, and exclusion margin $\Delta = \max(3.5 R_H, 0.08 a, 0.04\text{ AU})$, merging overlapping `[q - \Delta, Q + \Delta]` intervals.
+* **Inner Main Belt**: Scan clear gaps inside `[minBoundAU, maxBoundAU]`, preferring gaps between an inner rocky planet and an outer gas giant; otherwise pick the widest qualifying gap ($\ge \max(0.18, 0.14 r_{\text{mid}})\text{ AU}$).
+* **Outer Kuiper Belt**: Placed beyond $\max(1.6 r_{\text{frost}}, \text{outermostForbiddenMax})$ up to binary stability limit $\min(65\text{ AU}, 0.30\, q_{\text{companion}})$.
+* **Sol Canonical Override**: Sol (`0,0,0,0`) receives a canonical Main Asteroid Belt (`2.15–3.25 AU`, 5 named clusters) and Kuiper Belt (`32–48 AU`, 4 clusters).
 
 ---
 
-## 3. Volumetric Field & Mining (`AsteroidBeltField`)
+## 3. Volumetric Field, Multi-Scale Asteroids & Dusty / Ice-Snow Particles
 
-Reuse the proven architecture of [`src/planet/RingField.h`](../src/planet/RingField.h) / `RingField.cpp`:
-* **Instanced 3D Rock Field**:
-  * Reuse the 8 bump-mapped procedural rock mesh variants (`data/textures/rock_normal.png`), GPU instancing, 4-tier spatial hash, and O(1) LRU cell cache.
-  * Adapt cell sizes, spacing, and vertical scatter for belt scale: wider inter-asteroid spacing, larger boulder/planetesimal scales (`5 m – 120 m`), and full 3D vertical distribution (`±thicknessKm * 0.5`) instead of a thin planetary ring plane.
-* **Collisions, Laser Mining & Audio**:
-  * Hook `AsteroidBeltField::TraceRay()` into `Beam.cpp` and `Projectile.cpp` alongside `RingField::TraceRay()`.
-  * Reuse `m_depletedYield` tracking and fragment ejection feeding `data/modules/Mining.lua` and Plan C's 18-material `MaterialsInventory`.
-  * Trigger Plan E's `hull_ring_debris` ambient soundscape in `AmbientSounds.cpp` when flying inside an active belt volume.
+### 3.1 Double-Precision Camera-Relative Rebasing
+* `AsteroidBeltField::Render` transforms `camInHost` and `camInBelt` in `double` precision and computes `posView = beltToCamRot * (worldPosInBelt - camInBelt)` in `double` before casting to `float` for GPU upload—preventing AU-scale floating-point jitter.
+
+### 3.2 Multi-Scale Asteroids (5 Tiers, 12 Mesh Variants)
+* 12 distinct procedural mesh variants (craggy boulders, elongated spindles, angular fractured shards, cratered monoliths) with bump-mapped `rock_diffuse.png` / `rock_normal.png`.
+* 5 3D spatial hash tiers (`(gx, gy, gz, beltIdx, tier)` in an 8,192-entry O(1) LRU cache):
+  * `PEBBLE` (`1.2–5.5 m`), `SMALL` (`5–18 m`), `MEDIUM` (`18–55 m`), `LARGE` (`55–145 m`), `MEGA` (`150–360 m`).
+* `RingField` also receives expanded size variation (`0.9 m – 145 m` across its 4 tiers).
+
+### 3.3 Volumetric Dust, Dirty Grit & Ice-Ring Snow-Dust
+* **Pass 0 (Distant LOD)**: Translucent 3D belt dust ribbon around the host star when within `0.35 AU`, fading smoothly into the volumetric interior.
+* **Pass 2 (Macro Dust Puffs)**: Soft volumetric haze clouds tinted by composition and Mie starlight scattering—thick murky ochre/soot/iron dust in rocky/metallic belts & rings, cool cryo-mist in icy belts & rings.
+* **Pass 3 / RingField Pass 4 (Near-Field Toroidal Micro-Particles)**:
+  * **Rocky / Metal-Rich / Metallic**: Dense drifting dirty grit, charcoal/ochre regolith specks, hazy micro-wisps, and occasional metallic glints.
+  * **Icy (`ICE_WATER`, `ICE_AMMONIA_METHANE`)**: Constantly raining/drifting snow-dust flakes and twinkling diamond-dust ice crystals in a seamless camera-centered toroidal box.
+
+### 3.4 Collisions, Mining, Audio & Depletion Persistence
+* `TimeStepUpdate` applies kinetic collision response (0.18x gentle scrape multiplier for `PEBBLE`, full kinetic damage for `SMALL..MEGA`).
+* `TraceRay` hooks into `Beam.cpp` and `Projectile.cpp`, draining yield inversely with rock size and spawning `CargoBody` fragments tagged `"belt:<comp>:<grade>"`.
+* `m_depletedYield` is serialized into `spaceObj["asteroid_belt_depletion"]` in `Space::ToJson` / `Space::Space(..., Json, ...)`.
+* `AmbientSounds.cpp` drives `hull_ring_debris` from `AsteroidBeltField::EvaluateProximity` when inside a belt.
 
 ---
 
-## 4. Navigation, System Map & Supercruise
+## 4. Navigation, System Map, Supercruise & Economy
 
-1. **System Map (`SystemView` & `system-view-ui.lua`)**:
-   * Render faint translucent belt annuli (tinted by `RingComposition`) and clickable `BeltCluster` icons with reserve grade and composition tooltips.
-2. **Supercruise Integration (`SupercruiseController.cpp`)**:
-   * Allow targeting any `BeltCluster` for Supercruise navigation and safe-disengage drop-in (`< 1,000 km` bubble).
-   * Apply gentle mass-lock drag inside belt volumes without lethal exclusion-zone emergency dropouts.
-3. **Fleet Autonomy (`PlayerFleet.lua`)**:
-   * Allow `AUTO_MINE` NPC captains to target local `BeltCluster` beacons when a system has asteroid belts and no closer ringed planet.
+* **System Map**: `SystemMapViewport::RenderAsteroidBelts()` draws translucent 3D belt annuli; `SystemView` tracks `BELTCLUSTER` bodies as selectable/targetable objects with composition/reserve info in `system-view-ui.lua`.
+* **Supercruise**: `1,000 km` safe disengage bubble (`BELT_CLUSTER_SAFE_DROP_DIST`), gentle dust drag (`maxStrain <= 0.18`, no lethal emergency dropouts), and `FindSafeDropPosition()` rock-free drop-in.
+* **Mining & Fleet**: `Mining.lua` (`SpawnBeltMiningContainer`), `Materials.lua` (`belt:` Plan C extraction), `PlayerFleet.lua` (`AUTO_MINE` fallback to belt clusters without `AIEnterLowOrbit`), and `TradeShips/Flow.lua` & `Events.lua` NPC miners.
 
 ---
 
 ## 5. Implementation Milestones
 
-### Milestone 1: Seed-Safe `AsteroidBelt` Data Model, Generator & Lua Bindings
-* [ ] Add `src/galaxy/AsteroidBelt.h` and `std::vector<AsteroidBelt>` sidecar on `StarSystem`.
-* [ ] Implement isolated-RNG post-pass belt/cluster generation in `StarSystemGenerator::Generate` plus Lua bindings in `LuaStarSystem.cpp`.
-* [ ] Add `src/test/TestAsteroidBelts.cpp` asserting zero changes to existing `StarSystem::m_bodies` counts, types, names, and seeds.
+### Milestone 1: Seed-Safe `AsteroidBelt` Data Model, Generator & `BeltClusterBody`
+* [x] Implement `src/galaxy/AsteroidBelt.*` and wire post-pass into `StarSystem` / `StarSystemGenerator.cpp`.
+* [x] Add `ObjectType::BELTCLUSTER` and `src/BeltClusterBody.*` with `Space` sync & save-load synthesis.
 
-### Milestone 2: `AsteroidBeltField` 3D Instanced Rendering, Collisions & Mining
-* [ ] Implement `src/planet/AsteroidBeltField.*` mirroring `RingField` (4-tier spatial hash, LRU cache, bump-mapped rock variants, 3D vertical scatter).
-* [ ] Wire active belt field lifecycle into `Space` / `WorldView`, ray-trace mining into `Beam.cpp` / `Projectile.cpp` / `Mining.lua`, Plan C material drops, and `hull_ring_debris` audio.
+### Milestone 2: `AsteroidBeltField`, Multi-Scale Rocks, Dust/Snow Particles & `RingField` Upgrade
+* [x] Implement `src/planet/AsteroidBeltField.*` (12 variants, 5 tiers, distant ribbon, dirty dust & icy snow-dust, collisions, ray-trace mining, depletion persistence).
+* [x] Upgrade `src/planet/RingField.*` with expanded rock scales and composition-specific dirty dust / raining snow-dust micro-particles.
+* [x] Wire `Camera.cpp`, `Beam.cpp`, `Projectile.cpp`, and `AmbientSounds.cpp`.
 
-### Milestone 3: `SystemView` UI, Supercruise Drop-In & Fleet `AUTO_MINE`
-* [ ] Render belt annuli and selectable `BeltCluster` markers in `SystemView.cpp` / `system-view-ui.lua`.
-* [ ] Support `BeltCluster` Supercruise targeting, safe-disengage drop-in, gentle belt mass-lock drag, and `PlayerFleet.lua` `AUTO_MINE` belt routing.
-
----
-
-## 6. Verification Criteria
-1. **Seed-Preservation Regression**: `TestAsteroidBelts` verifies that Sol and sampled procedural systems produce identical `SystemBody` hierarchies, counts, and seeds before and after belt generation.
-2. **In-Belt Performance & Visuals**: Dropping into a `BeltCluster` renders a smooth 3D asteroid field with bump-mapped boulders, stable FPS, and no z-fighting or pop-in artifacts.
-3. **Mining & Supercruise**: Laser mining an asteroid in a belt ejects ore canisters and awards Plan C trace materials; Supercruise targeting and safe-disengage into a `BeltCluster` work cleanly.
-4. **Build & Unit Tests**: `cmake --build build --target pioneer build-data unittest -j 8 && ./build/unittest` passes cleanly.
+### Milestone 3: `SystemView`, Supercruise, Lua APIs, Fleet `AUTO_MINE` & Verification
+* [x] Render belt annuli and cluster markers in `SystemView` / `system-view-ui.lua`, add Lua APIs (`LuaStarSystem`, `LuaSpace`, `LuaBody`), Supercruise drag/drop-in, `Mining.lua` / `Materials.lua`, and `PlayerFleet` / `TradeShips` support.
+* [x] Add `src/test/TestAsteroidBelts.cpp` and verify `pioneer`, `build-data`, and `unittest`.

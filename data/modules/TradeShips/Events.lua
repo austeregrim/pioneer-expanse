@@ -5,6 +5,7 @@ local Comms = require 'Comms'
 local Engine = require 'Engine'
 local Event = require 'Event'
 local Game = require 'Game'
+local Space = require 'Space'
 local ShipDef = require 'ShipDef'
 local utils = require 'utils'
 local Commodities = require 'Commodities'
@@ -296,6 +297,13 @@ local onShipUndocked = function (ship, starport)
 				table.insert(miningSites, sb.body)
 			end
 		end
+		if Space.GetBeltClusterBodies then
+			for _, cb in ipairs(Space.GetBeltClusterBodies()) do
+				if cb and cb:exists() then
+					table.insert(miningSites, cb)
+				end
+			end
+		end
 	end
 
 	-- 1. Mining extraction runs for dedicated mining hulls or 20% of vessels in systems with ring/asteroid sites
@@ -436,7 +444,7 @@ local onAICompleted = function (ship, ai_error)
 		Trader.assignTask(ship, Game.time + Engine.rand:Number(45, 75), 'doRedock')
 	elseif trader.status == 'inbound' or trader.status == 'refueling' then
 		if trader.assignment and trader.assignment.type == 'mining' then
-			if trader.assignment.site and trader.assignment.site:exists() and not trader.assignment.site:isa('SpaceStation') then
+			if trader.assignment.site and trader.assignment.site:exists() and not trader.assignment.site:isa('SpaceStation') and not (trader.assignment.site.IsBeltCluster and trader.assignment.site:IsBeltCluster()) then
 				ship:AIEnterLowOrbit(trader.assignment.site)
 			end
 			if trader.fnc ~= 'doReturnFromMining' then

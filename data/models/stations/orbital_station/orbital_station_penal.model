@@ -43,22 +43,23 @@ material "facade_window" {
 
 material "ring" {
 	shader "multi"
-	texture diffuse  "ring_diff.dds"
+	texture diffuse  "ring_penal_diff.png"
 	texture specular "ring_diff_s.dds"
-	texture glow     "ring_glow.dds"
-	diffuse 0.42 0.40 0.42
+	texture glow     "ring_penal_glow.png"
+	diffuse 0.70 0.68 0.70
 }
 
 material "ring_glass" {
 	shader "multi"
 	texture diffuse  "ring_diff.dds"
-	diffuse 1.0 0.3 0.15
+	diffuse 0.90 0.55 0.50
 	specular 0.8 0.3 0.2
-	opacity 50
+	opacity 28
 	
 	render_state {
 		blend alpha
 		depth_write off
+		cull none
 	}
 }
 

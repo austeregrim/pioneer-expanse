@@ -3,6 +3,7 @@
 
 #include "ObjectViewerView.h"
 #include "Background.h"
+#include "BeltClusterBody.h"
 #include "DateTime.h"
 #include "FileSystem.h"
 #include "Frame.h"
@@ -24,6 +25,7 @@
 
 #include "buildopts.h"
 #include "galaxy/Galaxy.h"
+#include "galaxy/RingStyle.h"
 #include "galaxy/StarSystem.h"
 #include "galaxy/SystemBody.h"
 #include "graphics/Drawables.h"
@@ -38,6 +40,7 @@
 #include "graphics/VertexArray.h"
 #include "imgui/imgui.h"
 #include "pigui/LuaPiGui.h"
+#include "planet/AsteroidBeltField.h"
 #include "planet/WeatherSystem.h"
 #include "profiler/Profiler.h"
 #include "utils.h"
@@ -57,7 +60,7 @@ namespace {
 
 	static bool IsInspectableBody(const Body *b)
 	{
-		return b && (b->IsType(ObjectType::TERRAINBODY) || b->IsType(ObjectType::STAR));
+		return b && (b->IsType(ObjectType::TERRAINBODY) || b->IsType(ObjectType::STAR) || b->IsType(ObjectType::BELTCLUSTER));
 	}
 
 	static bool IsInspectableSystemBody(const SystemBody *sb)
@@ -124,6 +127,8 @@ namespace {
 	{
 		if (sbody && sbody->GetSuperType() == SystemBody::SUPERTYPE_STAR)
 			return std::max(sbody->GetRadius(), 100.0);
+		if (body && body->IsType(ObjectType::BELTCLUSTER))
+			return std::max(static_cast<const BeltClusterBody *>(body)->GetAnchorRadiusM(), 100.0);
 		return body ? std::max(body->GetClipRadius(), 100.0) : 6371000.0;
 	}
 
@@ -132,6 +137,8 @@ namespace {
 		const double refRad = GetOrbitRefRadius(body, sbody);
 		if (sbody && sbody->GetSuperType() == SystemBody::SUPERTYPE_STAR)
 			return float(std::max(10.0, refRad * (sbody->IsBlackHole() ? 2.2 : 1.20)));
+		if (body && body->IsType(ObjectType::BELTCLUSTER))
+			return float(std::max(10.0, refRad * 1.15));
 		return float(std::max(10.0, refRad * 1.0005));
 	}
 
@@ -140,6 +147,8 @@ namespace {
 		const double refRad = GetOrbitRefRadius(body, sbody);
 		if (sbody && sbody->GetSuperType() == SystemBody::SUPERTYPE_STAR)
 			return float(refRad * (sbody->IsBlackHole() ? 8.5 : 3.0));
+		if (body && body->IsType(ObjectType::BELTCLUSTER))
+			return float(refRad * 3.0);
 		return float(refRad * 2.2);
 	}
 
@@ -268,8 +277,31 @@ void ObjectViewerView::ClearRemoteTarget()
 {
 	m_remoteTargetBody = nullptr;
 	m_remoteBodies.clear();
+	m_remoteBeltClusters.clear();
+	m_remoteBeltField.reset();
 	m_remoteBackground.reset();
 	m_remoteSystem.Reset();
+}
+
+void ObjectViewerView::EnsureRemoteSystemInitialized(RefCountedPtr<StarSystem> system)
+{
+	if (m_remoteSystem.Get() == system.Get())
+		return;
+
+	m_remoteTargetBody = nullptr;
+	m_remoteBodies.clear();
+	m_remoteBeltClusters.clear();
+	m_remoteBeltField.reset();
+	m_remoteBackground.reset();
+	m_remoteSystem = system;
+	if (Pi::renderer && Pi::game && Pi::game->GetGalaxy()) {
+		const SystemPath &path = m_remoteSystem->GetPath();
+		Uint32 _init[5] = { path.systemIndex, Uint32(path.sectorX), Uint32(path.sectorY), Uint32(path.sectorZ), UNIVERSE_SEED };
+		Random rand(_init, 5);
+		m_remoteBackground.reset(new Background::Container(Pi::renderer, rand));
+		m_remoteBackground->PrepareProceduralSkybox(&path, Pi::game->GetGalaxy());
+		m_remoteBackground->GetStarfield()->Fill(rand, &path, Pi::game->GetGalaxy());
+	}
 }
 
 Body *ObjectViewerView::GetOrCreateRemoteBody(SystemBody *sbody)
@@ -286,6 +318,19 @@ Body *ObjectViewerView::GetOrCreateRemoteBody(SystemBody *sbody)
 	b->SetLabel(sbody->GetName());
 	m_remoteBodies.emplace(sbody, std::unique_ptr<Body>(b));
 	return b;
+}
+
+BeltClusterBody *ObjectViewerView::GetOrCreateRemoteBeltCluster(const AsteroidBelt &belt, const BeltCluster &cl)
+{
+	const uint64_t key = (uint64_t(belt.id) << 32) | uint64_t(cl.id);
+	auto it = m_remoteBeltClusters.find(key);
+	if (it != m_remoteBeltClusters.end())
+		return it->second.get();
+
+	auto cb = std::make_unique<BeltClusterBody>(belt, cl);
+	BeltClusterBody *ptr = cb.get();
+	m_remoteBeltClusters.emplace(key, std::move(cb));
+	return ptr;
 }
 
 void ObjectViewerView::SetTargetBody(Body *body)
@@ -318,20 +363,7 @@ void ObjectViewerView::SetTargetSystemBody(RefCountedPtr<StarSystem> system, Sys
 		}
 	}
 
-	if (m_remoteSystem.Get() != system.Get()) {
-		m_remoteTargetBody = nullptr;
-		m_remoteBodies.clear();
-		m_remoteBackground.reset();
-		m_remoteSystem = system;
-		if (Pi::renderer && Pi::game && Pi::game->GetGalaxy()) {
-			const SystemPath &path = m_remoteSystem->GetPath();
-			Uint32 _init[5] = { path.systemIndex, Uint32(path.sectorX), Uint32(path.sectorY), Uint32(path.sectorZ), UNIVERSE_SEED };
-			Random rand(_init, 5);
-			m_remoteBackground.reset(new Background::Container(Pi::renderer, rand));
-			m_remoteBackground->PrepareProceduralSkybox(&path, Pi::game->GetGalaxy());
-			m_remoteBackground->GetStarfield()->Fill(rand, &path, Pi::game->GetGalaxy());
-		}
-	}
+	EnsureRemoteSystemInitialized(system);
 
 	Body *b = GetOrCreateRemoteBody(sbody);
 	m_remoteTargetBody = b;
@@ -342,6 +374,43 @@ void ObjectViewerView::SetTargetSystemBody(RefCountedPtr<StarSystem> system, Sys
 	m_explicitTargetOnSwitch = true;
 
 	viewingDist = GetDefaultOrbitDist(b, sbody);
+	m_altitudeM = 2000.0;
+}
+
+void ObjectViewerView::SetTargetRemoteBeltCluster(RefCountedPtr<StarSystem> system, uint32_t beltId, uint32_t clusterId)
+{
+	if (!system)
+		return;
+
+	const AsteroidBelt *foundBelt = nullptr;
+	const BeltCluster *foundCluster = nullptr;
+	for (const AsteroidBelt &belt : system->GetAsteroidBelts()) {
+		if (belt.id != beltId)
+			continue;
+		for (const BeltCluster &cl : belt.clusters) {
+			if (cl.id == clusterId) {
+				foundBelt = &belt;
+				foundCluster = &cl;
+				break;
+			}
+		}
+		if (foundCluster)
+			break;
+	}
+	if (!foundBelt || !foundCluster)
+		return;
+
+	EnsureRemoteSystemInitialized(system);
+
+	BeltClusterBody *cb = GetOrCreateRemoteBeltCluster(*foundBelt, *foundCluster);
+	m_remoteTargetBody = cb;
+	m_targetBody = cb;
+	m_systemBody = nullptr;
+	m_isTerrainBody = false;
+	m_userSelectedBody = true;
+	m_explicitTargetOnSwitch = true;
+
+	viewingDist = GetDefaultOrbitDist(cb, nullptr);
 	m_altitudeM = 2000.0;
 }
 
@@ -356,36 +425,42 @@ void ObjectViewerView::SyncWithMapSelection()
 
 	SystemPath selPath;
 	SystemView *sv = Pi::game->GetSystemView();
-	if (m_returnView == sv && sv && sv->GetMap() && sv->GetMap()->GetCurrentSystem()) {
+	SectorView *secView = Pi::game->GetSectorView();
+	if (m_returnView == secView && secView) {
+		selPath = secView->GetSelected();
+	} else if (m_returnView == sv && sv && sv->GetMap() && sv->GetMap()->GetCurrentSystem()) {
 		selPath = sv->GetMap()->GetCurrentSystem()->GetPath();
-	} else if (SectorView *secView = Pi::game->GetSectorView()) {
+	} else if (secView) {
 		selPath = secView->GetSelected();
 	}
 
-	if (selPath.IsSystemPath() && (!curPath.IsSystemPath() || !selPath.IsSameSystem(curPath))) {
-		RefCountedPtr<StarSystem> remoteSys = Pi::game->GetGalaxy()->GetStarSystem(selPath);
-		if (remoteSys) {
-			SystemBody *targetSb = nullptr;
-			if (sv && sv->GetMap() && sv->GetMap()->GetCurrentSystem() &&
-				sv->GetMap()->GetCurrentSystem()->GetPath().IsSameSystem(selPath)) {
-				const Projectable *proj = sv->GetMap()->GetSelectedObject();
-				if (proj && proj->type == Projectable::OBJECT && proj->base == Projectable::SYSTEMBODY &&
-					IsInspectableSystemBody(proj->ref.sbody)) {
-					const SystemPath targetPath = proj->ref.sbody->GetPath();
-					for (const RefCountedPtr<SystemBody> &sb : remoteSys->GetBodies()) {
-						if (sb && sb->GetPath() == targetPath) {
-							targetSb = sb.Get();
-							break;
+	if (selPath.HasValidSystem()) {
+		const SystemPath selSysPath = selPath.SystemOnly();
+		if (!curPath.HasValidSystem() || !selSysPath.IsSameSystem(curPath)) {
+			RefCountedPtr<StarSystem> remoteSys = Pi::game->GetGalaxy()->GetStarSystem(selSysPath);
+			if (remoteSys) {
+				SystemBody *targetSb = nullptr;
+				if (sv && sv->GetMap() && sv->GetMap()->GetCurrentSystem() &&
+					sv->GetMap()->GetCurrentSystem()->GetPath().IsSameSystem(selSysPath)) {
+					const Projectable *proj = sv->GetMap()->GetSelectedObject();
+					if (proj && proj->type == Projectable::OBJECT && proj->base == Projectable::SYSTEMBODY &&
+						IsInspectableSystemBody(proj->ref.sbody)) {
+						const SystemPath targetPath = proj->ref.sbody->GetPath();
+						for (const RefCountedPtr<SystemBody> &sb : remoteSys->GetBodies()) {
+							if (sb && sb->GetPath() == targetPath) {
+								targetSb = sb.Get();
+								break;
+							}
 						}
 					}
 				}
-			}
-			if (!targetSb)
-				targetSb = PickDefaultSystemBody(remoteSys.Get());
-			if (targetSb) {
-				SetTargetSystemBody(remoteSys, targetSb);
-				m_explicitTargetOnSwitch = false;
-				return;
+				if (!targetSb)
+					targetSb = PickDefaultSystemBody(remoteSys.Get());
+				if (targetSb) {
+					SetTargetSystemBody(remoteSys, targetSb);
+					m_explicitTargetOnSwitch = false;
+					return;
+				}
 			}
 		}
 	}
@@ -396,6 +471,16 @@ void ObjectViewerView::SyncWithMapSelection()
 		m_systemBody = nullptr;
 		m_isTerrainBody = false;
 		m_userSelectedBody = false;
+	}
+
+	if (m_returnView == sv && sv && sv->GetMap() && sv->GetMap()->GetCurrentSystem() &&
+		curPath.IsSystemPath() && sv->GetMap()->GetCurrentSystem()->GetPath().IsSameSystem(curPath)) {
+		const Projectable *proj = sv->GetMap()->GetSelectedObject();
+		if (proj && proj->type == Projectable::OBJECT && proj->base == Projectable::BODY &&
+			IsInspectableBody(proj->ref.body)) {
+			SetTargetBody(const_cast<Body *>(proj->ref.body));
+			m_explicitTargetOnSwitch = false;
+		}
 	}
 }
 
@@ -495,7 +580,7 @@ void ObjectViewerView::Draw3D()
 		m_camera.reset(new Camera(m_cameraContext, m_renderer));
 	}
 
-	const double bodyRad = std::max(m_targetBody->GetClipRadius(), 100.0);
+	const double bodyRad = GetOrbitRefRadius(m_targetBody, m_systemBody);
 	const bool shiftHeld = Pi::input->KeyState(SDLK_LSHIFT) || Pi::input->KeyState(SDLK_RSHIFT);
 
 	// Handle RMB look/orbit drag when not interacting with ImGui
@@ -583,8 +668,29 @@ void ObjectViewerView::Draw3D()
 	matrix3x3d camWorldOrient = matrix3x3d::Identity;
 	matrix3x3d worldToCam = matrix3x3d::Identity;
 	if (IsRemoteMode()) {
-		targetWorldPos = GetRemoteBodyWorldPos(m_systemBody, activeTime);
-		targetWorldOrient = GetRemoteBodyWorldOrient(m_systemBody, activeTime);
+		if (m_targetBody && m_targetBody->IsType(ObjectType::BELTCLUSTER)) {
+			const BeltClusterBody *cb = static_cast<const BeltClusterBody *>(m_targetBody);
+			for (const AsteroidBelt &belt : m_remoteSystem->GetAsteroidBelts()) {
+				if (belt.id != cb->GetBeltId())
+					continue;
+				for (const BeltCluster &cl : belt.clusters) {
+					if (cl.id != cb->GetClusterId())
+						continue;
+					const SystemBody *hostSb = belt.parentStarPath.IsBodyPath()
+						? m_remoteSystem->GetBodyByPath(belt.parentStarPath)
+						: m_remoteSystem->GetRootBody().Get();
+					const vector3d hostWorldPos = GetRemoteBodyWorldPos(hostSb, activeTime);
+					const double hostMassKg = AsteroidBelt::ResolveHostMassKg(m_remoteSystem.Get(), belt);
+					targetWorldPos = hostWorldPos + belt.GetClusterPosInHostFrame(cl, activeTime, hostMassKg);
+					break;
+				}
+				break;
+			}
+			targetWorldOrient = matrix3x3d::Identity;
+		} else {
+			targetWorldPos = GetRemoteBodyWorldPos(m_systemBody, activeTime);
+			targetWorldOrient = GetRemoteBodyWorldOrient(m_systemBody, activeTime);
+		}
 		camWorldPos = targetWorldPos + targetWorldOrient * camPosBody;
 		camWorldOrient = targetWorldOrient * camOrient;
 		worldToCam = camWorldOrient.Transpose();
@@ -659,6 +765,8 @@ void ObjectViewerView::Draw3D()
 		if (m_overrideSun) {
 			const Graphics::Light light(Graphics::Light::LIGHT_DIRECTIONAL, vector3f(sunDirCam) * 1.49598e11f, Color::WHITE, Color::WHITE);
 			m_renderer->SetLights(1, &light);
+			const float int1 = 1.0f;
+			m_renderer->SetLightIntensity(1, &int1);
 		} else {
 			std::vector<Graphics::Light> lights;
 			lights.reserve(4);
@@ -677,6 +785,8 @@ void ObjectViewerView::Draw3D()
 				lights.emplace_back(Graphics::Light::LIGHT_DIRECTIONAL, vector3f(sunDirCam) * 1.49598e11f, sunColor, sunColor);
 			}
 			m_renderer->SetLights(lights.size(), lights.data());
+			std::vector<float> intensities(lights.size(), 1.0f);
+			m_renderer->SetLightIntensity(intensities.size(), intensities.data());
 		}
 		m_renderer->SetSpotLights(0, nullptr);
 
@@ -767,6 +877,12 @@ void ObjectViewerView::Draw3D()
 			if (b) {
 				b->Render(m_renderer, nullptr, entry.viewCoords, entry.viewTransform);
 			}
+		}
+
+		if (m_remoteSystem && m_remoteSystem->HasAsteroidBelts()) {
+			if (!m_remoteBeltField)
+				m_remoteBeltField = std::make_unique<AsteroidBeltField>(nullptr);
+			m_remoteBeltField->RenderRemote(m_renderer, m_remoteSystem.Get(), camWorldPos, worldToCam, sunDirCam, activeTime);
 		}
 	};
 
@@ -1022,7 +1138,7 @@ void ObjectViewerView::Update()
 				m_pitchDeg = Clamp(m_pitchDeg + pitchDelta * 35.0f * rotMult * float(dt), -89.0f, 89.0f);
 			}
 			if (fwd != 0.0 || right != 0.0) {
-				const double bodyRad = std::max(m_targetBody->GetClipRadius(), 100.0);
+				const double bodyRad = GetOrbitRefRadius(m_targetBody, m_systemBody);
 				const double speedMps = std::clamp(m_altitudeM * 0.45, 8.0, bodyRad * 0.25) * moveMult;
 				const double dAng = (speedMps * dt) / bodyRad;
 
@@ -1157,6 +1273,21 @@ void ObjectViewerView::DrawControlsWindow()
 					}
 					if (isSelected)
 						ImGui::SetItemDefaultFocus();
+				}
+				const BeltClusterBody *selCluster = (m_targetBody && m_targetBody->IsType(ObjectType::BELTCLUSTER))
+					? static_cast<const BeltClusterBody *>(m_targetBody)
+					: nullptr;
+				for (const AsteroidBelt &belt : m_remoteSystem->GetAsteroidBelts()) {
+					for (const BeltCluster &cl : belt.clusters) {
+						const bool isSelected = (selCluster && selCluster->GetBeltId() == belt.id && selCluster->GetClusterId() == cl.id);
+						const std::string itemLabel = fmt::format("{} [{}]", cl.name, RingStyle::GetCompositionName(cl.composition));
+						if (ImGui::Selectable(itemLabel.c_str(), isSelected)) {
+							SetTargetRemoteBeltCluster(m_remoteSystem, belt.id, cl.id);
+							m_explicitTargetOnSwitch = false;
+						}
+						if (isSelected)
+							ImGui::SetItemDefaultFocus();
+					}
 				}
 			} else {
 				for (Body *b : Pi::game->GetSpace()->GetBodies()) {
@@ -1420,6 +1551,18 @@ void ObjectViewerView::DrawControlsWindow()
 				m_systemBody->GetMetallicity(),
 				m_systemBody->GetVolcanicity(),
 				m_systemBody->GetLife());
+		}
+	} else if (m_targetBody && m_targetBody->IsType(ObjectType::BELTCLUSTER)) {
+		const BeltClusterBody *cb = static_cast<const BeltClusterBody *>(m_targetBody);
+		ImGui::Separator();
+		if (ImGui::CollapsingHeader("Belt Planetoid Details", ImGuiTreeNodeFlags_DefaultOpen)) {
+			ImGui::Text("Belt: %s", cb->GetBeltName().c_str());
+			ImGui::Text("Belt Type: %s", AsteroidBelt::GetBeltTypeName(cb->GetBeltType()));
+			ImGui::Text("Composition: %s", RingStyle::GetCompositionName(cb->GetComposition()));
+			ImGui::Text("Reserve Grade: %s", RingStyle::GetReserveGradeName(cb->GetReserveGrade()));
+			ImGui::Text("Orbital Radius: %.3f AU", cb->GetRadiusAU());
+			ImGui::Text("Core Planetoid Radius: %s", format_distance(cb->GetAnchorRadiusM()).c_str());
+			ImGui::Text("Cluster Radius: %s", format_distance(cb->GetClusterRadiusM()).c_str());
 		}
 	}
 

@@ -5,7 +5,10 @@ Outputs 44.1 kHz stereo Ogg Vorbis files into data/sounds/Hull/:
   - hull_rain_canopy.ogg     (loopable: raindrops pelting cockpit canopy/hull)
   - hull_sand_ash.ogg        (loopable: fine mineral sand/ash grains pelting hull)
   - hull_reentry_roar.ogg    (loopable: deep plasma & airframe atmospheric entry roar)
-  - hull_ring_debris.ogg     (loopable: sparse crystalline ice & micro-gravel hull pings)
+  - shield_debris_gulp_1..6.ogg (one-shots: pure low-mid electromagnetic hum absorption pulses)
+  - hull_debris_tick_1..5.ogg   (one-shots: dry canopy/hull grit ticks)
+  - hull_debris_clack_1..4.ogg  (one-shots: dry gravel/ice hull clacks)
+  - hull_debris_thud_1..3.ogg   (one-shots: heavier pebble/rock hull slams)
   - hull_creak_stress.ogg    (one-shot: low metallic structural groan under high-G / heat)
   - hangar_hydraulics.ogg    (one-shot: heavy mechanical elevator hydraulics & lock clunk)
 """
@@ -189,31 +192,89 @@ def synth_reentry_roar(rng: np.random.Generator) -> np.ndarray:
     return roar
 
 
-def synth_ring_debris(rng: np.random.Generator) -> np.ndarray:
-    dur = 5.25
-    n = int(round(dur * SAMPLE_RATE))
-    buf = np.zeros((n, 2), dtype=np.float64)
+def _bandpassed_noise(rng: np.random.Generator, n: int, center_hz: float, width_hz: float) -> np.ndarray:
+    noise = rng.normal(0.0, 1.0, size=n)
+    freqs = np.fft.rfftfreq(n, 1.0 / SAMPLE_RATE)
+    bp = np.exp(-0.5 * ((freqs - center_hz) / max(10.0, width_hz)) ** 2) * (freqs > 40.0)
+    sig = np.fft.irfft(np.fft.rfft(noise) * bp, n=n)
+    sig /= max(1e-6, np.max(np.abs(sig)))
+    return sig
 
-    # Sparse crystalline ice/pebble hull pings
-    for _ in range(52):
-        start = int(rng.integers(0, n - 4500))
-        dlen = int(rng.integers(900, 3200))
-        t = np.arange(dlen) / SAMPLE_RATE
-        f0 = rng.uniform(1100.0, 4200.0)
-        tau = rng.uniform(0.008, 0.028)
-        ping = (1.0 - np.exp(-t / 0.0006)) * np.exp(-t / tau) * (
-            np.sin(2.0 * np.pi * f0 * t)
-            + 0.4 * np.sin(2.0 * np.pi * f0 * 2.13 * t)
-            + 0.2 * np.sin(2.0 * np.pi * (f0 * 0.48) * t)
-        )
-        pan = rng.uniform(-0.95, 0.95)
-        amp = rng.uniform(0.08, 0.28)
-        buf[start : start + dlen, 0] += amp * np.cos((pan + 1.0) * np.pi * 0.25) * ping
-        buf[start : start + dlen, 1] += amp * np.sin((pan + 1.0) * np.pi * 0.25) * ping
 
-    buf = loop_crossfade(buf, 0.25)
-    buf /= max(1.0, np.max(np.abs(buf)) / 0.65)
-    return buf
+def synth_shield_debris_gulp(rng: np.random.Generator, idx: int) -> np.ndarray:
+    """Pure, quiet, warm low-mid electromagnetic hum pulse (zero noise/static puff)."""
+    dur = float(np.linspace(0.085, 0.195, 6)[idx]) + rng.uniform(-0.008, 0.008)
+    n = max(1024, int(round(dur * SAMPLE_RATE)))
+    t = np.arange(n) / SAMPLE_RATE
+
+    # Smooth rounded asymmetric envelope with zero-click fade at both ends
+    t_peak = dur * rng.uniform(0.24, 0.36)
+    u = np.maximum(1e-6, t / t_peak)
+    env = u * np.exp(1.0 - u)
+    env *= np.sin(np.pi * np.clip(t / dur, 0.0, 1.0)) ** 0.75
+
+    # Warm low-mid hum with gentle downward-and-back "gulp" pitch contour
+    f0 = float(np.linspace(78.0, 172.0, 6)[idx]) + rng.uniform(-6.0, 6.0)
+    dip = rng.uniform(0.14, 0.28)
+    f_inst = f0 * (1.0 - dip * np.exp(-((t - t_peak) / (dur * 0.28)) ** 2))
+    phase = 2.0 * np.pi * np.cumsum(f_inst) / SAMPLE_RATE
+
+    hum = env * (
+        np.sin(phase)
+        + 0.30 * np.sin(phase * 0.5)
+        + 0.22 * np.sin(phase * 2.0)
+    )
+    hum /= max(1e-6, np.max(np.abs(hum)) / 0.42)
+    return np.stack([hum, hum], axis=-1)
+
+
+def synth_hull_debris_tick(rng: np.random.Generator, idx: int) -> np.ndarray:
+    """Ultra-short dry broadband grit tick (rain/hail on canopy, zero ringing sine)."""
+    dur = float(np.linspace(0.025, 0.055, 5)[idx])
+    n = max(512, int(round(dur * SAMPLE_RATE)))
+    t = np.arange(n) / SAMPLE_RATE
+    tau = float(np.linspace(0.0012, 0.0042, 5)[idx])
+    f_mid = float(np.linspace(1300.0, 4800.0, 5)[idx]) + rng.uniform(-180.0, 180.0)
+    tick = _bandpassed_noise(rng, n, f_mid, f_mid * 0.48)
+    tick *= (1.0 - np.exp(-t / 0.00018)) * np.exp(-t / tau)
+    tick *= np.clip((dur - t) / 0.005, 0.0, 1.0)
+    tick /= max(1e-6, np.max(np.abs(tick)) / 0.55)
+    return np.stack([tick, tick], axis=-1)
+
+
+def synth_hull_debris_clack(rng: np.random.Generator, idx: int) -> np.ndarray:
+    """Dry gravel/ice hull clack: sharp broadband crack + heavily damped hull knock."""
+    dur = float(np.linspace(0.055, 0.110, 4)[idx])
+    n = max(1024, int(round(dur * SAMPLE_RATE)))
+    t = np.arange(n) / SAMPLE_RATE
+    tau_c = float(np.linspace(0.004, 0.010, 4)[idx])
+    tau_k = float(np.linspace(0.008, 0.016, 4)[idx])
+    f_knock = float(np.linspace(130.0, 280.0, 4)[idx]) + rng.uniform(-10.0, 10.0)
+    f_crack = float(np.linspace(550.0, 1900.0, 4)[idx]) + rng.uniform(-80.0, 80.0)
+
+    crack = _bandpassed_noise(rng, n, f_crack, 500.0) * np.exp(-t / tau_c)
+    knock = np.sin(2.0 * np.pi * f_knock * t) * np.exp(-t / tau_k) * 0.55
+    clack = (1.0 - np.exp(-t / 0.00025)) * (crack + knock)
+    clack *= np.clip((dur - t) / 0.008, 0.0, 1.0)
+    clack /= max(1e-6, np.max(np.abs(clack)) / 0.60)
+    return np.stack([clack, clack], axis=-1)
+
+
+def synth_hull_debris_thud(rng: np.random.Generator, idx: int) -> np.ndarray:
+    """Heavier pebble/rock hull slam: low-passed impact noise + damped metal thump."""
+    dur = float(np.linspace(0.110, 0.210, 3)[idx])
+    n = max(2048, int(round(dur * SAMPLE_RATE)))
+    t = np.arange(n) / SAMPLE_RATE
+    tau_t = float(np.linspace(0.020, 0.038, 3)[idx])
+    f_thud = float(np.linspace(68.0, 125.0, 3)[idx]) + rng.uniform(-5.0, 5.0)
+    f_noise = float(np.linspace(90.0, 250.0, 3)[idx])
+
+    noise_hit = _bandpassed_noise(rng, n, f_noise, 105.0) * np.exp(-t / (tau_t * 0.72))
+    body_thud = np.sin(2.0 * np.pi * f_thud * t) * np.exp(-t / tau_t) * 0.78
+    slam = (1.0 - np.exp(-t / 0.0004)) * (noise_hit + body_thud)
+    slam *= np.clip((dur - t) / 0.014, 0.0, 1.0)
+    slam /= max(1e-6, np.max(np.abs(slam)) / 0.64)
+    return np.stack([slam, slam], axis=-1)
 
 
 def synth_creak_stress(rng: np.random.Generator) -> np.ndarray:
@@ -278,10 +339,17 @@ def main() -> None:
         "hull_rain_canopy.ogg": synth_rain_canopy(rng),
         "hull_sand_ash.ogg": synth_sand_ash(rng),
         "hull_reentry_roar.ogg": synth_reentry_roar(rng),
-        "hull_ring_debris.ogg": synth_ring_debris(rng),
         "hull_creak_stress.ogg": synth_creak_stress(rng),
         "hangar_hydraulics.ogg": synth_hangar_hydraulics(rng),
     }
+    for i in range(6):
+        assets[f"shield_debris_gulp_{i + 1}.ogg"] = synth_shield_debris_gulp(rng, i)
+    for i in range(5):
+        assets[f"hull_debris_tick_{i + 1}.ogg"] = synth_hull_debris_tick(rng, i)
+    for i in range(4):
+        assets[f"hull_debris_clack_{i + 1}.ogg"] = synth_hull_debris_clack(rng, i)
+    for i in range(3):
+        assets[f"hull_debris_thud_{i + 1}.ogg"] = synth_hull_debris_thud(rng, i)
 
     for fname, buf in assets.items():
         out_path = OUT_DIR / fname

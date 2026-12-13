@@ -34,6 +34,7 @@ const struct EnumItem ENUM_PhysicsObjectType[] = {
 	{ "STAR", int(ObjectType::STAR) },
 	{ "CARGOBODY", int(ObjectType::CARGOBODY) },
 	{ "MISSILE", int(ObjectType::MISSILE) },
+	{ "BELTCLUSTER", int(ObjectType::BELTCLUSTER) },
 	{ 0, 0 },
 };
 

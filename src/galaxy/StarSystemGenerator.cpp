@@ -2,6 +2,7 @@
 // Licensed under the terms of the GPL v3. See licenses/GPL-3.txt
 
 #include "StarSystemGenerator.h"
+#include "galaxy/AsteroidBelt.h"
 
 #include "AtmosphereParameters.h"
 #include "Factions.h"
@@ -2427,6 +2428,8 @@ bool PopulateStarSystemGenerator::Apply(Random &rng, RefCountedPtr<Galaxy> galax
 		SetEconType(system);
 		system->MakeShortDescription();
 	}
+
+	AsteroidBeltGen::GenerateForSystem(system.Get());
 
 	return true;
 }

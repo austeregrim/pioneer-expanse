@@ -73,6 +73,12 @@ inline double Smoothstep(double edge0, double edge1, double x)
 	return t * t * (3.0 - 2.0 * t);
 }
 
+inline double PositiveFmod(double x, double m)
+{
+	const double r = std::fmod(x, m);
+	return (r < 0.0) ? (r + m) : r;
+}
+
 struct CellOffset {
 	int64_t dx;
 	int64_t dz;
@@ -145,7 +151,9 @@ RingField::RingField(Planet *planet) :
 	m_axialRot(matrix3x3d::Identity),
 	m_baseSeed(1),
 	m_elapsedTime(0.0),
-	m_dustVerts(Graphics::ATTRIB_POSITION | Graphics::ATTRIB_DIFFUSE)
+	m_dustVerts(Graphics::ATTRIB_POSITION | Graphics::ATTRIB_DIFFUSE),
+	m_moteVerts(Graphics::ATTRIB_POSITION | Graphics::ATTRIB_DIFFUSE),
+	m_headlightVerts(Graphics::ATTRIB_POSITION | Graphics::ATTRIB_DIFFUSE)
 {
 	const SystemBody *sbody = m_planet->GetSystemBody();
 	if (sbody) {
@@ -167,7 +175,7 @@ FrameId RingField::GetOrbitalFrameId() const
 
 void RingField::InitGraphics(Graphics::Renderer *r, int quality, bool enhanced)
 {
-	const int subdivs = (quality >= 4) ? 2 : 1;
+	const int subdivs = (quality >= 2) ? 2 : 1;
 	const bool useNormalMap = (quality >= 2) && enhanced;
 
 	Graphics::MaterialDescriptor rockDesc;
@@ -180,7 +188,8 @@ void RingField::InitGraphics(Graphics::Renderer *r, int quality, bool enhanced)
 
 	Graphics::RenderStateDesc rockRsd;
 	for (int i = 0; i < NUM_VARIANTS; ++i) {
-		m_rockMeshes[i] = BuildRockMesh(r, m_baseSeed + uint32_t(i) * 7919U + 131U, subdivs, useNormalMap);
+		m_rockMeshes[i] = BuildRockMesh(r, m_baseSeed + uint32_t(i) * 7919U + 131U, i, subdivs, useNormalMap);
+		m_iceMeshes[i] = BuildIceMesh(r, m_baseSeed + uint32_t(i) * 104729U + 4099U, subdivs, useNormalMap);
 	}
 	Graphics::VertexFormatDesc vtxFormat = m_rockMeshes[0]->GetFormat();
 	size_t ai = vtxFormat.GetNumAttribs();
@@ -191,14 +200,26 @@ void RingField::InitGraphics(Graphics::Renderer *r, int quality, bool enhanced)
 
 	m_rockMaterial.reset(r->CreateMaterial("rock_instanced", rockDesc, rockRsd, vtxFormat));
 	m_rockMaterial->diffuse = Color::WHITE;
-	m_rockMaterial->specular = Color(36, 36, 40, 255);
-	m_rockMaterial->shininess = 10.0f;
+	m_rockMaterial->specular = Color(22, 22, 24, 255);
+	m_rockMaterial->shininess = 6.0f;
 	m_rockMaterial->SetPushConstant("rockLightScale"_hash, Color4f(1.0f, 1.0f, 1.0f, 1.0f));
 	if (useNormalMap) {
 		m_rockMaterial->SetTexture("diffuse"_hash,
 			Graphics::TextureBuilder::Model("textures/rock_diffuse.png").GetOrCreateTexture(r, "model"));
 		m_rockMaterial->SetTexture("normal"_hash,
 			Graphics::TextureBuilder::Normal("textures/rock_normal.png").GetOrCreateTexture(r, "model"));
+	}
+
+	m_iceMaterial.reset(r->CreateMaterial("rock_instanced", rockDesc, rockRsd, vtxFormat));
+	m_iceMaterial->diffuse = Color::WHITE;
+	m_iceMaterial->specular = Color(215, 236, 255, 255);
+	m_iceMaterial->shininess = 112.0f;
+	m_iceMaterial->SetPushConstant("rockLightScale"_hash, Color4f(1.0f, 1.0f, 1.0f, 1.0f));
+	if (useNormalMap) {
+		m_iceMaterial->SetTexture("diffuse"_hash,
+			Graphics::TextureBuilder::Model("textures/ice_diffuse.png").GetOrCreateTexture(r, "model"));
+		m_iceMaterial->SetTexture("normal"_hash,
+			Graphics::TextureBuilder::Normal("textures/ice_normal.png").GetOrCreateTexture(r, "model"));
 	}
 	m_builtQuality = quality;
 	m_builtEnhanced = enhanced;
@@ -214,9 +235,22 @@ void RingField::InitGraphics(Graphics::Renderer *r, int quality, bool enhanced)
 		auto dustVfmt = Graphics::VertexFormatDesc::FromAttribSet(Graphics::ATTRIB_POSITION | Graphics::ATTRIB_DIFFUSE);
 		m_dustMaterial.reset(r->CreateMaterial("vtxColor", dustDesc, dustRsd, dustVfmt));
 	}
+
+	if (!m_headlightDustMaterial) {
+		Graphics::MaterialDescriptor hlDesc;
+		Graphics::RenderStateDesc hlRsd;
+		hlRsd.blendMode = Graphics::BLEND_ALPHA_ONE;
+		hlRsd.depthTest = true;
+		hlRsd.depthWrite = false;
+		hlRsd.cullMode = Graphics::CULL_NONE;
+		hlRsd.primitiveType = Graphics::TRIANGLES;
+
+		auto hlVfmt = Graphics::VertexFormatDesc::FromAttribSet(Graphics::ATTRIB_POSITION | Graphics::ATTRIB_DIFFUSE);
+		m_headlightDustMaterial.reset(r->CreateMaterial("vtxColor", hlDesc, hlRsd, hlVfmt));
+	}
 }
 
-std::unique_ptr<Graphics::MeshObject> RingField::BuildRockMesh(Graphics::Renderer *r, uint32_t seed, int subdivs, bool withTangents) const
+std::unique_ptr<Graphics::MeshObject> RingField::BuildRockMesh(Graphics::Renderer *r, uint32_t seed, int variantIdx, int subdivs, bool withTangents) const
 {
 	Random rng(seed);
 	const float phi = (1.0f + std::sqrt(5.0f)) * 0.5f;
@@ -268,24 +302,41 @@ std::unique_ptr<Graphics::MeshObject> RingField::BuildRockMesh(Graphics::Rendere
 	}
 
 	const vector3d noiseOff(rng.Double(0.0, 256.0), rng.Double(0.0, 256.0), rng.Double(0.0, 256.0));
-	const vector3f axisScale(
-		float(rng.Double(0.72, 1.24)),
-		float(rng.Double(0.66, 1.12)),
-		float(rng.Double(0.74, 1.26)));
+	// Eroded, rounded boulder silhouettes (including ball-shaped cobbles, smooth ovoids, and rounded oblongs)
+	vector3f axisScale;
+	const int shapeRoll = variantIdx % 8;
+	if (shapeRoll < 4) {
+		axisScale = vector3f(float(rng.Double(0.90, 1.12)), float(rng.Double(0.86, 1.06)), float(rng.Double(0.88, 1.10)));
+	} else if (shapeRoll < 6) {
+		axisScale = vector3f(float(rng.Double(1.12, 1.34)), float(rng.Double(0.78, 0.96)), float(rng.Double(0.86, 1.06)));
+	} else {
+		axisScale = vector3f(float(rng.Double(1.30, 1.48)), float(rng.Double(0.72, 0.88)), float(rng.Double(0.80, 0.96)));
+	}
+
+	std::array<vector3d, 3> craterDirs;
+	for (int c = 0; c < 3; ++c) {
+		craterDirs[c] = vector3d(rng.Double(-1.0, 1.0), rng.Double(-1.0, 1.0), rng.Double(-1.0, 1.0)).NormalizedSafe();
+	}
 
 	std::vector<uint8_t> vertShade(verts.size());
 	for (size_t i = 0; i < verts.size(); ++i) {
-		const vector3d p = vector3d(verts[i]) * 2.1 + noiseOff;
-		const double disp = 1.0 +
-			0.30 * noise(p) +
-			0.14 * noise(p * 2.4);
+		const vector3d dir = vector3d(verts[i]);
+		const vector3d p = dir * 1.1 + noiseOff;
+		double disp = 1.0 + 0.14 * noise(p) + 0.045 * noise(p * 1.8);
+		for (int c = 0; c < 3; ++c) {
+			const double ang = std::acos(Clamp(dir.Dot(craterDirs[c]), -1.0, 1.0));
+			const double u = ang / 0.38;
+			if (u < 1.0) {
+				disp -= 0.11 * std::pow(1.0 - u * u, 1.5);
+			}
+		}
 		vector3f sculpted(
 			verts[i].x * axisScale.x * float(disp),
 			verts[i].y * axisScale.y * float(disp),
 			verts[i].z * axisScale.z * float(disp));
 		verts[i] = sculpted;
 
-		const int shade = Clamp(int(215.0 + 42.0 * noise(p * 1.7)), 145, 255);
+		const int shade = Clamp(int(210.0 + 38.0 * noise(p * 1.4)), 145, 255);
 		vertShade[i] = uint8_t(shade);
 	}
 
@@ -305,7 +356,7 @@ std::unique_ptr<Graphics::MeshObject> RingField::BuildRockMesh(Graphics::Rendere
 	Graphics::VertexArray va(attribs);
 
 	auto projectTriUV = [](const vector3f &v, int domAxis) -> vector2f {
-		constexpr float UV_SCALE = 0.55f;
+		constexpr float UV_SCALE = 1.6f;
 		if (domAxis == 0)
 			return vector2f(v.z, v.y) * UV_SCALE;
 		if (domAxis == 1)
@@ -359,6 +410,178 @@ std::unique_ptr<Graphics::MeshObject> RingField::BuildRockMesh(Graphics::Rendere
 			indices.push_back(uint16_t(t.a));
 			indices.push_back(uint16_t(t.b));
 			indices.push_back(uint16_t(t.c));
+		}
+	}
+
+	Graphics::IndexBuffer *idxBuf = r->CreateIndexBuffer(Uint32(indices.size()), Graphics::BUFFER_USAGE_STATIC, Graphics::INDEX_BUFFER_16BIT);
+	Uint16 *idxPtr = idxBuf->Map16(Graphics::BUFFER_MAP_WRITE);
+	std::copy(indices.begin(), indices.end(), idxPtr);
+	idxBuf->Unmap();
+
+	return std::unique_ptr<Graphics::MeshObject>(r->CreateMeshObjectFromArray(&va, idxBuf));
+}
+
+std::unique_ptr<Graphics::MeshObject> RingField::BuildIceMesh(Graphics::Renderer *r, uint32_t seed, int subdivs, bool withTangents) const
+{
+	Random rng(seed);
+	const float phi = (1.0f + std::sqrt(5.0f)) * 0.5f;
+
+	std::vector<vector3f> verts = {
+		vector3f(-1, phi, 0).Normalized(), vector3f(1, phi, 0).Normalized(),
+		vector3f(-1, -phi, 0).Normalized(), vector3f(1, -phi, 0).Normalized(),
+		vector3f(0, -1, phi).Normalized(), vector3f(0, 1, phi).Normalized(),
+		vector3f(0, -1, -phi).Normalized(), vector3f(0, 1, -phi).Normalized(),
+		vector3f(phi, 0, -1).Normalized(), vector3f(phi, 0, 1).Normalized(),
+		vector3f(-phi, 0, -1).Normalized(), vector3f(-phi, 0, 1).Normalized()
+	};
+
+	std::vector<IcoTri> tris = {
+		{ 0, 11, 5 }, { 0, 5, 1 }, { 0, 1, 7 }, { 0, 7, 10 }, { 0, 10, 11 },
+		{ 1, 5, 9 }, { 5, 11, 4 }, { 11, 10, 2 }, { 10, 7, 6 }, { 7, 1, 8 },
+		{ 3, 9, 4 }, { 3, 4, 2 }, { 3, 2, 6 }, { 3, 6, 8 }, { 3, 8, 9 },
+		{ 4, 9, 5 }, { 2, 4, 11 }, { 6, 2, 10 }, { 8, 6, 7 }, { 9, 8, 1 }
+	};
+
+	auto midpoint = [&](int i1, int i2, std::unordered_map<uint64_t, int> &cache) -> int {
+		const uint32_t lo = std::min(i1, i2);
+		const uint32_t hi = std::max(i1, i2);
+		const uint64_t key = (uint64_t(lo) << 32) | hi;
+		auto it = cache.find(key);
+		if (it != cache.end())
+			return it->second;
+		vector3f mid = (verts[i1] + verts[i2]).Normalized();
+		int idx = int(verts.size());
+		verts.push_back(mid);
+		cache.emplace(key, idx);
+		return idx;
+	};
+
+	for (int s = 0; s < subdivs; ++s) {
+		std::unordered_map<uint64_t, int> cache;
+		std::vector<IcoTri> nextTris;
+		nextTris.reserve(tris.size() * 4);
+		for (const IcoTri &t : tris) {
+			int ab = midpoint(t.a, t.b, cache);
+			int bc = midpoint(t.b, t.c, cache);
+			int ca = midpoint(t.c, t.a, cache);
+			nextTris.push_back({ t.a, ab, ca });
+			nextTris.push_back({ t.b, bc, ab });
+			nextTris.push_back({ t.c, ca, bc });
+			nextTris.push_back({ ab, bc, ca });
+		}
+		tris.swap(nextTris);
+	}
+
+	const vector3d dustOff(rng.Double(0.0, 256.0), rng.Double(0.0, 256.0), rng.Double(0.0, 256.0));
+	const vector3f axisScale(
+		float(rng.Double(0.84, 1.24)),
+		float(rng.Double(0.76, 1.14)),
+		float(rng.Double(0.84, 1.22)));
+
+	struct CleavePlane {
+		vector3d n;
+		double d;
+	};
+	std::array<CleavePlane, 12> planes;
+	for (size_t k = 0; k < planes.size(); ++k) {
+		planes[k].n = vector3d(rng.Double(-1.0, 1.0), rng.Double(-1.0, 1.0), rng.Double(-1.0, 1.0)).NormalizedSafe();
+		planes[k].d = rng.Double(0.74, 0.96);
+	}
+
+	auto smoothstep = [](double e0, double e1, double x) {
+		const double t = Clamp((x - e0) / (e1 - e0), 0.0, 1.0);
+		return t * t * (3.0 - 2.0 * t);
+	};
+
+	std::vector<double> dustMasks(verts.size(), 0.0);
+	std::vector<Color> vertCol(verts.size());
+	for (size_t i = 0; i < verts.size(); ++i) {
+		const vector3d dir = vector3d(verts[i]);
+		double rFaceted = 1.25;
+		for (const CleavePlane &pl : planes) {
+			const double nd = dir.Dot(pl.n);
+			if (nd > 0.12)
+				rFaceted = std::min(rFaceted, pl.d / nd);
+		}
+		rFaceted = Clamp(rFaceted, 0.65, 1.18);
+
+		const double rRoundedDusty = 0.92 + 0.10 * noise(dir * 1.15 + dustOff);
+		const double dustMask = smoothstep(-0.12, 0.35, noise(dir * 1.05 + dustOff));
+		dustMasks[i] = dustMask;
+
+		const double disp = rFaceted * (1.0 - dustMask) + rRoundedDusty * dustMask;
+		verts[i] = vector3f(
+			verts[i].x * axisScale.x * float(disp),
+			verts[i].y * axisScale.y * float(disp),
+			verts[i].z * axisScale.z * float(disp));
+
+		const uint8_t cr = uint8_t(Clamp(int(222.0 + 14.0 * dustMask), 185, 250));
+		const uint8_t cg = uint8_t(Clamp(int(236.0 + 4.0 * dustMask), 195, 252));
+		const uint8_t cb = uint8_t(Clamp(int(250.0 - 14.0 * dustMask), 205, 255));
+		const uint8_t glossA = uint8_t(Clamp(int(std::round((1.0 - dustMask) * 255.0)), 18, 255));
+		vertCol[i] = Color(cr, cg, cb, glossA);
+	}
+
+	std::vector<vector3f> smoothNorms(verts.size(), vector3f(0.0f));
+	for (const IcoTri &t : tris) {
+		const vector3f faceN = (verts[t.b] - verts[t.a]).Cross(verts[t.c] - verts[t.a]);
+		smoothNorms[t.a] += faceN;
+		smoothNorms[t.b] += faceN;
+		smoothNorms[t.c] += faceN;
+	}
+	for (vector3f &n : smoothNorms)
+		n = n.NormalizedSafe();
+
+	const Graphics::AttributeSet attribs = withTangents
+		? (Graphics::ATTRIB_POSITION | Graphics::ATTRIB_NORMAL | Graphics::ATTRIB_DIFFUSE | Graphics::ATTRIB_UV0 | Graphics::ATTRIB_TANGENT)
+		: (Graphics::ATTRIB_POSITION | Graphics::ATTRIB_NORMAL | Graphics::ATTRIB_DIFFUSE);
+	Graphics::VertexArray va(attribs);
+
+	auto projectTriUV = [](const vector3f &v, int domAxis) -> vector2f {
+		constexpr float UV_SCALE = 1.6f;
+		if (domAxis == 0)
+			return vector2f(v.z, v.y) * UV_SCALE;
+		if (domAxis == 1)
+			return vector2f(v.x, v.z) * UV_SCALE;
+		return vector2f(v.x, v.y) * UV_SCALE;
+	};
+
+	std::vector<uint16_t> indices;
+	indices.reserve(tris.size() * 3);
+
+	for (const IcoTri &t : tris) {
+		const vector3f &v0 = verts[t.a];
+		const vector3f &v1 = verts[t.b];
+		const vector3f &v2 = verts[t.c];
+		const vector3f faceNormal = (v1 - v0).Cross(v2 - v0).NormalizedSafe();
+
+		const float ax = std::abs(faceNormal.x), ay = std::abs(faceNormal.y), az = std::abs(faceNormal.z);
+		int domAxis = 2;
+		vector3f tAxis(1.0f, 0.0f, 0.0f);
+		if (ax >= ay && ax >= az) {
+			domAxis = 0;
+			tAxis = vector3f(0.0f, 0.0f, 1.0f);
+		} else if (ay >= ax && ay >= az) {
+			domAxis = 1;
+			tAxis = vector3f(1.0f, 0.0f, 0.0f);
+		}
+
+		const int triVerts[3] = { t.a, t.b, t.c };
+		for (int k = 0; k < 3; ++k) {
+			const int vIdx = triVerts[k];
+			const double dm = dustMasks[vIdx];
+			const float faceWeight = (dm < 0.45) ? float(1.0 - dm * 1.4) : 0.0f;
+			const vector3f nrm = (faceNormal * faceWeight + smoothNorms[vIdx] * (1.0f - faceWeight)).NormalizedSafe();
+			const uint16_t mapped = uint16_t(va.GetNumVerts());
+			if (withTangents) {
+				vector3f tang = (tAxis - nrm * nrm.Dot(tAxis)).NormalizedSafe();
+				if (tang.LengthSqr() < 0.01f)
+					tang = vector3f(0.0f, 1.0f, 0.0f);
+				va.Add(verts[vIdx], vertCol[vIdx], nrm, projectTriUV(verts[vIdx], domAxis), tang);
+			} else {
+				va.Add(verts[vIdx], vertCol[vIdx], nrm);
+			}
+			indices.push_back(mapped);
 		}
 	}
 
@@ -457,10 +680,10 @@ void RingField::GatherCellRocks(int64_t gx, int64_t gz, double cellSize, RockTie
 		double scaleBase, scaleExp, scaleRange;
 	};
 	static constexpr TierParams kTierParams[] = {
-		{ 0xB1C200U, 3000U, 4.8, 1.8, 8.5, 1.4, 1.8, 10.5 },  // MICRO
-		{ 0xF1E1D0U, 0U, 4.8, 2.0, 8.5, 3.0, 1.7, 38.0 },     // FINE
-		{ 0xC0A5E2U, 1000U, 6.0, 2.5, 10.0, 12.0, 1.5, 54.0 }, // COARSE
-		{ 0xFA4B00U, 2000U, 5.5, 2.0, 9.0, 24.0, 1.4, 64.0 }  // FAR
+		{ 0xB1C200U, 3000U, 5.2, 1.8, 9.0, 0.9, 1.9, 10.6 },  // MICRO
+		{ 0xF1E1D0U, 0U, 4.8, 2.0, 8.5, 2.5, 1.75, 41.5 },    // FINE
+		{ 0xC0A5E2U, 1000U, 6.0, 2.5, 10.0, 14.0, 1.55, 72.0 }, // COARSE
+		{ 0xFA4B00U, 2000U, 5.5, 2.0, 9.0, 28.0, 1.45, 117.0 }  // FAR
 	};
 	const TierParams &tp = kTierParams[static_cast<size_t>(tier)];
 
@@ -510,6 +733,7 @@ void RingField::GatherCellRocks(int64_t gx, int64_t gz, double cellSize, RockTie
 		inst.color = ComputeRockColor(rockBand, rockId);
 		inst.variant = uint8_t(HashCell(gx, gz, uint32_t(rockId), 7U) % uint64_t(NUM_VARIANTS));
 		inst.tier = tier;
+		inst.isIcy = (rockBand.composition == RingComposition::ICE_WATER || rockBand.composition == RingComposition::ICE_AMMONIA_METHANE);
 		out.push_back(inst);
 	}
 }
@@ -841,10 +1065,12 @@ void RingField::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, const 
 	gatherTier(RockTier::MICRO, CELL_MICRO, 11, 0.0, 0.0, 320.0, 1150.0, 12.0, proxFactor, budgetMicro);
 	gatherTier(RockTier::FINE, CELL_FINE, 20, 0.0, 0.0, 1800.0, 4200.0, 42.0, 1.0, budgetFine);
 	gatherTier(RockTier::COARSE, CELL_COARSE, 19, 0.0, 0.0, 5500.0, 16000.0, 68.0, 1.0, budgetCoarse);
-	gatherTier(RockTier::FAR, CELL_FAR, 16, 9000.0, 13500.0, 14000.0, 33000.0, 90.0, 1.0, budgetFar);
+	gatherTier(RockTier::FAR, CELL_FAR, 16, 9000.0, 13500.0, 14000.0, 33000.0, 148.0, 1.0, budgetFar);
 
-	// Bucket boulders by mesh variant and issue at most NUM_VARIANTS instanced draw calls.
+	// Bucket boulders by mesh variant (rock vs ice) and issue instanced draw calls.
 	for (auto &b : m_variantBuckets)
+		b.clear();
+	for (auto &b : m_iceVariantBuckets)
 		b.clear();
 
 	const matrix3x3d viewSpinInvR = viewTran.GetOrient() * spinMatrix * matrix3x3d::Scale(invPlanetRadius);
@@ -872,15 +1098,20 @@ void RingField::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, const 
 		gpu.diffuse = inst.color.ToColor4f();
 		gpu.emissive = Color4f(0.0f, 0.0f, 0.0f, 1.0f);
 
-		m_variantBuckets[inst.variant].push_back(gpu);
+		if (inst.isIcy)
+			m_iceVariantBuckets[inst.variant].push_back(gpu);
+		else
+			m_variantBuckets[inst.variant].push_back(gpu);
 	}
 
 	const uint32_t totalInstances = uint32_t(visibleRocks.size());
 	if (totalInstances > 0) {
 		Graphics::BufferBinding<Graphics::VertexBuffer> ib = r->CreateTempVertexBuffer(totalInstances, sizeof(RockInstanceGPU));
 		RockInstanceGPU *dst = ib.buffer->MapRange<RockInstanceGPU>(ib, Graphics::BUFFER_MAP_WRITE);
-		uint32_t offsets[NUM_VARIANTS] = {};
-		uint32_t counts[NUM_VARIANTS] = {};
+		uint32_t rockOffsets[NUM_VARIANTS] = {};
+		uint32_t rockCounts[NUM_VARIANTS] = {};
+		uint32_t iceOffsets[NUM_VARIANTS] = {};
+		uint32_t iceCounts[NUM_VARIANTS] = {};
 		uint32_t cursor = 0;
 
 		if (dst) {
@@ -888,10 +1119,19 @@ void RingField::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, const 
 				const auto &bucket = m_variantBuckets[v];
 				if (bucket.empty())
 					continue;
-				offsets[v] = cursor;
-				counts[v] = uint32_t(bucket.size());
+				rockOffsets[v] = cursor;
+				rockCounts[v] = uint32_t(bucket.size());
 				std::copy(bucket.begin(), bucket.end(), dst + cursor);
-				cursor += counts[v];
+				cursor += rockCounts[v];
+			}
+			for (int v = 0; v < NUM_VARIANTS; ++v) {
+				const auto &bucket = m_iceVariantBuckets[v];
+				if (bucket.empty())
+					continue;
+				iceOffsets[v] = cursor;
+				iceCounts[v] = uint32_t(bucket.size());
+				std::copy(bucket.begin(), bucket.end(), dst + cursor);
+				cursor += iceCounts[v];
 			}
 			ib.buffer->UnmapRange(false);
 		}
@@ -900,15 +1140,28 @@ void RingField::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, const 
 			r->SetTransform(matrix4x4f::Identity);
 			m_rockMaterial->SetPushConstant("rockLightScale"_hash, Color4f(1.0f, 1.0f, 1.0f, 1.0f));
 			for (int v = 0; v < NUM_VARIANTS; ++v) {
-				if (counts[v] == 0)
+				if (rockCounts[v] == 0)
 					continue;
-				Graphics::BufferBinding<Graphics::VertexBuffer> slice{ ib.buffer, ib.offset + offsets[v], counts[v] };
+				Graphics::BufferBinding<Graphics::VertexBuffer> slice{ ib.buffer, ib.offset + rockOffsets[v], rockCounts[v] };
 				const Graphics::BufferBinding<Graphics::VertexBuffer> vtxBindings[2] = {
 					{ m_rockMeshes[v]->GetVertexBuffer() },
 					slice
 				};
 				Graphics::IndexBuffer *idxBuf = m_rockMeshes[v]->GetIndexBuffer();
-				r->Draw({ vtxBindings, 2 }, idxBuf, m_rockMaterial.get(), idxBuf->GetIndexCount(), counts[v]);
+				r->Draw({ vtxBindings, 2 }, idxBuf, m_rockMaterial.get(), idxBuf->GetIndexCount(), rockCounts[v]);
+			}
+
+			m_iceMaterial->SetPushConstant("rockLightScale"_hash, Color4f(1.0f, 1.0f, 1.0f, 1.0f));
+			for (int v = 0; v < NUM_VARIANTS; ++v) {
+				if (iceCounts[v] == 0)
+					continue;
+				Graphics::BufferBinding<Graphics::VertexBuffer> slice{ ib.buffer, ib.offset + iceOffsets[v], iceCounts[v] };
+				const Graphics::BufferBinding<Graphics::VertexBuffer> vtxBindings[2] = {
+					{ m_iceMeshes[v]->GetVertexBuffer() },
+					slice
+				};
+				Graphics::IndexBuffer *idxBuf = m_iceMeshes[v]->GetIndexBuffer();
+				r->Draw({ vtxBindings, 2 }, idxBuf, m_iceMaterial.get(), idxBuf->GetIndexCount(), iceCounts[v]);
 			}
 		}
 	}
@@ -923,8 +1176,6 @@ void RingField::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, const 
 		for (int64_t dz = -dustRange; dz <= dustRange; ++dz) {
 			for (int64_t dx = -dustRange; dx <= dustRange; ++dx) {
 				uint64_t st = HashCell(cx + dx, cz + dz, m_baseSeed, 0xD057ULL);
-				if (NextRand01(st) > 0.72)
-					continue;
 
 				const double px = (double(cx + dx) + 0.15 + 0.70 * NextRand01(st)) * dustCell;
 				const double pz = (double(cz + dz) + 0.15 + 0.70 * NextRand01(st)) * dustCell;
@@ -932,6 +1183,10 @@ void RingField::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, const 
 
 				RingBand band;
 				if (!rings.TryGetBandAtRadius(rDust / m_planetRadius, band))
+					continue;
+
+				const bool bandIcy = (band.composition == RingComposition::ICE_WATER || band.composition == RingComposition::ICE_AMMONIA_METHANE);
+				if (NextRand01(st) > 0.48)
 					continue;
 
 				const double py = (NextRand01(st) * 2.0 - 1.0) * std::max(45.0, band.thickness.ToDouble() * 1.4);
@@ -945,42 +1200,435 @@ void RingField::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, const 
 					continue;
 
 				const double distFade = Clamp((camDist - 160.0) / 380.0, 0.0, 1.0) * Clamp((5200.0 - camDist) / 1400.0, 0.0, 1.0);
-				const int alpha = Clamp(int(30.0 * band.opticalDepth.ToDouble() * distFade), 0, 40);
+				const double maxAlpha = 28.0;
+				const double baseAlpha = bandIcy ? 22.0 : 26.0;
+				const int alpha = Clamp(int(baseAlpha * band.opticalDepth.ToDouble() * distFade), 0, int(maxAlpha));
 				if (alpha <= 2)
 					continue;
 
-				const float halfSize = float((420.0 + 480.0 * NextRand01(st)) * viewScale);
+				const float radius = float((420.0 + 480.0 * NextRand01(st)) * viewScale);
 				const vector3f center(float(pViewD.x), float(pViewD.y), float(pViewD.z));
-				const Color colCenter(band.baseColor.r, band.baseColor.g, band.baseColor.b, uint8_t(alpha));
-				const Color colEdge(band.baseColor.r, band.baseColor.g, band.baseColor.b, 0);
+				Color colCenter;
+				if (bandIcy) {
+					colCenter = Color(band.baseColor.r, band.baseColor.g, band.baseColor.b, uint8_t(alpha));
+				} else {
+					const double dirt = 0.62 + 0.38 * NextRand01(st);
+					colCenter = Color(
+						uint8_t(Clamp(int(band.baseColor.r * dirt), 45, 230)),
+						uint8_t(Clamp(int(band.baseColor.g * dirt * 0.92), 40, 210)),
+						uint8_t(Clamp(int(band.baseColor.b * dirt * 0.84), 35, 190)),
+						uint8_t(alpha));
+				}
+				const Color colEdge(colCenter.r, colCenter.g, colCenter.b, 0);
 
-				const vector3f tl = center + vector3f(-halfSize, halfSize, 0.0f);
-				const vector3f tr = center + vector3f(halfSize, halfSize, 0.0f);
-				const vector3f br = center + vector3f(halfSize, -halfSize, 0.0f);
-				const vector3f bl = center + vector3f(-halfSize, -halfSize, 0.0f);
-
-				// 4 triangles forming a soft center-lit billboard diamond without harsh quad corners
-				m_dustVerts.Add(center, colCenter);
-				m_dustVerts.Add(tl, colEdge);
-				m_dustVerts.Add(tr, colEdge);
-
-				m_dustVerts.Add(center, colCenter);
-				m_dustVerts.Add(tr, colEdge);
-				m_dustVerts.Add(br, colEdge);
-
-				m_dustVerts.Add(center, colCenter);
-				m_dustVerts.Add(br, colEdge);
-				m_dustVerts.Add(bl, colEdge);
-
-				m_dustVerts.Add(center, colCenter);
-				m_dustVerts.Add(bl, colEdge);
-				m_dustVerts.Add(tl, colEdge);
+				// 8-segment circular disc (zero square/diamond corners)
+				constexpr int DUST_SEGS = 8;
+				for (int s = 0; s < DUST_SEGS; ++s) {
+					const float a0 = float(s) * (2.0f * float(M_PI) / float(DUST_SEGS));
+					const float a1 = float(s + 1) * (2.0f * float(M_PI) / float(DUST_SEGS));
+					const vector3f p0 = center + vector3f(std::cos(a0) * radius, std::sin(a0) * radius, 0.0f);
+					const vector3f p1 = center + vector3f(std::cos(a1) * radius, std::sin(a1) * radius, 0.0f);
+					m_dustVerts.Add(center, colCenter);
+					m_dustVerts.Add(p0, colEdge);
+					m_dustVerts.Add(p1, colEdge);
+				}
 			}
 		}
 
 		if (!m_dustVerts.IsEmpty()) {
 			r->SetTransform(matrix4x4f::Identity);
 			r->DrawBuffer(&m_dustVerts, m_dustMaterial.get());
+		}
+	}
+
+	// Pass 4: Near-field toroidal micro-particles: raining snow-dust & shattered ice shards at ice rings, dirty grit/regolith at rocky/metallic rings
+	if (camR >= minR - 2500.0 && camR <= maxR + 2500.0 && std::abs(camInRing.y) < std::max(4500.0, maxHalfThick * 8.0)) {
+		RingBand localBand;
+		const double rNorm = Clamp(camR / m_planetRadius, rings.minRadius.ToDouble(), rings.maxRadius.ToDouble());
+		bool hasBand = rings.TryGetBandAtRadius(rNorm, localBand);
+		if (!hasBand) {
+			if (!rings.bands.empty()) {
+				double bestDist = 1e30;
+				for (const RingBand &b : rings.bands) {
+					const double mid = 0.5 * (b.minRadius.ToDouble() + b.maxRadius.ToDouble());
+					const double d = std::abs(rNorm - mid);
+					if (d < bestDist) {
+						bestDist = d;
+						localBand = b;
+					}
+				}
+				hasBand = true;
+			} else {
+				localBand.composition = rings.composition;
+				localBand.baseColor = rings.baseColor;
+				hasBand = true;
+			}
+		}
+		if (hasBand) {
+			const bool isIcy = (localBand.composition == RingComposition::ICE_WATER || localBand.composition == RingComposition::ICE_AMMONIA_METHANE);
+			int moteCount = 1550;
+			if (ringQuality == 1) moteCount = 550;
+			else if (ringQuality == 2) moteCount = 1000;
+			else if (ringQuality == 4) moteCount = 2100;
+
+			m_moteVerts.Clear();
+			m_headlightVerts.Clear();
+			constexpr double BOX_SIZE = 260.0;
+			constexpr double HALF_BOX = BOX_SIZE * 0.5;
+			const vector3d driftVel = isIcy ? vector3d(1.6, -4.2, 0.9) : vector3d(0.6, -0.35, 0.4);
+			const vector3d driftOffset = driftVel * m_elapsedTime;
+			const matrix3x3d viewSpin = viewTran.GetOrient() * spinMatrix;
+
+			bool headlightActive = false;
+			bool headlightNearCam = true;
+			vector3d headOriginCam = vector3d::Zero;
+			vector3d headDirCam(0.0, 0.0, -1.0);
+			float headStrength = 0.0f;
+			if (Pi::game && Pi::player && !Pi::player->IsDead() && Pi::player->GetFlightState() == Ship::FLYING &&
+				(Pi::player->GetForwardLightsEnabled() || Pi::player->GetLandingLightsEnabled()) && pf) {
+				if (const Frame *sf = Frame::GetFrame(Pi::player->GetFrame())) {
+					matrix4x4d shipToCam = (viewTran * pf->GetInterpTransformRelTo(m_planet->GetFrame()));
+					// Fallback if player is in another frame: compute directly relative to planet frame
+					const matrix3x3d sfToP = sf->GetInterpOrientRelTo(m_planet->GetFrame());
+					matrix4x4d shipToPlanet = sfToP;
+					shipToPlanet.SetTranslate(sf->GetInterpPositionRelTo(m_planet->GetFrame()));
+					shipToPlanet = shipToPlanet * Pi::player->GetInterpMatrix();
+					shipToCam = viewTran * shipToPlanet;
+					// Convert from planet-radius units back to meters in camera space
+					matrix4x4d shipToCamM = shipToCam;
+					shipToCamM.SetTranslate((shipToCam.GetTranslate() * m_planetRadius) / std::max(1e-12, viewScale));
+					// Normalize orientation (viewTran only rotates, invPlanetRadius wasn't applied)
+					std::vector<Graphics::SpotLight> spotLights;
+					Pi::player->CollectSpotLights(shipToCamM, spotLights);
+					if (!spotLights.empty()) {
+						vector3d avgPos = vector3d::Zero;
+						vector3d avgDir = vector3d::Zero;
+						for (const Graphics::SpotLight &sl : spotLights) {
+							avgPos += vector3d(sl.position);
+							avgDir += vector3d(sl.direction).NormalizedSafe();
+						}
+						headOriginCam = avgPos / double(spotLights.size());
+						headDirCam = avgDir.NormalizedSafe();
+					} else {
+						headOriginCam = shipToCamM.GetTranslate();
+						headDirCam = (-shipToCamM.GetOrient().VectorZ()).NormalizedSafe();
+					}
+					if (headDirCam.LengthSqr() > 0.5) {
+						headlightActive = true;
+						headlightNearCam = (headOriginCam.LengthSqr() < 22.0 * 22.0);
+						headStrength = Pi::player->GetForwardLightsEnabled() ? 1.0f : 0.45f;
+					}
+				}
+			}
+
+			for (int i = 0; i < moteCount; ++i) {
+				uint64_t st = SplitMix64(uint64_t(m_baseSeed) ^ (uint64_t(i) * 0x9E3779B97F4A7C15ULL) ^ 0xA1B2C3D4ULL);
+				const double bx = NextRand01(st) * BOX_SIZE;
+				const double by = NextRand01(st) * BOX_SIZE;
+				const double bz = NextRand01(st) * BOX_SIZE;
+				const double ph = NextRand01(st) * (2.0 * M_PI);
+				const double freq = 1.1 + 2.5 * NextRand01(st);
+				const double kindRoll = NextRand01(st);
+				const double tone = NextRand01(st);
+
+				const vector3d flutter(
+					std::sin(m_elapsedTime * 1.1 + ph) * (isIcy ? 0.80 : 0.45),
+					std::cos(m_elapsedTime * 0.75 + ph * 1.2) * 0.30,
+					std::sin(m_elapsedTime * 0.95 + ph * 0.8) * (isIcy ? 0.80 : 0.45));
+
+				const vector3d relRing(
+					PositiveFmod(bx + driftOffset.x + flutter.x - camInRing.x, BOX_SIZE) - HALF_BOX,
+					PositiveFmod(by + driftOffset.y + flutter.y - camInRing.y, BOX_SIZE) - HALF_BOX,
+					PositiveFmod(bz + driftOffset.z + flutter.z - camInRing.z, BOX_SIZE) - HALF_BOX);
+
+				const double camDist = relRing.Length();
+				if (camDist < 4.0 || camDist > HALF_BOX)
+					continue;
+
+				const vector3d pView = (viewSpin * relRing) * invPlanetRadius;
+				if (pView.z > -3.0 * viewScale)
+					continue;
+
+				const double fade = Clamp((camDist - 4.0) / 8.0, 0.0, 1.0) * Clamp((HALF_BOX - camDist) / 28.0, 0.0, 1.0);
+				const vector3f center(float(pView.x), float(pView.y), float(pView.z));
+				const float spinAngle = float(ph + m_elapsedTime * (0.4 + 1.4 * NextRand01(st)));
+				const float skew = float(NextRand01(st) * 0.36 - 0.18);
+
+				double beamLit = 0.0;
+				if (headlightActive) {
+					const vector3d pCamM = pView / std::max(1e-12, viewScale);
+					const vector3d relSpot = pCamM - headOriginCam;
+					const double dSpot = relSpot.Length();
+					if (dSpot > 1.5 && dSpot < 130.0) {
+						const double cosAng = (relSpot / dSpot).Dot(headDirCam);
+						const double cone = Smoothstep(0.76, 0.95, cosAng);
+						const double atten = 1.0 / (1.0 + (dSpot / 55.0) * (dSpot / 55.0));
+						beamLit = cone * atten * double(headStrength);
+					}
+				}
+				auto applyBeam = [&](Color c) -> Color {
+					if (beamLit <= 0.01)
+						return c;
+					const double k = Clamp(beamLit * 0.85, 0.0, 0.92);
+					return Color(
+						uint8_t(Clamp(int(c.r + (255 - int(c.r)) * k), 0, 255)),
+						uint8_t(Clamp(int(c.g + (252 - int(c.g)) * k), 0, 255)),
+						uint8_t(Clamp(int(c.b + (246 - int(c.b)) * k), 0, 255)),
+						uint8_t(Clamp(int(c.a + 110.0 * beamLit), 0, 252)));
+				};
+
+				auto emitShard = [&](float len, float width, const Color &colBright, const Color &colBody, const Color &colTail) {
+					const float ca = std::cos(spinAngle), sa = std::sin(spinAngle);
+					const vector3f dir(ca, sa, 0.0f);
+					const vector3f perp(-sa, ca, 0.0f);
+					const vector3f tip = center + dir * (0.58f * len);
+					const vector3f wing1 = center + perp * (0.55f * width) + dir * (skew * len);
+					const vector3f tail = center - dir * (0.42f * len);
+					const vector3f wing2 = center - perp * (0.45f * width) - dir * (skew * 0.55f * len);
+					m_moteVerts.Add(tip, colBright); m_moteVerts.Add(wing1, colBright); m_moteVerts.Add(tail, colTail);
+					m_moteVerts.Add(tip, colBody); m_moteVerts.Add(tail, colTail); m_moteVerts.Add(wing2, colBody);
+				};
+
+				auto emitCircle = [&](float radius, const Color &colCenter, const Color &colEdge, int segs) {
+					for (int s = 0; s < segs; ++s) {
+						const float a0 = float(s) * (2.0f * float(M_PI) / float(segs));
+						const float a1 = float(s + 1) * (2.0f * float(M_PI) / float(segs));
+						const vector3f p0 = center + vector3f(std::cos(a0) * radius, std::sin(a0) * radius, 0.0f);
+						const vector3f p1 = center + vector3f(std::cos(a1) * radius, std::sin(a1) * radius, 0.0f);
+						m_moteVerts.Add(center, colCenter); m_moteVerts.Add(p0, colEdge); m_moteVerts.Add(p1, colEdge);
+					}
+				};
+
+				auto emitBokehCircle = [&](float radius, const Color &colInner, const Color &colRing, const Color &colEdge, int segs) {
+					const float rMid = radius * 0.74f;
+					for (int s = 0; s < segs; ++s) {
+						const float a0 = float(s) * (2.0f * float(M_PI) / float(segs));
+						const float a1 = float(s + 1) * (2.0f * float(M_PI) / float(segs));
+						const vector3f m0 = center + vector3f(std::cos(a0) * rMid, std::sin(a0) * rMid, 0.0f);
+						const vector3f m1 = center + vector3f(std::cos(a1) * rMid, std::sin(a1) * rMid, 0.0f);
+						const vector3f o0 = center + vector3f(std::cos(a0) * radius, std::sin(a0) * radius, 0.0f);
+						const vector3f o1 = center + vector3f(std::cos(a1) * radius, std::sin(a1) * radius, 0.0f);
+						m_moteVerts.Add(center, colInner); m_moteVerts.Add(m0, colRing); m_moteVerts.Add(m1, colRing);
+						m_moteVerts.Add(m0, colRing); m_moteVerts.Add(o0, colEdge); m_moteVerts.Add(o1, colEdge);
+						m_moteVerts.Add(m0, colRing); m_moteVerts.Add(o1, colEdge); m_moteVerts.Add(m1, colEdge);
+					}
+				};
+
+				if (isIcy) {
+					if (kindRoll < 0.62) {
+						// Shattered glass / broken ice crystal splinter
+						const float len = std::max(float(0.28 + 1.15 * NextRand01(st)), float(camDist * 0.0048)) * float(viewScale);
+						const float width = len * float(0.24 + 0.22 * NextRand01(st));
+						const double glint = std::pow(std::abs(std::sin(m_elapsedTime * freq * 1.9 + ph)), 5.0);
+						const int aBright = Clamp(int((130.0 + 120.0 * glint) * fade), 0, 250);
+						const int aBody = Clamp(int((75.0 + 90.0 * tone) * fade), 0, 175);
+						const int aTail = Clamp(int(aBody * 0.45), 0, 95);
+						if (aBright <= 3 && aBody <= 3)
+							continue;
+						const Color colBright = applyBeam(Color(uint8_t(225 + 30 * glint), uint8_t(242 + 13 * glint), 255, uint8_t(aBright)));
+						const Color colBody = applyBeam(Color(uint8_t(175 + 45 * tone), uint8_t(212 + 32 * tone), 255, uint8_t(aBody)));
+						const Color colTail = applyBeam(Color(155, 200, 245, uint8_t(aTail)));
+						emitShard(len, width, colBright, colBody, colTail);
+					} else if (kindRoll < 0.90) {
+						// Fine circular ice-dust fleck
+						const float r = std::max(float(0.05 + 0.14 * NextRand01(st)), float(camDist * 0.0018)) * float(viewScale);
+						const int a = Clamp(int((95.0 + 105.0 * tone) * fade), 0, 200);
+						if (a <= 3)
+							continue;
+						const Color colC = applyBeam(Color(uint8_t(212 + 40 * tone), uint8_t(232 + 23 * tone), 255, uint8_t(a)));
+						emitCircle(r, colC, Color(colC.r, colC.g, colC.b, 0), 8);
+					} else {
+						// Subtle out-of-focus circular lens bokeh disc
+						const float r = std::max(float(0.18 + 0.36 * NextRand01(st)), float(camDist * 0.0038)) * float(viewScale);
+						const int aRing = Clamp(int((34.0 + 34.0 * tone) * fade), 0, 68);
+						const int aIn = Clamp(int(aRing * 0.55), 0, 40);
+						if (aRing <= 3)
+							continue;
+						const uint8_t cr = uint8_t(200 + 40 * tone), cg = uint8_t(224 + 28 * tone);
+						const Color cIn = applyBeam(Color(cr, cg, 255, uint8_t(aIn)));
+						const Color cRing = applyBeam(Color(cr, cg, 255, uint8_t(aRing)));
+						emitBokehCircle(r, cIn, cRing, Color(cRing.r, cRing.g, cRing.b, 0), 10);
+					}
+				} else {
+					if (kindRoll < 0.65) {
+						// Irregular angular rocky/metallic grit sliver
+						const float len = std::max(float(0.18 + 0.65 * NextRand01(st)), float(camDist * 0.0034)) * float(viewScale);
+						const float width = len * float(0.28 + 0.24 * NextRand01(st));
+						const double glint = std::pow(std::abs(std::sin(m_elapsedTime * freq * 1.6 + ph)), 5.0);
+						const double shade = 0.48 + 0.52 * tone;
+						const int aBody = Clamp(int((85.0 + 95.0 * tone) * fade), 0, 185);
+						const int aBright = Clamp(int(aBody + 75.0 * glint * fade), 0, 235);
+						if (aBright <= 3 && aBody <= 3)
+							continue;
+						const uint8_t rCol = uint8_t(Clamp(int(localBand.baseColor.r * shade), 42, 225));
+						const uint8_t gCol = uint8_t(Clamp(int(localBand.baseColor.g * shade * 0.90), 36, 200));
+						const uint8_t bCol = uint8_t(Clamp(int(localBand.baseColor.b * shade * 0.82), 32, 185));
+						const Color colBright = applyBeam(Color(uint8_t(std::min(255, int(rCol) + 40)), uint8_t(std::min(255, int(gCol) + 35)), uint8_t(std::min(255, int(bCol) + 25)), uint8_t(aBright)));
+						const Color colBody = applyBeam(Color(rCol, gCol, bCol, uint8_t(aBody)));
+						const Color colTail = applyBeam(Color(rCol, gCol, bCol, uint8_t(aBody / 2)));
+						emitShard(len, width, colBright, colBody, colTail);
+					} else {
+						// Soft circular regolith dust mote
+						const float r = std::max(float(0.10 + 0.28 * NextRand01(st)), float(camDist * 0.0022)) * float(viewScale);
+						const int a = Clamp(int((42.0 + 48.0 * tone) * fade), 0, 96);
+						if (a <= 3)
+							continue;
+						const Color colC = applyBeam(Color(localBand.baseColor.r, localBand.baseColor.g, localBand.baseColor.b, uint8_t(a)));
+						emitCircle(r, colC, Color(colC.r, colC.g, colC.b, 0), 8);
+					}
+				}
+			}
+
+			// Dedicated Rosetta-style Two-Shell Additive Headlight Micro-Dust Snow Flood
+			if (headlightActive) {
+				const double compScale = isIcy ? 1.0 : 0.85;
+				const vector3d floodDriftVel = isIcy ? vector3d(1.8, -4.4, 1.1) : vector3d(0.75, -0.55, 0.55);
+				const vector3d floodDrift = floodDriftVel * m_elapsedTime;
+				const double orientScale = std::max(1e-12, viewTran.GetOrient().VectorX().Length());
+				const matrix3x3d viewSpinUnit = matrix3x3d::Scale(1.0 / orientScale) * viewSpin;
+				const vector3d playerVelRing = (Pi::player && !Pi::player->IsDead())
+					? (m_axialRot.Transpose() * Pi::player->GetVelocityRelTo(orbFrameId))
+					: vector3d::Zero;
+				const vector3d dustRelVelCam = viewSpinUnit * (floodDriftVel - playerVelRing);
+				const double relSpeed = dustRelVelCam.Length();
+				const vector3f streakDir3D = (relSpeed > 1e-4)
+					? vector3f(dustRelVelCam / relSpeed)
+					: vector3f(0.0f, -1.0f, 0.0f);
+				const double speedFrac = Smoothstep(5.0, 45.0, relSpeed);
+				const double speckCutoff = 0.72 - 0.37 * speedFrac;
+				const vector3d coneOrigin = headlightNearCam
+					? (headOriginCam - headDirCam * 6.5)
+					: headOriginCam;
+
+				auto emitFloodShell = [&](double boxSize, double minDist, double maxDist, int baseCount, uint64_t salt, float sizeBoost) {
+					const int shellCount = int(std::round(double(baseCount) * compScale));
+					const double halfBox = boxSize * 0.5;
+					for (int i = 0; i < shellCount; ++i) {
+						uint64_t st = SplitMix64(uint64_t(m_baseSeed) ^ (uint64_t(i) * 0xBF58476D1CE4E5B9ULL) ^ salt);
+						const double bx = NextRand01(st) * boxSize;
+						const double by = NextRand01(st) * boxSize;
+						const double bz = NextRand01(st) * boxSize;
+						const double ph = NextRand01(st) * (2.0 * M_PI);
+						const double kindRoll = NextRand01(st);
+						const double tone = NextRand01(st);
+						const double glintFreq = 1.6 + 2.8 * NextRand01(st);
+
+						const vector3d relRing(
+							PositiveFmod(bx + floodDrift.x + std::sin(m_elapsedTime * 1.3 + ph) * 0.32 - camInRing.x, boxSize) - halfBox,
+							PositiveFmod(by + floodDrift.y + std::cos(m_elapsedTime * 0.9 + ph) * 0.24 - camInRing.y, boxSize) - halfBox,
+							PositiveFmod(bz + floodDrift.z + std::sin(m_elapsedTime * 1.1 + ph) * 0.32 - camInRing.z, boxSize) - halfBox);
+
+						const double camDist = relRing.Length();
+						if (camDist < minDist || camDist > maxDist)
+							continue;
+
+						const vector3d pCamM = viewSpinUnit * relRing;
+						if (pCamM.z > -1.6)
+							continue;
+
+						if (!headlightNearCam && (pCamM - headOriginCam).Dot(headDirCam) <= 0.5)
+							continue;
+
+						const vector3d relSpot = pCamM - coneOrigin;
+						const double dSpot = relSpot.Length();
+						if (dSpot < 1.0 || dSpot > maxDist + 18.0)
+							continue;
+
+						const double cosAng = (relSpot / dSpot).Dot(headDirCam);
+						const double cone = Smoothstep(0.68, 0.92, cosAng);
+						if (cone <= 0.02)
+							continue;
+
+						const double atten = 1.0 / (1.0 + (dSpot / 36.0) * (dSpot / 36.0));
+						const double shellFade = Smoothstep(minDist, minDist + 2.2, camDist) * Smoothstep(maxDist, maxDist - 4.5, camDist);
+						const double beamLit = cone * atten * shellFade * double(headStrength);
+						if (beamLit <= 0.02)
+							continue;
+
+						const double twinkle = 0.70 + 0.30 * std::sin(m_elapsedTime * glintFreq + ph);
+						const vector3f centerM(float(pCamM.x), float(pCamM.y), float(pCamM.z));
+						const float invR = float(invPlanetRadius * orientScale);
+						if (kindRoll < speckCutoff) {
+							const float r = std::max(float((0.022 + 0.044 * NextRand01(st)) * sizeBoost), float(camDist * 0.0026)) * invR;
+							const int a = Clamp(int((165.0 + 90.0 * tone) * beamLit * twinkle), 0, 255);
+							if (a <= 4)
+								continue;
+							const Color colC = isIcy
+								? Color(235, 248, 255, uint8_t(a))
+								: Color(255, 248, 232, uint8_t(a));
+							const Color colE(colC.r, colC.g, colC.b, 0);
+							const vector3f center = centerM * invR;
+							for (int s = 0; s < 6; ++s) {
+								const float a0 = float(s) * (2.0f * float(M_PI) / 6.0f);
+								const float a1 = float(s + 1) * (2.0f * float(M_PI) / 6.0f);
+								m_headlightVerts.Add(center, colC);
+								m_headlightVerts.Add(center + vector3f(std::cos(a0) * r, std::sin(a0) * r, 0.0f), colE);
+								m_headlightVerts.Add(center + vector3f(std::cos(a1) * r, std::sin(a1) * r, 0.0f), colE);
+							}
+						} else {
+							const float rawLen = float(relSpeed * (0.045 + 0.035 * NextRand01(st)));
+							const float minLen = std::max(float(0.14 * sizeBoost), float(camDist * 0.0085));
+							const float maxLen = float(std::min(5.5, camDist * 0.30));
+							const float len = Clamp(rawLen, minLen, std::max(minLen, maxLen));
+							const float halfW = 0.5f * std::max(float((0.015 + 0.022 * NextRand01(st)) * sizeBoost), float(camDist * 0.0014));
+
+							vector3f head = centerM + streakDir3D * (0.5f * len);
+							vector3f tail = centerM - streakDir3D * (0.5f * len);
+							constexpr float NEAR_Z = -0.45f;
+							if (head.z > NEAR_Z && tail.z > NEAR_Z)
+								continue;
+							if (head.z > NEAR_Z) {
+								const float t = (NEAR_Z - tail.z) / (head.z - tail.z);
+								head = tail + (head - tail) * Clamp(t, 0.0f, 1.0f);
+							} else if (tail.z > NEAR_Z) {
+								const float t = (NEAR_Z - head.z) / (tail.z - head.z);
+								tail = head + (tail - head) * Clamp(t, 0.0f, 1.0f);
+							}
+
+							const vector3f seg = head - tail;
+							const vector3f segDir = seg.NormalizedSafe();
+							const vector3f viewDir = centerM.NormalizedSafe();
+							vector3f side = viewDir.Cross(segDir);
+							if (side.LengthSqr() < 1e-5f) {
+								const vector3f upRef = (std::abs(viewDir.y) < 0.9f) ? vector3f(0.0f, 1.0f, 0.0f) : vector3f(1.0f, 0.0f, 0.0f);
+								side = viewDir.Cross(upRef).NormalizedSafe();
+							} else {
+								side = side.Normalized();
+							}
+
+							const int a = Clamp(int((155.0 + 100.0 * tone) * beamLit * twinkle), 0, 255);
+							if (a <= 4)
+								continue;
+							const Color colH = isIcy
+								? Color(235, 248, 255, uint8_t(a))
+								: Color(255, 248, 232, uint8_t(a));
+							const Color colT(colH.r, colH.g, colH.b, 0);
+							const vector3f mid = (head + tail) * 0.5f + seg * 0.12f;
+							const vector3f p1 = (mid + side * halfW) * invR;
+							const vector3f p3 = (mid - side * halfW) * invR;
+							m_headlightVerts.Add(head * invR, colT); m_headlightVerts.Add(p1, colH); m_headlightVerts.Add(p3, colH);
+							m_headlightVerts.Add(p1, colH); m_headlightVerts.Add(tail * invR, colT); m_headlightVerts.Add(p3, colH);
+						}
+					}
+				};
+
+				int q0 = 1900, q1 = 2200;
+				if (ringQuality == 1) { q0 = 750; q1 = 850; }
+				else if (ringQuality == 2) { q0 = 1300; q1 = 1500; }
+				else if (ringQuality == 4) { q0 = 2600; q1 = 3000; }
+
+				emitFloodShell(26.0, 1.8, 13.0, q0, 0xF100D01ULL, 1.0f);
+				emitFloodShell(64.0, 9.0, 32.0, q1, 0xF100D02ULL, 1.15f);
+			}
+
+			if (!m_moteVerts.IsEmpty()) {
+				r->SetTransform(matrix4x4f::Identity);
+				r->DrawBuffer(&m_moteVerts, m_dustMaterial.get());
+			}
+			if (!m_headlightVerts.IsEmpty() && m_headlightDustMaterial) {
+				r->SetTransform(matrix4x4f::Identity);
+				r->DrawBuffer(&m_headlightVerts, m_headlightDustMaterial.get());
+			}
 		}
 	}
 }

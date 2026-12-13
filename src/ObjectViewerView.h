@@ -11,8 +11,12 @@
 #include <memory>
 #include <unordered_map>
 
+class AsteroidBeltField;
+class BeltClusterBody;
 class Body;
 class SystemBody;
+struct AsteroidBelt;
+struct BeltCluster;
 
 namespace Background {
 	class Container;
@@ -31,6 +35,7 @@ public:
 
 	void SetTargetBody(Body *body);
 	void SetTargetSystemBody(RefCountedPtr<StarSystem> system, SystemBody *sbody);
+	void SetTargetRemoteBeltCluster(RefCountedPtr<StarSystem> system, uint32_t beltId, uint32_t clusterId);
 	void SetReturnView(View *view) { m_returnView = view; }
 
 	static bool IsInspectorEnabled();
@@ -45,7 +50,9 @@ protected:
 
 private:
 	void ClearRemoteTarget();
+	void EnsureRemoteSystemInitialized(RefCountedPtr<StarSystem> system);
 	Body *GetOrCreateRemoteBody(SystemBody *sbody);
+	BeltClusterBody *GetOrCreateRemoteBeltCluster(const AsteroidBelt &belt, const BeltCluster &cl);
 	void SyncWithMapSelection();
 	bool IsRemoteMode() const { return m_remoteTargetBody != nullptr && m_remoteSystem.Valid(); }
 	void ValidateTargetBody();
@@ -57,6 +64,8 @@ private:
 
 	RefCountedPtr<StarSystem> m_remoteSystem;
 	std::unordered_map<const SystemBody *, std::unique_ptr<Body>> m_remoteBodies;
+	std::unordered_map<uint64_t, std::unique_ptr<BeltClusterBody>> m_remoteBeltClusters;
+	std::unique_ptr<AsteroidBeltField> m_remoteBeltField;
 	std::unique_ptr<Background::Container> m_remoteBackground;
 	Body *m_remoteTargetBody;
 	std::unique_ptr<Graphics::Material> m_remoteBillboardMaterial;

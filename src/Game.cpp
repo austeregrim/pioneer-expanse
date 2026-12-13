@@ -228,6 +228,11 @@ Game::Game(const Json &jsonObj) :
 
 	Pi::luaSerializer->UninitTableRefs();
 
+	if (m_space) {
+		m_space->PruneExpiredHyperspaceClouds(m_time);
+		m_space->PruneOrphanedBeltClusters();
+	}
+
 	m_sessionStartTimestamp = std::chrono::steady_clock::now().time_since_epoch().count();
 
 	EmitPauseState(IsPaused());

@@ -59,6 +59,7 @@ private:
 		Color color;
 		uint8_t variant;
 		RockTier tier;
+		bool isIcy = false;
 	};
 
 	struct RockInstanceGPU {
@@ -96,7 +97,8 @@ private:
 	static constexpr double CELL_FAR = 2100.0;
 
 	void InitGraphics(Graphics::Renderer *r, int quality, bool enhanced);
-	std::unique_ptr<Graphics::MeshObject> BuildRockMesh(Graphics::Renderer *r, uint32_t seed, int subdivs, bool withTangents) const;
+	std::unique_ptr<Graphics::MeshObject> BuildRockMesh(Graphics::Renderer *r, uint32_t seed, int variantIdx, int subdivs, bool withTangents) const;
+	std::unique_ptr<Graphics::MeshObject> BuildIceMesh(Graphics::Renderer *r, uint32_t seed, int subdivs, bool withTangents) const;
 
 	FrameId GetOrbitalFrameId() const;
 	void GatherCellRocks(int64_t gx, int64_t gz, double cellSize, RockTier tier, std::vector<RockInstance> &out) const;
@@ -114,14 +116,20 @@ private:
 	bool m_builtEnhanced = false;
 
 	std::unique_ptr<Graphics::Material> m_rockMaterial;
+	std::unique_ptr<Graphics::Material> m_iceMaterial;
 	std::unique_ptr<Graphics::Material> m_dustMaterial;
+	std::unique_ptr<Graphics::Material> m_headlightDustMaterial;
 	std::unique_ptr<Graphics::MeshObject> m_rockMeshes[NUM_VARIANTS];
+	std::unique_ptr<Graphics::MeshObject> m_iceMeshes[NUM_VARIANTS];
 	Graphics::VertexArray m_dustVerts;
+	Graphics::VertexArray m_moteVerts;
+	Graphics::VertexArray m_headlightVerts;
 
 	// O(1) render-frame LRU cache storing un-spun base RockInstances (spin & posView computed per-frame).
 	mutable std::list<CellKey> m_lruList;
 	mutable std::unordered_map<CellKey, CachedCell, CellKeyHash> m_cellCache;
 	std::array<std::vector<RockInstanceGPU>, NUM_VARIANTS> m_variantBuckets;
+	std::array<std::vector<RockInstanceGPU>, NUM_VARIANTS> m_iceVariantBuckets;
 
 	// Remaining fractional mining yield [0.0..1.0] for rocks damaged by mining lasers.
 	std::unordered_map<uint64_t, float> m_depletedYield;

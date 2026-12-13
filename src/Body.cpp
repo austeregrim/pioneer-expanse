@@ -3,6 +3,7 @@
 
 #include "Body.h"
 
+#include "BeltClusterBody.h"
 #include "BodyComponent.h"
 #include "CargoBody.h"
 #include "Frame.h"
@@ -128,6 +129,7 @@ void Body::ToJson(Json &jsonObj, Space *space)
 	case ObjectType::CARGOBODY:
 	case ObjectType::PROJECTILE:
 	case ObjectType::HYPERSPACECLOUD:
+	case ObjectType::BELTCLUSTER:
 		SaveToJson(jsonObj, space);
 		break;
 	default:
@@ -180,6 +182,9 @@ Body *Body::FromJson(const Json &jsonObj, Space *space)
 		break;
 	case ObjectType::HYPERSPACECLOUD:
 		body = new HyperspaceCloud(jsonObj, space);
+		break;
+	case ObjectType::BELTCLUSTER:
+		body = new BeltClusterBody(jsonObj, space);
 		break;
 	default:
 		assert(0);

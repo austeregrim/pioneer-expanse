@@ -31,9 +31,13 @@ public:
 	Ship *EvictShip();
 	double GetBirthDate() const { return m_birthdate; }
 	double GetDueDate() const { return m_due; }
+	static constexpr double DEFAULT_DURATION = 1200.0; // 20 minutes for active departure/arrival clouds
+	static constexpr double REMNANT_DURATION = 120.0;  // 2 minutes for empty arrival remnants
+
 	void SetIsArrival(bool isArrival);
 	bool IsArrival() const { return m_isArrival; }
 	bool IsLowWake() const { return m_isLowWake; }
+	bool IsExpiredAt(double now) const;
 	static HyperspaceCloud *SpawnLowWake(Space *space, FrameId frame, const vector3d &pos, const std::string &label, double duration = 240.0);
 	void UpdateInterpTransform(double alpha) override;
 

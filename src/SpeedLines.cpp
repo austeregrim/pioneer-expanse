@@ -8,10 +8,12 @@
 #include "Game.h"
 #include "Pi.h"
 #include "Ship.h"
+#include "Space.h"
 #include "core/IniConfig.h"
 #include "graphics/RenderState.h"
 #include "graphics/Renderer.h"
 #include "graphics/Types.h"
+#include "planet/AsteroidBeltField.h"
 #include "profiler/Profiler.h"
 
 // default values
@@ -55,7 +57,14 @@ void SpeedLines::Update(float time)
 	if (time <= 0.0f)
 		return;
 
-	const vector3d velD = m_ship->GetVelocity();
+	vector3d velD = m_ship->GetVelocity();
+	if (m_ship->GetFlightState() == Ship::FLYING && Pi::game && Pi::game->GetSpace()) {
+		if (const AsteroidBeltField *beltField = Pi::game->GetSpace()->GetAsteroidBeltField()) {
+			vector3d beltVel = vector3d::Zero;
+			if (beltField->ComputeLocalBeltOrbitalVelocity(m_ship->GetFrame(), m_ship->GetPosition(), beltVel))
+				velD -= beltVel;
+		}
+	}
 	const double absVelD = velD.Length();
 
 	// don't show if

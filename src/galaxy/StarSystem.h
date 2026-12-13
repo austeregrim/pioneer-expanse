@@ -7,6 +7,7 @@
 #include "Polit.h"
 #include "Random.h"
 #include "RefCounted.h"
+#include "galaxy/AsteroidBelt.h"
 #include "galaxy/Economy.h"
 #include "galaxy/GalaxyCache.h"
 #include "galaxy/SystemBody.h"
@@ -97,6 +98,9 @@ public:
 
 	bool HasCustomBodies() const { return m_hasCustomBodies; }
 
+	const std::vector<AsteroidBelt> &GetAsteroidBelts() const { return m_asteroidBelts; }
+	bool HasAsteroidBelts() const { return !m_asteroidBelts.empty(); }
+
 	fixed GetMetallicity() const { return m_metallicity; }
 	fixed GetIndustrial() const { return m_industrial; }
 	fixed GetAgricultural() const { return m_agricultural; }
@@ -171,6 +175,7 @@ private:
 	std::vector<SystemBody *> m_spaceStations;
 	std::vector<SystemBody *> m_stars;
 	std::vector<bool> m_commodityLegal;
+	std::vector<AsteroidBelt> m_asteroidBelts;
 
 	StarSystemCache *m_cache;
 };
@@ -225,6 +230,8 @@ public:
 		assert(star->GetSuperType() == SystemBody::SUPERTYPE_STAR);
 		m_stars.push_back(star);
 	}
+	void AddAsteroidBelt(AsteroidBelt &&belt) { m_asteroidBelts.push_back(std::move(belt)); }
+	void ClearAsteroidBelts() { m_asteroidBelts.clear(); }
 	using StarSystem::MakeShortDescription;
 	using StarSystem::NewBody;
 	using StarSystem::SetShortDesc;

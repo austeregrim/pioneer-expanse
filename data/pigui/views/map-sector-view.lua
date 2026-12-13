@@ -677,6 +677,12 @@ local infoView = {
 			ui.withFont(ui.fonts.pionillium.small, function()
 				ui.textColored(colors.fontDim, sys.name)
 			end)
+			if Game.IsPlanetInspectorEnabled and Game.IsPlanetInspectorEnabled() and Game.ToggleObjectViewer then
+				if ui.button("INSPECT SYSTEM##sector_inspect", Vector2(-1, 0), ui.theme.buttonColors.dark) then
+					Game.ToggleObjectViewer()
+					ui.playSfx("OK")
+				end
+			end
 			ui.separator()
 			ui.spacing()
 		end

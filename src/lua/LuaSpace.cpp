@@ -11,6 +11,7 @@
 #include "LuaBody.h"
 #include "LuaManager.h"
 #include "LuaObject.h"
+#include "LuaTable.h"
 #include "LuaUtils.h"
 #include "LuaVector.h"
 #include "MathUtil.h"
@@ -20,6 +21,7 @@
 #include "Ship.h"
 #include "Space.h"
 #include "SpaceStation.h"
+#include "planet/AsteroidBeltField.h"
 #include "profiler/Profiler.h"
 #include "ship/PrecalcPath.h"
 #include "ship/SupercruiseController.h"
@@ -1309,6 +1311,50 @@ static int l_space_attr_root_system_body(lua_State *l)
 	return 1;
 }
 
+static int l_space_get_belt_cluster_bodies(lua_State *l)
+{
+	if (!Pi::game || !Pi::game->GetSpace()) {
+		lua_newtable(l);
+		return 1;
+	}
+	lua_newtable(l);
+	int idx = 1;
+	for (Body *b : Pi::game->GetSpace()->GetBeltClusters()) {
+		if (b && !b->IsDead()) {
+			LuaObject<Body>::PushToLua(b);
+			lua_rawseti(l, -2, idx++);
+		}
+	}
+	return 1;
+}
+
+static int l_space_get_belt_at_body(lua_State *l)
+{
+	if (!Pi::game || !Pi::game->GetSpace() || !Pi::game->GetSpace()->GetAsteroidBeltField()) {
+		lua_pushnil(l);
+		return 1;
+	}
+	Body *b = LuaObject<Body>::CheckFromLua(1);
+	const AsteroidBeltField::BeltProximityInfo prox =
+		Pi::game->GetSpace()->GetAsteroidBeltField()->EvaluateProximity(b->GetFrame(), b->GetPosition());
+	if (!prox.inBelt && prox.immersion <= 0.01) {
+		lua_pushnil(l);
+		return 1;
+	}
+	lua_newtable(l);
+	LuaTable t(l, -1);
+	t.Set("beltId", prox.beltId);
+	t.Set("name", prox.beltName);
+	t.Set("beltType", std::string(AsteroidBelt::GetBeltTypeName(prox.beltType)));
+	t.Set("composition", std::string(RingStyle::GetCompositionName(prox.composition)));
+	t.Set("reserveGrade", std::string(RingStyle::GetReserveGradeName(prox.reserveGrade)));
+	t.Set("immersion", prox.immersion);
+	t.Set("inCluster", prox.inCluster);
+	t.Set("clusterName", prox.clusterName);
+	t.Set("isIcy", prox.isIcy);
+	return 1;
+}
+
 void LuaSpace::Register()
 {
 	lua_State *l = Lua::manager->GetLuaState();
@@ -1333,6 +1379,8 @@ void LuaSpace::Register()
 		{ "GetNumBodies", l_space_get_num_bodies },
 		{ "GetBodies", l_space_get_bodies },
 		{ "GetBodiesNear", l_space_get_bodies_near },
+		{ "GetBeltClusterBodies", l_space_get_belt_cluster_bodies },
+		{ "GetBeltAtBody", l_space_get_belt_at_body },
 
 		{ "DbgDumpFrames", l_space_dump_frames },
 		{ 0, 0 }

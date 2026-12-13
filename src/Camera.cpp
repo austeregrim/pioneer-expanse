@@ -481,8 +481,26 @@ void Camera::Draw(const Body *excludeBody)
 	for (std::list<BodyAttrs>::iterator i = m_sortedBodies.begin(); i != m_sortedBodies.end(); ++i) {
 		BodyAttrs *attrs = &(*i);
 
-		// explicitly exclude a single body if specified (eg player)
-		if (attrs->body == excludeBody || attrs->billboard)
+		// explicitly exclude a single body if specified (eg player), billboards, and draw-last bodies
+		if (attrs->body == excludeBody || attrs->billboard || (attrs->bodyFlags & Body::FLAG_DRAW_LAST))
+			continue;
+
+		PrepareLighting(attrs->body, attrs->calcAtmosphereLighting, attrs->calcInteriorLighting);
+		attrs->body->Render(m_renderer, this, attrs->viewCoords, attrs->viewTransform);
+	}
+
+	RestoreLighting();
+
+	if (Pi::game && Pi::game->IsNormalSpace() && Pi::game->GetSpace()) {
+		Pi::game->GetSpace()->RenderAsteroidBelts(m_renderer, this, camFrameId);
+	}
+
+	// Render FLAG_DRAW_LAST bodies (e.g. Beams, Projectiles) after opaque asteroid belt meshes
+	// so depth-tested additive weapon fire is visible in front of asteroids and occluded behind them.
+	for (std::list<BodyAttrs>::iterator i = m_sortedBodies.begin(); i != m_sortedBodies.end(); ++i) {
+		BodyAttrs *attrs = &(*i);
+
+		if (attrs->body == excludeBody || attrs->billboard || !(attrs->bodyFlags & Body::FLAG_DRAW_LAST))
 			continue;
 
 		PrepareLighting(attrs->body, attrs->calcAtmosphereLighting, attrs->calcInteriorLighting);
