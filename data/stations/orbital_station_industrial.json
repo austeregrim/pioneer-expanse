@@ -2,7 +2,7 @@
 "model" : "orbital_station_industrial",
 "type" : "orbital",
 "custom_only" : true,
-"angular_velocity" : 0.045,
+"angular_velocity" : 0.0477,
 "parking_distance" : 1500.0,
 "parking_gap_size" : 300.0,
 "pad_offset" : 80
