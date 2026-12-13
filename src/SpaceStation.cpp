@@ -1390,7 +1390,8 @@ bool SpaceStation::OnCollision(Body *b, Uint32 flags, double relVel)
 
 		vector3d dockingNormal = bayTrans.Up();
 		const double dot = s->GetOrient().VectorY().Dot(dockingNormal);
-		if ((dot < 0.99) || (s->GetWheelState() < 1.0))
+		const double minUpDot = s->IsType(ObjectType::PLAYER) ? 0.99 : 0.94;
+		if ((dot < minUpDot) || (s->GetWheelState() < 1.0))
 		{
 			return DoShipDamage(s, flags, relVel); // <0.99 harsh?
 		}
@@ -1475,9 +1476,10 @@ void SpaceStation::SwitchToStage(Uint32 bay, DockStage stage)
 		break;
 	}
 
-	case DockStage::UNDOCK_END:
+	case DockStage::UNDOCK_END: {
 		dt.ship->SetAngVelocity(GetAngVelocity());
-		if (m_type->IsSurfaceStation()) {
+		const bool highAccelNpc = (!dt.ship->IsType(ObjectType::PLAYER) && Pi::game && Pi::game->GetTimeStep() > 0.25f);
+		if (m_type->IsSurfaceStation() && !highAccelNpc) {
 			dt.ship->SetThrusterState(1, 1.0); // up
 		} else if (dt.ship->IsType(ObjectType::PLAYER)) {
 			dt.ship->SetThrusterState(2, -1.0); // forward
@@ -1488,19 +1490,24 @@ void SpaceStation::SwitchToStage(Uint32 bay, DockStage stage)
 		dt.ship->SetFlightState(Ship::FLYING);
 		SwitchToStage(bay, DockStage::LEAVE);
 		break;
+	}
 
-	case DockStage::LEAVE:
-		dt.ship->OnUndocked(this, bay);
-		if (!dt.ship->IsType(ObjectType::PLAYER)) {
-			dt.ship->AIDepart(this);
-		}
+	case DockStage::LEAVE: {
+		Ship *departingShip = dt.ship;
+		departingShip->OnUndocked(this, bay);
 		dt.ship = nullptr;
 		dt.stagePos = 0;
 		dt.maxOffset = 0;
 		LockPort(bay, false);
 		m_doorAnimationStep = -0.3; // close door
 		SwitchToStage(bay, DockStage::NONE);
+		if (!departingShip->IsType(ObjectType::PLAYER)) {
+			departingShip->ResetLaunchLockTimeout();
+			departingShip->AIDepart(this);
+			departingShip->CompleteHighAccelUndock();
+		}
 		break;
+	}
 
 	case DockStage::CLEARANCE_GRANTED:
 		m_doorAnimationStep = 0.3; // open door

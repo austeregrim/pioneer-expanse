@@ -547,3 +547,59 @@ TEST_CASE("StationMassLockDropSpeedAndEscape")
 		CHECK(safeDir.Dot(vector3d(0.0, 0.0, -1.0)) == doctest::Approx(1.0));
 	}
 }
+
+TEST_CASE("HighAccelOrbitRK4Integration")
+{
+	SUBCASE("Circular orbit remains stable at 10000x (dt = 166.67 s) across 100 steps")
+	{
+		const double r = 4626000.0;
+		for (const double g : { 9.0, 20.0 }) {
+			const double gm = g * r * r;
+			const double vOrb = std::sqrt(gm / r);
+			vector3d pos(r, 0.0, 0.0);
+			vector3d vel(0.0, 0.0, vOrb);
+
+			for (int i = 0; i < 100; ++i) {
+				IntegrateGravityStepRK4(pos, vel, vector3d(0.0), gm, false, 0.0, 0.0, 166.67, 4.0);
+			}
+
+			CHECK(std::fabs(pos.Length() - r) < 5.0);
+			CHECK(std::fabs(vel.Length() - vOrb) < 0.05);
+		}
+	}
+
+	SUBCASE("Rotating-frame hover balances gravity and centrifugal force at dt = 166.67 s")
+	{
+		const double r = 4284550.0;
+		const double gm = 9.0 * r * r;
+		const double angSpeed = 2.0e-6;
+		vector3d pos(r, 0.0, 0.0);
+		vector3d vel(0.0, 0.0, 0.0);
+
+		const vector3d w(0.0, angSpeed, 0.0);
+		const vector3d hoverAccel = pos * (gm / (r * r * r)) + w.Cross(w.Cross(pos));
+
+		for (int i = 0; i < 20; ++i) {
+			IntegrateGravityStepRK4(pos, vel, hoverAccel, gm, true, angSpeed, 0.0, 166.67, 4.0);
+		}
+
+		CHECK((pos - vector3d(r, 0.0, 0.0)).Length() < 1e-3);
+		CHECK(vel.Length() < 1e-4);
+	}
+}
+
+TEST_CASE("SafeParkingOrbitRadius")
+{
+	const double physR = 4284550.0;
+	const double maxFeatR = 4290000.0;
+	const double rotFrameR = 4310000.0;
+	const double nonRotFrameR = 580852421.0;
+	const double massLockAlt = 25000.0;
+
+	const double orbR = ComputeSafeParkingOrbitRadius(physR, maxFeatR, rotFrameR, nonRotFrameR, massLockAlt);
+	CHECK(orbR > physR);
+	CHECK(orbR > maxFeatR);
+	CHECK(orbR >= rotFrameR + 25000.0);
+	CHECK(orbR >= std::max(physR, maxFeatR) + massLockAlt + 15000.0);
+	CHECK(orbR <= nonRotFrameR * 0.5);
+}

@@ -11,6 +11,7 @@
 #include "Planet.h"
 #include "Space.h"
 #include "collider/CollisionContact.h"
+#include "ship/OrbitalDockingGeometry.h"
 #include "ship/Propulsion.h"
 
 static const float KINETIC_ENERGY_MULT = 0.00001f;
@@ -245,40 +246,88 @@ void DynamicBody::TimeStepUpdate(const float timeStep)
 {
 	m_oldPos = GetPosition();
 	if (m_isMoving) {
-		vector3d effectiveExtForce = m_externalForce;
-		if (m_atmosForce.LengthSqr() > 1e-12 && double(timeStep) > 0.05) {
-			const double speed = m_vel.Length();
-			const double dragDv = m_atmosForce.Length() * double(timeStep) / m_mass;
-			if (dragDv > speed) {
-				const double scale = (speed > 1e-9) ? (speed / dragDv) : 0.0;
-				effectiveExtForce -= m_atmosForce * (1.0 - scale);
+		if (IsExternalForceExempt()) {
+			m_angVel += double(timeStep) * m_torque * (1.0 / m_angInertia);
+			double len = m_angVel.Length();
+			if (len > 1e-16) {
+				vector3d axis = m_angVel * (1.0 / len);
+				matrix3x3d r = matrix3x3d::Rotate(len * timeStep, axis);
+				SetOrient(r * GetOrient());
+			}
+			m_oldAngDisplacement = m_angVel * timeStep;
+
+			SetPosition(GetPosition() + m_vel * double(timeStep));
+
+			m_lastForce = vector3d(0.0);
+			m_lastTorque = m_torque;
+			m_force = vector3d(0.0);
+			m_torque = vector3d(0.0);
+			CalcExternalForce();
+		} else {
+			vector3d effectiveExtForce = m_externalForce;
+			if (m_atmosForce.LengthSqr() > 1e-12 && double(timeStep) > 0.05) {
+				const double speed = m_vel.Length();
+				const double dragDv = m_atmosForce.Length() * double(timeStep) / m_mass;
+				if (dragDv > speed) {
+					const double scale = (speed > 1e-9) ? (speed / dragDv) : 0.0;
+					effectiveExtForce -= m_atmosForce * (1.0 - scale);
+				}
+			}
+
+			Frame *f = Frame::GetFrame(GetFrame());
+			Body *fb = f ? f->GetBody() : nullptr;
+			const bool useRK4Gravity = (double(timeStep) > 0.25 && fb && !fb->IsType(ObjectType::SPACESTATION) && fb->GetMass() > 0.0 && m_mass > 0.0);
+
+			if (useRK4Gravity) {
+				m_angVel += double(timeStep) * m_torque * (1.0 / m_angInertia);
+				double len = m_angVel.Length();
+				if (len > 1e-16) {
+					vector3d axis = m_angVel * (1.0 / len);
+					matrix3x3d r = matrix3x3d::Rotate(len * timeStep, axis);
+					SetOrient(r * GetOrient());
+				}
+				m_oldAngDisplacement = m_angVel * timeStep;
+
+				const vector3d thrustAccel = m_force * (1.0 / m_mass);
+				double dragRatePerSec = 0.0;
+				if (m_atmosForce.LengthSqr() > 1e-12 && f->IsRotFrame() && fb->IsType(ObjectType::PLANET)) {
+					const double speed0 = m_vel.Length();
+					if (speed0 > 1e-6)
+						dragRatePerSec = m_atmosForce.Length() / (m_mass * speed0);
+				}
+
+				m_lastForce = m_force + effectiveExtForce;
+				vector3d pos = GetPosition();
+				IntegrateGravityStepRK4(pos, m_vel, thrustAccel, G * fb->GetMass(), f->IsRotFrame(), f->GetAngSpeed(), dragRatePerSec, double(timeStep), 4.0);
+				SetPosition(pos);
+
+				m_lastTorque = m_torque;
+				m_force = vector3d(0.0);
+				m_torque = vector3d(0.0);
+				CalcExternalForce();
+			} else {
+				m_force += effectiveExtForce;
+
+				m_vel += double(timeStep) * m_force * (1.0 / m_mass);
+				m_angVel += double(timeStep) * m_torque * (1.0 / m_angInertia);
+
+				double len = m_angVel.Length();
+				if (len > 1e-16) {
+					vector3d axis = m_angVel * (1.0 / len);
+					matrix3x3d r = matrix3x3d::Rotate(len * timeStep, axis);
+					SetOrient(r * GetOrient());
+				}
+				m_oldAngDisplacement = m_angVel * timeStep;
+
+				SetPosition(GetPosition() + m_vel * double(timeStep));
+
+				m_lastForce = m_force;
+				m_lastTorque = m_torque;
+				m_force = vector3d(0.0);
+				m_torque = vector3d(0.0);
+				CalcExternalForce(); // regenerate for new pos/vel
 			}
 		}
-		m_force += effectiveExtForce;
-
-		m_vel += double(timeStep) * m_force * (1.0 / m_mass);
-		m_angVel += double(timeStep) * m_torque * (1.0 / m_angInertia);
-
-		double len = m_angVel.Length();
-		if (len > 1e-16) {
-			vector3d axis = m_angVel * (1.0 / len);
-			matrix3x3d r = matrix3x3d::Rotate(len * timeStep, axis);
-			SetOrient(r * GetOrient());
-		}
-		m_oldAngDisplacement = m_angVel * timeStep;
-
-		SetPosition(GetPosition() + m_vel * double(timeStep));
-
-		//if (this->IsType(ObjectType::PLAYER))
-		//Output("pos = %.1f,%.1f,%.1f, vel = %.1f,%.1f,%.1f, force = %.1f,%.1f,%.1f, external = %.1f,%.1f,%.1f\n",
-		//	pos.x, pos.y, pos.z, m_vel.x, m_vel.y, m_vel.z, m_force.x, m_force.y, m_force.z,
-		//	m_externalForce.x, m_externalForce.y, m_externalForce.z);
-
-		m_lastForce = m_force;
-		m_lastTorque = m_torque;
-		m_force = vector3d(0.0);
-		m_torque = vector3d(0.0);
-		CalcExternalForce(); // regenerate for new pos/vel
 	} else {
 		m_oldAngDisplacement = vector3d(0.0);
 	}

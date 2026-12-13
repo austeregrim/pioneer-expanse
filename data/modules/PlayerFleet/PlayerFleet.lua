@@ -233,8 +233,8 @@ function PlayerFleet.ComputeTargetFleetWage(member, isCaptain)
 	local roleBase = isCaptain and 75 or 25
 	local ops = math.max(0, math.floor(tonumber(member.completedOps) or 0))
 	local activeWeeks = math.max(0, math.floor(tonumber(member.activeWeeks) or 0))
-	local opsBonus = math.min(ops, 60) * 2 + math.floor(math.max(0, ops - 60) * 0.5)
-	local tenureMult = 1.0 + math.min(0.50, math.floor(activeWeeks / 4) * 0.03)
+	local opsBonus = math.min(math.floor(ops / 5), 40) + math.floor(math.max(0, ops - 200) * 0.05)
+	local tenureMult = 1.0 + math.min(0.35, math.floor(activeWeeks / 26) * 0.04)
 	local target = math.floor((roleBase + skillPay + opsBonus) * tenureMult + 0.5)
 	return math.max(isCaptain and 90 or 25, target)
 end
@@ -300,6 +300,41 @@ local function normalizeFleetCrewForEntry(entry, anchorTime)
 	if (entry.captain or #entry.crew > 0) and entry.orderParams and entry.orderParams.abandoned then
 		clearAbandonedState(entry)
 	end
+	local op = entry.orderParams
+	if op then
+		if op.restTransit and entry.status == "DOCKED" and not entry.transit then
+			op.restTransit = nil
+			op.restDestName = nil
+		end
+		if op.restUntil then
+			if anchorTime and op.restUntil <= anchorTime then
+				op.restUntil = nil
+				op.restPending = nil
+				op.pirateRestPending = nil
+				op.pirateRestDuration = nil
+				op.restReason = nil
+				op.restTransit = nil
+				op.restDestName = nil
+				for _, m in ipairs(entry.crew or {}) do
+					m.awakeSec = 0
+				end
+				entry.lastAwakeTickTime = anchorTime
+				if entry.order == "AUTO_TRADE" then
+					if op.tradeState == "SCANNING" then op.tradeState = "SEEKING" end
+					op.nextSeekTime = 0
+				end
+				if type(entry.orderPhase) == "string" and string.find(entry.orderPhase, "OFF-DUTY", 1, true) then
+					entry.orderPhase = (entry.order == "IDLE") and "Docked on standby"
+						or ("On duty — resuming operations at " .. (entry.locationName or "station"))
+				end
+			elseif anchorTime and op.restUntil > (anchorTime + CREW_DAY_SEC) then
+				op.restUntil = anchorTime + CREW_REST_DURATION_SEC
+			end
+			if op.restUntil and (not op.restTransit) and entry.status == "DOCKED" and entry.transit then
+				entry.transit = nil
+			end
+		end
+	end
 
 	for _, member in ipairs(entry.crew) do
 		-- Restore Character metatable if deserialized from legacy plain tables
@@ -349,6 +384,9 @@ local function normalizeFleetCrewForEntry(entry, anchorTime)
 		member.fleetOwed = math.max(0, math.floor(tonumber(member.fleetOwed) or 0))
 		member.awakeSec = math.max(0, tonumber(member.awakeSec) or 0)
 		member.disgruntledLevel = math.max(0, tonumber(member.disgruntledLevel) or 0)
+		if anchorTime and (type(member.lastRaiseCheckAt) ~= "number" or member.lastRaiseCheckAt <= 0) then
+			member.lastRaiseCheckAt = anchorTime
+		end
 		if member.GetAge then
 			member:GetAge(anchorTime or (Game and Game.time))
 		end
@@ -454,6 +492,7 @@ local updateFleetTransit
 local tickDockTransit
 local tickSellCargoTransit
 local tickAutoTrade
+local checkAndHandleCrewRest
 local tickAutoMine
 local tickPatrol
 local tickMissionOrder
@@ -640,6 +679,12 @@ local function isShipDeparting(ship)
 	if not ship or not ship:exists() then return false end
 	if ship.flightState == "UNDOCKING" then return true end
 	return getShipAICommand(ship) == "CMD_DEPART"
+end
+
+local function isClearOfStationDeparture(ship, station)
+	if not ship or not ship:exists() or not station or not station:exists() then return true end
+	local clearDist = station.isGroundStation and 8000 or 1600
+	return ship:DistanceTo(station) >= clearDist
 end
 
 local function tryUndockWithATC(ship)
@@ -2457,29 +2502,45 @@ end
 local function evaluateCrewRaiseRequest(member, isCap, shipName, now, silentComms, isFlagship)
 	if not member or member.dead or member.pendingQuitReason then return end
 	now = now or Game.time or 0
+	local minTenureWeeks = 12          -- At least ~3 months served before first raise review
+	local reviewIntervalSec = 180 * 86400 -- Semi-annual (~6 months) minimum interval between raise requests
+	local reminderIntervalSec = 30 * 86400 -- Monthly gentle reminder on unanswered requests
 	local curWage = math.max(10, getMemberWage(member, isFlagship))
 	if member.pendingRaiseRequest then
 		local elapsed = now - (member.pendingRaiseRequest.requestedAt or now)
-		if elapsed >= WAGE_PERIOD_SEC and (now - (member.pendingRaiseRequest.lastRemindedAt or 0)) >= WAGE_PERIOD_SEC then
+		local lastRem = member.pendingRaiseRequest.lastRemindedAt or member.pendingRaiseRequest.requestedAt or 0
+		if elapsed >= reminderIntervalSec and (now - lastRem) >= reminderIntervalSec then
 			member.pendingRaiseRequest.lastRemindedAt = now
-			member.disgruntledLevel = (member.disgruntledLevel or 0) + 1
-			member.playerRelationship = (member.playerRelationship or 0) - 1
 			addCrewComm(member.name, shipName, "RAISE",
-				string.format("Still awaiting response on %s/wk pay raise request. Morale is dropping.",
+				string.format("Gentle reminder on %s/wk pay raise request when you have a moment.",
 					Format.Money(member.pendingRaiseRequest.requestedWage or curWage, false)), now)
 		end
 		return
 	end
 
-	if (now - (member.lastRaiseCheckAt or 0)) < WAGE_PERIOD_SEC then return end
+	if (member.weeksServed or 0) < minTenureWeeks then return end
+	if (now - (member.lastRaiseCheckAt or 0)) < reviewIntervalSec then return end
 	member.lastRaiseCheckAt = now
 
 	local targetWage = PlayerFleet.ComputeTargetFleetWage(member, isCap)
-	local underpaid = targetWage > math.floor(curWage * 1.10)
-	local chance = underpaid and 0.40 or 0.12
-	if Engine.rand:Number(0, 1) < chance then
-		local reqWage = math.max(curWage + 15, math.floor(math.max(targetWage, curWage * 1.15)))
-		local reason = underpaid and "Skill & market rate adjustment" or "Service tenure review"
+	local severelyUnderpaid = targetWage > math.floor(curWage * 1.25)
+	local moderatelyUnderpaid = targetWage > math.floor(curWage * 1.12)
+	local chance = 0
+	if severelyUnderpaid then
+		chance = 0.35
+	elseif moderatelyUnderpaid then
+		chance = 0.15
+	elseif (member.weeksServed or 0) >= 52 then
+		chance = 0.08
+	end
+
+	if chance > 0 and Engine.rand:Number(0, 1) < chance then
+		local desired = severelyUnderpaid
+			and math.min(math.floor(curWage * 1.12), targetWage)
+			or (moderatelyUnderpaid and math.min(math.floor(curWage * 1.08), targetWage) or math.floor(curWage * 1.05))
+		local reqWage = math.max(curWage + 5, desired)
+		local reason = severelyUnderpaid and "Market rate adjustment"
+			or (moderatelyUnderpaid and "Experience & skill adjustment" or "Annual tenure review")
 		member.pendingRaiseRequest = {
 			requestedWage = reqWage,
 			currentWage = curWage,
@@ -2505,15 +2566,16 @@ local function evaluateCrewRetention(member, isCap, shipName, now, isFlagship)
 	local rel = member.playerRelationship or 0
 	local disgruntled = member.disgruntledLevel or 0
 
-	if age >= 65 then
-		local retireChance = math.min(0.85, 0.10 + (age - 65) * 0.05)
+	if age >= 65 and (now - (member.lastRetireCheckAt or 0)) >= 365 * 86400 then
+		member.lastRetireCheckAt = now
+		local retireChance = math.min(0.65, 0.10 + (age - 65) * 0.05)
 		if Engine.rand:Number(0, 1) < retireChance then
 			member.pendingQuitReason = string.format("Retired at age %d after years of spaceflight.", age)
 		end
 	end
 
-	if not member.pendingQuitReason and (disgruntled >= 2 or rel <= -3 or (owed > 0 and owed >= wage * 2)) then
-		local quitChance = math.min(0.85, 0.25 + disgruntled * 0.15 + (owed >= wage * 2 and 0.20 or 0))
+	if not member.pendingQuitReason and (disgruntled >= 3 or rel <= -4 or (owed > 0 and owed >= wage * 2)) then
+		local quitChance = math.min(0.65, 0.15 + math.max(0, disgruntled - 2) * 0.12 + (owed >= wage * 2 and 0.20 or 0))
 		if Engine.rand:Number(0, 1) < quitChance then
 			member.pendingQuitReason = (owed > 0)
 				and "Quit over unpaid wages and broken trust."
@@ -2521,7 +2583,7 @@ local function evaluateCrewRetention(member, isCap, shipName, now, isFlagship)
 		end
 	end
 
-	if not member.pendingQuitReason and Engine.rand:Number(0, 1) < 0.025 then
+	if not member.pendingQuitReason and not (rel >= 4 and owed == 0) and Engine.rand:Number(0, 1) < 0.001 then
 		member.pendingQuitReason = "Resigned to pursue personal ventures."
 	end
 
@@ -2620,13 +2682,13 @@ function PlayerFleet.GetCrewMoraleInfo(member, entry)
 	if member.pendingQuitReason then
 		label = "Leaving"
 		colorKey = "DANGER"
-	elseif disgruntled >= 2 or rel <= -3 or (owed > 0 and owed >= wage * 2) then
+	elseif disgruntled >= 3 or rel <= -4 or (owed > 0 and owed >= wage * 2) then
 		label = "Disgruntled"
 		colorKey = "DANGER"
-	elseif disgruntled >= 1 or rel < 0 or owed > 0 then
+	elseif disgruntled >= 2 or rel <= -2 or owed > 0 then
 		label = "Restless"
 		colorKey = "WARN"
-	elseif rel >= 6 then
+	elseif rel >= 4 then
 		label = "Loyal"
 		colorKey = "GOOD"
 	end
@@ -2655,11 +2717,11 @@ function PlayerFleet.GetCrewDutyInfo(member, entry, now)
 		if op.abandoned and not entry.captain and #(entry.crew or {}) == 0 then
 			statusLabel = "Ship Abandoned"
 		elseif op.restTransit then
-			statusLabel = "Heading to Rest"
+			statusLabel = "Heading Off-Duty"
 		elseif op.restUntil and op.restUntil > now then
 			isResting = true
 			restUntil = op.restUntil
-			statusLabel = "Off-Duty Rest"
+			statusLabel = "Off-Duty"
 		elseif entry.status == "DOCKED" and entry.order == "IDLE" then
 			statusLabel = "On Duty (Standby)"
 		elseif entry.status == "HYPERSPACE" or (entry.transit and entry.transit.state == "HYPERSPACE") then
@@ -2696,6 +2758,7 @@ function PlayerFleet.AdjustCrewWage(member, newWage)
 	if w > oldWage then
 		member.playerRelationship = (member.playerRelationship or 0) + 1
 		member.disgruntledLevel = math.max(0, (member.disgruntledLevel or 0) - 1)
+		member.lastRaiseCheckAt = Game.time or 0
 		if member.pendingRaiseRequest and w >= (member.pendingRaiseRequest.requestedWage or w) then
 			member.pendingRaiseRequest = nil
 		end
@@ -2721,26 +2784,36 @@ function PlayerFleet.RespondRaiseRequest(member, action)
 	local curWage = getMemberWage(member, isFlagship)
 	local reqWage = math.max(curWage + 1, math.floor(tonumber(req.requestedWage) or curWage))
 	member.pendingRaiseRequest = nil
+	member.lastRaiseCheckAt = Game.time or 0
 
 	if action == "APPROVE" then
 		setMemberWage(member, reqWage, isFlagship)
 		member.playerRelationship = (member.playerRelationship or 0) + 2
-		member.disgruntledLevel = math.max(0, (member.disgruntledLevel or 0) - 1)
+		member.disgruntledLevel = 0
 		addCrewComm(member.name, shipName, "RAISE",
 			string.format("Raise approved to %s/wk. Thank you, Commander.", Format.Money(reqWage, false)), Game.time)
 		return true, string.format("Approved %s raise to %s/wk.", member.name, Format.Money(reqWage, false))
 	elseif action == "COUNTER" then
-		local counterWage = math.max(curWage + 5, math.floor(curWage * 1.10))
+		local counterWage = math.max(curWage + 3, math.floor(curWage * 1.03))
 		setMemberWage(member, counterWage, isFlagship)
 		member.playerRelationship = (member.playerRelationship or 0) + 1
+		member.disgruntledLevel = math.max(0, (member.disgruntledLevel or 0) - 1)
 		addCrewComm(member.name, shipName, "RAISE",
 			string.format("Accepted counter-offer of %s/wk.", Format.Money(counterWage, false)), Game.time)
 		return true, string.format("Countered %s raise at %s/wk.", member.name, Format.Money(counterWage, false))
 	else
-		member.playerRelationship = (member.playerRelationship or 0) - 2
-		member.disgruntledLevel = (member.disgruntledLevel or 0) + 1
-		addCrewComm(member.name, shipName, "RAISE",
-			"Raise request declined. Crew member is displeased.", Game.time)
+		local isCap = entry and (member == entry.captain) or false
+		local targetWage = PlayerFleet.ComputeTargetFleetWage(member, isCap)
+		local severelyUnderpaid = targetWage > math.floor(curWage * 1.35)
+		member.playerRelationship = (member.playerRelationship or 0) - 1
+		if severelyUnderpaid then
+			member.disgruntledLevel = (member.disgruntledLevel or 0) + 1
+			addCrewComm(member.name, shipName, "RAISE",
+				"Raise request declined despite below-market pay.", Game.time)
+		else
+			addCrewComm(member.name, shipName, "RAISE",
+				"Understood, Commander. Glad to stay aboard — we can revisit pay next review.", Game.time)
+		end
 		return true, string.format("Declined %s's raise request.", member.name)
 	end
 end
@@ -2806,22 +2879,30 @@ function PlayerFleet.OrderCrewRest(member)
 	end
 	local now = Game.time or 0
 	entry.orderParams = entry.orderParams or {}
-	if entry.status == "DOCKED" then
+	if entry.status == "DOCKED" or (entry.status == "SCANNING" and not entry.transit) then
+		activeTradeScans[entry.uid] = nil
+		if entry.orderParams.tradeState == "SCANNING" then
+			entry.orderParams.tradeState = "SEEKING"
+			entry.orderParams.nextSeekTime = 0
+		end
+		entry.transit = nil
+		entry.status = "DOCKED"
+		entry.lastAwakeTickTime = now
 		entry.orderParams.restUntil = now + CREW_REST_DURATION_SEC
-		entry.orderParams.restReason = "Manual Off-Duty Rest"
+		entry.orderParams.restReason = "Scheduled Off-Duty"
 		entry.orderParams.restPending = nil
 		entry.orderParams.restTransit = nil
 		for _, m in ipairs(entry.crew or {}) do
 			m.awakeSec = 0
 		end
 		addCrewComm(member.name, entry.shipName, "REST",
-			string.format("Standing down for 16h off-duty rest at %s.", entry.locationName or "station"), now)
-		return true, string.format("%s entering 16h off-duty rest at %s.", entry.shipName, entry.locationName or "station")
+			string.format("Standing down for 16h off-duty at %s.", entry.locationName or "station"), now)
+		return true, string.format("%s now off-duty for 16h at %s.", entry.shipName, entry.locationName or "station")
 	else
 		entry.orderParams.restPending = true
 		addCrewComm(member.name, entry.shipName, "REST",
-			"Will head to nearest station for 16h off-duty rest.", now)
-		return true, string.format("%s queued for 16h off-duty rest.", entry.shipName)
+			"Will head to nearest station for 16h off-duty.", now)
+		return true, string.format("%s queued for 16h off-duty.", entry.shipName)
 	end
 end
 
@@ -3054,6 +3135,7 @@ function PlayerFleet.HireInstantCaptain(uid)
 	cap.lastPayOps = 0
 	cap.fleetOwed = 0
 	cap.fleetPayday = now + WAGE_PERIOD_SEC
+	cap.lastRaiseCheckAt = now
 	cap.payrollInitialized = true
 	cap.fleetWage = PlayerFleet.ComputeTargetFleetWage(cap, true)
 
@@ -3090,8 +3172,15 @@ local function processFleetPayroll(now, silentComms)
 						PlayerState.AddMoney(-wage)
 						TaxAuthority.RecordOperatingExpense(wage, "FLEET_CREW", "[FLEET] " .. entry.shipName)
 						shipPaid = shipPaid + wage
-						if not member:TestRoll('playerRelationship') then
-							member.playerRelationship = (member.playerRelationship or 0) + 1
+						if (member.fleetOwed or 0) == 0 then
+							if ((member.weeksServed or 0) + 1) % 2 == 0 then
+								member.disgruntledLevel = math.max(0, (member.disgruntledLevel or 0) - 1)
+							end
+							if not member:TestRoll('playerRelationship') then
+								member.playerRelationship = (member.playerRelationship or 0) + 1
+							elseif (member.playerRelationship or 0) < 4 and ((member.weeksServed or 0) + 1) % 4 == 0 then
+								member.playerRelationship = (member.playerRelationship or 0) + 1
+							end
 						end
 					else
 						member.fleetOwed = (member.fleetOwed or 0) + wage
@@ -4451,12 +4540,13 @@ updateFleetTransit = function(entry, simNow, isCatchUp, silentComms)
 		else
 			-- Transition cleanly into departure corridor autopilot before issuing external flight orders
 			t.state = "DEPARTING"
-			t.departCompleted = false
-			t.departTicks = 0
-			t.cmdIssued = true
-			t.phaseStartTime = now
 			local departSt = resolveStationByPath(t.departStationPath) or resolveStationByPath(entry.locationPath)
-			if departSt and departSt:exists() and getShipAICommand(live) ~= "CMD_DEPART" then
+			local alreadyClear = isClearOfStationDeparture(live, departSt)
+			t.departCompleted = alreadyClear
+			t.departTicks = 0
+			t.cmdIssued = not alreadyClear
+			t.phaseStartTime = now
+			if not alreadyClear and departSt and departSt:exists() and getShipAICommand(live) ~= "CMD_DEPART" then
 				pcall(function() live:AIDepart(departSt) end)
 			end
 			entry.status = "DEPARTING"
@@ -5750,6 +5840,10 @@ function PlayerFleet.IssueOrder(uid, orderType, params)
 		entry.orderEta = 0
 		entry.missionRef = nil
 		entry.transit = nil
+		if entry.orderParams then
+			entry.orderParams.restTransit = nil
+			entry.orderParams.restDestName = nil
+		end
 		if entry.liveShip and entry.liveShip:exists() then
 			syncFromLiveShip(entry)
 			local fs = entry.liveShip.flightState
@@ -5777,12 +5871,22 @@ function PlayerFleet.IssueOrder(uid, orderType, params)
 	clearAbandonedState(entry)
 	entry.missionRef = nil
 	entry.transit = nil
+	if entry.orderParams then
+		entry.orderParams.restTransit = nil
+		entry.orderParams.restDestName = nil
+	end
+	local isOffDuty = entry.orderParams and entry.orderParams.restUntil and entry.orderParams.restUntil > (Game.time or 0)
 
 	if orderType == "FOLLOW" then
 		entry.order = "FOLLOW"
-		entry.status = "ESCORTING"
 		entry.orderProgress = 0
 		entry.orderEta = 0
+		if isOffDuty then
+			entry.status = "DOCKED"
+			addLog(entry.shipName, "Assigned Wingman Escort (queued until off-duty ends).", 0)
+			return true, string.format("%s assigned FOLLOW (will launch when off-duty ends in %s).", entry.shipName, Format.Duration(entry.orderParams.restUntil - Game.time))
+		end
+		entry.status = "ESCORTING"
 		entry.orderPhase = "Forming up as Wingman Escort"
 		addLog(entry.shipName, "Assigned Wingman Escort (Follow Flagship).", 0)
 		if Game.system and not Game.InHyperspace() and (Game.player.flightState == "FLYING" or Game.player.flightState == "SUPERCRUISE") then
@@ -5804,7 +5908,6 @@ function PlayerFleet.IssueOrder(uid, orderType, params)
 			return false, "Vessel has no cargo hold capacity for trading."
 		end
 		entry.order = "AUTO_TRADE"
-		entry.status = "SCANNING"
 		entry.orderParams.maxJumps = params.maxJumps or entry.orderParams.maxJumps or 12
 		if params.tradeRangeLy ~= nil then
 			entry.orderParams.tradeRangeLy = math.clamp(math.floor(params.tradeRangeLy + 0.5), 0, MAX_TRADE_RANGE_LY)
@@ -5816,9 +5919,16 @@ function PlayerFleet.IssueOrder(uid, orderType, params)
 		entry.orderParams.pendingRoute = nil
 		entry.orderParams.activeTrade = nil
 		entry.orderParams.nextSeekTime = 0
-		entry.orderParams.isInitialAutoTradeStart = true
 		entry.orderParams.noStationsAbort = nil
 		entry.orderProgress = 0
+		if isOffDuty then
+			entry.status = "DOCKED"
+			entry.orderEta = entry.orderParams.restUntil
+			addLog(entry.shipName, string.format("Assigned Autonomous Trading (Captain %s; queued until off-duty ends).", entry.captain.name), 0)
+			return true, string.format("%s assigned AUTO_TRADE (will launch when off-duty ends in %s).", entry.shipName, Format.Duration(entry.orderParams.restUntil - Game.time))
+		end
+		entry.status = "SCANNING"
+		entry.orderParams.isInitialAutoTradeStart = true
 		entry.orderEta = 0
 		entry.orderPhase = "[SCANNING] Initializing market scan..."
 		tickAutoTrade(entry)
@@ -5851,7 +5961,6 @@ function PlayerFleet.IssueOrder(uid, orderType, params)
 		end
 		local targetLabel = ringBody.isBelt and ringBody.name or (ringBody.name .. " Rings")
 		entry.order = "AUTO_MINE"
-		entry.status = "MINING"
 		entry.orderTargetPath = ringPath
 		entry.orderTargetName = targetLabel
 		entry.orderParams.homePath = entry.locationPath
@@ -5862,6 +5971,13 @@ function PlayerFleet.IssueOrder(uid, orderType, params)
 		entry.orderParams.ringBodyName = ringBody.name
 		entry.orderParams.isBelt = ringBody.isBelt or false
 		entry.orderParams.beltClusterId = ringBody.clusterId
+		if isOffDuty then
+			entry.status = "DOCKED"
+			entry.orderEta = entry.orderParams.restUntil
+			addLog(entry.shipName, string.format("Assigned mining %s (queued until off-duty ends).", targetLabel), 0)
+			return true, string.format("%s assigned AUTO_MINE (will launch when off-duty ends in %s).", entry.shipName, Format.Duration(entry.orderParams.restUntil - Game.time))
+		end
+		entry.status = "MINING"
 		addLog(entry.shipName, string.format("Dispatched to mine %s (%s).", targetLabel, tostring(ringBody.ringType or "ROCKY")), 0)
 		startFleetTransit(entry, ringPath, targetLabel, "MINE_OUT")
 		return true, string.format("%s launching to mine %s.", entry.shipName, targetLabel)
@@ -5870,12 +5986,18 @@ function PlayerFleet.IssueOrder(uid, orderType, params)
 		local dur = calcDuration(1800, entry.captain, "piloting")
 		liveOrderRuntime[entry.uid] = {}
 		entry.order = "PATROL"
-		entry.status = "PATROLLING"
 		entry.orderParams.patrolState = "PATROLLING"
 		entry.orderParams.startTime = Game.time
 		entry.orderParams.patrolWaypointAt = 0
-		entry.orderEta = Game.time + dur
 		entry.orderProgress = 0
+		if isOffDuty then
+			entry.status = "DOCKED"
+			entry.orderEta = entry.orderParams.restUntil
+			addLog(entry.shipName, "Assigned Sector Security Patrol (queued until off-duty ends).", 0)
+			return true, string.format("%s assigned PATROL (will launch when off-duty ends in %s).", entry.shipName, Format.Duration(entry.orderParams.restUntil - Game.time))
+		end
+		entry.status = "PATROLLING"
+		entry.orderEta = Game.time + dur
 		entry.orderPhase = "Undocking for security patrol in " .. formatSystemName(entry.locationPath)
 		if Game.system and not Game.InHyperspace() and sameSystem(entry.locationPath, Game.system.path) then
 			local live = spawnOrUpdateLiveFleetShip(entry, false, true)
@@ -6477,8 +6599,14 @@ function PlayerFleet.StepBackgroundScans(budgetMs)
 	for _, uid in ipairs(uids) do
 		local scan = activeTradeScans[uid]
 		local entry = PlayerFleet.GetShipByUid(uid)
-		if not scan or not entry or entry.status == "DESTROYED" or entry.order ~= "AUTO_TRADE" or (entry.orderParams and entry.orderParams.tradeState ~= "SCANNING") then
+		local op = entry and entry.orderParams
+		local blockedByDuty = op and (op.abandoned or op.restTransit or (op.restUntil and op.restUntil > now))
+		if not scan or not entry or entry.status == "DESTROYED" or entry.order ~= "AUTO_TRADE" or blockedByDuty or (op and op.tradeState ~= "SCANNING") then
 			activeTradeScans[uid] = nil
+			if blockedByDuty and op and op.tradeState == "SCANNING" then
+				op.tradeState = "SEEKING"
+				op.nextSeekTime = 0
+			end
 		else
 			local done, route = stepTradeScanState(scan, perScanBudget)
 			if done then
@@ -6650,6 +6778,17 @@ tickAutoTrade = function(entry, simNow, isCatchUp, silentComms)
 		end
 
 	elseif state == "TO_BUY" then
+		if not entry.transit then
+			if p.pendingBuyPath and not samePath(entry.locationPath, p.pendingBuyPath) then
+				startFleetTransit(entry, p.pendingBuyPath, formatPathName(p.pendingBuyPath) .. " [Trade Buy]", "TRADE_BUY", now, isCatchUp)
+				return
+			end
+			p.pendingBuyPath = nil
+			p.tradeState = "SEEKING"
+			p.nextSeekTime = 0
+			tickAutoTrade(entry, now, isCatchUp, silentComms)
+			return
+		end
 		local arrived = updateFleetTransit(entry, now, isCatchUp, silentComms)
 		if arrived then
 			entry.transit = nil
@@ -6664,12 +6803,27 @@ tickAutoTrade = function(entry, simNow, isCatchUp, silentComms)
 			p.pendingBuyPath = nil
 			p.tradeState = "SEEKING"
 			p.nextSeekTime = 0
+			if checkAndHandleCrewRest(entry, now, isCatchUp, silentComms) then
+				return
+			end
 			tickAutoTrade(entry, now, isCatchUp, silentComms)
 		end
 
 	elseif state == "TO_SELL" or state == "TRANSIT" then
-		local arrived = updateFleetTransit(entry, now, isCatchUp, silentComms)
-		if not arrived then return end
+		if entry.transit then
+			local arrived = updateFleetTransit(entry, now, isCatchUp, silentComms)
+			if not arrived then return end
+		else
+			local trCheck = p.activeTrade
+			if trCheck and trCheck.sellPath and not samePath(entry.locationPath, trCheck.sellPath) then
+				startFleetTransit(entry, trCheck.sellPath, (trCheck.sellPathName or formatPathName(trCheck.sellPath)) .. " [Sell " .. (trCheck.commDisplay or "Cargo") .. "]", "TRADE_SELL", now, isCatchUp)
+				return
+			elseif not trCheck then
+				p.tradeState = "SEEKING"
+				p.nextSeekTime = 0
+				return
+			end
+		end
 
 		entry.transit = nil
 		entry.status = "DOCKED"
@@ -7227,8 +7381,13 @@ local function updateCrewAwakeTime(entry, simNow)
 		return
 	end
 
+	-- Idle docked ships are standing by, not ticking an active work shift
+	if entry.order == "IDLE" and entry.status == "DOCKED" then
+		return
+	end
+
 	local p = entry.orderParams or {}
-	if (p.abandoned and not entry.captain and #(entry.crew or {}) == 0) or (p.restUntil and p.restUntil > simNow) then
+	if (p.abandoned and not entry.captain and #(entry.crew or {}) == 0) or p.restUntil ~= nil then
 		return
 	end
 
@@ -7237,7 +7396,7 @@ local function updateCrewAwakeTime(entry, simNow)
 	end
 end
 
-local function checkAndHandleCrewRest(entry, simNow, isCatchUp, silentComms)
+checkAndHandleCrewRest = function(entry, simNow, isCatchUp, silentComms)
 	if not entry or not entry.orderParams then return false end
 	simNow = simNow or Game.time or 0
 	local p = entry.orderParams
@@ -7256,28 +7415,41 @@ local function checkAndHandleCrewRest(entry, simNow, isCatchUp, silentComms)
 		end
 	end
 
-	-- Step A: Diverting to nearest station for off-duty rest
+	-- Step A: Diverting to nearest station for off-duty shift end
 	if p.restTransit then
-		local arrived = updateFleetTransit(entry, simNow, isCatchUp, silentComms)
-		if not arrived then
-			entry.orderPhase = string.format("[OFF-DUTY] Heading to nearest station (%s) for 16h rest", p.restDestName or "station")
-			return true
+		if entry.status == "DOCKED" and not entry.transit then
+			p.restTransit = nil
+			p.restDestName = nil
+		else
+			local arrived = updateFleetTransit(entry, simNow, isCatchUp, silentComms)
+			if not arrived then
+				entry.orderPhase = string.format("[OFF-DUTY] Heading to nearest station (%s) for 16h off-duty", p.restDestName or "station")
+				return true
+			end
+			entry.transit = nil
+			entry.status = "DOCKED"
+			p.restTransit = nil
+			p.restDestName = nil
 		end
-		entry.transit = nil
-		entry.status = "DOCKED"
-		p.restTransit = nil
-		p.restDestName = nil
 	end
 
-	-- Step B: Currently resting at station
+	-- Step B: Currently off-duty at station
 	if p.restUntil then
 		if simNow < p.restUntil then
+			activeTradeScans[entry.uid] = nil
+			if p.tradeState == "SCANNING" then
+				p.tradeState = "SEEKING"
+				p.nextSeekTime = 0
+			end
+			if entry.transit and not p.restTransit then
+				entry.transit = nil
+			end
 			entry.status = "DOCKED"
 			entry.orderProgress = 0
 			entry.orderEta = p.restUntil
 			local rem = math.max(0, p.restUntil - simNow)
 			local remStr = (Format and Format.Duration) and Format.Duration(rem) or string.format("%dm", math.ceil(rem / 60))
-			entry.orderPhase = string.format("[OFF-DUTY REST] %s at %s (%s remaining)", p.restReason or "Off-duty", entry.locationName or "station", remStr)
+			entry.orderPhase = string.format("[OFF-DUTY] %s at %s (%s remaining)", p.restReason or "Off-duty", entry.locationName or "station", remStr)
 			return true
 		else
 			p.restUntil = nil
@@ -7285,16 +7457,28 @@ local function checkAndHandleCrewRest(entry, simNow, isCatchUp, silentComms)
 			p.pirateRestPending = nil
 			p.pirateRestDuration = nil
 			p.restReason = nil
+			p.restTransit = nil
+			p.restDestName = nil
 			for _, m in ipairs(entry.crew or {}) do
 				m.awakeSec = 0
 			end
+			entry.lastAwakeTickTime = simNow
+			if entry.order == "AUTO_TRADE" then
+				activeTradeScans[entry.uid] = nil
+				if p.tradeState == "SCANNING" then
+					p.tradeState = "SEEKING"
+				end
+				p.nextSeekTime = 0
+			end
+			entry.orderPhase = (entry.order == "IDLE") and "Docked on standby"
+				or ("On duty — resuming operations at " .. (entry.locationName or "station"))
 			if entry.captain then
-				addCrewComm(entry.captain.name, entry.shipName, "REST", "Off-duty rest complete. Starting fresh 8h shift.", simNow)
+				addCrewComm(entry.captain.name, entry.shipName, "REST", "Off-duty complete. Back on duty for 8h shift.", simNow)
 			end
 		end
 	end
 
-	-- Step C: Trigger rest when shift ends, manual rest requested, or post-pirate day off queued
+	-- Step C: Trigger off-duty when 8h shift ends, manual off-duty requested, or post-pirate day off queued
 	local shiftEnded = false
 	for _, m in ipairs(entry.crew or {}) do
 		if (m.awakeSec or 0) >= CREW_MAX_AWAKE_SEC then
@@ -7304,10 +7488,20 @@ local function checkAndHandleCrewRest(entry, simNow, isCatchUp, silentComms)
 	end
 	local manualRest = (p.restPending == true)
 	local pirateRest = (p.pirateRestPending == true)
+	local isEffectivelyDocked = (entry.status == "DOCKED")
+		or (entry.status == "SCANNING" and not entry.transit and (not entry.liveShip or not entry.liveShip:exists() or entry.liveShip.flightState == "DOCKED"))
 
-	if entry.status == "DOCKED" and (shiftEnded or manualRest or pirateRest) then
+	if isEffectivelyDocked and ((shiftEnded and entry.order ~= "IDLE") or manualRest or pirateRest) then
 		local dur = (pirateRest and (p.pirateRestDuration or 0) > 0) and p.pirateRestDuration or CREW_REST_DURATION_SEC
-		local reason = pirateRest and "Post-Pirate Day Off" or (p.restReason or "Off-Duty (16h Rest)")
+		local reason = pirateRest and "Post-Pirate Day Off" or (p.restReason or "Off-Duty (16h)")
+		activeTradeScans[entry.uid] = nil
+		if p.tradeState == "SCANNING" then
+			p.tradeState = "SEEKING"
+			p.nextSeekTime = 0
+		end
+		entry.transit = nil
+		entry.status = "DOCKED"
+		entry.lastAwakeTickTime = simNow
 		p.restUntil = simNow + dur
 		p.restPending = nil
 		p.pirateRestPending = nil
@@ -7320,16 +7514,16 @@ local function checkAndHandleCrewRest(entry, simNow, isCatchUp, silentComms)
 		end
 		entry.orderProgress = 0
 		entry.orderEta = p.restUntil
-		entry.orderPhase = string.format("[OFF-DUTY REST] %s at %s", reason, entry.locationName or "station")
+		entry.orderPhase = string.format("[OFF-DUTY] %s at %s", reason, entry.locationName or "station")
 		if entry.captain then
 			addCrewComm(entry.captain.name, entry.shipName, "REST",
-				string.format("%s: resting at %s for %.1fh.", reason, entry.locationName or "station", dur / 3600), simNow)
+				string.format("%s: off-duty at %s for %.1fh.", reason, entry.locationName or "station", dur / 3600), simNow)
 		end
 		if not silentComms and Comms and Comms.Message then
 			Comms.Message(string.format("%s crew off-duty (%s) at %s.", entry.shipName, reason, entry.locationName or "station"), "Crew Oversight")
 		end
 		return true
-	elseif entry.status ~= "DOCKED" and (shiftEnded or manualRest) and entry.order ~= "IDLE" and entry.order ~= "FOLLOW" then
+	elseif (not isEffectivelyDocked) and (shiftEnded or manualRest) and entry.order ~= "IDLE" and entry.order ~= "FOLLOW" then
 		local notFlyingToStation = (entry.transit == nil)
 			or (entry.order == "PATROL")
 			or (entry.order == "AUTO_MINE" and p.mineState ~= "RETURN_SELL")
@@ -7346,7 +7540,7 @@ local function checkAndHandleCrewRest(entry, simNow, isCatchUp, silentComms)
 				startFleetTransit(entry, restSt, p.restDestName, "CREW_REST", simNow, isCatchUp)
 				if entry.captain then
 					addCrewComm(entry.captain.name, entry.shipName, "REST",
-						string.format("8h shift complete. Heading to nearest station (%s) for 16h off-duty rest.", p.restDestName), simNow)
+						string.format("8h shift complete. Heading to nearest station (%s) for 16h off-duty.", p.restDestName), simNow)
 				end
 				return true
 			end
@@ -7386,27 +7580,36 @@ local function advanceFleetEntryAtTime(entry, simNow, isCatchUp, silentComms)
 	end
 end
 
-local function getNextOOSEventTime(entry)
+local function getNextOOSEventTime(entry, minTime)
 	if not entry or entry.status == "DESTROYED" then return nil end
 	if entry.liveShip and entry.liveShip:exists() then return nil end
 	if (not entry.transit) and Game.system and not Game.InHyperspace() and entry.locationPath and sameSystem(entry.locationPath, Game.system.path) then
 		return nil
 	end
 	local t = entry.transit
+	local ord = entry.order
+	local p = entry.orderParams or {}
+	if p.restTransit and t and (t.state == "HYPERSPACE" or t.state == "OOS_SUPERCRUISE") then
+		return t.phaseEndTime
+	end
+	if p.restUntil and p.restUntil > 0 then
+		return p.restUntil
+	end
 	if t then
 		if t.state == "HYPERSPACE" or t.state == "OOS_SUPERCRUISE" then
 			return t.phaseEndTime
 		end
 		return nil
 	end
-	local ord = entry.order
-	local p = entry.orderParams or {}
-	if p.restUntil and p.restUntil > 0 then
-		return p.restUntil
-	end
 	if ord == "AUTO_TRADE" then
-		if (p.tradeState or "SEEKING") == "SEEKING" and p.nextSeekTime and p.nextSeekTime > 0 then
-			return p.nextSeekTime
+		local ts = p.tradeState or "SEEKING"
+		if ts == "SEEKING" then
+			if p.nextSeekTime and p.nextSeekTime > 0 then
+				return p.nextSeekTime
+			end
+			return math.max(minTime or 1, (entry.lastAwakeTickTime or 0) + 1)
+		elseif ts == "SCANNING" or ts == "TO_BUY" or ts == "TO_SELL" or ts == "TRANSIT" then
+			return math.max(minTime or 1, (entry.lastAwakeTickTime or 0) + 1)
 		end
 	elseif ord == "AUTO_MINE" then
 		if p.mineState == "MINING" then
@@ -7426,7 +7629,7 @@ local function getNextOOSEventTime(entry)
 	return nil
 end
 
-local function reanchorFutureTimers(entry, shiftSec)
+local function reanchorFutureTimers(entry, shiftSec, targetTime)
 	if not shiftSec or shiftSec <= 0 then return end
 	local t = entry.transit
 	if t then
@@ -7440,7 +7643,12 @@ local function reanchorFutureTimers(entry, shiftSec)
 		if p.nextSeekTime and p.nextSeekTime > 0 then p.nextSeekTime = p.nextSeekTime + shiftSec end
 		if p.startTime and p.startTime > 0 then p.startTime = p.startTime + shiftSec end
 		if p.pauseUntil and p.pauseUntil > 0 then p.pauseUntil = p.pauseUntil + shiftSec end
-		if p.restUntil and p.restUntil > 0 then p.restUntil = p.restUntil + shiftSec end
+		if p.restUntil and p.restUntil > 0 then
+			p.restUntil = p.restUntil + shiftSec
+			if targetTime and p.restUntil > (targetTime + CREW_REST_DURATION_SEC) then
+				p.restUntil = targetTime + CREW_REST_DURATION_SEC
+			end
+		end
 		if p.siteStartTime and p.siteStartTime > 0 then p.siteStartTime = p.siteStartTime + shiftSec end
 		if p.siteEndTime and p.siteEndTime > 0 then p.siteEndTime = p.siteEndTime + shiftSec end
 	end
@@ -7452,7 +7660,8 @@ local function catchUpEntryToTime(entry, targetTime, silentComms)
 	local lastProcessed = nil
 	local steps = 0
 	while steps < MAX_CATCHUP_PHASES do
-		local nextT = getNextOOSEventTime(entry)
+		local minT = (lastT > 0) and (lastT + 1) or math.max(1, (entry.lastAwakeTickTime or (targetTime - 1)) + 1)
+		local nextT = getNextOOSEventTime(entry, minT)
 		if not nextT or nextT <= 0 or nextT > targetTime or nextT <= lastT then
 			break
 		end
@@ -7463,10 +7672,13 @@ local function catchUpEntryToTime(entry, targetTime, silentComms)
 		advanceFleetEntryAtTime(entry, nextT, true, useSilent)
 	end
 	if steps >= MAX_CATCHUP_PHASES and lastProcessed and lastProcessed < targetTime then
-		local rem = getNextOOSEventTime(entry)
+		local rem = getNextOOSEventTime(entry, lastProcessed + 1)
 		if rem and rem < targetTime then
-			reanchorFutureTimers(entry, targetTime - rem)
+			reanchorFutureTimers(entry, targetTime - rem, targetTime)
 		end
+	end
+	if entry.order == "IDLE" and entry.status == "DOCKED" and not (entry.orderParams and entry.orderParams.restUntil) then
+		entry.lastAwakeTickTime = targetTime
 	end
 end
 
@@ -7679,14 +7891,15 @@ end)
 
 Event.Register("onShipUndocked", function(ship, starport)
 	if soldDepartingShips[ship] then
-		if starport and starport:exists() then
+		if starport and starport:exists() and not isClearOfStationDeparture(ship, starport) and getShipAICommand(ship) ~= "CMD_DEPART" then
 			pcall(function() ship:AIDepart(starport) end)
 		end
 		return
 	end
 	local entry = findEntryByLiveShip(ship)
 	if not entry then return end
-	if starport and starport:exists() then
+	local alreadyClear = isClearOfStationDeparture(ship, starport)
+	if not alreadyClear and starport and starport:exists() and getShipAICommand(ship) ~= "CMD_DEPART" then
 		pcall(function() ship:AIDepart(starport) end)
 	end
 	if entry.transit then
@@ -7694,9 +7907,9 @@ Event.Register("onShipUndocked", function(ship, starport)
 		if t.state == "UNDOCKING" or t.state == "IN_SYSTEM_FLIGHT" or t.state == "CLEARING_MASS_LOCK" then
 			t.state = "DEPARTING"
 			t.departStationPath = (starport and starport.path) or t.departStationPath
-			t.departCompleted = false
+			t.departCompleted = alreadyClear
 			t.departTicks = 0
-			t.cmdIssued = true
+			t.cmdIssued = not alreadyClear
 			t.phaseStartTime = Game.time
 			entry.status = "DEPARTING"
 			entry.orderProgress = 0.08
@@ -7737,8 +7950,11 @@ Event.Register("onShipDocked", function(ship, starport)
 	end
 	entry.status = "DOCKED"
 	executePendingQuitsIfDocked(entry, Game.time, false)
-	if checkAndHandleCrewRest(entry, Game.time, false, false) then
-		return
+	local op = entry.orderParams
+	if op and (op.restTransit or (op.restUntil and op.restUntil > Game.time)) then
+		if checkAndHandleCrewRest(entry, Game.time, false, false) then
+			return
+		end
 	end
 	if entry.order == "AUTO_TRADE" then
 		tickAutoTrade(entry)
@@ -7761,6 +7977,9 @@ Event.Register("onShipDocked", function(ship, starport)
 		if starport and starport.path then
 			maintainFleetShipAtStation(entry, starport.path, Game.time, false)
 		end
+	end
+	if entry.status == "DOCKED" and not entry.transit then
+		checkAndHandleCrewRest(entry, Game.time, false, false)
 	end
 end)
 

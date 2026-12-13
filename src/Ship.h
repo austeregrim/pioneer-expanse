@@ -145,6 +145,8 @@ public:
 	bool Undock();
 	virtual bool TakeoverUndocking();
 	void ResetLaunchLockTimeout() { m_launchLockTimeout = 0.0f; }
+	void CompleteHighAccelUndock();
+	bool IsExternalForceExempt() const override { return m_flightState == SUPERCRUISE; }
 	void TimeStepUpdate(const float timeStep) override;
 	void StaticUpdate(const float timeStep) override;
 

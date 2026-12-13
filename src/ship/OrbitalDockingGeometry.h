@@ -201,4 +201,30 @@ bool ComputeStationEscapeDirection(
 	double lookaheadDist,
 	vector3d &outSafeDir);
 
+/**
+ * Sub-stepped RK4 integrator for orbital gravity, rotating-frame Coriolis/centrifugal,
+ * atmospheric drag, and constant thrust acceleration over large time steps.
+ */
+void IntegrateGravityStepRK4(
+	vector3d &pos,
+	vector3d &vel,
+	const vector3d &thrustAccel,
+	double gm,
+	bool isRotFrame,
+	double frameAngSpeed,
+	double dragRatePerSec,
+	double totalDt,
+	double maxSubDt = 4.0);
+
+/**
+ * Compute a safe circular parking-orbit radius outside terrain, rotating frame,
+ * and planetary FSD mass-lock altitude while staying well inside the non-rotating frame.
+ */
+double ComputeSafeParkingOrbitRadius(
+	double physRadius,
+	double maxFeatureRadius,
+	double rotFrameRadius,
+	double nonRotFrameRadius,
+	double massLockAlt);
+
 #endif /* _ORBITALDOCKINGGEOMETRY_H */
