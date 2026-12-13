@@ -33,8 +33,9 @@ graph TD
     end
 
     subgraph NextSequence["Active Priority Sequence (Code-First)"]
-        PC["1. Plan F (Core): Turrets, Hardpoints & Countermeasures (No Pips)"]
-        PG["2. Plan G (M1-M3): FSS/DSS Probes & Crisis Evacuations"]
+        PN["1. Plan N: Living Politics, Zero-Meta News & Map Overlays"]
+        PC["2. Plan F (Core): Turrets, Hardpoints & Countermeasures (No Pips)"]
+        PG["3. Plan G (M1-M3): FSS/DSS Probes & Crisis Evacuations"]
     end
 
     subgraph AssetGated["3D-Asset & Endgame Pillars"]
@@ -67,6 +68,7 @@ graph TD
 | **Plan B** | **[`B_PLAN_COCKPITS_AND_SRV_OPERATIONS.md`](./B_PLAN_COCKPITS_AND_SRV_OPERATIONS.md)** | Ship & SRV 3D cockpit interiors, seated pilot framing, diegetic holographic MFDs, dynamic canopy glass (`cockpit_glass.*`), `GroundVehicle` suspension physics, amphibious sea mode, SRV bay deploy/dismiss/recall, boulder colliders & acoustic-spectral wave scanner *(requires Blender/AI cockpit & SRV 3D models)* | Plan E | **Asset-Gated (Needs Cockpit & SRV Models)** |
 | **Plan L** | **[`L_PLAN_ASTEROID_BELTS.md`](./Completed/L_PLAN_ASTEROID_BELTS.md)** | Seed-safe procedural in-system asteroid belts (inner main belts & outer Kuiper/debris belts), navigable `BeltCluster` beacons, volumetric `AsteroidBeltField` mining & Supercruise drop-in | Plan 03 & Plan E | **Completed** |
 | **Plan M** | **[`M_PLAN_GALACTIC_POLITICS_AND_GOVERNANCE.md`](./Completed/M_PLAN_GALACTIC_POLITICS_AND_GOVERNANCE.md)** | 6-layer government tree, 6 governance models (US/UK/Corporate/Dictatorship/Monarchy/Planned), parties/leanings & hidden leader motives, integer-indexed `PoliticalNames.lua` & mortality, market/crisis strain, fear-masked polls, issue-activated bundled voting, active leader directives (station/outpost charters, takeovers, wars & surges), lobbying & unrest-gated assassinations | Plans J3, K, I, TaxAuthority & InterCast | **Completed (`v2026.12.11.1-expanse`)** |
+| **Plan N** | **[`N_PLAN_LIVING_POLITICS_NEWS_AND_MAP_OVERLAYS.md`](./N_PLAN_LIVING_POLITICS_NEWS_AND_MAP_OVERLAYS.md)** | Two-tier InterCast news (`MAJOR`/`REGIONAL`), latest-week rolling snapshot, zero-meta journalism, active Major & Minor leader promises with real trade-offs (prices/taxes/docking/bounties), player-tilted promise outcomes, recurring rivals, diegetic governance UI, and 8-lens Galactic Map + stackable News Activity Dots | Plan M, Plan K & InterCast | **Planned (Design Locked — Ready for M1)** |
 | **Plan D** | **[`D_PLAN_HACKING_INFILTRATION.md`](./D_PLAN_HACKING_INFILTRATION.md)** | Datalink Scanner & two-phase frequency-bypass puzzle, non-dockable orbital Megaships (cargo hatches/uplinks/relays), settlement trespass & Skimmer drones | Plan B & Plan F | **Queued / Asset-Gated** |
 | **Plan H** | **[`H_PLAN_CAPITAL_SHIPS_AND_EMPIRE_BUILDING.md`](./H_PLAN_CAPITAL_SHIPS_AND_EMPIRE_BUILDING.md)** | Playable/AI Capital Ships & Fleet Carriers, multi-turret fire control, modular player station construction, NPC Station Managers, closed-loop industry & sector sovereignty | Plan A, Plan F, Plan G | **Queued (Endgame)** |
 
