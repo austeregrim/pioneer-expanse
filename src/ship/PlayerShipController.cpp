@@ -16,6 +16,7 @@
 #include "SystemView.h"
 #include "WorldView.h"
 #include "lua/LuaObject.h"
+#include "planet/AsteroidBeltField.h"
 #include "ship/GunManager.h"
 #include "ship/ShipController.h"
 #include "ship/SublightBooster.h"
@@ -63,6 +64,12 @@ struct PlayerShipController::Util {
 				// need to calculate the tangential speed at the point where we are
 				auto tvel = rvel.Cross(pos - tpos);
 				refVel += tvel;
+			}
+		} else if (c.m_ship && c.m_ship->GetFlightState() == Ship::FLYING && Pi::game && Pi::game->GetSpace()) {
+			if (const AsteroidBeltField *beltField = Pi::game->GetSpace()->GetAsteroidBeltField()) {
+				vector3d beltVel;
+				if (beltField->ComputeLocalBeltOrbitalVelocity(c.m_ship->GetFrame(), c.m_ship->GetPosition(), beltVel))
+					return beltVel;
 			}
 		}
 		return refVel;
@@ -1292,6 +1299,9 @@ void PlayerShipController::SelectTarget()
 			}
 		} else if ((it->body->GetType() == ObjectType::CARGOBODY || it->body->GetType() == ObjectType::HYPERSPACECLOUD)
 			&& it->dist > ship_detect_dist)
+			continue;
+		else if (it->body->GetType() == ObjectType::BELTCLUSTER &&
+			m_ship->GetFlightState() != Ship::SUPERCRUISE && it->dist > 5.0e6)
 			continue;
 
 		//selecting first valid target, but only if different then already selected

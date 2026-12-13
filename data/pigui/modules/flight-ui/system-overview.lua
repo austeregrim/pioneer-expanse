@@ -20,7 +20,8 @@ systemOverview.shouldShowShips = false
 local icons = ui.theme.icons
 
 function systemOverview:onBodySelected(sbody, body)
-	if body and body:IsShip() then
+	if not body then return end
+	if body:IsShip() then
 		Game.player:SetCombatTarget(body)
 	else
 		Game.player:SetNavTarget(body)
@@ -29,6 +30,7 @@ function systemOverview:onBodySelected(sbody, body)
 end
 
 function systemOverview:onBodyContextMenu(sbody, body)
+	if not body then return end
 	ui.openDefaultRadialMenu("systemoverviewspacetargets", body)
 end
 

@@ -3,6 +3,7 @@
 
 #include "Space.h"
 
+#include "BeltClusterBody.h"
 #include "Body.h"
 #include "CityOnPlanet.h"
 #include "Frame.h"
@@ -25,6 +26,7 @@
 #include "galaxy/Galaxy.h"
 #include "lua/LuaEvent.h"
 #include "lua/LuaTimer.h"
+#include "planet/AsteroidBeltField.h"
 
 #include "profiler/Profiler.h"
 
@@ -237,6 +239,7 @@ Space::Space(Game *game, RefCountedPtr<Galaxy> galaxy, const SystemPath &path, S
 	std::vector<vector3d> positionAccumulator;
 	GenBody(m_game->GetTime(), m_starSystem->GetRootBody().Get(), m_rootFrameId, positionAccumulator);
 	Frame::UpdateOrbitRails(m_game->GetTime(), m_game->GetTimeStep());
+	SyncAsteroidBeltClusters();
 
 	GenSectorCache(galaxy, &path);
 }
@@ -262,6 +265,7 @@ Space::Space(Game *game, RefCountedPtr<Galaxy> galaxy, RefCountedPtr<StarSystem>
 		std::vector<vector3d> positionAccumulator;
 		GenBody(m_game->GetTime(), m_starSystem->GetRootBody().Get(), m_rootFrameId, positionAccumulator);
 		Frame::UpdateOrbitRails(m_game->GetTime(), m_game->GetTimeStep());
+		SyncAsteroidBeltClusters();
 		GenSectorCache(galaxy, &m_starSystem->GetPath());
 	}
 }
@@ -354,6 +358,15 @@ Space::Space(Game *game, RefCountedPtr<Galaxy> galaxy, const Json &jsonObj, doub
 	if (addedMissingBodies) {
 		RebuildBodyIndex();
 		Frame::UpdateOrbitRails(at_time, 0.0);
+	}
+
+	const size_t prevBodyCount = m_bodies.size();
+	SyncAsteroidBeltClusters();
+	if (m_bodies.size() != prevBodyCount) {
+		RebuildBodyIndex();
+	}
+	if (m_asteroidBeltField && spaceObj.contains("asteroid_belt_depletion")) {
+		m_asteroidBeltField->FromJson(spaceObj["asteroid_belt_depletion"]);
 	}
 
 	// some spaceports could be moved, now their physical bodies were loaded from
@@ -457,6 +470,14 @@ void Space::ToJson(Json &jsonObj)
 		bodyArray.push_back(bodyArrayEl); // Append body object to array.
 	}
 	spaceObj["bodies"] = bodyArray; // Add body array to space object.
+
+	if (m_asteroidBeltField) {
+		Json depJson;
+		m_asteroidBeltField->ToJson(depJson);
+		if (!depJson.empty()) {
+			spaceObj["asteroid_belt_depletion"] = std::move(depJson);
+		}
+	}
 
 	jsonObj["space"] = spaceObj; // Add space object to supplied object.
 }
@@ -666,6 +687,8 @@ void Space::RegisterTypedBody(Body *b)
 		m_terrainBodies.push_back(b);
 	if (b->IsType(ObjectType::SPACESTATION))
 		m_stations.push_back(b);
+	if (b->IsType(ObjectType::BELTCLUSTER))
+		m_beltClusters.push_back(b);
 }
 
 void Space::UnregisterTypedBody(Body *b)
@@ -687,6 +710,8 @@ void Space::UnregisterTypedBody(Body *b)
 		removeFrom(m_terrainBodies);
 	if (b->IsType(ObjectType::SPACESTATION))
 		removeFrom(m_stations);
+	if (b->IsType(ObjectType::BELTCLUSTER))
+		removeFrom(m_beltClusters);
 }
 
 void Space::AddBody(Body *b)
@@ -1447,6 +1472,10 @@ void Space::TimeStep(float step)
 		b->TimeStepUpdate(step);
 	}
 
+	if (m_asteroidBeltField) {
+		m_asteroidBeltField->TimeStepUpdate(step);
+	}
+
 	for (Body *b : m_bodies)
 		b->UpdateFrame();
 
@@ -1497,6 +1526,101 @@ void Space::UpdateBodies()
 #endif
 }
 
+size_t Space::PruneExpiredHyperspaceClouds(double now)
+{
+	const Player *player = m_game ? m_game->GetPlayer() : nullptr;
+	const Body *navTarget = player ? player->GetNavTarget() : nullptr;
+	const Body *combatTarget = player ? player->GetCombatTarget() : nullptr;
+	const Body *followTarget = player ? player->GetFollowTarget() : nullptr;
+
+	std::vector<Body *> kept;
+	std::vector<HyperspaceCloud *> expired;
+	kept.reserve(m_bodies.size());
+
+	for (Body *b : m_bodies) {
+		if (b && !b->IsDead() && b->IsType(ObjectType::HYPERSPACECLOUD) &&
+			b != navTarget && b != combatTarget && b != followTarget) {
+			HyperspaceCloud *cloud = static_cast<HyperspaceCloud *>(b);
+			if (!cloud->IsLowWake() && cloud->IsExpiredAt(now)) {
+				expired.push_back(cloud);
+				continue;
+			}
+		}
+		kept.push_back(b);
+	}
+
+	if (expired.empty())
+		return 0;
+
+	m_bodies = std::move(kept);
+	for (HyperspaceCloud *cloud : expired) {
+		cloud->MarkDead();
+		if (m_game)
+			m_game->RemoveHyperspaceCloud(cloud);
+		for (Body *survivor : m_bodies) {
+			if (survivor)
+				survivor->NotifyRemoved(cloud);
+		}
+		delete cloud;
+	}
+
+	RebuildBodyIndex();
+	m_bodyNearFinder.Prepare();
+	Output("Space: pruned %zu expired hyperspace clouds (%zu bodies remaining)\n", expired.size(), m_bodies.size());
+	return expired.size();
+}
+
+size_t Space::PruneOrphanedBeltClusters()
+{
+	std::vector<Body *> kept;
+	std::vector<BeltClusterBody *> orphaned;
+	kept.reserve(m_bodies.size());
+
+	const auto &belts = m_starSystem ? m_starSystem->GetAsteroidBelts() : std::vector<AsteroidBelt>{};
+	for (Body *b : m_bodies) {
+		if (b && !b->IsDead() && b->IsType(ObjectType::BELTCLUSTER)) {
+			BeltClusterBody *cb = static_cast<BeltClusterBody *>(b);
+			bool found = false;
+			for (const AsteroidBelt &belt : belts) {
+				if (belt.id != cb->GetBeltId())
+					continue;
+				for (const BeltCluster &cl : belt.clusters) {
+					if (cl.id == cb->GetClusterId()) {
+						found = true;
+						break;
+					}
+				}
+				if (found)
+					break;
+			}
+			if (!found) {
+				orphaned.push_back(cb);
+				continue;
+			}
+		}
+		kept.push_back(b);
+	}
+
+	if (orphaned.empty())
+		return 0;
+
+	m_bodies = std::move(kept);
+	for (BeltClusterBody *cb : orphaned) {
+		cb->MarkDead();
+		UnregisterTypedBody(cb);
+		for (Body *survivor : m_bodies) {
+			if (survivor)
+				survivor->NotifyRemoved(cb);
+		}
+		delete cb;
+	}
+
+	RebuildBodyIndex();
+	m_bodyNearFinder.Prepare();
+	Output("Space: pruned %zu orphaned belt clusters (%zu bodies remaining)\n", orphaned.size(), m_bodies.size());
+	return orphaned.size();
+}
+
 static char space[256];
 
 static void DebugDumpFrame(FrameId fId, bool details, unsigned int indent)
@@ -1515,6 +1639,93 @@ static void DebugDumpFrame(FrameId fId, bool details, unsigned int indent)
 
 	for (FrameId kid : f->GetChildren())
 		DebugDumpFrame(kid, details, indent + 2);
+}
+
+FrameId Space::ResolveBeltHostFrame(const AsteroidBelt &belt) const
+{
+	if (m_starSystem && belt.parentStarPath.IsBodyPath()) {
+		if (SystemBody *hostSB = m_starSystem->GetBodyByPath(belt.parentStarPath)) {
+			FrameId fid = GetFrameWithSystemBody(hostSB);
+			if (fid.valid()) {
+				if (Frame *f = Frame::GetFrame(fid)) {
+					return f->GetNonRotFrame();
+				}
+				return fid;
+			}
+		}
+	}
+	return m_rootFrameId;
+}
+
+void Space::SyncAsteroidBeltClusters()
+{
+	if (!m_starSystem || !m_starSystem->HasAsteroidBelts()) {
+		m_asteroidBeltField.reset();
+		return;
+	}
+
+	if (!m_asteroidBeltField) {
+		m_asteroidBeltField = std::make_unique<AsteroidBeltField>(this);
+	}
+
+	const double tNow = m_game ? m_game->GetTime() : 0.0;
+	for (const AsteroidBelt &belt : m_starSystem->GetAsteroidBelts()) {
+		const FrameId hostFrameId = ResolveBeltHostFrame(belt);
+		if (Frame *hf = Frame::GetFrame(hostFrameId)) {
+			if (hf->GetParent().valid()) {
+				double neededR = belt.outerRadiusAU * AU * 1.08;
+				if (const SystemBody *hostSB = belt.parentStarPath.IsBodyPath() ? m_starSystem->GetBodyByPath(belt.parentStarPath) : nullptr) {
+					if (hostSB->GetParent() && hostSB->GetOrbMin() > 0.0) {
+						neededR = std::min(neededR, AU * 0.42 * hostSB->GetOrbMin());
+					}
+				}
+				if (hf->GetRadius() < neededR) {
+					hf->SetRadius(neededR);
+				}
+			}
+		}
+
+		const double hostMassKg = AsteroidBelt::ResolveHostMassKg(m_starSystem.Get(), belt);
+		for (const BeltCluster &cl : belt.clusters) {
+			BeltClusterBody *existing = nullptr;
+			for (Body *b : m_beltClusters) {
+				if (b && !b->IsDead() && b->IsType(ObjectType::BELTCLUSTER)) {
+					BeltClusterBody *cb = static_cast<BeltClusterBody *>(b);
+					if (cb->GetBeltId() == belt.id && cb->GetClusterId() == cl.id) {
+						existing = cb;
+						break;
+					}
+				}
+			}
+
+			const vector3d posHost = belt.GetClusterPosInHostFrame(cl, tNow, hostMassKg);
+			const vector3d velHost = belt.GetClusterVelInHostFrame(cl, tNow, hostMassKg);
+			if (existing) {
+				existing->SyncFromCluster(belt, cl);
+				existing->SetFrame(hostFrameId);
+				existing->SetOrbitalState(posHost, velHost, true);
+			} else {
+				BeltClusterBody *cb = new BeltClusterBody(belt, cl);
+				cb->SetFrame(hostFrameId);
+				cb->SetOrbitalState(posHost, velHost, true);
+				AddBody(cb);
+			}
+		}
+	}
+}
+
+void Space::RenderAsteroidBelts(Graphics::Renderer *r, const Camera *camera, FrameId camFrameId)
+{
+	if (m_asteroidBeltField) {
+		m_asteroidBeltField->Render(r, camera, camFrameId);
+	}
+}
+
+bool Space::TraceAsteroidBeltRay(FrameId rayFrameId, const vector3d &startPos, const vector3d &dir, double maxLen, bool isMining, double &outHitDist)
+{
+	if (!m_asteroidBeltField)
+		return false;
+	return m_asteroidBeltField->TraceRay(rayFrameId, startPos, dir, maxLen, isMining, outHitDist);
 }
 
 void Space::DebugDumpFrames(bool details)

@@ -1001,6 +1001,71 @@ static int l_starsystem_attr_is_interstellar(lua_State *l)
 	return 1;
 }
 
+static int l_starsystem_get_asteroid_belts(lua_State *l)
+{
+	PROFILE_SCOPED()
+	LUA_DEBUG_START(l);
+
+	StarSystem *s = LuaObject<StarSystem>::CheckFromLua(1);
+	lua_newtable(l);
+	int idx = 1;
+	for (const AsteroidBelt &belt : s->GetAsteroidBelts()) {
+		lua_newtable(l);
+		LuaTable bt(l, -1);
+		bt.Set("id", belt.id);
+		bt.Set("name", belt.name);
+		bt.Set("beltType", std::string(AsteroidBelt::GetBeltTypeName(belt.beltType)));
+		bt.Set("innerRadiusAU", belt.innerRadiusAU);
+		bt.Set("outerRadiusAU", belt.outerRadiusAU);
+		bt.Set("thicknessKm", belt.thicknessKm);
+		bt.Set("composition", std::string(RingStyle::GetCompositionName(belt.composition)));
+		bt.Set("reserveGrade", std::string(RingStyle::GetReserveGradeName(belt.reserveGrade)));
+		bt.Set("isIcy", AsteroidBelt::IsIcyComposition(belt.composition));
+		lua_pushstring(l, "parentStarPath");
+		LuaObject<SystemPath>::PushToLua(&belt.parentStarPath);
+		lua_rawset(l, -3);
+
+		lua_newtable(l);
+		int cIdx = 1;
+		for (const BeltCluster &cl : belt.clusters) {
+			lua_newtable(l);
+			LuaTable ct(l, -1);
+			ct.Set("id", cl.id);
+			ct.Set("beltId", cl.beltId);
+			ct.Set("name", cl.name);
+			ct.Set("radiusAU", cl.radiusAU);
+			ct.Set("orbitalAngleRad", cl.orbitalAngleRad);
+			ct.Set("verticalOffsetKm", cl.verticalOffsetKm);
+			ct.Set("anchorRadiusM", cl.anchorRadiusM);
+			ct.Set("anchorRadiusKm", cl.anchorRadiusM * 0.001);
+			ct.Set("clusterRadiusKm", cl.clusterRadiusKm);
+			ct.Set("composition", std::string(RingStyle::GetCompositionName(cl.composition)));
+			ct.Set("reserveGrade", std::string(RingStyle::GetReserveGradeName(cl.reserveGrade)));
+			lua_rawseti(l, -2, cIdx++);
+		}
+		lua_setfield(l, -2, "clusters");
+
+		lua_rawseti(l, -2, idx++);
+	}
+
+	LUA_DEBUG_END(l, 1);
+	return 1;
+}
+
+static int l_starsystem_attr_has_asteroid_belts(lua_State *l)
+{
+	StarSystem *s = LuaObject<StarSystem>::CheckFromLua(1);
+	lua_pushboolean(l, s->HasAsteroidBelts());
+	return 1;
+}
+
+static int l_starsystem_attr_asteroid_belt_count(lua_State *l)
+{
+	StarSystem *s = LuaObject<StarSystem>::CheckFromLua(1);
+	lua_pushinteger(l, lua_Integer(s->GetAsteroidBelts().size()));
+	return 1;
+}
+
 template <>
 const char *LuaObject<StarSystem>::s_type = "StarSystem";
 
@@ -1026,6 +1091,7 @@ void LuaObject<StarSystem>::RegisterClass()
 		{ "ExportToLua", l_starsystem_export_to_lua },
 
 		{ "Explore", l_starsystem_explore },
+		{ "GetAsteroidBelts", l_starsystem_get_asteroid_belts },
 
 		{ 0, 0 }
 	};
@@ -1050,6 +1116,8 @@ void LuaObject<StarSystem>::RegisterClass()
 		{ "longDescription", l_starsystem_attr_long_description },
 		{ "govDescription", l_starsystem_attr_gov_description },
 		{ "econDescription", l_starsystem_attr_econ_description },
+		{ "hasAsteroidBelts", l_starsystem_attr_has_asteroid_belts },
+		{ "asteroidBeltCount", l_starsystem_attr_asteroid_belt_count },
 		{ 0, 0 }
 	};
 

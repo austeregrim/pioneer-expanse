@@ -4026,6 +4026,37 @@ local function findNearestRingBody(curPath)
 				return bp, sbody
 			end
 		end
+		if s.GetAsteroidBelts then
+			local okBelts, belts = pcall(function() return s:GetAsteroidBelts() end)
+			if okBelts and belts and #belts > 0 then
+				local belt = belts[1]
+				local cl = belt.clusters and belt.clusters[1]
+				if cl then
+					local compMap = {
+						["Icy (Water)"] = "ICY",
+						["Icy (Ammonia/Methane)"] = "ICY",
+						["Rocky"] = "ROCKY",
+						["Metal-Rich"] = "METAL_RICH",
+						["Metallic"] = "METALLIC",
+					}
+					local gradeMap = {
+						Depleted = "DEPLETED",
+						Low = "LOW",
+						Common = "COMMON",
+						Major = "MAJOR",
+						Pristine = "PRISTINE",
+					}
+					return belt.parentStarPath or s.path, {
+						isBelt = true,
+						name = cl.name or belt.name,
+						beltName = belt.name,
+						clusterId = cl.id,
+						ringType = compMap[cl.composition or belt.composition] or "ROCKY",
+						ringReserve = gradeMap[cl.reserveGrade or belt.reserveGrade] or "COMMON",
+					}
+				end
+			end
+		end
 		return nil
 	end
 
@@ -4506,6 +4537,17 @@ updateFleetTransit = function(entry, simNow, isCatchUp, silentComms)
 		end
 
 		local destBody = (t.destPath:IsBodyPath() and Space.GetBody(t.destPath.bodyIndex)) or nil
+		if t.purpose == "MINE_OUT" and entry.orderParams and entry.orderParams.isBelt and entry.orderParams.beltClusterId and Space.GetBeltClusterBodies then
+			for _, cb in ipairs(Space.GetBeltClusterBodies()) do
+				if cb and cb:exists() and cb.GetBeltClusterInfo then
+					local info = cb:GetBeltClusterInfo()
+					if info and info.clusterId == entry.orderParams.beltClusterId then
+						destBody = cb
+						break
+					end
+				end
+			end
+		end
 		if not destBody or not destBody:exists() then
 			-- System-only target (arrival at star system completes)
 			entry.locationPath = t.destPath
@@ -4574,11 +4616,14 @@ updateFleetTransit = function(entry, simNow, isCatchUp, silentComms)
 			end
 			return false
 		else
-			-- Celestial body target (e.g. Ringed Planet for Auto-Mine or orbital Scout target)
+			-- Celestial body target (e.g. Ringed Planet, Belt Cluster, or orbital Scout target)
+			local isBeltTarget = (destBody.IsBeltCluster ~= nil and destBody:IsBeltCluster())
 			local dist = live:DistanceTo(destBody)
-			local arriveRadius = math.max(85000, (destBody:GetPhysicalRadius() or 1e6) * 2.8)
+			local arriveRadius = isBeltTarget and 25000 or math.max(85000, (destBody:GetPhysicalRadius() or 1e6) * 2.8)
 			if dist <= arriveRadius then
-				pcall(function() live:AIEnterLowOrbit(destBody) end)
+				if not isBeltTarget then
+					pcall(function() live:AIEnterLowOrbit(destBody) end)
+				end
 				entry.locationPath = t.destPath
 				entry.locationName = formatPathName(t.destPath)
 				applyOperationalFlightWear(entry, t.destPath, "TRANSIT")
@@ -5782,19 +5827,22 @@ function PlayerFleet.IssueOrder(uid, orderType, params)
 		if not sameSystem(entry.locationPath, ringPath) and not PlayerFleet.HasHyperdrive(entry) then
 			return false, "No hyperdrive installed to reach planetary rings in neighboring systems."
 		end
+		local targetLabel = ringBody.isBelt and ringBody.name or (ringBody.name .. " Rings")
 		entry.order = "AUTO_MINE"
 		entry.status = "MINING"
 		entry.orderTargetPath = ringPath
-		entry.orderTargetName = ringBody.name .. " Rings"
+		entry.orderTargetName = targetLabel
 		entry.orderParams.homePath = entry.locationPath
 		entry.orderParams.mineState = "TO_RING"
 		entry.orderParams.ringPath = ringPath
 		entry.orderParams.ringType = ringBody.ringType
 		entry.orderParams.ringReserve = ringBody.ringReserve
 		entry.orderParams.ringBodyName = ringBody.name
-		addLog(entry.shipName, string.format("Dispatched to mine %s rings (%s).", ringBody.name, tostring(ringBody.ringType or "ROCKY")), 0)
-		startFleetTransit(entry, ringPath, ringBody.name .. " Rings", "MINE_OUT")
-		return true, string.format("%s launching to mine %s rings.", entry.shipName, ringBody.name)
+		entry.orderParams.isBelt = ringBody.isBelt or false
+		entry.orderParams.beltClusterId = ringBody.clusterId
+		addLog(entry.shipName, string.format("Dispatched to mine %s (%s).", targetLabel, tostring(ringBody.ringType or "ROCKY")), 0)
+		startFleetTransit(entry, ringPath, targetLabel, "MINE_OUT")
+		return true, string.format("%s launching to mine %s.", entry.shipName, targetLabel)
 
 	elseif orderType == "PATROL" then
 		local dur = calcDuration(1800, entry.captain, "piloting")
@@ -6844,7 +6892,8 @@ tickAutoMine = function(entry, simNow, isCatchUp, silentComms)
 		if now >= (p.pauseUntil or 0) then
 			p.mineState = "TO_RING"
 			if p.ringPath then
-				startFleetTransit(entry, p.ringPath, (p.ringBodyName or "Planetary") .. " Rings", "MINE_OUT", now, isCatchUp)
+				local targetLabel = p.isBelt and (p.ringBodyName or "Asteroid Belt") or ((p.ringBodyName or "Planetary") .. " Rings")
+				startFleetTransit(entry, p.ringPath, targetLabel, "MINE_OUT", now, isCatchUp)
 			end
 		end
 	end

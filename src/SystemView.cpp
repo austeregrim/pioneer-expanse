@@ -2,6 +2,8 @@
 // Licensed under the terms of the GPL v3. See licenses/GPL-3.txt
 
 #include "SystemView.h"
+#include "BeltClusterBody.h"
+#include "GameConfig.h"
 
 #include "AnimationCurves.h"
 #include "Background.h"
@@ -205,6 +207,49 @@ void SystemView::AddCloudTracks(double time)
 	}
 }
 
+void SystemView::RefreshBeltClusters(void)
+{
+	m_beltClusters.clear();
+	if (!m_game || !m_game->GetSpace())
+		return;
+	for (Body *body : m_game->GetSpace()->GetBeltClusters()) {
+		if (body && !body->IsDead()) {
+			m_beltClusters.push_back(body);
+		}
+	}
+}
+
+void SystemView::AddBeltClusterTracks(double atTime)
+{
+	if (!m_game || !m_game->GetSpace() || !m_game->GetSpace()->GetStarSystem())
+		return;
+	const StarSystem *sys = m_game->GetSpace()->GetStarSystem().Get();
+	const auto &belts = sys->GetAsteroidBelts();
+	for (Body *cluster : m_beltClusters) {
+		if (!cluster || cluster->IsDead() || !cluster->IsType(ObjectType::BELTCLUSTER))
+			continue;
+		const BeltClusterBody *cb = static_cast<const BeltClusterBody *>(cluster);
+		vector3d framePos(0.0);
+		CalculateFramePositionAtTime(cluster->GetFrame(), atTime, framePos);
+
+		vector3d localPos = cluster->GetPosition();
+		for (const AsteroidBelt &belt : belts) {
+			if (belt.id != cb->GetBeltId())
+				continue;
+			for (const BeltCluster &cl : belt.clusters) {
+				if (cl.id == cb->GetClusterId()) {
+					const double hostMassKg = AsteroidBelt::ResolveHostMassKg(sys, belt);
+					localPos = belt.GetClusterPosInHostFrame(cl, atTime, hostMassKg);
+					break;
+				}
+			}
+			break;
+		}
+		Projectable p = { Projectable::OBJECT, Projectable::BODY, cluster, framePos + localPos };
+		m_map->AddObjectTrack(p);
+	}
+}
+
 void SystemView::Update()
 {
 	const float ft = Pi::GetFrameTime();
@@ -266,6 +311,22 @@ void SystemView::Update()
 	}
 
 	if (m_game->IsNormalSpace() && m_viewingCurrentSystem) {
+		RefreshBeltClusters();
+		Projectable *viewed = m_map->GetViewedObject();
+		if (viewed->type != Projectable::NONE && viewed->base == Projectable::BODY) {
+			auto bs = m_game->GetSpace()->GetBodies();
+			if (std::find(bs.begin(), bs.end(), viewed->ref.body) == bs.end())
+				m_map->ResetViewpoint();
+		}
+		Projectable *selected = m_map->GetSelectedObject();
+		if (selected->type != Projectable::NONE && selected->base == Projectable::BODY) {
+			auto bs = m_game->GetSpace()->GetBodies();
+			if (std::find(bs.begin(), bs.end(), selected->ref.body) == bs.end())
+				selected->type = Projectable::NONE;
+		}
+	}
+
+	if (m_game->IsNormalSpace() && m_viewingCurrentSystem) {
 		using Col = SystemMapViewport::ColorIndex;
 
 		double time = m_map->GetTime();
@@ -279,6 +340,9 @@ void SystemView::Update()
 		if (m_map->GetCloudDrawing() != CLOUD_OFF) {
 			AddCloudTracks(time);
 		}
+
+		// draw asteroid belt clusters
+		AddBeltClusterTracks(time);
 
 		// draw player and planner
 		vector3d ppos(0.0);
@@ -605,6 +669,195 @@ void SystemMapViewport::RenderBody(const SystemBody *b, const vector3d &position
 	m_bodyIcon->Draw(m_renderer, m_bodyMat.get());
 }
 
+void SystemMapViewport::RenderAsteroidBelts()
+{
+	if (!m_system || !m_system->HasAsteroidBelts() || !m_beltAnnulusMat || !m_beltLineMat)
+		return;
+
+	const int beltStyle = Pi::config ? Clamp(Pi::config->Int("OrreryBeltStyle", 0), 0, 4) : 0;
+	if (beltStyle == 4)
+		return;
+
+	Graphics::VertexArray fillVerts(Graphics::ATTRIB_POSITION | Graphics::ATTRIB_DIFFUSE);
+	Graphics::VertexArray lineVerts(Graphics::ATTRIB_POSITION | Graphics::ATTRIB_DIFFUSE);
+	constexpr int SEGMENTS = 160;
+	constexpr int HATCH_COUNT = 120;
+
+	auto splitMix64 = [](uint64_t x) -> uint64_t {
+		x += 0x9E3779B97F4A7C15ULL;
+		x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ULL;
+		x = (x ^ (x >> 27)) * 0x94D049BB133111EBULL;
+		return x ^ (x >> 31);
+	};
+	auto nextRand01 = [&](uint64_t &st) -> double {
+		st = splitMix64(st);
+		return double(st >> 11) * (1.0 / 9007199254740992.0);
+	};
+
+	constexpr int CIRCLE_SEGS = 16;
+	double circleCos[CIRCLE_SEGS + 1];
+	double circleSin[CIRCLE_SEGS + 1];
+	if (beltStyle == 0) {
+		for (int k = 0; k <= CIRCLE_SEGS; ++k) {
+			const double a = (2.0 * M_PI * double(k)) / double(CIRCLE_SEGS);
+			circleCos[k] = std::cos(a);
+			circleSin[k] = std::sin(a);
+		}
+	}
+
+	for (const AsteroidBelt &belt : m_system->GetAsteroidBelts()) {
+		vector3d parentWorldPos(0.0);
+		for (const Projectable &tr : m_objectTracks) {
+			if (tr.type == Projectable::OBJECT && tr.base == Projectable::SYSTEMBODY &&
+				tr.ref.sbody && tr.ref.sbody->GetPath() == belt.parentStarPath) {
+				parentWorldPos = tr.worldpos;
+				break;
+			}
+		}
+
+		const vector3d offset = parentWorldPos - m_trans;
+		const double hostMassKg = AsteroidBelt::ResolveHostMassKg(m_system.Get(), belt);
+		const matrix3x3d plane = belt.GetPlaneOrientationAtTime(m_time, hostMassKg);
+		const double innerM = belt.innerRadiusAU * AU;
+		const double outerM = belt.outerRadiusAU * AU;
+		const double midM = 0.5 * (innerM + outerM);
+		const double spanM = std::max(1.0, outerM - innerM);
+
+		// Flat red fill (style 0 = translucent red band, style 1 = subtle hatched red fill, style 3 = solid translucent red band; style 2 = no fill)
+		if (beltStyle == 0 || beltStyle == 1 || beltStyle == 3) {
+			const uint8_t fillAlpha = (beltStyle == 0) ? 76 : ((beltStyle == 1) ? 22 : 48);
+			const Color colFill(
+				(beltStyle == 0) ? 175 : 205,
+				(beltStyle == 0) ? 38 : 42,
+				(beltStyle == 0) ? 32 : 38,
+				fillAlpha);
+
+			auto addQuad = [&](const vector3f &a, const vector3f &b, const vector3f &c, const vector3f &d) {
+				fillVerts.Add(a, colFill); fillVerts.Add(b, colFill); fillVerts.Add(c, colFill);
+				fillVerts.Add(a, colFill); fillVerts.Add(c, colFill); fillVerts.Add(d, colFill);
+			};
+
+			for (int s = 0; s < SEGMENTS; ++s) {
+				const double a0 = (2.0 * M_PI * double(s)) / double(SEGMENTS);
+				const double a1 = (2.0 * M_PI * double(s + 1)) / double(SEGMENTS);
+				const double c0 = std::cos(a0), s0 = std::sin(a0);
+				const double c1 = std::cos(a1), s1 = std::sin(a1);
+
+				const vector3f i0 = vector3f(offset + plane * vector3d(innerM * c0, 0.0, innerM * s0));
+				const vector3f o0 = vector3f(offset + plane * vector3d(outerM * c0, 0.0, outerM * s0));
+				const vector3f i1 = vector3f(offset + plane * vector3d(innerM * c1, 0.0, innerM * s1));
+				const vector3f o1 = vector3f(offset + plane * vector3d(outerM * c1, 0.0, outerM * s1));
+
+				addQuad(i0, o0, o1, i1);
+			}
+		}
+
+		// Red boundary rings
+		const Color colBoundary = (beltStyle == 0)
+			? Color(235, 68, 60, 210)
+			: Color(220, 56, 50, (beltStyle == 2) ? 215 : 200);
+		for (int s = 0; s < SEGMENTS; ++s) {
+			const double a0 = (2.0 * M_PI * double(s)) / double(SEGMENTS);
+			const double a1 = (2.0 * M_PI * double(s + 1)) / double(SEGMENTS);
+			const double c0 = std::cos(a0), s0 = std::sin(a0);
+			const double c1 = std::cos(a1), s1 = std::sin(a1);
+
+			const vector3f i0 = vector3f(offset + plane * vector3d(innerM * c0, 0.0, innerM * s0));
+			const vector3f i1 = vector3f(offset + plane * vector3d(innerM * c1, 0.0, innerM * s1));
+			const vector3f o0 = vector3f(offset + plane * vector3d(outerM * c0, 0.0, outerM * s0));
+			const vector3f o1 = vector3f(offset + plane * vector3d(outerM * c1, 0.0, outerM * s1));
+
+			lineVerts.Add(i0, colBoundary); lineVerts.Add(i1, colBoundary);
+			lineVerts.Add(o0, colBoundary); lineVerts.Add(o1, colBoundary);
+		}
+
+		// Style 0: Flat belt-plane red circles with solid dark fill + higher density near BeltCluster points
+		if (beltStyle == 0) {
+			auto emitCircle = [&](const vector3d &posLocal, double rCircle, double darkTone) {
+				const Color colFillDark(14, 4, 4, 245);
+				const Color colRing(
+					uint8_t(200 + 35 * darkTone),
+					uint8_t(36 + 14 * darkTone),
+					uint8_t(32 + 12 * darkTone),
+					255);
+				const double rIn = rCircle * 0.72;
+				const double rOut = rCircle;
+				const vector3f centerV = vector3f(offset + plane * posLocal);
+				for (int k = 0; k < CIRCLE_SEGS; ++k) {
+					const double c0 = circleCos[k], s0 = circleSin[k];
+					const double c1 = circleCos[k + 1], s1 = circleSin[k + 1];
+					const vector3f i0 = vector3f(offset + plane * vector3d(posLocal.x + rIn * c0, posLocal.y, posLocal.z + rIn * s0));
+					const vector3f o0 = vector3f(offset + plane * vector3d(posLocal.x + rOut * c0, posLocal.y, posLocal.z + rOut * s0));
+					const vector3f i1 = vector3f(offset + plane * vector3d(posLocal.x + rIn * c1, posLocal.y, posLocal.z + rIn * s1));
+					const vector3f o1 = vector3f(offset + plane * vector3d(posLocal.x + rOut * c1, posLocal.y, posLocal.z + rOut * s1));
+					fillVerts.Add(centerV, colFillDark); fillVerts.Add(i0, colFillDark); fillVerts.Add(i1, colFillDark);
+					fillVerts.Add(i0, colRing); fillVerts.Add(o0, colRing); fillVerts.Add(o1, colRing);
+					fillVerts.Add(i0, colRing); fillVerts.Add(o1, colRing); fillVerts.Add(i1, colRing);
+				}
+			};
+
+			uint64_t st = splitMix64(uint64_t(belt.seed) ^ 0xD077ED00ULL);
+			constexpr int N_RINGS = 4;
+			const int dotsPerRing = Clamp(int(std::round((2.0 * M_PI * midM) / std::max(1.0, spanM * 0.42))), 60, 120);
+			const double halfThickM = belt.thicknessKm * 500.0;
+
+			for (int ri = 0; ri < N_RINGS; ++ri) {
+				const double laneMin = 0.12 + (0.76 * double(ri)) / double(N_RINGS);
+				const double laneMax = 0.12 + (0.76 * double(ri + 1)) / double(N_RINGS);
+				const double angStep = (2.0 * M_PI) / double(dotsPerRing);
+				const double angPhase = (ri % 2 == 1) ? (0.5 * angStep) : 0.0;
+
+				for (int ai = 0; ai < dotsPerRing; ++ai) {
+					const double u = laneMin + (0.18 + 0.64 * nextRand01(st)) * (laneMax - laneMin);
+					const double r = innerM + u * spanM;
+					const double ang = angPhase + (double(ai) + 0.18 + 0.64 * nextRand01(st)) * angStep;
+					const double y = (nextRand01(st) * 2.0 - 1.0) * halfThickM * 0.45;
+					const double rCircle = spanM * (0.020 + 0.026 * nextRand01(st));
+					const double darkTone = nextRand01(st);
+					emitCircle(vector3d(r * std::cos(ang), y, r * std::sin(ang)), rCircle, darkTone);
+				}
+			}
+
+			for (const BeltCluster &cl : belt.clusters) {
+				uint64_t cst = splitMix64(uint64_t(cl.seed) ^ 0xC1057E2ULL);
+				const double clR = cl.radiusAU * AU;
+				const double spreadAng = Clamp(0.08 * spanM / std::max(1.0, clR), 0.025, 0.16);
+				for (int d = 0; d < 14; ++d) {
+					const double r = Clamp(clR + (nextRand01(cst) - nextRand01(cst)) * spanM * 0.14, innerM + spanM * 0.06, outerM - spanM * 0.06);
+					const double ang = cl.orbitalAngleRad + (nextRand01(cst) - nextRand01(cst)) * spreadAng;
+					const double y = cl.verticalOffsetKm * 1000.0 + (nextRand01(cst) * 2.0 - 1.0) * halfThickM * 0.40;
+					const double rCircle = spanM * (0.018 + 0.028 * nextRand01(cst));
+					const double darkTone = nextRand01(cst);
+					emitCircle(vector3d(r * std::cos(ang), y, r * std::sin(ang)), rCircle, darkTone);
+				}
+			}
+		}
+
+		// Style 1: Diagonal red hatch stripes across the band
+		if (beltStyle == 1) {
+			const Color colHatch(225, 62, 54, 130);
+			const double skewRad = Clamp((spanM / std::max(1.0, midM)) * 0.45, 0.03, 0.22);
+			for (int h = 0; h < HATCH_COUNT; ++h) {
+				const double aIn = (2.0 * M_PI * double(h)) / double(HATCH_COUNT);
+				const double aOut = aIn + skewRad;
+				const vector3f pIn = vector3f(offset + plane * vector3d(innerM * std::cos(aIn), 0.0, innerM * std::sin(aIn)));
+				const vector3f pOut = vector3f(offset + plane * vector3d(outerM * std::cos(aOut), 0.0, outerM * std::sin(aOut)));
+				lineVerts.Add(pIn, colHatch);
+				lineVerts.Add(pOut, colHatch);
+			}
+		}
+	}
+
+	if (!fillVerts.IsEmpty()) {
+		m_renderer->SetTransform(m_cameraSpace);
+		m_renderer->DrawBuffer(&fillVerts, m_beltAnnulusMat.get());
+	}
+	if (!lineVerts.IsEmpty()) {
+		m_renderer->SetTransform(m_cameraSpace);
+		m_renderer->DrawBuffer(&lineVerts, m_beltLineMat.get());
+	}
+}
+
 void SystemMapViewport::Draw3D()
 {
 	PROFILE_SCOPED()
@@ -629,6 +882,29 @@ void SystemMapViewport::Draw3D()
 
 		m_atlasMat.reset(m_renderer->CreateMaterial("unlit", desc, rsd, m_bodyIcon->GetVertexFormat()));
 		m_atlasMat->SetTexture(Graphics::Renderer::GetName("texture0"), TextureBuilder::GetWhiteTexture(m_renderer));
+	}
+
+	if (!m_beltAnnulusMat) {
+		Graphics::MaterialDescriptor desc;
+		Graphics::RenderStateDesc rsd;
+		rsd.blendMode = Graphics::BLEND_ALPHA;
+		rsd.depthWrite = false;
+		rsd.cullMode = Graphics::CULL_NONE;
+		rsd.primitiveType = Graphics::TRIANGLES;
+
+		auto vfmt = Graphics::VertexFormatDesc::FromAttribSet(Graphics::ATTRIB_POSITION | Graphics::ATTRIB_DIFFUSE);
+		m_beltAnnulusMat.reset(m_renderer->CreateMaterial("vtxColor", desc, rsd, vfmt));
+	}
+
+	if (!m_beltLineMat) {
+		Graphics::MaterialDescriptor desc;
+		Graphics::RenderStateDesc rsd;
+		rsd.blendMode = Graphics::BLEND_ALPHA;
+		rsd.depthWrite = false;
+		rsd.primitiveType = Graphics::LINE_SINGLE;
+
+		auto vfmt = Graphics::VertexFormatDesc::FromAttribSet(Graphics::ATTRIB_POSITION | Graphics::ATTRIB_DIFFUSE);
+		m_beltLineMat.reset(m_renderer->CreateMaterial("vtxColor", desc, rsd, vfmt));
 	}
 
 	if (m_displayMode == SystemView::Mode::Orrery)
@@ -745,6 +1021,8 @@ void SystemMapViewport::DrawOrreryView()
 	}
 
 	m_renderer->SetTransform(m_cameraSpace);
+
+	RenderAsteroidBelts();
 
 	if (m_gridDrawing != GridDrawing::OFF) {
 		// calculate lines for this system:

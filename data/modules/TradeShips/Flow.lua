@@ -820,6 +820,13 @@ Flow.spawnInitialShips = function()
 				table.insert(miningSites, sb.body)
 			end
 		end
+		if Space.GetBeltClusterBodies then
+			for _, cb in ipairs(Space.GetBeltClusterBodies()) do
+				if cb and cb:exists() then
+					table.insert(miningSites, cb)
+				end
+			end
+		end
 	end
 	if #miningSites > 0 and #port_summary > 0 then
 		local numMiners = math.clamp(#miningSites * 2, 2, 6)

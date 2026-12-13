@@ -249,6 +249,15 @@ namespace SceneGraph {
 		return m_materials.at(Clamp(i, 0, int(m_materials.size()) - 1)).second;
 	}
 
+	RefCountedPtr<Graphics::Material> Model::GetMaterialByName(std::string_view name) const
+	{
+		for (const auto &entry : m_materials) {
+			if (entry.first == name)
+				return entry.second;
+		}
+		return RefCountedPtr<Graphics::Material>();
+	}
+
 	Tag *Model::GetTagByIndex(size_t i) const
 	{
 		if (m_tags.empty() || m_tags.size() <= i)

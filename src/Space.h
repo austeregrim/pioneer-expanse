@@ -11,7 +11,12 @@
 #include "galaxy/StarSystem.h"
 #include "vector3.h"
 
+class AsteroidBeltField;
 class Body;
+class Camera;
+namespace Graphics {
+	class Renderer;
+}
 class Frame;
 class Game;
 enum class ObjectType;
@@ -83,6 +88,15 @@ public:
 	const IterationProxy<const std::vector<Body *>> GetTerrainBodies() const { return MakeIterationProxy(m_terrainBodies); }
 	IterationProxy<std::vector<Body *>> GetStations() { return MakeIterationProxy(m_stations); }
 	const IterationProxy<const std::vector<Body *>> GetStations() const { return MakeIterationProxy(m_stations); }
+	const std::vector<Body *> &GetBeltClusters() const { return m_beltClusters; }
+
+	bool HasAsteroidBelts() const { return m_asteroidBeltField != nullptr; }
+	AsteroidBeltField *GetAsteroidBeltField() const { return m_asteroidBeltField.get(); }
+	FrameId ResolveBeltHostFrame(const AsteroidBelt &belt) const;
+	void RenderAsteroidBelts(Graphics::Renderer *r, const Camera *camera, FrameId camFrameId);
+	bool TraceAsteroidBeltRay(FrameId rayFrameId, const vector3d &startPos, const vector3d &dir, double maxLen, bool isMining, double &outHitDist);
+	size_t PruneExpiredHyperspaceClouds(double now);
+	size_t PruneOrphanedBeltClusters();
 
 	Background::Container *GetBackground() { return m_background.get(); }
 	void RefreshBackground();
@@ -131,6 +145,7 @@ private:
 	void UnregisterTypedBody(Body *b);
 
 	void CollideFrame(FrameId fId);
+	void SyncAsteroidBeltClusters();
 
 	FrameId m_rootFrameId;
 
@@ -146,6 +161,8 @@ private:
 	std::vector<Body *> m_stars;
 	std::vector<Body *> m_terrainBodies;
 	std::vector<Body *> m_stations;
+	std::vector<Body *> m_beltClusters;
+	std::unique_ptr<AsteroidBeltField> m_asteroidBeltField;
 
 	// bodies that were removed/killed this timestep and need pruning at the end
 	enum class BodyAssignation {

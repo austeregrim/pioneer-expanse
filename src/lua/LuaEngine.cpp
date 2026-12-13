@@ -585,6 +585,19 @@ static int l_engine_set_volumetric_rings(lua_State *l)
 	return 0;
 }
 
+static int l_engine_get_orrery_belt_style(lua_State *l)
+{
+	lua_pushinteger(l, Clamp(Pi::config->Int("OrreryBeltStyle", 0), 0, 4));
+	return 1;
+}
+
+static int l_engine_set_orrery_belt_style(lua_State *l)
+{
+	const int style = Clamp(int(luaL_checkinteger(l, 1)), 0, 4);
+	Pi::config->SetInt("OrreryBeltStyle", style);
+	return 0;
+}
+
 static int l_engine_get_water_quality(lua_State *l)
 {
 	lua_pushinteger(l, Clamp(Pi::config->Int("WaterQuality", 2), 0, 3));
@@ -1376,6 +1389,8 @@ void LuaEngine::Register()
 		{ "SetFOV", l_engine_set_fov },
 		{ "GetVolumetricRings", l_engine_get_volumetric_rings },
 		{ "SetVolumetricRings", l_engine_set_volumetric_rings },
+		{ "GetOrreryBeltStyle", l_engine_get_orrery_belt_style },
+		{ "SetOrreryBeltStyle", l_engine_set_orrery_belt_style },
 		{ "GetWaterQuality", l_engine_get_water_quality },
 		{ "SetWaterQuality", l_engine_set_water_quality },
 		{ "GetIceQuality", l_engine_get_ice_quality },

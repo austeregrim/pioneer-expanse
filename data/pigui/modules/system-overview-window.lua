@@ -57,8 +57,27 @@ local function getEntryDistanceToPlayer(entry)
 			return entry.body:DistanceTo(Game.player)
 		end
 		return math.huge
+	elseif entry.isAsteroidBelt then
+		local best = math.huge
+		for _, child in ipairs(entry.children or {}) do
+			if child.body and child.body:exists() then
+				local d = child.body:DistanceTo(Game.player)
+				if d < best then best = d end
+			end
+		end
+		return best
 	end
-	return entry.body and entry.body:DistanceTo(Game.player) or math.huge
+	return (entry.body and entry.body:exists()) and entry.body:DistanceTo(Game.player) or math.huge
+end
+
+local function getEntryOrbitDist(entry)
+	if entry.sortOrbitM then
+		return entry.sortOrbitM
+	end
+	if entry.systemBody then
+		return (entry.systemBody.periapsis + entry.systemBody.apoapsis) * 0.5
+	end
+	return math.huge
 end
 
 local function sortByPlayerDistance(a,b)
@@ -71,7 +90,7 @@ local function sortBySystemDistance(a,b)
 	elseif a.isShip ~= b.isShip then
 		return not a.isShip
 	end
-	return (a.systemBody.periapsis + a.systemBody.apoapsis) < (b.systemBody.periapsis + b.systemBody.apoapsis)
+	return getEntryOrbitDist(a) < getEntryOrbitDist(b)
 end
 
 local function make_result(systemBody, label, isSelected, parent)
@@ -96,7 +115,7 @@ end
 -- Each entry will have { children_visible = true } if they are a parent of, or are a selected object
 -- Entries that are excluded by the current filter will have { visible = false }
 ---@return table @ information about a given SystemBody
-local function calculateEntry(systemBody, parent, selected, filter, sbodyToEntry)
+local function calculateEntry(systemBody, parent, selected, filter, sbodyToEntry, sbodyByIndex)
 	local result = nil
 	local isSelected = selected[systemBody] or (systemBody.body and selected[systemBody.body]) or false
 
@@ -104,6 +123,9 @@ local function calculateEntry(systemBody, parent, selected, filter, sbodyToEntry
 	result.visible = isSelected or filter(systemBody)
 	if sbodyToEntry then
 		sbodyToEntry[systemBody] = result
+	end
+	if sbodyByIndex and systemBody.path then
+		sbodyByIndex[systemBody.path.bodyIndex] = result
 	end
 
 	-- Set show-flags on the direct parent of this body
@@ -116,7 +138,7 @@ local function calculateEntry(systemBody, parent, selected, filter, sbodyToEntry
 	end
 
 	for _, child in pairs(systemBody.children or {}) do
-		table.insert(result.children, calculateEntry(child, result, selected, filter, sbodyToEntry))
+		table.insert(result.children, calculateEntry(child, result, selected, filter, sbodyToEntry, sbodyByIndex))
 	end
 
 	-- propagate children_visible and visible upwards
@@ -148,6 +170,7 @@ function SystemOverviewWidget:renderEntry(entry, indent)
 	local icon
 	local iconColor = colors.font
 
+	local targetBody = entry.body
 	if entry.isShip then
 		local ship = entry.body
 		id = "##ship_" .. label .. "_" .. tostring(ship)
@@ -158,6 +181,19 @@ function SystemOverviewWidget:renderEntry(entry, indent)
 			elseif ship == Game.player:GetNavTarget() then
 				iconColor = colors.navTarget
 			end
+		end
+	elseif entry.isAsteroidBelt then
+		id = "##belt_" .. tostring(entry.belt.id)
+		icon = icons.asteroid_hollow
+		iconColor = colors.fontDim
+		if not targetBody and entry.children and entry.children[1] then
+			targetBody = entry.children[1].body
+		end
+	elseif entry.isBeltCluster then
+		id = "##beltcluster_" .. tostring(entry.cluster.id)
+		icon = icons.asteroid_hollow
+		if Game.player and entry.body and entry.body == Game.player:GetNavTarget() then
+			iconColor = colors.navTarget
 		end
 	else
 		-- Handle the case where there is more than one body with the same name (e.g. New Hope in Epsilon Eridani)
@@ -172,13 +208,13 @@ function SystemOverviewWidget:renderEntry(entry, indent)
 
 	local pos = ui.getCursorPos()
 	if ui.selectable(id, entry.selected, {"SpanAllColumns"}, Vector2(0, style.iconSize.y)) then
-		self:onBodySelected(sbody, entry.body)
+		self:onBodySelected(sbody, targetBody)
 	end
 	if ui.isItemHovered() and ui.isMouseDoubleClicked(0) then
-		self:onBodyDoubleClicked(sbody, entry.body)
+		self:onBodyDoubleClicked(sbody, targetBody)
 	end
 	if ui.isItemHovered() and ui.isMouseClicked(1) then
-		self:onBodyContextMenu(sbody, entry.body)
+		self:onBodyContextMenu(sbody, targetBody)
 	end
 
 	ui.setCursorPos(pos)
@@ -192,7 +228,7 @@ function SystemOverviewWidget:renderEntry(entry, indent)
 	end
 	ui.sameLine()
 
-	if not entry.isShip then
+	if not entry.isShip and not entry.isAsteroidBelt and not entry.isBeltCluster then
 		if entry.has_moons then
 			ui.icon(icons.moon, style.bodyIconSize, colors.font)
 			ui.sameLine(0,0.01)
@@ -219,6 +255,15 @@ function SystemOverviewWidget:renderEntry(entry, indent)
 	local distance
 	if entry.isShip then
 		distance = getEntryDistanceToPlayer(entry)
+	elseif entry.isAsteroidBelt then
+		local pd = self.shouldDisplayPlayerDistance and getEntryDistanceToPlayer(entry) or math.huge
+		distance = (pd < math.huge) and pd or (entry.sortOrbitM or 0.0)
+	elseif entry.isBeltCluster then
+		if entry.body and entry.body:exists() and self.shouldDisplayPlayerDistance then
+			distance = entry.body:DistanceTo(Game.player)
+		else
+			distance = entry.sortOrbitM or 0.0
+		end
 	elseif entry.body and self.shouldDisplayPlayerDistance then
 		distance = entry.body:DistanceTo(Game.player)
 	else
@@ -229,7 +274,7 @@ function SystemOverviewWidget:renderEntry(entry, indent)
 end
 
 function SystemOverviewWidget:showEntry(entry, indent, sortFunction)
-	if entry.isShip or (entry.systemBody and entry.systemBody.type ~= 'GRAVPOINT') then
+	if entry.isShip or entry.isAsteroidBelt or entry.isBeltCluster or (entry.systemBody and entry.systemBody.type ~= 'GRAVPOINT') then
 		self:renderEntry(entry, indent)
 	end
 
@@ -365,7 +410,89 @@ function SystemOverviewWidget:display(system, root, selected)
 
 	ui.child("spaceTargets", self.size, function()
 		local sbodyToEntry = {}
-		local tree = calculateEntry(root, nil, selected, filterFunction, sbodyToEntry)
+		local sbodyByIndex = {}
+		local tree = calculateEntry(root, nil, selected, filterFunction, sbodyToEntry, sbodyByIndex)
+
+		if tree and system and system.GetAsteroidBelts then
+			local belts = system:GetAsteroidBelts()
+			if belts and #belts > 0 then
+				local liveClustersById = {}
+				if Game and Game.system and system == Game.system and not Game.InHyperspace() and Space.GetBeltClusterBodies then
+					for _, cb in ipairs(Space.GetBeltClusterBodies()) do
+						if cb and cb:exists() and cb.GetBeltClusterInfo then
+							local info = cb:GetBeltClusterInfo()
+							if info and info.clusterId then
+								liveClustersById[info.clusterId] = cb
+							end
+						end
+					end
+				end
+
+				local filterLower = (filterText and filterText ~= "") and filterText:lower() or nil
+				local AU_METERS = 149597870700.0
+				for _, belt in ipairs(belts) do
+					local parentEntry = tree
+					if belt.parentStarPath and sbodyByIndex[belt.parentStarPath.bodyIndex] then
+						parentEntry = sbodyByIndex[belt.parentStarPath.bodyIndex]
+					end
+					local beltMatches = (not filterLower) or (string.find(belt.name:lower(), filterLower, 1, true) ~= nil)
+					local beltEntry = {
+						isAsteroidBelt = true,
+						belt = belt,
+						label = belt.name,
+						parent = parentEntry,
+						children = {},
+						sortOrbitM = 0.5 * (belt.innerRadiusAU + belt.outerRadiusAU) * AU_METERS,
+						visible = beltMatches,
+						children_visible = beltMatches,
+						selected = false,
+					}
+
+					local anyChildVisible = false
+					local anyChildSelected = false
+					for _, cl in ipairs(belt.clusters or {}) do
+						local liveCb = liveClustersById[cl.id]
+						local clSelected = (liveCb ~= nil and selected[liveCb]) or false
+						local clMatches = (not filterLower) or beltMatches or (string.find(cl.name:lower(), filterLower, 1, true) ~= nil)
+						local clEntry = {
+							isBeltCluster = true,
+							belt = belt,
+							cluster = cl,
+							body = liveCb,
+							label = cl.name,
+							parent = beltEntry,
+							children = {},
+							sortOrbitM = cl.radiusAU * AU_METERS,
+							visible = clSelected or clMatches,
+							children_visible = clSelected,
+							selected = clSelected,
+						}
+						if clEntry.visible then anyChildVisible = true end
+						if clSelected then anyChildSelected = true end
+						table.insert(beltEntry.children, clEntry)
+					end
+
+					if anyChildVisible then
+						beltEntry.visible = true
+					end
+					if anyChildSelected then
+						beltEntry.children_visible = true
+						beltEntry.visible = true
+					end
+					if beltEntry.visible then
+						local p = parentEntry
+						while p do
+							p.visible = true
+							if anyChildSelected then
+								p.children_visible = true
+							end
+							p = p.parent
+						end
+					end
+					table.insert(parentEntry.children, beltEntry)
+				end
+			end
+		end
 
 		if tree and self.shouldAllowShips and Game and Game.system and system == Game.system and Game.player and not Game.InHyperspace() then
 			local player = Game.player

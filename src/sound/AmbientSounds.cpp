@@ -11,6 +11,7 @@
 #include "Sound.h"
 #include "Space.h"
 #include "SpaceStation.h"
+#include "planet/AsteroidBeltField.h"
 #include "WorldView.h"
 #include "galaxy/RingStyle.h"
 #include "galaxy/SystemBody.h"
@@ -66,7 +67,14 @@ static Sound::Event s_weatherWindNoise;
 static Sound::Event s_weatherStormNoise;
 static Sound::Event s_hullPrecipNoise;
 static Sound::Event s_hullReentryNoise;
-static Sound::Event s_hullRingNoise;
+static float s_nextShieldGulpSec = 0.6f;
+static float s_nextHullTickSec = 0.1f;
+static float s_nextHullClackSec = 0.25f;
+static float s_nextHullThudSec = 0.8f;
+static int s_lastGulpIdx = -1;
+static int s_lastTickIdx = -1;
+static int s_lastClackIdx = -1;
+static int s_lastThudIdx = -1;
 static std::string s_activeWeatherStormSample;
 static std::string s_activeHullPrecipSample;
 static double s_lastHullCreakTime = -100.0;
@@ -293,15 +301,22 @@ static void UpdateWeatherSounds(float v_env, bool isExterior)
 void AmbientSounds::Init()
 {
 	onChangeCamTypeConnection = Pi::game->GetWorldView()->shipView->onChangeCamType.connect(sigc::ptr_fun(&AmbientSounds::UpdateForCamType));
+	s_nextShieldGulpSec = 0.6f;
+	s_nextHullTickSec = 0.1f;
+	s_nextHullClackSec = 0.25f;
+	s_nextHullThudSec = 0.8f;
+	s_lastGulpIdx = s_lastTickIdx = s_lastClackIdx = s_lastThudIdx = -1;
 }
 
 void AmbientSounds::Uninit()
 {
 	onChangeCamTypeConnection.disconnect();
 	FadeOutWeatherSounds();
-	if (s_hullRingNoise.IsPlaying()) {
-		s_hullRingNoise.FadeOut(1.0f, Sound::OP_REPEAT);
-	}
+	s_nextShieldGulpSec = 0.6f;
+	s_nextHullTickSec = 0.1f;
+	s_nextHullClackSec = 0.25f;
+	s_nextHullThudSec = 0.8f;
+	s_lastGulpIdx = s_lastTickIdx = s_lastClackIdx = s_lastThudIdx = -1;
 	s_lastLightningSeed = 0;
 	s_lastHullCreakTime = -100.0;
 }
@@ -312,9 +327,11 @@ void AmbientSounds::Update()
 	const float v_env = (isExterior ? 1.0f : 0.5f) * Sound::GetSfxVolume();
 	UpdateWeatherSounds(v_env, isExterior);
 
-	// Ring ice/micro-debris hull ping loop when flying inside a planetary ring plane
-	float targetRingVol = 0.0f;
+	// Ring & belt micro-debris audio: muted electrostatic static while shields are up,
+	// controlled bare-hull grit/rock racket when shields are down or absent.
+	float debrisIntensity = 0.0f;
 	if (Pi::player && Pi::player->GetFlightState() == Ship::FLYING) {
+		const float speedNorm = Clamp(float(Pi::player->GetVelocity().Length()) / 350.0f, 0.08f, 1.0f);
 		if (Frame *pf = Frame::GetFrame(Pi::player->GetFrame())) {
 			Frame *orbFrame = Frame::GetFrame(pf->GetNonRotFrame());
 			const Body *astro = orbFrame ? orbFrame->GetBody() : pf->GetBody();
@@ -331,14 +348,101 @@ void AmbientSounds::Update()
 					const double maxR = rings.maxRadius.ToDouble() * planetRad;
 					const double halfThick = std::max(900.0, rings.thickness.ToDouble() * 1.5);
 					if (r >= minR && r <= maxR && std::abs(inRing.y) <= halfThick) {
-						const float speedNorm = Clamp(float(Pi::player->GetVelocity().Length()) / 400.0f, 0.2f, 1.0f);
-						targetRingVol = speedNorm * (isExterior ? 0.16f : 0.36f) * Sound::GetSfxVolume();
+						debrisIntensity = speedNorm;
 					}
 				}
 			}
 		}
+		if (debrisIntensity <= 0.0f && Pi::game && Pi::game->GetSpace() && Pi::game->GetSpace()->HasAsteroidBelts()) {
+			if (const AsteroidBeltField *beltField = Pi::game->GetSpace()->GetAsteroidBeltField()) {
+				const AsteroidBeltField::BeltProximityInfo prox = beltField->EvaluateProximity(Pi::player->GetFrame(), Pi::player->GetPosition());
+				if (prox.inBelt && prox.immersion > 0.01) {
+					debrisIntensity = float(prox.immersion) * speedNorm;
+				}
+			}
+		}
 	}
-	UpdateLoopingSound(s_hullRingNoise, nullptr, "hull_ring_debris", targetRingVol, 0.6f);
+
+	if (debrisIntensity > 0.0f && Pi::player && !Pi::game->IsPaused()) {
+		const float dt = Clamp(Pi::GetFrameTime(), 0.0f, 0.1f);
+		auto expDelay = [](float meanSec, float minSec, float maxSec) -> float {
+			const float u = std::max(1e-4f, float(Pi::rng.Double()));
+			return Clamp(-std::log(u) * meanSec, minSec, maxSec);
+		};
+		auto pickNoRepeat = [](int count, int &lastIdx) -> int {
+			int idx = int(Pi::rng.Int32(count));
+			if (count > 1 && idx == lastIdx)
+				idx = (idx + 1 + int(Pi::rng.Int32(count - 1))) % count;
+			lastIdx = idx;
+			return idx;
+		};
+		auto playPanned = [](const char *fx, float baseVol, float maxPan) {
+			const float pan = float(Pi::rng.Double(-maxPan, maxPan));
+			const float volL = Clamp(baseVol * std::cos((pan + 1.0f) * 0.25f * float(M_PI)) * 1.4142f, 0.005f, 0.85f);
+			const float volR = Clamp(baseVol * std::sin((pan + 1.0f) * 0.25f * float(M_PI)) * 1.4142f, 0.005f, 0.85f);
+			Sound::PlaySfx(fx, volL, volR, 0);
+		};
+
+		const shipstats_t &shipStats = Pi::player->GetStats();
+		const bool shieldsUp = (shipStats.shield_mass > 0.0f && shipStats.shield_mass_left > 0.01f);
+		if (shieldsUp) {
+			s_nextShieldGulpSec -= dt;
+			if (s_nextShieldGulpSec <= 0.0f) {
+				static const char *const s_gulpSamples[6] = {
+					"shield_debris_gulp_1", "shield_debris_gulp_2", "shield_debris_gulp_3",
+					"shield_debris_gulp_4", "shield_debris_gulp_5", "shield_debris_gulp_6"
+				};
+				const int idx = pickNoRepeat(6, s_lastGulpIdx);
+				const float vol = (isExterior ? 0.025f : 0.14f) *
+					(0.55f + 0.45f * float(Pi::rng.Double())) *
+					Clamp(0.45f + 0.55f * debrisIntensity, 0.35f, 1.0f);
+				playPanned(s_gulpSamples[idx], vol, 0.72f);
+				const float mean = Clamp(4.6f - 3.2f * debrisIntensity, 0.45f, 7.5f);
+				s_nextShieldGulpSec = expDelay(mean, 0.45f, 7.5f);
+			}
+			s_nextHullTickSec = 0.08f;
+			s_nextHullClackSec = 0.25f;
+			s_nextHullThudSec = 0.75f;
+		} else {
+			s_nextHullTickSec -= dt;
+			if (s_nextHullTickSec <= 0.0f) {
+				static const char *const s_tickSamples[5] = {
+					"hull_debris_tick_1", "hull_debris_tick_2", "hull_debris_tick_3",
+					"hull_debris_tick_4", "hull_debris_tick_5"
+				};
+				const int idx = pickNoRepeat(5, s_lastTickIdx);
+				const float vol = (isExterior ? 0.055f : 0.20f) * (0.45f + 0.55f * float(Pi::rng.Double()));
+				playPanned(s_tickSamples[idx], vol, 0.90f);
+				const float mean = Clamp(0.40f - 0.335f * debrisIntensity, 0.035f, 0.85f);
+				s_nextHullTickSec = expDelay(mean, 0.035f, 0.85f);
+			}
+
+			s_nextHullClackSec -= dt;
+			if (s_nextHullClackSec <= 0.0f) {
+				static const char *const s_clackSamples[4] = {
+					"hull_debris_clack_1", "hull_debris_clack_2", "hull_debris_clack_3", "hull_debris_clack_4"
+				};
+				const int idx = pickNoRepeat(4, s_lastClackIdx);
+				const float vol = (isExterior ? 0.075f : 0.26f) * (0.50f + 0.50f * float(Pi::rng.Double()));
+				playPanned(s_clackSamples[idx], vol, 0.85f);
+				const float mean = Clamp(1.20f - 0.98f * debrisIntensity, 0.10f, 2.20f);
+				s_nextHullClackSec = expDelay(mean, 0.10f, 2.20f);
+			}
+
+			s_nextHullThudSec -= dt;
+			if (s_nextHullThudSec <= 0.0f) {
+				static const char *const s_thudSamples[3] = {
+					"hull_debris_thud_1", "hull_debris_thud_2", "hull_debris_thud_3"
+				};
+				const int idx = pickNoRepeat(3, s_lastThudIdx);
+				const float vol = (isExterior ? 0.095f : 0.32f) * (0.55f + 0.45f * float(Pi::rng.Double()));
+				playPanned(s_thudSamples[idx], vol, 0.70f);
+				const float mean = Clamp(3.50f - 2.65f * debrisIntensity, 0.35f, 5.50f);
+				s_nextHullThudSec = expDelay(mean, 0.35f, 5.50f);
+			}
+			s_nextShieldGulpSec = 0.5f;
+		}
+	}
 
 	if (Pi::player->GetFlightState() == Ship::DOCKED) {
 		if (s_starNoise.IsPlaying()) {

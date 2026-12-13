@@ -40,6 +40,7 @@ GameConfig::GameConfig(const map_string &override_)
 	map["AntiAliasingMode"] = "2";
 	map["MaxFPS"] = "0"; // 0 = unlimited / off
 	map["VolumetricRings"] = "3"; // 0=Disabled, 1=Low, 2=Medium, 3=High, 4=Extreme
+	map["OrreryBeltStyle"] = "0"; // 0=Dotted Translucent Band, 1=Hatched Red Band, 2=Red Boundary Lines, 3=Flat Red Band, 4=Off
 	map["WaterQuality"] = "2"; // 0=Low (fast flat), 1=Medium (1-layer waves), 2=High (2-layer FFT waves + foam), 3=Very High (4-cascade FFT waves)
 	map["IceQuality"] = "3"; // 0=Off, 1=Low, 2=Medium, 3=High, 4=Extreme
 	map["AtmosphereQuality"] = "3"; // 0=Off, 1=Low, 2=Medium, 3=High, 4=Extreme

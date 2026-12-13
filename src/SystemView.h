@@ -205,6 +205,9 @@ private:
 	void RefreshClouds(void);
 	void AddCloudTracks(double atTime);
 
+	void RefreshBeltClusters(void);
+	void AddBeltClusterTracks(double atTime);
+
 	void CalculateShipPositionAtTime(const Ship *s, const Orbit &o, double t, vector3d &pos);
 	void CalculateFramePositionAtTime(FrameId frameId, double t, vector3d &pos);
 
@@ -217,6 +220,7 @@ private:
 	TransferPlanner *m_planner;
 	std::list<std::pair<Ship *, Orbit>> m_contacts;
 	std::list<HyperspaceCloud *> m_clouds;
+	std::list<Body *> m_beltClusters;
 
 	Mode m_displayMode;
 	SystemSelectionMode m_systemSelectionMode;
@@ -351,6 +355,7 @@ private:
 	void AddProjected(Projectable p, Projectable::types type, const vector3d &transformedPos, float screensize = 0.f);
 	void RenderBody(const SystemBody *b, const vector3d &pos, const matrix4x4f &trans);
 	void RenderOrbit(const Projectable &p, const ProjectedOrbit *orbitData, const vector3d &transformedPos);
+	void RenderAsteroidBelts();
 
 	// draw a grid with `radius` * 2 gridlines on an evenly spaced 1-AU grid
 	void DrawGrid(uint32_t radius);
@@ -412,6 +417,8 @@ private:
 	std::unique_ptr<Graphics::Material> m_atlasMat;
 	std::unique_ptr<Graphics::Material> m_lineMat;
 	std::unique_ptr<Graphics::Material> m_gridMat;
+	std::unique_ptr<Graphics::Material> m_beltAnnulusMat;
+	std::unique_ptr<Graphics::Material> m_beltLineMat;
 	Graphics::Drawables::Lines m_orbits;
 
 	std::unique_ptr<vector3f[]> m_orbitVts;

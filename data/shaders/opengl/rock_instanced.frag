@@ -84,8 +84,8 @@ vec3 SampleSpaceEnvironment(vec3 worldDir, vec3 viewDir, vec3 primaryLightDir, v
 	vec3 hemiBounce = ambientLinear * (0.65 + 0.35 * clamp(worldDir.y * 0.5 + 0.5, 0.0, 1.0));
 
 	float starAlign = max(dot(viewDir, primaryLightDir), 0.0);
-	float starExp = mix(42.0, 3.5, roughness);
-	vec3 starReflect = primaryLightCol * primaryIntensity * pow(starAlign, starExp) * mix(0.95, 0.18, roughness);
+	float starExp = mix(160.0, 3.5, pow(roughness, 0.65));
+	vec3 starReflect = primaryLightCol * primaryIntensity * pow(starAlign, starExp) * mix(1.35, 0.18, roughness);
 
 	return deepSpace + galacticBand + hemiBounce + starReflect;
 }
@@ -99,12 +99,21 @@ void main(void)
 #else
 	surface.color = instDiffuse * material.diffuse;
 #endif
+	float outAlpha = instDiffuse.a * material.diffuse.a;
 #ifdef TEXTURE0
-	surface.color *= texture(texture0, texCoord0);
+	vec4 texSample = texture(texture0, texCoord0);
+	surface.color *= texSample;
+	outAlpha *= texSample.a;
 #endif
 
 	surface.specular = material.specular.xyz;
 	surface.shininess = material.shininess;
+	float iceFactor = smoothstep(56.0, 88.0, surface.shininess);
+#ifdef VERTEXCOLOR
+	float crystalGloss = mix(1.0, vertexColor.a, iceFactor);
+#else
+	float crystalGloss = 1.0;
+#endif
 
 #if (NUM_LIGHTS > 0)
 #ifdef MAP_NORMAL
@@ -140,17 +149,23 @@ void main(void)
 
 		float shininessNorm = clamp(log2(max(surface.shininess, 2.0)) / 7.5, 0.0, 1.0);
 		float metallic = smoothstep(0.26, 0.78, specLum) * 0.78;
+		metallic = mix(metallic, 0.06 * crystalGloss, iceFactor);
 		float baseRoughness = clamp(1.0 - mix(shininessNorm * 0.58, clamp(specLum * 1.05, 0.0, 1.0), 0.55), 0.16, 0.86);
+		float iceRough = mix(0.64, 0.08, crystalGloss);
+		baseRoughness = mix(baseRoughness, iceRough, iceFactor);
 
 		vec3 N = surface.normal;
 		vec3 V = normalize(-eyePos);
 		mat3 invViewRot = mat3(uViewMatrixInverse);
 		vec3 worldN = normalize(invViewRot * N);
 		float microGrain = fract(sin(dot(floor(worldN * 48.0), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
-		float roughness = clamp(baseRoughness + (microGrain - 0.5) * 0.05 * (0.35 + metallic), 0.14, 0.90);
+		float roughness = clamp(baseRoughness + (microGrain - 0.5) * 0.05 * (0.35 + metallic), mix(0.14, 0.06, iceFactor), 0.90);
 
 		float NdotV = max(dot(N, V), 0.001);
 		vec3 F0 = mix(vec3(0.045), mix(albedo, specLinear, 0.45), metallic);
+		vec3 iceF0 = mix(vec3(0.045), vec3(0.14, 0.17, 0.21), crystalGloss);
+		F0 = mix(F0, iceF0, iceFactor);
+		float specBoost = mix(2.35, mix(1.15, 4.6, crystalGloss), iceFactor);
 		vec3 Lo = vec3(0.0);
 
 		for (int i = 0; i < NUM_LIGHTS; ++i) {
@@ -172,7 +187,7 @@ void main(void)
 			vec3 kD = (vec3(1.0) - F) * (1.0 - metallic * 0.85);
 
 			Lo += (kD * albedo / PBR_PI) * radiance * NdotL;
-			Lo += specBRDF * lightSpec * intensity[i] * 2.35 * NdotL;
+			Lo += specBRDF * lightSpec * intensity[i] * specBoost * NdotL;
 		}
 
 		vec3 R = reflect(-V, N);
@@ -186,14 +201,17 @@ void main(void)
 		vec3 kD_ibl = (vec3(1.0) - F_ibl) * (1.0 - metallic * 0.75);
 
 		vec3 iblDiffuse = kD_ibl * albedo * (ambientLinear * 1.45 + vec3(0.018, 0.022, 0.032));
-		vec3 iblSpecular = envColor * F_ibl * mix(1.25, 0.28, roughness);
-		vec3 ambientTerm = (iblDiffuse + iblSpecular) * surface.ambientOcclusion;
+		float iblSpecBoost = mix(mix(1.25, 0.28, roughness), mix(2.8, 0.32, roughness), iceFactor);
+		vec3 iblSpecular = envColor * F_ibl * iblSpecBoost;
+		vec3 iceRim = vec3(0.14, 0.24, 0.36) * pow(1.0 - NdotV, 3.2) * crystalGloss * iceFactor * clamp(intensity[0], 0.15, 1.5);
+		vec3 ambientTerm = (iblDiffuse + iblSpecular + iceRim) * surface.ambientOcclusion;
 
 		Lo += EvalShipSpotLights(eyePos, N, V, albedo, roughness, 0.0);
 
 		vec3 litSRGB = toSRGB(ACESFilm(ambientTerm + Lo));
 		final_color = clamp(litSRGB + surface.emissive * 0.85, 0.0, 1.0);
 	} else {
+		surface.specular *= mix(1.0, crystalGloss, iceFactor);
 		vec3 diffuse = scene.ambient.xyz * surface.color.xyz;
 		vec3 specular = vec3(0.0);
 
@@ -205,8 +223,8 @@ void main(void)
 		final_color = diffuse * surface.ambientOcclusion + surface.emissive + specular + (1.0 - exp(-spotClassic * 0.85));
 	}
 
-	frag_color = vec4(final_color, surface.color.w);
+	frag_color = vec4(final_color, outAlpha);
 #else
-	frag_color = surface.color;
+	frag_color = vec4(surface.color.rgb, outAlpha);
 #endif
 }

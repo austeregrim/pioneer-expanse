@@ -2685,6 +2685,10 @@ bool PiGui::first_body_is_more_important_than(Body *body, Body *other)
 		result = true;
 	else if (b == ObjectType::HYPERSPACECLOUD)
 		result = false;
+	else if (a == ObjectType::BELTCLUSTER)
+		result = true;
+	else if (b == ObjectType::BELTCLUSTER)
+		result = false;
 	else if (a == ObjectType::CARGOBODY)
 		result = true;
 	else if (b == ObjectType::CARGOBODY)
@@ -2768,6 +2772,9 @@ static int l_pigui_get_projected_bodies_grouped(lua_State *l)
 		} else if (body->GetType() == ObjectType::HYPERSPACECLOUD) {
 			const bool isLowWake = static_cast<const HyperspaceCloud *>(body)->IsLowWake();
 			if (!(playerInSC && isLowWake) && body->GetPositionRelTo(Pi::player).Length() > ship_max_distance) continue;
+			checkTerrainOcclusion = !isExplicitTarget;
+		} else if (body->GetType() == ObjectType::BELTCLUSTER) {
+			if (!playerInSC && !isExplicitTarget && body->GetPositionRelTo(Pi::player).Length() > std::max(ship_max_distance, 5.0e6)) continue;
 			checkTerrainOcclusion = !isExplicitTarget;
 		} else if (body->GetType() == ObjectType::CARGOBODY) {
 			if (body->GetPositionRelTo(Pi::player).Length() > ship_max_distance) continue;

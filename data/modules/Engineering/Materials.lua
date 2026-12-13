@@ -260,6 +260,23 @@ function Materials.ExtractFromMiningScoop(player, sourceTag)
 			table.insert(specs, { id = secondaryId, qty = secQty })
 		end
 		grantMaterials(player, specs, "Ore Scoop Extracted")
+	elseif sourceTag:sub(1, 5) == "belt:" then
+		local rest = sourceTag:sub(6)
+		local sep = rest:match("^.*():")
+		local comp = sep and rest:sub(1, sep - 1) or rest
+		local grade = sep and rest:sub(sep + 1) or "Common"
+		local mult = (RESERVE_MULT[grade] or 1.0) * miningMult
+		local pool = RING_MATS[comp] or RING_MATS["Rocky"]
+
+		local primaryId = pool[1]
+		local secondaryId = pool[2]
+		local primaryQty = math.max(1, math.floor(Engine.rand:Integer(1, 2) * mult + 0.5))
+		table.insert(specs, { id = primaryId, qty = primaryQty })
+		if Engine.rand:Number(0, 1) < (0.70 * mult) then
+			local secQty = math.max(1, math.floor(1 * mult + 0.5))
+			table.insert(specs, { id = secondaryId, qty = secQty })
+		end
+		grantMaterials(player, specs, "Belt Ore Scoop Extracted")
 	elseif sourceTag:sub(1, 9) == "asteroid:" then
 		local metal = tonumber(sourceTag:sub(10)) or 0.3
 		local primaryId = (metal >= 0.5) and "refractory_alloys" or "silicate_ceramics"

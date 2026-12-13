@@ -304,6 +304,16 @@ void Beam::StaticUpdate(const float timeStep)
 		}
 	}
 
+	if (Space *sp = Pi::game ? Pi::game->GetSpace() : nullptr; sp && sp->HasAsteroidBelts()) {
+		double beltHitDist = m_length;
+		if (sp->TraceAsteroidBeltRay(GetFrame(), GetPosition(), m_dir.Normalized(), m_length, m_mining, beltHitDist)) {
+			m_length = float(beltHitDist);
+			SfxManager::Add(this, TYPE_DAMAGE);
+			m_active = false;
+			return;
+		}
+	}
+
 	if (m_mining) {
 		// need to test for terrain hit
 		if (frame->GetBody() && frame->GetBody()->IsType(ObjectType::PLANET)) {

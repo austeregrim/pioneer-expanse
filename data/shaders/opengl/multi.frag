@@ -23,6 +23,7 @@ in vec4 vertexColor;
 #if (NUM_LIGHTS > 0)
 in vec3 eyePos;
 in vec3 normal;
+in vec3 localPos;
 #ifdef MAP_NORMAL
 	in vec3 tangent;
 	in vec3 bitangent;
@@ -38,6 +39,8 @@ in vec3 normal;
 uniform vec4 lightIntensity;
 uniform vec4 heatingNormal;
 uniform float enhancedGraphics;
+uniform vec4 stationCycle;
+uniform vec4 stationAxis;
 
 out vec4 frag_color;
 
@@ -82,6 +85,38 @@ vec3 FresnelSchlickRoughness(float cosTheta, vec3 F0, float roughness)
 vec3 ACESFilm(vec3 x)
 {
 	return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+}
+
+float ringHash3(vec3 p)
+{
+	p = fract(p * 0.3183099 + 0.1);
+	p *= 17.0;
+	return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+
+float ringNoise3(vec3 x)
+{
+	vec3 i = floor(x);
+	vec3 f = fract(x);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(
+		mix(mix(ringHash3(i + vec3(0.0, 0.0, 0.0)), ringHash3(i + vec3(1.0, 0.0, 0.0)), f.x),
+			mix(ringHash3(i + vec3(0.0, 1.0, 0.0)), ringHash3(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
+		mix(mix(ringHash3(i + vec3(0.0, 0.0, 1.0)), ringHash3(i + vec3(1.0, 0.0, 1.0)), f.x),
+			mix(ringHash3(i + vec3(0.0, 1.0, 1.0)), ringHash3(i + vec3(1.0, 1.0, 1.0)), f.x), f.y),
+		f.z);
+}
+
+float ringCloudFbm(vec3 p)
+{
+	float v = 0.0;
+	float a = 0.52;
+	for (int i = 0; i < 3; ++i) {
+		v += a * ringNoise3(p);
+		p = p * 2.03 + vec3(7.1, 13.7, 5.3);
+		a *= 0.5;
+	}
+	return v;
 }
 
 vec3 SampleSpaceEnvironment(vec3 worldDir, vec3 viewDir, vec3 primaryLightDir, vec3 primaryLightCol, float primaryIntensity, vec3 ambientLinear, float roughness)
@@ -151,9 +186,28 @@ void getSurface(inout Surface surf)
 
 	//emissive only make sense with lighting
 #ifdef MAP_EMISSIVE
-	// HACK emissive maps are authored weirdly, mostly under the assumption that they will be multiplied by diffuse
-	// We mix a litle towards white to make the emissives pop more
+#ifdef TEXTURE0
+	bool isRingMat = (stationCycle.w > 0.5 && stationCycle.w < 1.5);
+	bool inRingInterior = isRingMat &&
+		(texCoord0.x >= 0.002 && texCoord0.x <= 0.502 &&
+		 texCoord0.y >= 0.356 && texCoord0.y <= 0.598);
+	if (inRingInterior) {
+		// Handled chromatically in main() with stationCycle.x so red/UV and cold-white hues stay pure
+		surf.emissive = vec3(0.0);
+	} else {
+		// HACK emissive maps are authored weirdly, mostly under the assumption that they will be multiplied by diffuse
+		// We mix a litle towards white to make the emissives pop more
+		surf.emissive = mix(surf.color.xyz, vec3(1.0), 0.4) * texture(texture2, texCoord0).xyz; //glow map
+		if (isRingMat) {
+			vec2 winCell = floor(texCoord0 * vec2(256.0, 128.0));
+			float winHash = fract(sin(dot(winCell, vec2(127.1, 311.7))) * 43758.5453);
+			float paneOn = smoothstep(winHash - 0.07, winHash + 0.07, stationCycle.y);
+			surf.emissive *= (0.03 + 0.97 * paneOn);
+		}
+	}
+#else
 	surf.emissive = mix(surf.color.xyz, vec3(1.0), 0.4) * texture(texture2, texCoord0).xyz; //glow map
+#endif
 #else
 	surf.emissive = material.emission.xyz; //just emissive parameter
 #endif
@@ -180,6 +234,7 @@ void main(void)
 	);
 
 	vec3 final_color;
+	float outAlpha = surface.color.w;
 
 	if (enhancedGraphics >= 0.5) {
 		// Enhanced Graphics: Cook-Torrance GGX PBR + Space Environment IBL + Luminous Emissives
@@ -196,6 +251,9 @@ void main(void)
 
 		// Subtle procedural micro-brushed roughness variation across large station/ship plates
 		vec3 N = surface.normal;
+		if (stationCycle.w >= 1.5 && !gl_FrontFacing) {
+			N = -N;
+		}
 		vec3 V = normalize(-eyePos);
 		mat3 invViewRot = mat3(uViewMatrixInverse);
 		vec3 worldN = normalize(invViewRot * N);
@@ -245,6 +303,32 @@ void main(void)
 
 		Lo += EvalShipSpotLights(eyePos, N, V, albedo, roughness, 0.0);
 
+		bool isStationRing = (stationCycle.w > 0.5 && stationCycle.w < 1.5);
+		bool isStationGlass = (stationCycle.w >= 1.5);
+		bool inRingInterior = false;
+		vec3 rawInteriorGlow = vec3(0.0);
+#ifdef TEXTURE0
+		inRingInterior = isStationRing &&
+			(texCoord0.x >= 0.002 && texCoord0.x <= 0.502 &&
+			 texCoord0.y >= 0.356 && texCoord0.y <= 0.598);
+		if (inRingInterior) {
+#ifdef MAP_EMISSIVE
+			rawInteriorGlow = texture(texture2, texCoord0).rgb;
+#endif
+			float specMode = stationCycle.z;
+			vec3 fillCol = vec3(1.0, 0.96, 0.88);
+			if (specMode > 0.5 && specMode < 1.5) {
+				vec3 rb = mix(vec3(0.95, 0.35, 0.45), vec3(0.45, 0.42, 1.0), 0.5 + 0.5 * sin(texCoord0.x * 160.0));
+				fillCol = mix(vec3(1.0, 0.95, 0.78), rb, 0.28);
+			} else if ((specMode >= 1.5 && specMode < 2.5) || specMode >= 3.5) {
+				fillCol = vec3(0.84, 0.92, 1.0);
+			} else if (specMode >= 2.5) {
+				fillCol = vec3(0.80, 0.95, 1.0);
+			}
+			Lo += albedo * toLinear(fillCol) * stationCycle.x * 0.95;
+		}
+#endif
+
 		// Tone-map lit hull cleanly, then layer vivid incandescent station/ship emissive lights on top
 		vec3 litSRGB = toSRGB(ACESFilm(ambientTerm + Lo));
 		float emLum = dot(surface.emissive, vec3(0.2126, 0.7152, 0.0722));
@@ -262,6 +346,61 @@ void main(void)
 		} else {
 			final_color = litSRGB;
 		}
+
+		if (inRingInterior) {
+			float specMode = stationCycle.z;
+			bool hasNightRedPinpoints = (specMode < 0.5) || (specMode >= 1.5 && specMode < 2.5);
+			float nightFactor = hasNightRedPinpoints ? (1.0 - smoothstep(0.02, 0.28, stationCycle.x)) : 0.0;
+			float glowPeak = max(rawInteriorGlow.r, max(rawInteriorGlow.g, rawInteriorGlow.b));
+			float redPinpoint = smoothstep(0.74, 0.94, glowPeak);
+			float redPool = pow(smoothstep(0.38, 0.80, glowPeak), 1.35);
+			float redSpill = pow(smoothstep(0.34, 0.78, glowPeak), 1.40);
+			vec3 nightRed = (vec3(0.82, 0.14, 0.09) * redPinpoint * 0.80
+				+ vec3(0.52, 0.06, 0.04) * redPool * 0.55
+				+ surface.color.rgb * vec3(0.65, 0.07, 0.05) * redSpill * 0.45) * nightFactor;
+			final_color = clamp(final_color + rawInteriorGlow * stationCycle.x * 0.92 + nightRed, 0.0, 1.0);
+		} else if (isStationGlass) {
+			float specMode = stationCycle.z;
+			bool isAgri = (specMode > 0.5 && specMode < 1.5);
+			vec3 canopyCol = vec3(1.0, 0.94, 0.80);
+			if (isAgri) {
+				vec3 rbSheen = mix(vec3(0.95, 0.22, 0.38), vec3(0.32, 0.38, 1.0), 0.5 + 0.5 * sin(N.x * 6.0 + N.y * 6.0));
+				canopyCol = mix(vec3(1.0, 0.95, 0.76), rbSheen, 0.55);
+			} else if ((specMode >= 1.5 && specMode < 2.5) || specMode >= 3.5) {
+				canopyCol = vec3(0.76, 0.89, 1.0);
+			} else if (specMode >= 2.5) {
+				canopyCol = vec3(0.68, 0.93, 1.0);
+			}
+
+			vec3 spinAxis = (stationAxis.w > 0.5 && dot(stationAxis.xyz, stationAxis.xyz) > 0.01)
+				? normalize(stationAxis.xyz)
+				: vec3(0.0, 1.0, 0.0);
+			float archSlope = abs(dot(N, spinAxis));
+			float crownMask = 1.0 - smoothstep(0.10, 0.54, archSlope);
+
+			float cloudA = ringCloudFbm(localPos * 0.0055);
+			float cloudB = ringCloudFbm(localPos * 0.0125 + vec3(11.3, 4.7, -8.1));
+			float cloudWisps = smoothstep(0.22, 0.74, cloudA * 0.65 + cloudB * 0.35);
+			float frostCover = crownMask * (0.38 + 0.62 * cloudWisps);
+
+			float glassFresnel = pow(1.0 - NdotV, 2.4);
+			float clearSideAlpha = surface.color.w * 0.82;
+			outAlpha = clamp(clearSideAlpha + frostCover * 0.68 + glassFresnel * 0.30, 0.0, 0.90);
+
+			float litLum = dot(litSRGB, vec3(0.2126, 0.7152, 0.0722));
+			vec3 frostMilky = vec3(0.70, 0.76, 0.84) * (0.38 + 0.62 * clamp(litLum, 0.0, 1.0));
+			vec3 frostInterior = canopyCol * (0.24 + 0.76 * stationCycle.x);
+			vec3 frostGlow = mix(frostMilky, frostInterior, 0.42 + 0.38 * stationCycle.x) * frostCover * 0.78;
+			vec3 sideRim = vec3(0.82, 0.91, 1.0) * glassFresnel * (0.28 + 0.28 * stationCycle.x);
+
+			float agriBlackout = isAgri ? (1.0 - smoothstep(0.04, 0.35, stationCycle.x)) : 0.0;
+			final_color = clamp(final_color + (frostGlow + sideRim) * (1.0 - agriBlackout), 0.0, 1.0);
+			if (agriBlackout > 0.001) {
+				vec3 blackoutGlass = vec3(0.022, 0.028, 0.038) + litSRGB * 0.22;
+				final_color = mix(final_color, blackoutGlass, agriBlackout * 0.90);
+				outAlpha = mix(outAlpha, 0.94, agriBlackout);
+			}
+		}
 	} else {
 		// Classic Pioneer Fallback: Exact original Blinn-Phong lighting
 		vec3 diffuse = scene.ambient.xyz * surface.color.xyz;
@@ -273,9 +412,53 @@ void main(void)
 
 		vec3 spotClassic = EvalShipSpotLights(eyePos, surface.normal, normalize(-eyePos), surface.color.rgb, 0.5, 0.0);
 		final_color = diffuse * surface.ambientOcclusion + surface.emissive + specular + (1.0 - exp(-spotClassic * 0.85));
+
+#ifdef TEXTURE0
+		if (stationCycle.w > 0.5 && stationCycle.w < 1.5 &&
+			texCoord0.x >= 0.002 && texCoord0.x <= 0.502 &&
+			texCoord0.y >= 0.356 && texCoord0.y <= 0.598) {
+#ifdef MAP_EMISSIVE
+			vec3 rawClassicGlow = texture(texture2, texCoord0).rgb;
+			float specMode = stationCycle.z;
+			bool hasNightRedPinpoints = (specMode < 0.5) || (specMode >= 1.5 && specMode < 2.5);
+			float nightFactor = hasNightRedPinpoints ? (1.0 - smoothstep(0.02, 0.28, stationCycle.x)) : 0.0;
+			float glowPeak = max(rawClassicGlow.r, max(rawClassicGlow.g, rawClassicGlow.b));
+			float redPinpoint = smoothstep(0.74, 0.94, glowPeak);
+			float redPool = pow(smoothstep(0.38, 0.80, glowPeak), 1.35);
+			float redSpill = pow(smoothstep(0.34, 0.78, glowPeak), 1.40);
+			vec3 nightRed = (vec3(0.82, 0.14, 0.09) * redPinpoint * 0.80
+				+ vec3(0.52, 0.06, 0.04) * redPool * 0.55
+				+ surface.color.rgb * vec3(0.65, 0.07, 0.05) * redSpill * 0.45) * nightFactor;
+			final_color = clamp(final_color + rawClassicGlow * stationCycle.x * 1.25 + nightRed, 0.0, 1.0);
+#endif
+		}
+#endif
+		if (stationCycle.w >= 1.5) {
+			float specMode = stationCycle.z;
+			bool isAgri = (specMode > 0.5 && specMode < 1.5);
+			float agriBlackout = isAgri ? (1.0 - smoothstep(0.04, 0.35, stationCycle.x)) : 0.0;
+			vec3 N = normalize(surface.normal);
+			if (!gl_FrontFacing) {
+				N = -N;
+			}
+			vec3 spinAxis = (stationAxis.w > 0.5 && dot(stationAxis.xyz, stationAxis.xyz) > 0.01)
+				? normalize(stationAxis.xyz)
+				: vec3(0.0, 1.0, 0.0);
+			float crownMask = 1.0 - smoothstep(0.10, 0.54, abs(dot(N, spinAxis)));
+			float cloudA = ringCloudFbm(localPos * 0.0055);
+			float cloudB = ringCloudFbm(localPos * 0.0125 + vec3(11.3, 4.7, -8.1));
+			float cloudWisps = smoothstep(0.22, 0.74, cloudA * 0.65 + cloudB * 0.35);
+			float frostCover = crownMask * (0.38 + 0.62 * cloudWisps);
+			outAlpha = clamp(surface.color.w * 0.82 + frostCover * 0.68, 0.0, 0.90);
+			final_color = clamp(final_color + vec3(0.65, 0.72, 0.82) * frostCover * (0.35 + 0.65 * stationCycle.x) * (1.0 - agriBlackout), 0.0, 1.0);
+			if (agriBlackout > 0.001) {
+				final_color = mix(final_color, vec3(0.022, 0.028, 0.038), agriBlackout * 0.90);
+				outAlpha = mix(outAlpha, 0.94, agriBlackout);
+			}
+		}
 	}
 
-	frag_color = vec4(final_color, surface.color.w);
+	frag_color = vec4(final_color, outAlpha);
 
 #ifdef HEAT_COLOURING
 	if (heatingNormal.a > 0.0)

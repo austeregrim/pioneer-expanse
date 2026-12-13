@@ -15,6 +15,7 @@ out vec4 vertexColor;
 #if (NUM_LIGHTS > 0)
 out vec3 eyePos;
 out vec3 normal;
+out vec3 localPos;
 #ifdef MAP_NORMAL
 	out vec3 tangent;
 	out vec3 bitangent;
@@ -36,6 +37,7 @@ void main(void)
 #ifdef USE_INSTANCING
 	eyePos = vec3(uViewMatrix * (a_transform * a_vertex));
 	normal = normalize(uNormalMatrix * (mat3(a_transform) * a_normal));
+	localPos = a_vertex.xyz;
 	#ifdef MAP_NORMAL
 		tangent = uNormalMatrix * (mat3(a_transform) * a_tangent);
 		bitangent = uNormalMatrix * (mat3(a_transform) * cross(a_normal, a_tangent));
@@ -43,6 +45,7 @@ void main(void)
 #else
 	eyePos = vec3(uViewMatrix * a_vertex);
 	normal = normalize(uNormalMatrix * a_normal);
+	localPos = a_vertex.xyz;
 	#ifdef MAP_NORMAL
 		tangent = uNormalMatrix * a_tangent;
 		bitangent = uNormalMatrix * cross(a_normal, a_tangent);

@@ -2,6 +2,8 @@
 // Licensed under the terms of the GPL v3. See licenses/GPL-3.txt
 
 #include "SupercruiseController.h"
+#include "BeltClusterBody.h"
+#include "planet/AsteroidBeltField.h"
 #include "Frame.h"
 #include "Game.h"
 #include "HyperspaceCloud.h"
@@ -989,6 +991,15 @@ void SupercruiseController::DropIntoRing(Planet *planet, const std::string &reas
 	m_slowDownWarning = false;
 	m_ringDropPlanet = nullptr;
 	m_ringImmersionPlanet = nullptr;
+	m_beltDropId = 0;
+	m_beltDropClusterId = 0;
+	m_beltDropName.clear();
+	m_beltImmersionId = 0;
+	m_beltImmersionClusterId = 0;
+	m_beltImmersionName.clear();
+	m_beltEmergencyId = 0;
+	m_beltEmergencyClusterId = 0;
+	m_beltEmergencyName.clear();
 	m_idleAITimer = 0.0f;
 	m_ringEntryGraceTimer = 0.0f;
 
@@ -1037,6 +1048,128 @@ void SupercruiseController::DropIntoRing(Planet *planet, const std::string &reas
 		LuaEvent::Queue("onSupercruiseStateChanged", m_ship, false);
 		if (planet)
 			LuaEvent::Queue("onEnterRing", m_ship, planet);
+	}
+}
+
+void SupercruiseController::DropIntoBeltCluster(uint32_t beltId, uint32_t clusterId, const std::string &reason, bool isEmergency)
+{
+	ClearInterdiction();
+	m_charging = false;
+	m_assistActive = false;
+	m_dockOnArrival = false;
+	m_assistMode = ASSIST_APPROACH;
+	m_orbitHoldActive = false;
+	m_orbitPolarPrecess = false;
+	m_orbitTargetRadius = 0.0;
+	m_surveyOrbitBody = nullptr;
+	m_surveyOrbitBodyIndex = 0;
+	m_cooldown = isEmergency ? EMERGENCY_COOLDOWN : NORMAL_COOLDOWN;
+	m_speed = 0.0;
+	m_safeDisengageReady = false;
+	m_slowDownWarning = false;
+	m_ringDropPlanet = nullptr;
+	m_ringImmersionPlanet = nullptr;
+	m_beltDropId = 0;
+	m_beltDropClusterId = 0;
+	m_beltDropName.clear();
+	m_beltImmersionId = 0;
+	m_beltImmersionClusterId = 0;
+	m_beltImmersionName.clear();
+	m_beltEmergencyId = 0;
+	m_beltEmergencyClusterId = 0;
+	m_beltEmergencyName.clear();
+	m_idleAITimer = 0.0f;
+	m_ringEntryGraceTimer = 0.0f;
+
+	vector3d baseRefVel(0.0);
+	if (Pi::game && Pi::game->GetSpace() && Pi::game->GetSpace()->GetStarSystem()) {
+		Space *space = Pi::game->GetSpace();
+		const StarSystem *sys = space->GetStarSystem().Get();
+		const double tNow = Pi::game->GetTime();
+		for (const AsteroidBelt &belt : sys->GetAsteroidBelts()) {
+			if (belt.id != beltId)
+				continue;
+			const FrameId hostFrameId = space->ResolveBeltHostFrame(belt);
+			if (hostFrameId.valid() && Frame::GetFrame(hostFrameId)) {
+				m_ship->SwitchToFrame(hostFrameId);
+				const double hostMassKg = AsteroidBelt::ResolveHostMassKg(sys, belt);
+				const matrix3x3d plane = belt.GetPlaneOrientationAtTime(tNow, hostMassKg);
+				const double rockHalfThickM = AsteroidBeltField::GetRockHalfThicknessM(belt);
+
+				const BeltCluster *clPtr = nullptr;
+				for (const BeltCluster &cl : belt.clusters) {
+					if (cl.id == clusterId) {
+						clPtr = &cl;
+						break;
+					}
+				}
+				if (clPtr) {
+					const vector3d clPosBelt = belt.GetClusterPosInBeltLocal(*clPtr);
+					vector3d posBelt = plane.Transpose() * m_ship->GetPosition();
+					vector3d relBelt = posBelt - clPosBelt;
+					const double clusterRadiusM = std::max(clPtr->anchorRadiusM * 1.45 + 1500.0, clPtr->clusterRadiusKm * 1000.0);
+					const double dropOffset = clPtr->anchorRadiusM + Clamp((clusterRadiusM - clPtr->anchorRadiusM) * 0.40, 1600.0, 4500.0);
+					vector3d fromCl = relBelt.NormalizedSafe();
+					if (fromCl.LengthSqr() < 0.1)
+						fromCl = vector3d(0.0, 0.0, 1.0);
+					relBelt = fromCl * dropOffset;
+					relBelt.y = Clamp(relBelt.y, -rockHalfThickM * 0.5, rockHalfThickM * 0.5);
+					posBelt = clPosBelt + relBelt;
+
+					vector3d dropPosHost = plane * posBelt;
+					if (AsteroidBeltField *beltField = space->GetAsteroidBeltField()) {
+						dropPosHost = beltField->FindSafeDropPosition(
+							hostFrameId, dropPosHost, std::max(25.0, m_ship->GetPhysRadius()) + 90.0);
+					}
+					m_ship->SetPosition(dropPosHost);
+					baseRefVel = belt.GetPointVelInHostFrame(plane.Transpose() * dropPosHost, tNow, hostMassKg);
+				}
+			}
+			break;
+		}
+	}
+
+	m_ship->SetFlightState(Ship::FLYING);
+	EnsureShipAboveTerrainAndSyncFrame();
+	const double exitSpeed = ComputeSupercruiseExitSpeed(
+		m_ship->IsType(ObjectType::PLAYER),
+		false,
+		false,
+		isEmergency ? EMERGENCY_DROP_FORWARD_SPEED : DROP_EXIT_FORWARD_SPEED,
+		Pi::game ? double(Pi::game->GetTimeStep()) : 0.0);
+	ApplyExitForwardMomentum(baseRefVel, exitSpeed, false, false);
+	if (isEmergency) {
+		const bool suppressHighAccelTumble = !m_ship->IsType(ObjectType::PLAYER) && Pi::game && Pi::game->GetTimeStep() > 0.05f;
+		m_ship->SetAngVelocity(suppressHighAccelTumble ? vector3d(0.0) : vector3d(0.18, -0.09, 0.14));
+	} else {
+		m_ship->SetAngVelocity(vector3d(0.0));
+	}
+	m_ship->SnapInterpTransform();
+	m_ship->ClearThrusterState();
+	m_ship->CalcExternalForce();
+	StabilizeNPCAfterSupercruiseDrop(m_ship, isEmergency, true);
+	m_trailPositions.clear();
+	if (Pi::game && Pi::game->GetSpace() && Pi::game->GetTimeStep() <= 0.25f) {
+		m_entryFlashRootPos = m_ship->GetPositionRelTo(Pi::game->GetSpace()->GetRootFrame());
+		m_entryFlashTimer = ENTRY_FLASH_DURATION;
+	}
+	ResetFuelScoopState();
+	ClearStaleSupercruiseTarget();
+
+	if (isEmergency) {
+		m_heatSpike = 0.92;
+		m_ship->DepleteShieldsForEmergencyDrop(EMERGENCY_COOLDOWN);
+	}
+
+	Sound::BodyMakeNoise(m_ship, "Hyperdrive_Abort", 1.0f);
+	ShowStatusMessage(reason.empty() ? "DROPPED INTO ASTEROID BELT" : reason, isEmergency ? 6.0f : 5.0f);
+	if (m_ship && m_ship->IsType(ObjectType::PLAYER)) {
+		if (isEmergency) {
+			Sound::CockpitVoice::Enqueue("fsd_emergency_drop", Sound::CockpitVoice::Priority::CRITICAL, 5.0f);
+		} else {
+			Sound::CockpitVoice::Enqueue("fsd_disengaged", Sound::CockpitVoice::Priority::ADVISORY, 4.0f);
+		}
+		LuaEvent::Queue("onSupercruiseStateChanged", m_ship, false);
 	}
 }
 
@@ -1116,6 +1249,9 @@ void SupercruiseController::SafeDisengage()
 		}
 	}
 	Planet *ringPlanet = m_ringDropPlanet;
+	const uint32_t beltDropId = m_beltDropId;
+	const uint32_t beltDropClusterId = m_beltDropClusterId;
+	const std::string beltDropName = m_beltDropName;
 	const bool dockAfterDrop = m_dockOnArrival;
 	const double prevSpeed = m_speed;
 
@@ -1134,6 +1270,15 @@ void SupercruiseController::SafeDisengage()
 	m_slowDownWarning = false;
 	m_ringDropPlanet = nullptr;
 	m_ringImmersionPlanet = nullptr;
+	m_beltDropId = 0;
+	m_beltDropClusterId = 0;
+	m_beltDropName.clear();
+	m_beltImmersionId = 0;
+	m_beltImmersionClusterId = 0;
+	m_beltImmersionName.clear();
+	m_beltEmergencyId = 0;
+	m_beltEmergencyClusterId = 0;
+	m_beltEmergencyName.clear();
 	m_idleAITimer = 0.0f;
 
 	bool orbitalInsertion = false;
@@ -1156,7 +1301,10 @@ void SupercruiseController::SafeDisengage()
 				prevSpeed,
 				Pi::game ? double(Pi::game->GetTimeStep()) : 0.0,
 				m_ship->IsType(ObjectType::PLAYER));
-			targetInSafeRange = !isOccluded && (effectiveDist <= npcHighAccelMargin);
+			const double safeDistCap = (target->IsType(ObjectType::BELTCLUSTER) && m_ship->IsType(ObjectType::PLAYER))
+				? std::max(npcHighAccelMargin, BELT_CLUSTER_SAFE_DROP_DIST)
+				: npcHighAccelMargin;
+			targetInSafeRange = !isOccluded && (effectiveDist <= safeDistCap);
 		}
 	}
 
@@ -1206,6 +1354,30 @@ void SupercruiseController::SafeDisengage()
 				m_ship->SetOrient(drop.orient);
 			}
 			velRefTarget = station;
+		}
+	} else if (targetInSafeRange && target && target->IsType(ObjectType::BELTCLUSTER)) {
+		m_ship->SwitchToFrame(target->GetFrame());
+		const BeltClusterBody *cb = static_cast<const BeltClusterBody *>(target);
+		const double anchorR = cb->GetAnchorRadiusM();
+		const double clusterR = std::max(anchorR * 1.45 + 1500.0, cb->GetClusterRadiusM());
+		const double dropOffset = anchorR + Clamp((clusterR - anchorR) * 0.40, 1600.0, 4500.0);
+		const vector3d relToShip = m_ship->GetPosition() - target->GetPosition();
+		const double currentDist = relToShip.Length();
+		vector3d fromTarget = relToShip.NormalizedSafe();
+		if (fromTarget.LengthSqr() < 0.1)
+			fromTarget = vector3d(0.0, 0.0, 1.0);
+		vector3d dropPos = m_ship->GetPosition();
+		if (currentDist > dropOffset + 1500.0 || currentDist < anchorR + 1200.0) {
+			dropPos = target->GetPosition() + fromTarget * dropOffset;
+		}
+		if (Space *sp = Pi::game ? Pi::game->GetSpace() : nullptr; sp && sp->GetAsteroidBeltField()) {
+			dropPos = sp->GetAsteroidBeltField()->FindSafeDropPosition(
+				target->GetFrame(), dropPos, std::max(25.0, m_ship->GetPhysRadius()) + 90.0);
+		}
+		m_ship->SetPosition(dropPos);
+		velRefTarget = target;
+		if (m_ship->IsType(ObjectType::PLAYER)) {
+			ShowStatusMessage("DROPPED INTO ASTEROID BELT — " + target->GetLabel(), 4.5f);
 		}
 	} else if (targetInSafeRange && target && (target->IsType(ObjectType::SHIP) || target->IsType(ObjectType::HYPERSPACECLOUD))) {
 		m_ship->SwitchToFrame(target->GetFrame());
@@ -1261,6 +1433,9 @@ void SupercruiseController::SafeDisengage()
 		}
 	} else if (ringPlanet && (!target || target == ringPlanet)) {
 		DropIntoRing(ringPlanet, "DROPPED INTO PLANETARY RING — " + ringPlanet->GetLabel());
+		return;
+	} else if (beltDropId != 0 && (!target || target->IsType(ObjectType::BELTCLUSTER))) {
+		DropIntoBeltCluster(beltDropId, beltDropClusterId, "DROPPED INTO ASTEROID BELT — " + beltDropName, false);
 		return;
 	} else if (!target && m_targetFrame.valid() && Frame::GetFrame(m_targetFrame)) {
 		m_ship->SwitchToFrame(m_targetFrame);
@@ -1348,18 +1523,39 @@ void SupercruiseController::NormalDrop(const std::string &reason)
 	m_slowDownWarning = false;
 	m_ringDropPlanet = nullptr;
 	m_ringImmersionPlanet = nullptr;
+	m_beltDropId = 0;
+	m_beltDropClusterId = 0;
+	m_beltDropName.clear();
+	m_beltImmersionId = 0;
+	m_beltImmersionClusterId = 0;
+	m_beltImmersionName.clear();
+	m_beltEmergencyId = 0;
+	m_beltEmergencyClusterId = 0;
+	m_beltEmergencyName.clear();
 	m_idleAITimer = 0.0f;
 	m_ringEntryGraceTimer = 0.0f;
 
 	m_ship->SetFlightState(Ship::FLYING);
 	EnsureShipAboveTerrainAndSyncFrame();
+	vector3d normalRefVel(0.0);
+	if (Pi::game && Pi::game->GetSpace()) {
+		if (AsteroidBeltField *beltField = Pi::game->GetSpace()->GetAsteroidBeltField()) {
+			vector3d beltVel;
+			if (beltField->ComputeLocalBeltOrbitalVelocity(m_ship->GetFrame(), m_ship->GetPosition(), beltVel)) {
+				normalRefVel = beltVel;
+				const vector3d safePos = beltField->FindSafeDropPosition(
+					m_ship->GetFrame(), m_ship->GetPosition(), std::max(25.0, m_ship->GetPhysRadius()) + 90.0);
+				m_ship->SetPosition(safePos);
+			}
+		}
+	}
 	const double normalExitSpeed = ComputeSupercruiseExitSpeed(
 		m_ship->IsType(ObjectType::PLAYER),
 		false,
 		false,
 		DROP_EXIT_FORWARD_SPEED,
 		Pi::game ? double(Pi::game->GetTimeStep()) : 0.0);
-	ApplyExitForwardMomentum(vector3d(0.0), normalExitSpeed, false, false);
+	ApplyExitForwardMomentum(normalRefVel, normalExitSpeed, false, false);
 	m_ship->SetAngVelocity(vector3d(0.0));
 	m_ship->ClearThrusterState();
 	m_ship->CalcExternalForce();
@@ -1398,18 +1594,39 @@ void SupercruiseController::EmergencyDrop(const std::string &reason)
 	m_slowDownWarning = false;
 	m_ringDropPlanet = nullptr;
 	m_ringImmersionPlanet = nullptr;
+	m_beltDropId = 0;
+	m_beltDropClusterId = 0;
+	m_beltDropName.clear();
+	m_beltImmersionId = 0;
+	m_beltImmersionClusterId = 0;
+	m_beltImmersionName.clear();
+	m_beltEmergencyId = 0;
+	m_beltEmergencyClusterId = 0;
+	m_beltEmergencyName.clear();
 	m_idleAITimer = 0.0f;
 	m_ringEntryGraceTimer = 0.0f;
 
 	m_ship->SetFlightState(Ship::FLYING);
 	EnsureShipAboveTerrainAndSyncFrame();
+	vector3d emergencyRefVel(0.0);
+	if (Pi::game && Pi::game->GetSpace()) {
+		if (AsteroidBeltField *beltField = Pi::game->GetSpace()->GetAsteroidBeltField()) {
+			vector3d beltVel;
+			if (beltField->ComputeLocalBeltOrbitalVelocity(m_ship->GetFrame(), m_ship->GetPosition(), beltVel)) {
+				emergencyRefVel = beltVel;
+				const vector3d safePos = beltField->FindSafeDropPosition(
+					m_ship->GetFrame(), m_ship->GetPosition(), std::max(25.0, m_ship->GetPhysRadius()) + 90.0);
+				m_ship->SetPosition(safePos);
+			}
+		}
+	}
 	const double emergencyExitSpeed = ComputeSupercruiseExitSpeed(
 		m_ship->IsType(ObjectType::PLAYER),
 		false,
 		false,
 		EMERGENCY_DROP_FORWARD_SPEED,
 		Pi::game ? double(Pi::game->GetTimeStep()) : 0.0);
-	ApplyExitForwardMomentum(vector3d(0.0), emergencyExitSpeed, false, false);
+	ApplyExitForwardMomentum(emergencyRefVel, emergencyExitSpeed, false, false);
 	const bool suppressHighAccelTumble = !m_ship->IsType(ObjectType::PLAYER) && Pi::game && Pi::game->GetTimeStep() > 0.05f;
 	m_ship->SetAngVelocity(suppressHighAccelTumble ? vector3d(0.0) : vector3d(0.18, -0.09, 0.14));
 	m_ship->ClearThrusterState();
@@ -1458,6 +1675,15 @@ void SupercruiseController::Reset()
 	m_slowDownWarning = false;
 	m_ringDropPlanet = nullptr;
 	m_ringImmersionPlanet = nullptr;
+	m_beltDropId = 0;
+	m_beltDropClusterId = 0;
+	m_beltDropName.clear();
+	m_beltImmersionId = 0;
+	m_beltImmersionClusterId = 0;
+	m_beltImmersionName.clear();
+	m_beltEmergencyId = 0;
+	m_beltEmergencyClusterId = 0;
+	m_beltEmergencyName.clear();
 	m_target = nullptr;
 	m_targetIndex = 0;
 	m_targetFrame = FrameId::Invalid;
@@ -1501,6 +1727,15 @@ void SupercruiseController::OnEnterHyperspace()
 	m_slowDownWarning = false;
 	m_ringDropPlanet = nullptr;
 	m_ringImmersionPlanet = nullptr;
+	m_beltDropId = 0;
+	m_beltDropClusterId = 0;
+	m_beltDropName.clear();
+	m_beltImmersionId = 0;
+	m_beltImmersionClusterId = 0;
+	m_beltImmersionName.clear();
+	m_beltEmergencyId = 0;
+	m_beltEmergencyClusterId = 0;
+	m_beltEmergencyName.clear();
 	m_idleAITimer = 0.0f;
 	m_dropDecelTimer = 0.0f;
 	m_dropDecelRefVel = vector3d(0.0);
@@ -1725,6 +1960,13 @@ void SupercruiseController::ComputeAISteering(const vector3d &targetPosRelToShip
 
 	const double dist = targetPosRelToShip.Length();
 	vector3d desiredDir = targetPosRelToShip.NormalizedSafe();
+	if (targetBody && targetBody->IsType(ObjectType::BELTCLUSTER) && dist < 5.0 * LIGHT_SPEED) {
+		const vector3d targetVel = targetBody->GetVelocityRelTo(m_ship->GetFrame());
+		if (targetVel.LengthSqr() > 100.0) {
+			const double tLead = Clamp(dist / std::max(m_speed, MIN_SPEED), 0.0, 10.0);
+			desiredDir = (targetPosRelToShip + targetVel * tLead).NormalizedSafe();
+		}
+	}
 	if (desiredDir.LengthSqr() < 0.1)
 		desiredDir = -m_ship->GetOrient().VectorZ();
 
@@ -1997,6 +2239,46 @@ void SupercruiseController::ComputeAISteering(const vector3d &targetPosRelToShip
 				desiredDir = ((shipFrameId != orbFrameId) ? (shipToOrb.Transpose() * adjOrb) : adjOrb).NormalizedSafe();
 				break;
 			}
+
+			// Asteroid belt planetoid pocket avoidance: steer tangentially around intervening
+			// dense planetoid debris spheres when routing to another destination.
+			if (const StarSystem *sys = Pi::game->GetSpace()->GetStarSystem().Get(); sys && sys->HasAsteroidBelts()) {
+				const double tNow = Pi::game->GetTime();
+				const uint32_t targetClusterId = (targetBody && targetBody->IsType(ObjectType::BELTCLUSTER))
+					? static_cast<const BeltClusterBody *>(targetBody)->GetClusterId()
+					: 0;
+				for (const AsteroidBelt &belt : sys->GetAsteroidBelts()) {
+					const FrameId hostFrameId = Pi::game->GetSpace()->ResolveBeltHostFrame(belt);
+					if (!hostFrameId.valid() || !Frame::GetFrame(hostFrameId))
+						continue;
+					const double hostMassKg = AsteroidBelt::ResolveHostMassKg(sys, belt);
+					const matrix3x3d shipToHost = shipFrame->GetOrientRelTo(hostFrameId);
+					const vector3d shipPosHost = m_ship->GetPositionRelTo(hostFrameId);
+					const vector3d desiredHost = ((shipFrameId != hostFrameId) ? (shipToHost * desiredDir) : desiredDir).NormalizedSafe();
+
+					for (const BeltCluster &cl : belt.clusters) {
+						if (cl.id == targetClusterId)
+							continue;
+						const vector3d clPosHost = belt.GetClusterPosInHostFrame(cl, tNow, hostMassKg);
+						const vector3d toCl = clPosHost - shipPosHost;
+						const double hazardR = std::max(cl.clusterRadiusKm * 1000.0 * 1.05, cl.anchorRadiusM + 2500.0);
+						const double clearR = hazardR + 25000.0;
+						const double proj = toCl.Dot(desiredHost);
+						if (proj <= 0.0 || proj >= dist)
+							continue;
+						const vector3d closestOffset = desiredHost * proj - toCl;
+						const double perpDist = closestOffset.Length();
+						if (perpDist < clearR) {
+							const vector3d escapeDir = (perpDist > 1.0)
+								? (closestOffset / perpDist)
+								: MathUtil::OrthogonalDirection(toCl).NormalizedSafe();
+							const vector3d adjHost = (toCl + escapeDir * clearR).NormalizedSafe();
+							desiredDir = ((shipFrameId != hostFrameId) ? (shipToHost.Transpose() * adjHost) : adjHost).NormalizedSafe();
+							break;
+						}
+					}
+				}
+			}
 		}
 	}
 
@@ -2031,11 +2313,14 @@ void SupercruiseController::ComputeAISteering(const vector3d &targetPosRelToShip
 	const double effectiveDist = std::max(0.0, dist - exclR);
 	const double speed = std::max(m_speed, MIN_SPEED);
 	const double eta = (speed > 1.0) ? (effectiveDist / speed) : 0.0;
+	const double safeDistThreshold = (targetBody && targetBody->IsType(ObjectType::BELTCLUSTER))
+		? BELT_CLUSTER_SAFE_DROP_DIST
+		: SAFE_DISENGAGE_DIST;
 	if (m_slowDownWarning) {
 		// When entering a heavy gravity well or approaching safe drop threshold, regulate throttle to 0.55
 		// to allow smooth, controlled braking without sudden throttle oscillation
 		outThrottle = 0.55;
-	} else if (effectiveDist <= SAFE_DISENGAGE_DIST * 1.6 && speed > SAFE_DISENGAGE_SPEED * 0.90) {
+	} else if (effectiveDist <= safeDistThreshold * 1.6 && speed > SAFE_DISENGAGE_SPEED * 0.90) {
 		outThrottle = 0.50;
 	} else if (effectiveDist > 30.0 * LIGHT_SPEED && eta > 10.0) {
 		outThrottle = 1.0;
@@ -2053,6 +2338,15 @@ void SupercruiseController::UpdateEnvironmentAndTarget(float timeStep, Body **ou
 
 	m_ringDropPlanet = nullptr;
 	m_ringImmersionPlanet = nullptr;
+	m_beltDropId = 0;
+	m_beltDropClusterId = 0;
+	m_beltDropName.clear();
+	m_beltImmersionId = 0;
+	m_beltImmersionClusterId = 0;
+	m_beltImmersionName.clear();
+	m_beltEmergencyId = 0;
+	m_beltEmergencyClusterId = 0;
+	m_beltEmergencyName.clear();
 
 	if (!m_ship || !Pi::game || !Pi::game->GetSpace())
 		return;
@@ -2201,6 +2495,62 @@ void SupercruiseController::UpdateEnvironmentAndTarget(float timeStep, Body **ou
 
 	m_maxEnvSpeed = envMax;
 	m_gravityStrain = Clamp(maxStrain, 0.0, 1.0);
+
+	// Asteroid Belt Proximity: open belt is safe to cross (subtle dust whisper only);
+	// dense planetoid debris pockets apply minor gravity strain and safe/emergency drop-in.
+	if (Pi::game && Pi::game->GetSpace() && Pi::game->GetSpace()->GetStarSystem()) {
+		Space *space = Pi::game->GetSpace();
+		const StarSystem *sys = space->GetStarSystem().Get();
+		if (sys->HasAsteroidBelts()) {
+			const double tNow = Pi::game->GetTime();
+			for (const AsteroidBelt &belt : sys->GetAsteroidBelts()) {
+				const FrameId hostFrameId = space->ResolveBeltHostFrame(belt);
+				if (!hostFrameId.valid() || !Frame::GetFrame(hostFrameId))
+					continue;
+				const double hostMassKg = AsteroidBelt::ResolveHostMassKg(sys, belt);
+				const matrix3x3d plane = belt.GetPlaneOrientationAtTime(tNow, hostMassKg);
+				const vector3d shipPosHost = m_ship->GetPositionRelTo(hostFrameId);
+				const vector3d posBelt = plane.Transpose() * shipPosHost;
+				const double torusDens = AsteroidBeltField::EvaluateTorusDensity(belt, posBelt);
+				if (torusDens > 0.01) {
+					m_gravityStrain = Clamp(std::max(m_gravityStrain, 0.06 * torusDens), 0.0, 1.0);
+				}
+
+				const vector3d fwdHost = ((shipFrame && shipFrameId != hostFrameId)
+					? (shipFrame->GetOrientRelTo(hostFrameId) * forwardDir)
+					: forwardDir).NormalizedSafe();
+
+				for (const BeltCluster &cl : belt.clusters) {
+					const vector3d clPosHost = belt.GetClusterPosInHostFrame(cl, tNow, hostMassKg);
+					const vector3d relFromCl = shipPosHost - clPosHost;
+					const RingProximityResult clRes = EvaluateBeltClusterProximity(
+						relFromCl, fwdHost, m_speed, cl.anchorRadiusM, cl.clusterRadiusKm * 1000.0);
+
+					if (clRes.inRingDrag) {
+						m_maxEnvSpeed = std::min(m_maxEnvSpeed, Clamp(clRes.maxSpeed, 100000.0, MAX_SPEED));
+						m_gravityStrain = Clamp(std::max(m_gravityStrain, clRes.strain), 0.0, 1.0);
+					}
+					if (clRes.safeDisengageReady && m_beltDropId == 0) {
+						m_beltDropId = belt.id;
+						m_beltDropClusterId = cl.id;
+						m_beltDropName = cl.name;
+					}
+					if (m_ship->IsType(ObjectType::PLAYER) && m_ringEntryGraceTimer <= 0.0f) {
+						if (clRes.dropTrigger == RING_DROP_EMERGENCY && m_beltEmergencyId == 0) {
+							m_beltEmergencyId = belt.id;
+							m_beltEmergencyClusterId = cl.id;
+							m_beltEmergencyName = cl.name;
+						} else if (clRes.dropTrigger == RING_DROP_SAFE_IMMERSION && m_beltImmersionId == 0) {
+							m_beltImmersionId = belt.id;
+							m_beltImmersionClusterId = cl.id;
+							m_beltImmersionName = cl.name;
+						}
+					}
+				}
+			}
+		}
+	}
+
 	m_ringDropPlanet = ringReadyPlanet;
 	m_ringImmersionPlanet = ringImmersionPlanet;
 
@@ -2220,13 +2570,16 @@ void SupercruiseController::UpdateEnvironmentAndTarget(float timeStep, Body **ou
 		m_targetETA = (m_speed > 1.0) ? (effectiveDist / m_speed) : 0.0;
 
 		const bool isOccluded = (GetTargetObscuredBy(relToTarget, activeTarget) != nullptr);
-		m_safeDisengageReady = !targetIsSCShip && !isOccluded && (effectiveDist <= SAFE_DISENGAGE_DIST) && (m_speed <= SAFE_DISENGAGE_SPEED);
+		const double safeDistThreshold = (activeTarget && activeTarget->IsType(ObjectType::BELTCLUSTER))
+			? BELT_CLUSTER_SAFE_DROP_DIST
+			: SAFE_DISENGAGE_DIST;
+		m_safeDisengageReady = !targetIsSCShip && !isOccluded && (effectiveDist <= safeDistThreshold) && (m_speed <= SAFE_DISENGAGE_SPEED);
 
 		// Overshoot ("Loop of Shame") warning when ETA drops below 5.2s outside safe drop range,
 		// or when entering a heavy gravity well at excessive speed (Elite Dangerous SLOW DOWN indicator)
 		const double closingDot = forwardDir.Dot(relToTarget.NormalizedSafe());
 		const bool targetOvershoot = !targetIsSCShip && (closingDot > 0.5) &&
-			(effectiveDist > SAFE_DISENGAGE_DIST) &&
+			(effectiveDist > safeDistThreshold) &&
 			(m_speed > SAFE_DISENGAGE_SPEED) &&
 			(m_targetETA > 0.0 && m_targetETA < 5.3);
 		const bool gravityWellSlowDown = (m_gravityStrain > 0.25) && (m_speed > m_maxEnvSpeed * 1.08);
@@ -2247,6 +2600,10 @@ void SupercruiseController::UpdateEnvironmentAndTarget(float timeStep, Body **ou
 	}
 	if (m_ringDropPlanet && m_ship->IsType(ObjectType::PLAYER) && !m_assistActive &&
 		(!activeTarget || activeTarget == m_ringDropPlanet)) {
+		m_safeDisengageReady = true;
+	}
+	if (m_beltDropId != 0 && m_ship->IsType(ObjectType::PLAYER) && !m_assistActive &&
+		(!activeTarget || activeTarget->IsType(ObjectType::BELTCLUSTER))) {
 		m_safeDisengageReady = true;
 	}
 }
@@ -2397,6 +2754,22 @@ void SupercruiseController::StaticUpdate(float timeStep)
 		return;
 	}
 
+	if (m_beltEmergencyId != 0) {
+		const uint32_t beltId = m_beltEmergencyId;
+		const uint32_t clId = m_beltEmergencyClusterId;
+		const std::string clName = m_beltEmergencyName;
+		DropIntoBeltCluster(beltId, clId, "EMERGENCY DROP — ASTEROID CLUSTER IMPACT (" + clName + ")", true);
+		return;
+	}
+
+	if (m_beltImmersionId != 0) {
+		const uint32_t beltId = m_beltImmersionId;
+		const uint32_t clId = m_beltImmersionClusterId;
+		const std::string clName = m_beltImmersionName;
+		DropIntoBeltCluster(beltId, clId, "BELT IMMERSION — DROPPED INTO " + clName, false);
+		return;
+	}
+
 	UpdateStellarFuelScoop(timeStep);
 
 	const double burnTonsPerHour = GetFuelBurnRateTonsPerHour();
@@ -2466,6 +2839,12 @@ void SupercruiseController::StaticUpdate(float timeStep)
 	const double effectiveDist = std::max(0.0, m_targetDistance - targetExclR);
 	const double approachDist = (orbitTargetMode && activeOrbitR > targetExclR) ? std::max(0.0, effectiveDist - (activeOrbitR - targetExclR)) : effectiveDist;
 
+	double approachFloorSpeed = MIN_SPEED;
+	if (hasTarget && activeTarget && activeTarget->IsType(ObjectType::BELTCLUSTER) && effectiveDist > 20000.0) {
+		const double targetOrbSpeed = activeTarget->GetVelocityRelTo(m_ship->GetFrame()).Length();
+		approachFloorSpeed = Clamp(std::max(MIN_SPEED, targetOrbSpeed * 1.45 + 25000.0), MIN_SPEED, SAFE_DISENGAGE_SPEED * 0.85);
+	}
+
 	if (m_assistActive) {
 		if (m_orbitHoldActive && orbitBody) {
 			m_throttle = 0.75;
@@ -2480,7 +2859,7 @@ void SupercruiseController::StaticUpdate(float timeStep)
 			m_throttle = ComputeAssistApproachThrottle(
 				approachDist, m_speed, m_maxEnvSpeed, closingDot, m_slowDownWarning, orbitTargetMode, assistLevel);
 			if (assistLevel >= 2 && hasTarget && !targetIsSCShip) {
-				const double brakeSpeed = std::max(MIN_SPEED, approachDist / 6.5);
+				const double brakeSpeed = std::max(approachFloorSpeed, approachDist / 6.5);
 				if (m_speed > brakeSpeed * 1.02 || m_slowDownWarning) {
 					targetCapSpeed = std::min(targetCapSpeed, brakeSpeed);
 				}
@@ -2506,10 +2885,10 @@ void SupercruiseController::StaticUpdate(float timeStep)
 		}
 
 		if (inBlueZone || (m_assistActive && m_throttle < 0.85)) {
-			const double sixSecondSpeed = std::max(MIN_SPEED, sixSecondDist / 6.0);
+			const double sixSecondSpeed = std::max(approachFloorSpeed, sixSecondDist / 6.0);
 			targetCapSpeed = std::min(targetCapSpeed, sixSecondSpeed / 0.75);
 		} else if (m_throttle < 0.65 && m_throttle > 0.001) {
-			const double subBlueSpeed = std::max(MIN_SPEED, (sixSecondDist / 6.0) * (m_throttle / 0.75));
+			const double subBlueSpeed = std::max(approachFloorSpeed, (sixSecondDist / 6.0) * (m_throttle / 0.75));
 			targetCapSpeed = std::min(targetCapSpeed, subBlueSpeed / m_throttle);
 		}
 
@@ -2867,6 +3246,59 @@ void SupercruiseController::TimeStepUpdate(float timeStep, const vector3d &desir
 				DropIntoRing(hitRingPlanet, "RING IMMERSION — DROPPED INTO " + hitRingPlanet->GetLabel() + " RINGS");
 			} else {
 				EmergencyDrop("EMERGENCY DROP — RING IMPACT (" + hitRingPlanet->GetLabel() + ")");
+			}
+			return;
+		}
+
+		// Swept ray-sphere asteroid planetoid pocket crossing check (player-only, after entry grace)
+		uint32_t hitBeltId = 0;
+		uint32_t hitClusterId = 0;
+		std::string hitClusterName;
+		double earliestBeltHitDist = std::min(earliestHitDist, earliestRingHitDist);
+		if (m_ship->IsType(ObjectType::PLAYER) && m_ringEntryGraceTimer <= 0.0f) {
+			if (const StarSystem *sys = Pi::game->GetSpace()->GetStarSystem().Get(); sys && sys->HasAsteroidBelts()) {
+				const double tNow = Pi::game->GetTime();
+				for (const AsteroidBelt &belt : sys->GetAsteroidBelts()) {
+					const FrameId hostFrameId = Pi::game->GetSpace()->ResolveBeltHostFrame(belt);
+					if (!hostFrameId.valid() || !Frame::GetFrame(hostFrameId))
+						continue;
+					const double hostMassKg = AsteroidBelt::ResolveHostMassKg(sys, belt);
+					const vector3d startHost = m_ship->GetPositionRelTo(hostFrameId);
+					const vector3d fwdHost = ((m_ship->GetFrame() != hostFrameId)
+						? (shipFrame->GetOrientRelTo(hostFrameId) * forwardDir)
+						: forwardDir).NormalizedSafe();
+
+					for (const BeltCluster &cl : belt.clusters) {
+						const vector3d clPosHost = belt.GetClusterPosInHostFrame(cl, tNow, hostMassKg);
+						const double hazardR = std::max(cl.clusterRadiusKm * 1000.0 * 1.05, cl.anchorRadiusM + 2500.0);
+						const vector3d startRel = startHost - clPosHost;
+						const double proj = (-startRel).Dot(fwdHost);
+						const double tClosest = Clamp(proj, 0.0, stepDist);
+						const double minDistSq = (startRel + fwdHost * tClosest).LengthSqr();
+						if (minDistSq > hazardR * hazardR)
+							continue;
+						const double perpDistSq = std::max(0.0, startRel.LengthSqr() - proj * proj);
+						if (perpDistSq > hazardR * hazardR)
+							continue;
+						const double halfChord = std::sqrt(std::max(0.0, hazardR * hazardR - perpDistSq));
+						const double tHit = std::max(0.0, proj - halfChord);
+						if (tHit <= stepDist && (proj > 0.0 || startRel.LengthSqr() <= hazardR * hazardR) && tHit < earliestBeltHitDist) {
+							earliestBeltHitDist = tHit;
+							hitBeltId = belt.id;
+							hitClusterId = cl.id;
+							hitClusterName = cl.name;
+						}
+					}
+				}
+			}
+		}
+
+		if (hitBeltId != 0 && earliestBeltHitDist < earliestRingHitDist && earliestBeltHitDist < earliestHitDist) {
+			m_ship->SetPosition(startPos + forwardDir * std::max(0.0, earliestBeltHitDist));
+			if (m_speed <= SAFE_DISENGAGE_SPEED) {
+				DropIntoBeltCluster(hitBeltId, hitClusterId, "BELT IMMERSION — DROPPED INTO " + hitClusterName, false);
+			} else {
+				DropIntoBeltCluster(hitBeltId, hitClusterId, "EMERGENCY DROP — ASTEROID CLUSTER IMPACT (" + hitClusterName + ")", true);
 			}
 			return;
 		}

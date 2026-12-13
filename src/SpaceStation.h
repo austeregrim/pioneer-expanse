@@ -20,6 +20,7 @@ class Frame;
 class NavLights;
 class Ship;
 class Space;
+class StationRimLights;
 class SystemBody;
 
 namespace Graphics {
@@ -174,6 +175,7 @@ private:
 	double m_doorAnimationState;
 
 	std::unique_ptr<NavLights> m_navLights;
+	std::unique_ptr<StationRimLights> m_rimLights;
 	RefCountedPtr<Graphics::Material> m_hangarSolidMat;
 	RefCountedPtr<Graphics::Material> m_hangarGlowMat;
 

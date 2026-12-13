@@ -237,6 +237,14 @@ local l4l5DisplayMode = SystemViewComboState:new{
 	configKeySelectedItem = "L4L5DisplayMode",
 }
 
+local beltStyleLabels = {
+	"Dotted Translucent Band",
+	"Hatched Red Band",
+	"Red Boundary Lines",
+	"Flat Red Band",
+	"Off"
+}
+
 local onGameStart = function ()
 	--connect to class SystemView
 	systemView = Game.systemView
@@ -295,6 +303,8 @@ function systemOverviewWidget:onBodySelected(sBody, body)
 		systemView:SetSelectedObject(Projectable.OBJECT, Projectable.SYSTEMBODY, sBody)
 	elseif body and body:IsShip() then
 		systemView:SetSelectedObject(Projectable.OBJECT, Projectable.SHIP, body)
+	elseif body and body.IsBeltCluster and body:IsBeltCluster() then
+		systemView:SetSelectedObject(Projectable.OBJECT, Projectable.BODY, body)
 	end
 end
 
@@ -307,6 +317,8 @@ function systemOverviewWidget:onBodyContextMenu(sBody, body)
 		popup_object = { type = Projectable.OBJECT, base = Projectable.SYSTEMBODY, ref = sBody }
 	elseif body and body:IsShip() then
 		popup_object = { type = Projectable.OBJECT, base = Projectable.SHIP, ref = body }
+	elseif body and body.IsBeltCluster and body:IsBeltCluster() then
+		popup_object = { type = Projectable.OBJECT, base = Projectable.BODY, ref = body }
 	else
 		return
 	end
@@ -460,6 +472,16 @@ local function getObjectData(obj)
 				table.insert(data, { name = luc.HUD_MASS, value = formatMass(ship.staticMass) })
 				table.insert(data, { name = systemLabel, value = systemName })
 				table.insert(data, { name = luc.HUD_ARRIVAL_DATE, value = ui.Format.Datetime(body:GetDueDate()) })
+			end
+		elseif obj.ref.IsBeltCluster and obj.ref:IsBeltCluster() then
+			local info = obj.ref:GetBeltClusterInfo()
+			if info then
+				table.insert(data, { name = "Belt", value = info.beltName })
+				table.insert(data, { name = "Belt Type", value = info.beltType })
+				table.insert(data, { name = "Composition", value = info.composition })
+				table.insert(data, { name = "Reserve Grade", value = info.reserveGrade })
+				table.insert(data, { name = "Orbital Radius", value = string.format("%.2f AU", info.radiusAU or 0) })
+				table.insert(data, { name = "Cluster Core", value = string.format("%.0f km", info.clusterRadiusKm or 0) })
 			end
 		else
 			data = {}
@@ -691,6 +713,13 @@ local settingsView = {
 				if c then
 					cloudDisplayMode:update{selectedItem = ret}
 				end
+
+				ui.text("Asteroid Belt Display")
+				local curBeltStyle = Engine.GetOrreryBeltStyle and Engine.GetOrreryBeltStyle() or 0
+				c,ret = ui.combo("##AsteroidBeltStyle", curBeltStyle, beltStyleLabels)
+				if c and Engine.SetOrreryBeltStyle then
+					Engine.SetOrreryBeltStyle(ret)
+				end
 			end)
 		end
 	end
@@ -800,6 +829,12 @@ local infoView = {
 					end
 					ui.spacing()
 				end
+			elseif not isSystemBody and body and body.IsBeltCluster and body:IsBeltCluster() and Game.InspectBody ~= nil and Game.IsPlanetInspectorEnabled and Game.IsPlanetInspectorEnabled() then
+				if ui.button("INSPECT PLANETOID##sv_info_inspect_belt", Vector2(-1, 0), ui.theme.buttonColors.dark) then
+					Game.InspectBody(body)
+					ui.playSfx("OK")
+				end
+				ui.spacing()
 			end
 
 			if isSystemBody then
@@ -1100,6 +1135,10 @@ setObjectNavTarget = function(obj)
 	elseif isCloud then
 		player:SetNavTarget(obj.ref)
 		ui.playSfx("OK")
+	elseif not isSystemBody and obj.ref.IsBeltCluster and obj.ref:IsBeltCluster() then
+		player:SetNavTarget(obj.ref)
+		CrossSystemNav.ClearPendingTarget()
+		ui.playSfx("OK")
 	else
 		if combatTarget == obj.ref then player:SetCombatTarget(nil) end
 		player:SetNavTarget(obj.ref)
@@ -1112,7 +1151,7 @@ isTargetableObject = function(obj)
 	if obj.base == Projectable.SYSTEMBODY then
 		return obj.ref.physicsBody ~= nil or (obj.ref.path ~= nil and obj.ref.type ~= "GRAVPOINT")
 	end
-	return obj.ref:IsShip() or obj.ref:IsHyperspaceCloud()
+	return obj.ref:IsShip() or obj.ref:IsHyperspaceCloud() or (obj.ref.IsBeltCluster ~= nil and obj.ref:IsBeltCluster())
 end
 
 local function makeSelectPopup()
