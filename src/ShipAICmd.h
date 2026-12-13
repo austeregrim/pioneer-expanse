@@ -318,4 +318,9 @@ private:
 	ELandingStates m_state;
 };
 
+bool PlaceNpcInSafeParkingOrbit(
+	Ship *ship,
+	Body *planetBody,
+	const vector3d &preferredRadialNonRot = vector3d(0.0));
+
 #endif /* _SHIPAICMD_H */

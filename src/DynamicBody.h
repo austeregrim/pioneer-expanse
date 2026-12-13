@@ -38,6 +38,7 @@ public:
 	void CalcExternalForce();
 
 	void SetMass(double);
+	virtual bool IsExternalForceExempt() const { return false; }
 	void AddForce(const vector3d &);
 	void AddTorque(const vector3d &);
 	void SetForce(const vector3d &);

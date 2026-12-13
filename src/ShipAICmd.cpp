@@ -849,6 +849,79 @@ static double LocalTerrainRad(Body *body, FrameId srcFrameId, const vector3d &po
 	return static_cast<const TerrainBody *>(body)->GetTerrainHeight(posInBodyFrame.NormalizedSafe());
 }
 
+bool PlaceNpcInSafeParkingOrbit(Ship *ship, Body *planetBody, const vector3d &preferredRadialNonRot)
+{
+	if (!ship || ship->IsType(ObjectType::PLAYER) || !planetBody || !planetBody->IsType(ObjectType::TERRAINBODY))
+		return false;
+
+	Frame *pFrame = Frame::GetFrame(planetBody->GetFrame());
+	FrameId nonRotId = pFrame ? pFrame->GetNonRotFrame() : planetBody->GetFrame();
+	Frame *nonRotFrame = nonRotId.valid() ? Frame::GetFrame(nonRotId) : nullptr;
+	if (!nonRotFrame)
+		return false;
+
+	const double rotFrameR = (pFrame && pFrame->IsRotFrame()) ? pFrame->GetRadius() : 0.0;
+	const double orbR = ComputeSafeParkingOrbitRadius(
+		planetBody->GetPhysRadius(),
+		MaxFeatureRad(planetBody),
+		rotFrameR,
+		nonRotFrame->GetRadius(),
+		SupercruiseController::PLANET_MASS_LOCK_ALT);
+
+	if (ship->GetFrame() != nonRotId) {
+		ship->SwitchToFrame(nonRotId);
+	}
+
+	const vector3d planetPos = planetBody->GetPositionRelTo(nonRotId);
+	vector3d radialDir = (preferredRadialNonRot.LengthSqr() > 0.01)
+		? preferredRadialNonRot.Normalized()
+		: (ship->GetPosition() - planetPos).NormalizedSafe();
+	if (radialDir.LengthSqr() < 0.01)
+		radialDir = vector3d(0.0, 1.0, 0.0);
+
+	const vector3d refDir = (ship->GetVelocity().LengthSqr() > 1.0)
+		? ship->GetVelocity().NormalizedSafe()
+		: (-ship->GetOrient().VectorZ());
+	vector3d tangent = (refDir - radialDir * refDir.Dot(radialDir)).NormalizedSafe();
+	if (tangent.LengthSqr() < 0.1)
+		tangent = MathUtil::OrthogonalDirection(radialDir).NormalizedSafe();
+
+	vector3d orbPos = planetPos + radialDir * orbR;
+	if (Pi::game && Pi::game->GetSpace()) {
+		for (Body *stBody : Pi::game->GetSpace()->GetStations()) {
+			if (!stBody || stBody == ship || stBody->IsDead()) continue;
+			const SpaceStation *st = static_cast<const SpaceStation *>(stBody);
+			if (st->IsGroundStation()) continue;
+			const vector3d stPos = st->GetPositionRelTo(nonRotId);
+			const double stClear = st->GetClipRadius() + ship->GetClipRadius() + 2000.0;
+			if ((orbPos - stPos).Length() < stClear) {
+				orbPos += tangent * stClear;
+				const vector3d adjRadial = (orbPos - planetPos).NormalizedSafe();
+				if (adjRadial.LengthSqr() > 0.01) {
+					radialDir = adjRadial;
+					tangent = (tangent - radialDir * tangent.Dot(radialDir)).NormalizedSafe();
+					if (tangent.LengthSqr() < 0.1)
+						tangent = MathUtil::OrthogonalDirection(radialDir).NormalizedSafe();
+					orbPos = planetPos + radialDir * orbR;
+				}
+			}
+		}
+	}
+
+	const double orbSpeed = (planetBody->GetMass() > 0.0 && orbR > 1.0)
+		? std::sqrt(G * planetBody->GetMass() / orbR)
+		: 0.0;
+
+	ship->SetPosition(orbPos);
+	ship->SetVelocity(planetBody->GetVelocityRelTo(nonRotId) + tangent * orbSpeed);
+	ship->SetOrient(BuildDropOrientPreservingUp(tangent, radialDir));
+	ship->SetAngVelocity(vector3d(0.0));
+	ship->ClearThrusterState();
+	ship->CalcExternalForce();
+	ship->SnapInterpTransform();
+	return true;
+}
+
 double MaxEffectRad(const Body *body, Propulsion *prop)
 {
 	if (!body) return 0.0;
@@ -1385,14 +1458,20 @@ bool AICmdFlyTo::TimeStepUpdate()
 				const SupercruiseController::Status st = sc->GetStatus();
 				if (st == SupercruiseController::SC_COOLDOWN) {
 					m_prop->ClearLinThrusterState();
-					if (timestep <= 0.25) {
-						Frame *curFrame = Frame::GetFrame(ship->GetFrame());
-						Body *frameBody = curFrame ? curFrame->GetBody() : nullptr;
-						if (frameBody && frameBody->IsType(ObjectType::TERRAINBODY)) {
-							const vector3d radialUp = ship->GetPosition().NormalizedSafe();
-							const double alt = ship->GetPosition().Length() - MaxFeatureRad(frameBody);
-							const vector3d myVel = ship->GetVelocityRelTo(ship->GetFrame());
-							const double inward = -myVel.Dot(radialUp);
+					Frame *curFrame = Frame::GetFrame(ship->GetFrame());
+					Body *frameBody = curFrame ? curFrame->GetBody() : nullptr;
+					if (frameBody && frameBody->IsType(ObjectType::TERRAINBODY)) {
+						const double r = ship->GetPosition().Length();
+						const vector3d radialUp = (r > 1.0) ? (ship->GetPosition() / r) : vector3d(0.0, 1.0, 0.0);
+						const double alt = r - MaxFeatureRad(frameBody);
+						const vector3d myVel = ship->GetVelocityRelTo(ship->GetFrame());
+						const double radialVel = myVel.Dot(radialUp);
+						const double gLocal = (r > 1.0 && frameBody->GetMass() > 0.0) ? (G * frameBody->GetMass() / (r * r)) : 0.0;
+						const double radialDropEst = std::max(0.0, -radialVel * timestep) + 0.5 * gLocal * timestep * timestep;
+						if (timestep > 0.25 && (alt - radialDropEst) < 25000.0) {
+							PlaceNpcInSafeParkingOrbit(ship, frameBody);
+						} else if (timestep <= 0.25) {
+							const double inward = -radialVel;
 							if (alt < SupercruiseController::PLANET_MASS_LOCK_ALT * 2.0 && inward > 0.0) {
 								m_prop->SuspendAISequentialThrusters();
 								m_prop->AIMatchVel(myVel + radialUp * inward);
@@ -2132,18 +2211,79 @@ bool AICmdDock::TimeStepUpdate()
 			return false;
 		}
 		const double distToStation = m_target->GetPositionRelTo(ship).Length();
-		const double dockHandoffRange = 25000.0;
+		const double dockHandoffRange = 30000.0;
 		if (distToStation > dockHandoffRange) {
 			return false;
 		}
 		m_child.reset();
+
+		auto parkGroundSafelyInOrbit = [&]() {
+			Frame *stFrame = Frame::GetFrame(m_target->GetFrame());
+			Body *parentBody = stFrame ? stFrame->GetBody() : nullptr;
+			if (!parentBody && stFrame && stFrame->GetParent().valid()) {
+				if (Frame *pFrame = Frame::GetFrame(stFrame->GetParent()))
+					parentBody = pFrame->GetBody();
+			}
+			if (parentBody && parentBody->IsType(ObjectType::TERRAINBODY)) {
+				Frame *pFrame = Frame::GetFrame(parentBody->GetFrame());
+				FrameId nonRotId = pFrame ? pFrame->GetNonRotFrame() : parentBody->GetFrame();
+				const vector3d prefRadial = (nonRotId.valid() && Frame::GetFrame(nonRotId))
+					? m_target->GetPositionRelTo(nonRotId).NormalizedSafe()
+					: vector3d(0.0);
+				PlaceNpcInSafeParkingOrbit(ship, parentBody, prefRadial);
+			}
+		};
+
+		const double minHoldR = m_target->GetClipRadius() + ship->GetClipRadius() + 1500.0;
+		auto parkSafelyOutside = [&]() {
+			if (ship->GetFrame() != m_target->GetFrame()) {
+				ship->SwitchToFrame(m_target->GetFrame());
+			}
+			double holdR = minHoldR;
+			if (Frame *stFrame = Frame::GetFrame(m_target->GetFrame())) {
+				if (stFrame->GetBody() == m_target) {
+					const double minSafe = m_target->GetClipRadius() + ship->GetClipRadius() + 400.0;
+					const double maxFrameHold = std::max(minSafe, stFrame->GetRadius() * 0.78);
+					holdR = Clamp(holdR, minSafe, maxFrameHold);
+				}
+			}
+			vector3d relSt = ship->GetPosition() - m_target->GetPosition();
+			const double curDist = relSt.Length();
+			if (curDist < holdR || curDist > holdR + 500.0) {
+				vector3d outDir = (curDist > 1.0) ? (relSt / curDist) : vector3d(0.0, 0.0, 1.0);
+				if (curDist <= 1.0) {
+					vector3d pPos, cDir, lDir;
+					if (m_target->GetCorridorGeometry(pPos, cDir, lDir)) {
+						outDir = (m_target->GetOrient() * cDir).NormalizedSafe();
+					}
+				}
+				ship->SetPosition(m_target->GetPosition() + outDir * holdR);
+			}
+			ship->ClearThrusterState();
+			ship->SetVelocity(m_target->GetVelocityRelTo(ship->GetFrame()));
+			ship->SetAngVelocity(vector3d(0.0));
+			ship->CalcExternalForce();
+			ship->SnapInterpTransform();
+		};
+
 		int port = m_target->GetMyDockingPort(ship);
 		if (port == -1) {
 			m_target->GetDockingClearance(ship);
 			port = m_target->GetMyDockingPort(ship);
 			if (port == -1) {
-				ship->AIMessage(Ship::AIERROR_REFUSED_PERM);
-				outCmdDone = true;
+				if (m_target->IsGroundStation()) {
+					parkGroundSafelyInOrbit();
+				} else {
+					parkSafelyOutside();
+				}
+				m_queueWaitTimer += Pi::game->GetTimeStep();
+				const double maxQueueWait = ComputeHighAccelTimeout(180.0, double(Pi::game->GetTimeStep()), 12.0);
+				if (m_queueWaitTimer >= maxQueueWait) {
+					ship->AIMessage(Ship::AIERROR_REFUSED_PERM);
+					outCmdDone = true;
+					return true;
+				}
+				outCmdDone = false;
 				return true;
 			}
 		}
@@ -2162,31 +2302,10 @@ bool AICmdDock::TimeStepUpdate()
 				outCmdDone = false;
 				return true;
 			}
-			return false;
+			parkGroundSafelyInOrbit();
+			outCmdDone = false;
+			return true;
 		}
-
-		const double minHoldR = m_target->GetClipRadius() + ship->GetClipRadius() + 1500.0;
-		auto parkSafelyOutside = [&]() {
-			if (ship->GetFrame() != m_target->GetFrame()) {
-				ship->SwitchToFrame(m_target->GetFrame());
-			}
-			vector3d relSt = ship->GetPosition() - m_target->GetPosition();
-			const double curDist = relSt.Length();
-			if (curDist < minHoldR) {
-				vector3d outDir = (curDist > 1.0) ? (relSt / curDist) : vector3d(0.0, 0.0, 1.0);
-				if (curDist <= 1.0) {
-					vector3d pPos, cDir, lDir;
-					if (m_target->GetCorridorGeometry(pPos, cDir, lDir)) {
-						outDir = (m_target->GetOrient() * cDir).NormalizedSafe();
-					}
-				}
-				ship->SetPosition(m_target->GetPosition() + outDir * minHoldR);
-			}
-			ship->ClearThrusterState();
-			ship->SetVelocity(m_target->GetVelocityRelTo(ship->GetFrame()));
-			ship->SetAngVelocity(vector3d(0.0));
-			ship->SnapInterpTransform();
-		};
 
 		if (m_target->ClaimCorridor(ship)) {
 			if (ship->GetFrame() != m_target->GetFrame()) {
@@ -2636,6 +2755,11 @@ bool AICmdDock::TimeStepUpdate()
 		const double vertOffset = relpos.Dot(padUpDir);
 		const vector3d horizRel = relpos - padUpDir * vertOffset;
 		const double horizDist = horizRel.Length();
+		if (!ship->IsType(ObjectType::PLAYER) && dockTimestep > 0.05 &&
+			distToTarg <= 18.0 && horizDist <= 14.0 && relvel.Length() <= 20.0 &&
+			m_target->BeginGroundDockingSequence(ship)) {
+			return false;
+		}
 		if (horizDist > 12.0) {
 			double horizSpeed = std::min(speedCap, std::max(5.0, horizDist * 0.8));
 			double vertHoldVel = (vertOffset > 0.0) ? std::min(6.0, vertOffset * 1.2) : 0.0;
@@ -2816,12 +2940,29 @@ bool AICmdDepart::TimeStepUpdate()
 		const double clearCorridorDist = std::max(1800.0, (m_clearPos - m_portPos).Length());
 		m_clearPos = m_portPos + m_corridorDir * clearCorridorDist;
 
+		if (!m_station->IsInsideStation(ship) && ship->GetPositionRelTo(m_station).Length() >= clearCorridorDist + 150.0) {
+			m_station->NotifyCorridorCleared(ship);
+			return true;
+		}
+
 		if (!ship->IsType(ObjectType::PLAYER) && timestep > 0.25) {
 			if (ship->GetFrame() != m_station->GetFrame()) {
 				ship->SwitchToFrame(m_station->GetFrame());
 			}
+			Frame *stFrame = Frame::GetFrame(m_station->GetFrame());
+			const double stFrameRadius = (stFrame && stFrame->GetBody() == m_station) ? stFrame->GetRadius() : 0.0;
+			const double minClear = m_station->GetClipRadius() + ship->GetClipRadius() + 400.0;
+			double targetClear = std::max(clearCorridorDist, minClear);
+			if (stFrameRadius > minClear + 500.0) {
+				targetClear = std::min(targetClear, stFrameRadius * 0.65);
+			}
+			double outSpeed = 45.0;
+			if (stFrameRadius > targetClear + 200.0) {
+				outSpeed = std::min(outSpeed, std::max(5.0, (stFrameRadius * 0.78 - targetClear) / std::max(1.0, timestep)));
+			}
+
 			const vector3d wantDir = (m_station->GetOrient() * m_corridorDir).NormalizedSafe();
-			const vector3d clearWorldPos = m_station->GetOrient() * m_clearPos + m_station->GetPosition();
+			const vector3d clearWorldPos = m_station->GetOrient() * (m_portPos + m_corridorDir * targetClear) + m_station->GetPosition();
 			ship->SetPosition(clearWorldPos);
 			vector3d upAxis = m_station->GetOrient().VectorY().NormalizedSafe();
 			vector3d rightAxis = wantDir.Cross(upAxis).NormalizedSafe();
@@ -2829,9 +2970,10 @@ bool AICmdDepart::TimeStepUpdate()
 				rightAxis = MathUtil::OrthogonalDirection(wantDir).NormalizedSafe();
 			upAxis = rightAxis.Cross(wantDir).NormalizedSafe();
 			ship->SetOrient(matrix3x3d::FromVectors(rightAxis, upAxis, -wantDir));
-			ship->SetVelocity(m_station->GetVelocityRelTo(ship->GetFrame()) + wantDir * 65.0);
+			ship->SetVelocity(m_station->GetVelocityRelTo(ship->GetFrame()) + wantDir * outSpeed);
 			ship->SetAngVelocity(vector3d(0.0));
 			ship->ClearThrusterState();
+			ship->CalcExternalForce();
 			ship->SnapInterpTransform();
 			m_station->NotifyCorridorCleared(ship);
 			return true;
@@ -3003,39 +3145,63 @@ bool AICmdDepart::TimeStepUpdate()
 		}
 	} else {
 		// Ground / Surface Starport departure
+		Body *parentBody = nullptr;
+		if (Frame *stFrame = Frame::GetFrame(m_station->GetFrame())) {
+			parentBody = stFrame->GetBody();
+			if (!parentBody && stFrame->GetParent().valid()) {
+				if (Frame *pFrame = Frame::GetFrame(stFrame->GetParent()))
+					parentBody = pFrame->GetBody();
+			}
+		}
+		if (ship->GetPositionRelTo(m_station).Length() >= 10000.0 ||
+			(parentBody && parentBody->IsType(ObjectType::TERRAINBODY) &&
+				ship->GetFrame() != m_station->GetFrame() &&
+				ship->GetPositionRelTo(parentBody).Length() >= MaxFeatureRad(parentBody) + SupercruiseController::PLANET_MASS_LOCK_ALT)) {
+			m_station->NotifyCorridorCleared(ship);
+			return true;
+		}
+
 		const vector3d groundUp = m_station->GetOrientRelTo(m_dBody->GetFrame()).VectorY().NormalizedSafe();
 		if (!ship->IsType(ObjectType::PLAYER) && timestep > 0.25) {
-			if (ship->GetFrame() != m_station->GetFrame()) {
-				ship->SwitchToFrame(m_station->GetFrame());
+			if (ship->GetFuel() > 0.08) {
+				const float climbSec = std::min(float(timestep), 18.0f);
+				m_prop->SetLinThrusterState(vector3d(0.0, 0.35, 0.0));
+				m_prop->UpdateFuel(climbSec);
+				ship->UpdateFuelStats();
+				m_prop->ClearLinThrusterState();
 			}
-			double gravMag = 9.81;
-			if (Frame *stFrame = Frame::GetFrame(m_station->GetFrame())) {
-				Body *parentBody = stFrame->GetBody();
-				if (!parentBody && stFrame->GetParent().valid()) {
-					if (Frame *pFrame = Frame::GetFrame(stFrame->GetParent()))
-						parentBody = pFrame->GetBody();
-				}
-				if (parentBody && parentBody->GetMass() > 0.0) {
-					const double rSqr = std::max(1.0, m_station->GetPosition().LengthSqr());
-					gravMag = Clamp(G * parentBody->GetMass() / rSqr, 0.5, 40.0);
-				}
-			}
-			const double clearAlt = Clamp(600.0 + 0.55 * gravMag * timestep * timestep, 600.0, 250000.0);
-			const double upSpeed = Clamp(gravMag * timestep * 1.15, 120.0, 2500.0);
 
-			const vector3d stUp = m_station->GetOrient().VectorY().NormalizedSafe();
-			ship->SetPosition(m_station->GetPosition() + stUp * clearAlt);
-			vector3d rightAxis = m_station->GetOrient().VectorX().NormalizedSafe();
-			vector3d backAxis = rightAxis.Cross(stUp).NormalizedSafe();
-			if (backAxis.LengthSqr() < 0.1) {
-				backAxis = MathUtil::OrthogonalDirection(stUp).NormalizedSafe();
-				rightAxis = stUp.Cross(backAxis).NormalizedSafe();
+			bool placedInOrbit = false;
+			if (parentBody && parentBody->IsType(ObjectType::TERRAINBODY)) {
+				Frame *pFrame = Frame::GetFrame(parentBody->GetFrame());
+				FrameId nonRotId = pFrame ? pFrame->GetNonRotFrame() : parentBody->GetFrame();
+				const vector3d prefRadial = (nonRotId.valid() && Frame::GetFrame(nonRotId))
+					? m_station->GetPositionRelTo(nonRotId).NormalizedSafe()
+					: vector3d(0.0);
+				placedInOrbit = PlaceNpcInSafeParkingOrbit(ship, parentBody, prefRadial);
 			}
-			ship->SetOrient(matrix3x3d::FromVectors(rightAxis, backAxis, -stUp));
-			ship->SetVelocity(m_station->GetVelocityRelTo(ship->GetFrame()) + stUp * upSpeed);
-			ship->SetAngVelocity(vector3d(0.0));
-			ship->ClearThrusterState();
-			ship->SnapInterpTransform();
+
+			if (!placedInOrbit) {
+				if (ship->GetFrame() != m_station->GetFrame()) {
+					ship->SwitchToFrame(m_station->GetFrame());
+				}
+				const double clearAlt = Clamp(600.0 + 0.55 * 9.81 * timestep * timestep, 600.0, 250000.0);
+				const double upSpeed = Clamp(9.81 * timestep * 1.15, 120.0, 2500.0);
+				const vector3d stUp = m_station->GetOrient().VectorY().NormalizedSafe();
+				ship->SetPosition(m_station->GetPosition() + stUp * clearAlt);
+				vector3d rightAxis = m_station->GetOrient().VectorX().NormalizedSafe();
+				vector3d backAxis = rightAxis.Cross(stUp).NormalizedSafe();
+				if (backAxis.LengthSqr() < 0.1) {
+					backAxis = MathUtil::OrthogonalDirection(stUp).NormalizedSafe();
+					rightAxis = stUp.Cross(backAxis).NormalizedSafe();
+				}
+				ship->SetOrient(matrix3x3d::FromVectors(rightAxis, backAxis, -stUp));
+				ship->SetVelocity(m_station->GetVelocityRelTo(ship->GetFrame()) + stUp * upSpeed);
+				ship->SetAngVelocity(vector3d(0.0));
+				ship->ClearThrusterState();
+				ship->CalcExternalForce();
+				ship->SnapInterpTransform();
+			}
 			m_station->NotifyCorridorCleared(ship);
 			return true;
 		}
@@ -3296,45 +3462,9 @@ bool AICmdFlyAround::TimeStepUpdate()
 		Ship *ship = static_cast<Ship *>(m_dBody);
 		if (ship && !ship->IsType(ObjectType::PLAYER) && m_targmode >= 2 && timestep > 0.25 && m_obstructor) {
 			const double highAccelSnapDist = std::max(1.5 * m_alt, m_alt + 500000.0);
-			if (obsdist <= highAccelSnapDist && obsdist >= MaxFeatureRad(m_obstructor) * 1.02) {
+			if (obsdist <= highAccelSnapDist) {
 				if (m_obstructor->IsType(ObjectType::TERRAINBODY)) {
-					Frame *obsFrame = Frame::GetFrame(m_obstructor->GetFrame());
-					FrameId obsNonRotId = obsFrame ? obsFrame->GetNonRotFrame() : m_obstructor->GetFrame();
-					if (obsNonRotId.valid() && Frame::GetFrame(obsNonRotId) && ship->GetFrame() != obsNonRotId) {
-						ship->SwitchToFrame(obsNonRotId);
-					}
-					if (Pi::game && Pi::game->GetSpace()) {
-						for (Body *stBody : Pi::game->GetSpace()->GetStations()) {
-							if (!stBody || stBody == ship || stBody->IsDead()) continue;
-							const SpaceStation *st = static_cast<const SpaceStation *>(stBody);
-							if (st->IsGroundStation()) continue;
-							const vector3d stPos = st->GetPositionRelTo(ship->GetFrame());
-							const vector3d relSt = ship->GetPosition() - stPos;
-							const double stClear = st->GetClipRadius() + ship->GetClipRadius() + 2000.0;
-							if (relSt.Length() < stClear) {
-								const vector3d awaySt = (relSt.LengthSqr() > 1.0) ? relSt.Normalized() : vector3d(0.0, 1.0, 0.0);
-								ship->SetPosition(stPos + awaySt * stClear);
-							}
-						}
-					}
-					const vector3d relPos = ship->GetPosition() - m_obstructor->GetPositionRelTo(obsNonRotId);
-					const double r = relPos.Length();
-					const vector3d up = (r > 1.0) ? (relPos / r) : vector3d(0.0, 1.0, 0.0);
-					const vector3d refDir = (ship->GetVelocity().LengthSqr() > 1.0)
-						? ship->GetVelocity().NormalizedSafe()
-						: (-ship->GetOrient().VectorZ());
-					vector3d tangent = (refDir - up * refDir.Dot(up)).NormalizedSafe();
-					if (tangent.LengthSqr() < 0.1)
-						tangent = MathUtil::OrthogonalDirection(up).NormalizedSafe();
-					const vector3d right = tangent.Cross(up).NormalizedSafe();
-					const vector3d upOrtho = right.Cross(tangent).NormalizedSafe();
-					const double orbSpeed = (m_obstructor->GetMass() > 0.0 && r > 1.0) ? std::sqrt(G * m_obstructor->GetMass() / r) : 0.0;
-					ship->SetOrient(matrix3x3d::FromVectors(right, upOrtho, -tangent));
-					ship->SetVelocity(m_obstructor->GetVelocityRelTo(obsNonRotId) + tangent * orbSpeed);
-					ship->SetAngVelocity(vector3d(0.0));
-					ship->ClearThrusterState();
-					ship->SnapInterpTransform();
-					return true;
+					return PlaceNpcInSafeParkingOrbit(ship, m_obstructor);
 				} else {
 					const FrameId obsFrameId = m_obstructor->GetFrame();
 					if (obsFrameId.valid() && Frame::GetFrame(obsFrameId) && ship->GetFrame() != obsFrameId) {
@@ -3348,6 +3478,7 @@ bool AICmdFlyAround::TimeStepUpdate()
 					ship->SetVelocity(m_obstructor->GetVelocityRelTo(ship->GetFrame()));
 					ship->SetAngVelocity(vector3d(0.0));
 					ship->ClearThrusterState();
+					ship->CalcExternalForce();
 					ship->SnapInterpTransform();
 					return true;
 				}

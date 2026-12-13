@@ -528,3 +528,80 @@ bool ComputeStationEscapeDirection(
 	}
 	return true;
 }
+
+void IntegrateGravityStepRK4(
+	vector3d &pos,
+	vector3d &vel,
+	const vector3d &thrustAccel,
+	double gm,
+	bool isRotFrame,
+	double frameAngSpeed,
+	double dragRatePerSec,
+	double totalDt,
+	double maxSubDt)
+{
+	if (totalDt <= 0.0)
+		return;
+
+	const int subSteps = std::clamp(int(std::ceil(totalDt / std::max(0.1, maxSubDt))), 1, 64);
+	const double h = totalDt / double(subSteps);
+	const vector3d w(0.0, frameAngSpeed, 0.0);
+	const bool applyRot = isRotFrame && std::abs(frameAngSpeed) > 0.0;
+	const double clampedDrag = (dragRatePerSec > 0.0) ? std::min(dragRatePerSec, 0.9 / h) : 0.0;
+
+	auto evalAccel = [&](const vector3d &p, const vector3d &v) -> vector3d {
+		vector3d a = thrustAccel;
+		if (gm > 0.0) {
+			const double r2 = std::max(1.0, p.LengthSqr());
+			a -= p * (gm / (r2 * std::sqrt(r2)));
+		}
+		if (applyRot) {
+			a -= w.Cross(w.Cross(p));
+			a -= 2.0 * w.Cross(v);
+		}
+		if (clampedDrag > 0.0) {
+			a -= v * clampedDrag;
+		}
+		return a;
+	};
+
+	for (int i = 0; i < subSteps; ++i) {
+		const vector3d k1p = vel;
+		const vector3d k1v = evalAccel(pos, vel);
+
+		const vector3d p2 = pos + k1p * (0.5 * h);
+		const vector3d v2 = vel + k1v * (0.5 * h);
+		const vector3d k2p = v2;
+		const vector3d k2v = evalAccel(p2, v2);
+
+		const vector3d p3 = pos + k2p * (0.5 * h);
+		const vector3d v3 = vel + k2v * (0.5 * h);
+		const vector3d k3p = v3;
+		const vector3d k3v = evalAccel(p3, v3);
+
+		const vector3d p4 = pos + k3p * h;
+		const vector3d v4 = vel + k3v * h;
+		const vector3d k4p = v4;
+		const vector3d k4v = evalAccel(p4, v4);
+
+		pos += (k1p + k2p * 2.0 + k3p * 2.0 + k4p) * (h / 6.0);
+		vel += (k1v + k2v * 2.0 + k3v * 2.0 + k4v) * (h / 6.0);
+	}
+}
+
+double ComputeSafeParkingOrbitRadius(
+	double physRadius,
+	double maxFeatureRadius,
+	double rotFrameRadius,
+	double nonRotFrameRadius,
+	double massLockAlt)
+{
+	const double baseR = std::max(std::max(1.0, physRadius), maxFeatureRadius);
+	const double safeAlt = std::max(std::max(massLockAlt + 15000.0, baseR * 0.08), 60000.0);
+	double orbR = std::max(baseR + safeAlt, (rotFrameRadius > 0.0) ? (rotFrameRadius + 25000.0) : 0.0);
+	if (nonRotFrameRadius > baseR + 20000.0) {
+		orbR = std::min(orbR, nonRotFrameRadius * 0.5);
+		orbR = std::max(orbR, baseR + 10000.0);
+	}
+	return orbR;
+}

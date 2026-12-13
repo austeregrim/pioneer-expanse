@@ -145,7 +145,7 @@ local function drawCrewListPanel(roster)
 			if morale.pendingRequest then table.insert(badges, "[RAISE REQ]") end
 			if morale.pendingQuitReason then table.insert(badges, "[LEAVING]") end
 			if (morale.owed or 0) > 0 then table.insert(badges, "[OWED]") end
-			if duty.isResting then table.insert(badges, "[REST]") end
+			if duty.isResting then table.insert(badges, "[OFF-DUTY]") end
 			local badgeStr = (#badges > 0) and (" " .. table.concat(badges, " ")) or ""
 
 			local roleTag = item.isFlagship and "Flagship" or (item.isCaptain and (item.shipName .. " [Capt]") or item.shipName)
@@ -275,8 +275,8 @@ local function drawCrewProfilePanel(roster)
 		if duty.isResting and duty.restUntil then
 			local rem = math.max(0, duty.restUntil - now)
 			ui.textColored(colors.alertYellow or Color(240, 195, 65),
-				string.format("Resting for %s", (ui.Format and ui.Format.Duration) and ui.Format.Duration(rem, 2) or string.format("%dm", math.ceil(rem / 60))))
-		elseif ui.button("Order Off-Duty Rest (16h)##rest_btn", Vector2(-1, 0)) then
+				string.format("Off-duty for %s", (ui.Format and ui.Format.Duration) and ui.Format.Duration(rem, 2) or string.format("%dm", math.ceil(rem / 60))))
+		elseif ui.button("Order Off-Duty (16h)##rest_btn", Vector2(-1, 0)) then
 			local ok, msg = PlayerFleet.OrderCrewRest(m)
 			setFeedback(msg, not ok)
 		end
@@ -302,7 +302,7 @@ local function drawCrewProfilePanel(roster)
 				setFeedback(msg, not ok)
 			end
 			ui.sameLine()
-			if ui.button("Counter +10%##raise_ctr") then
+			if ui.button("Counter +3%##raise_ctr") then
 				local ok, msg = PlayerFleet.RespondRaiseRequest(m, "COUNTER")
 				setFeedback(msg, not ok)
 			end

@@ -126,9 +126,16 @@ bool Ship::AITimeStep(float timeStep)
 				}
 			}
 			if (!shouldBrake && fb && fb->IsType(ObjectType::TERRAINBODY)) {
-				const double alt = GetPosition().Length() - fb->GetClipRadius();
+				const double r = GetPosition().Length();
+				const double alt = r - fb->GetClipRadius();
 				const double radialVel = GetVelocity().Dot(GetPosition().NormalizedSafe());
-				if (alt < 25000.0 && radialVel < -5.0) {
+				const double gLocal = (r > 1.0 && fb->GetMass() > 0.0) ? (G * fb->GetMass() / (r * r)) : 0.0;
+				const double radialDropEst = std::max(0.0, -radialVel * timeStep) + 0.5 * gLocal * timeStep * timeStep;
+				if (timeStep > 0.25f && (alt - radialDropEst) < 25000.0) {
+					PlaceNpcInSafeParkingOrbit(this, fb);
+					return false;
+				}
+				if (radialVel < -5.0 && alt < 25000.0 + (-radialVel * 10.0)) {
 					shouldBrake = true;
 					brakeTargetVel = vector3d(0.0);
 				}
@@ -346,6 +353,19 @@ void Ship::AIDepart(SpaceStation *target)
 	SetFuelReserve((GetFuel() < 0.5) ? GetFuel() / 2 : 0.25);
 
 	m_curAICmd = new AICmdDepart(this, target);
+}
+
+void Ship::CompleteHighAccelUndock()
+{
+	if (IsType(ObjectType::PLAYER) || IsDead() || m_flightState != FLYING)
+		return;
+	if (!m_curAICmd || m_curAICmd->GetType() != AICommand::CMD_DEPART)
+		return;
+	if (!Pi::game || Pi::game->GetTimeStep() <= 0.25f)
+		return;
+
+	ResetLaunchLockTimeout();
+	AITimeStep(Pi::game->GetTimeStep());
 }
 
 void Ship::AIOrbit(Body *target, double alt)
