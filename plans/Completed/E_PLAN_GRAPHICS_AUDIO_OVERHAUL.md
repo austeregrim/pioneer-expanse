@@ -86,7 +86,7 @@ graph TD
   * **Surface Naturalization & 3D `SurfaceScatter`** (`src/planet/SurfaceScatter.*`, `src/GeoSphere.cpp`, `src/GeoPatch.cpp`, `geosphere_terrain.frag`, `rayleigh_geosphere_terrain.frag`): quintic 3-octave FBM micro-detail (removing BC1 strips), anisotropic filtering, finer mid-range cliff subdivision, and 3D procedural boulders/outcrops/cobbles with day/night/cloud & ship spotlight shading, plus procedural tangent-space rock bump mapping (`scripts/generate_rock_normal.py` -> `data/textures/rock_normal.png`) on `SurfaceScatter` and `RingField` boulders.
   * **Volcanic Surface & Plume Overhaul** (`src/terrain/TerrainColorVolcanic.cpp`, `src/planet/WeatherEffects.*`, `geosphere_terrain.frag`, `rayleigh_geosphere_terrain.frag`): smooth volcanic strata, organic shorelines, pulsing pahoehoe crust & HDR magma fissures, plus rising atmospheric steam/smoke/ember plumes.
   * **Low → Extreme Graphics Quality Presets & Controls (`GameConfig.cpp`, `LuaEngine.cpp`, `settings-window.lua`, `planet_clouds.frag`, `GeoSphere.cpp`, `WeatherEffects.cpp`)**: Added cohesive `Low`–`Extreme` overall graphics presets plus granular controls for `AtmosphereQuality` (cloud FBM octaves, domain warping, and single vs. dual altitude cloud decks), `SurfaceScatterQuality` (mesh subdivision, bump mapping, draw distance), `SurfaceScatterAmount` (density/budgets), `WeatherEffectsQuality` (precipitation/plume density), and `VolumetricRings`.
-* **Follow-Up Spun Out to Plan L**: In-system procedural **asteroid fields / asteroid belts** (localized volumetric/navigable belts preserving existing `StarSystemGenerator` planetary seeds) have been spun out into [`L_PLAN_ASTEROID_BELTS.md`](../L_PLAN_ASTEROID_BELTS.md).
+* **Follow-Up Spun Out to Plan L**: In-system procedural **asteroid fields / asteroid belts** (localized volumetric/navigable belts preserving existing `StarSystemGenerator` planetary seeds) have been spun out into [`L_PLAN_ASTEROID_BELTS.md`](./L_PLAN_ASTEROID_BELTS.md).
 
 ---
 
@@ -110,7 +110,7 @@ graph TD
 
 Plan E is **closed out** with all Track 1–3 milestones (M1–M7) shipped. Remaining deferred items were cleanly re-homed:
 * **3D Cockpit Interiors, Diegetic Avionics & Canopy Glass (former Milestone 8)** → moved to [`B_PLAN_COCKPITS_AND_SRV_OPERATIONS.md`](../B_PLAN_COCKPITS_AND_SRV_OPERATIONS.md) so all seated first-person cockpit and SRV 3D-asset work lives together.
-* **In-System Procedural Asteroid Belts (Track 2 follow-up)** → spun out into [`L_PLAN_ASTEROID_BELTS.md`](../L_PLAN_ASTEROID_BELTS.md).
+* **In-System Procedural Asteroid Belts (Track 2 follow-up)** → spun out into [`L_PLAN_ASTEROID_BELTS.md`](./L_PLAN_ASTEROID_BELTS.md).
 
 ---
 
