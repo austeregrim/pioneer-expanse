@@ -239,6 +239,20 @@ function PlayerFleet.ComputeTargetFleetWage(member, isCaptain)
 	return math.max(isCaptain and 90 or 25, target)
 end
 
+local function clearAbandonedState(entry)
+	if not entry or not entry.orderParams or not entry.orderParams.abandoned then return false end
+	entry.orderParams.abandoned = nil
+	entry.orderParams.abandonedAt = nil
+	if entry.order == "IDLE" and entry.status == "DOCKED" then
+		if entry.captain then
+			entry.orderPhase = "Docked with Captain " .. entry.captain.name
+		else
+			entry.orderPhase = "Docked on standby"
+		end
+	end
+	return true
+end
+
 local function normalizeFleetCrewForEntry(entry, anchorTime)
 	if not entry then return end
 	if type(entry.crew) ~= "table" then entry.crew = {} end
@@ -282,6 +296,9 @@ local function normalizeFleetCrewForEntry(entry, anchorTime)
 		if not entry.captain and entry.order and entry.order ~= "IDLE" then
 			entry.captain = entry.crew[1]
 		end
+	end
+	if (entry.captain or #entry.crew > 0) and entry.orderParams and entry.orderParams.abandoned then
+		clearAbandonedState(entry)
 	end
 
 	for _, member in ipairs(entry.crew) do
@@ -2635,7 +2652,7 @@ function PlayerFleet.GetCrewDutyInfo(member, entry, now)
 
 	if entry then
 		local op = entry.orderParams or {}
-		if op.abandoned then
+		if op.abandoned and not entry.captain and #(entry.crew or {}) == 0 then
 			statusLabel = "Ship Abandoned"
 		elseif op.restTransit then
 			statusLabel = "Heading to Rest"
@@ -2889,6 +2906,7 @@ function PlayerFleet.AssignCrewFromPlayerShip(uid, crewMember, asCaptain)
 		transferred.fleetWage = math.max(transferred.fleetWage or 0, PlayerFleet.ComputeTargetFleetWage(transferred, false))
 		addLog(entry.shipName, string.format("%s assigned to crew (%s/wk).", transferred.name, Format.Money(transferred.fleetWage, false)), 0)
 	end
+	clearAbandonedState(entry)
 	return true, string.format("Assigned %s to %s (%s/wk).", transferred.name, entry.shipName, Format.Money(transferred.fleetWage, false))
 end
 
@@ -2939,6 +2957,7 @@ function PlayerFleet.SetCaptain(uid, crewMember)
 			entry.captain = c
 			c.title = "Captain"
 			c.fleetWage = math.max(c.fleetWage or 0, PlayerFleet.ComputeTargetFleetWage(c, true))
+			clearAbandonedState(entry)
 			return true
 		end
 	end
@@ -3043,6 +3062,7 @@ function PlayerFleet.HireInstantCaptain(uid)
 	end
 	table.insert(entry.crew, cap)
 	entry.captain = cap
+	clearAbandonedState(entry)
 	addLog(entry.shipName, string.format("Recruited Captain %s at %s (%s/wk).", cap.name, entry.locationName, Format.Money(cap.fleetWage, false)), -CAPTAIN_SIGNING_BONUS)
 
 	return true, string.format("Hired Captain %s for %s (%s/wk).", cap.name, entry.shipName, Format.Money(cap.fleetWage, false))
@@ -5571,6 +5591,7 @@ function PlayerFleet.OrderFerry(uid, destStationPath)
 		addLog(entry.shipName, string.format("Hired delivery courier (%s) to ferry ship to %s.", Format.Money(fee, false), formatPathName(destStationPath)), -fee)
 	end
 
+	clearAbandonedState(entry)
 	entry.order = "DOCK"
 	entry.missionRef = nil
 	activeTradeScans[uid] = nil
@@ -5753,6 +5774,7 @@ function PlayerFleet.IssueOrder(uid, orderType, params)
 		return false, "Assign or hire a Captain before issuing autonomous orders."
 	end
 
+	clearAbandonedState(entry)
 	entry.missionRef = nil
 	entry.transit = nil
 
@@ -7206,7 +7228,7 @@ local function updateCrewAwakeTime(entry, simNow)
 	end
 
 	local p = entry.orderParams or {}
-	if p.abandoned or (p.restUntil and p.restUntil > simNow) then
+	if (p.abandoned and not entry.captain and #(entry.crew or {}) == 0) or (p.restUntil and p.restUntil > simNow) then
 		return
 	end
 
@@ -7221,13 +7243,17 @@ local function checkAndHandleCrewRest(entry, simNow, isCatchUp, silentComms)
 	local p = entry.orderParams
 
 	if p.abandoned then
-		entry.order = "IDLE"
-		entry.status = "DOCKED"
-		entry.transit = nil
-		entry.orderProgress = 0
-		entry.orderEta = 0
-		entry.orderPhase = "SHIP ABANDONED at " .. (p.abandonedAt or entry.locationName or "station")
-		return true
+		if entry.captain or #(entry.crew or {}) > 0 then
+			clearAbandonedState(entry)
+		else
+			entry.order = "IDLE"
+			entry.status = "DOCKED"
+			entry.transit = nil
+			entry.orderProgress = 0
+			entry.orderEta = 0
+			entry.orderPhase = "SHIP ABANDONED at " .. (p.abandonedAt or entry.locationName or "station")
+			return true
+		end
 	end
 
 	-- Step A: Diverting to nearest station for off-duty rest
