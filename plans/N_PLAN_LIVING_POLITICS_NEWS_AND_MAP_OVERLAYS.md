@@ -186,6 +186,15 @@ Each promise progresses through a multi-beat narrative arc:
 * **Persistent Rivals (`rivals`)**: Each Major Power and active Minor Faction persists 1–2 named opposition/rival politicians (integer-indexed via `PoliticalNames`) alongside the incumbent, so the same named critics repeatedly attack broken pledges, lead walkouts, and run in the next election.
 * **Deep Local Network**: Deterministic zero-byte `PoliticalNames` local officials (`L3 System Rep`, `L4 Planetary Council`, `L5 Port Director`) also generate `REGIONAL` InterCast stories across populated systems (including unvisited systems via lightweight system metadata).
 
+### 4.5 Staggered Lived-In New Game Start
+* Rather than every faction starting a brand-new promise simultaneously on Day 1, new game initialization staggers active political history:
+  * **~35–40% Mid-Arc**: Start in `ENACTED` or `MID_TERM_FRICTION` with active policy trade-offs, seeded prior-term outcome memory, and initial backfill dispatches so the galaxy immediately has political history on Day 1.
+  * **~35–40% Freshly Pledged**: Start in `PLEDGED`, rolling out across the first 1–3 weeks.
+  * **~20–25% Between Initiatives**: Approaching an upcoming election/AGM or cooling down before their next initiative.
+
+### 4.6 Debug Storyline & Any-Faction/System Inspector (`DebugGalaxySim.lua`)
+* Upgrade the `Ctrl+I` **News & Galaxy Sim** debug tab so developers/testers can pick **any Major/Minor faction or star system** (not just `Game.system`), inspect all hidden meta-stats (`Strengths`, `Flaws`, `Hidden Motives`, Junta `Keys`, `Noble Loyalty`, `Strain`, bloc emotions), view active promises and branching story arcs with history tags, and step/force arc branches directly.
+
 ---
 
 ## 5. Milestone 3 — Diegetic Governance UI & Opposition Watch

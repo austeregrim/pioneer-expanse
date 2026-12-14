@@ -32,6 +32,8 @@ local widgetSizes = ui.rescaleUI({
 local commsChildFlags = ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders' }
 
 local selectedCategory = "ALL"
+local selectedTier = "ALL" -- "ALL" | "MAJOR" | "REGIONAL"
+local selectedWireFaction = "ALL"
 local selectedDate = "ALL"
 local selectedArticleId = nil
 local searchText = ""
@@ -65,6 +67,56 @@ local function getCategoryColor(cat)
 		return colors.white
 	end
 	return colors.fontDim
+end
+
+local function resolveArticleSystemPath(art)
+	if not art then return nil end
+	if art.systemPath then
+		if type(art.systemPath) == "userdata" then return art.systemPath end
+		if type(art.systemPath) == "table" and art.systemPath.x ~= nil then
+			local ok, sp = pcall(SystemPath.New, art.systemPath.x, art.systemPath.y, art.systemPath.z, art.systemPath.i or 0)
+			if ok and sp then return sp end
+		end
+	end
+	local sysName = art.system
+	local coreCoordinates = {
+		["Sol"] = {0, 0, 0, 0},
+		["Barnard's Star"] = {-1, 0, 0, 0},
+		["Tau Ceti"] = {0, -2, -1, 0},
+		["Wolf 359"] = {0, 0, 0, 0},
+		["Ross 128"] = {0, 1, 0, 0},
+		["Lalande 21185"] = {0, 0, 0, 0},
+		["Epsilon Eridani"] = {1, -1, -1, 0},
+		["Vega"] = {-3, -1, 1, 0},
+		["Sirius"] = {1, 0, -1, 0},
+		["Alpha Centauri"] = {0, 0, 0, 0},
+		["Procyon"] = {1, 0, 0, 0},
+	}
+	local coords = sysName and coreCoordinates[sysName]
+	if coords then
+		local ok, sp = pcall(SystemPath.New, coords[1], coords[2], coords[3], coords[4])
+		if ok and sp then return sp end
+	end
+	return nil
+end
+
+local function truncateToWidth(text, maxWidth)
+	text = tostring(text or "")
+	if text == "" or maxWidth <= 0 then return text end
+	if ui.calcTextSize(text).x <= maxWidth then return text end
+	local lo, hi = 1, #text
+	local best = ""
+	while lo <= hi do
+		local mid = math.floor((lo + hi) * 0.5)
+		local cand = string.sub(text, 1, mid) .. "..."
+		if ui.calcTextSize(cand).x <= maxWidth then
+			best = cand
+			lo = mid + 1
+		else
+			hi = mid - 1
+		end
+	end
+	return (best ~= "") and best or "..."
 end
 
 local function formatSystemWithDistance(art)
@@ -148,15 +200,15 @@ local newsTable = Table.New("NewsDispatchTable", false, {
 		-- Colors reflecting read vs unread vs selected status
 		local headlineColor
 		if isSelected then
-			headlineColor = colors.uiPrimaryLight
+			headlineColor = colors.white
 		elseif not isRead then
 			headlineColor = colors.white
 		else
 			headlineColor = Color(135, 150, 170, 190) -- Dimmed for read dispatches
 		end
 
-		local metaColor = isSelected and colors.uiPrimaryLight or (not isRead and Color(160, 185, 215, 230) or Color(100, 115, 135, 180))
-		local iconColor = isSelected and colors.uiPrimaryLight or (not isRead and colors.uiPrimary or Color(90, 105, 125, 150))
+		local metaColor = isSelected and colors.white or (not isRead and Color(160, 185, 215, 230) or Color(100, 115, 135, 180))
+		local iconColor = isSelected and colors.white or (not isRead and colors.uiPrimary or Color(90, 105, 125, 150))
 
 		-- Line 1: Flag button + Status icon + Headline + Category Badge
 		ui.withStyleVars({ ItemSpacing = widgetSizes.rowVerticalSpacing }, function()
@@ -178,17 +230,14 @@ local newsTable = Table.New("NewsDispatchTable", false, {
 			ui.sameLine(0, widgetSizes.itemInnerSpacing.x)
 
 			-- Dispatch Comms Icon (Bright for unread, dark for read)
-			ui.icon(icons.comms, Vector2(ui.getTextLineHeight()), iconColor)
+			local commIconSize = ui.getTextLineHeight()
+			ui.icon(icons.comms, Vector2(commIconSize), iconColor)
 			ui.sameLine(0, widgetSizes.itemInnerSpacing.x)
 
-			-- Headline Text (single line, crisp)
-			ui.withFont(pionillium.body, function()
-				ui.textColored(headlineColor, art.headline)
-			end)
-
-			-- Category Badge (Right-aligned on Line 1)
+			-- Compute Category & Tier Badge width first so Headline never collides
 			local catColor = getCategoryColor(art.category)
-			local catText = "[" .. art.category .. "]"
+			local tierTag = (art.tier == "REGIONAL") and "[REG] " or "[FP] "
+			local catText = tierTag .. "[" .. art.category .. "]"
 			if art.urgent then catText = "[FLASH] " .. catText end
 			local okDbg, DebugGalaxySim = pcall(require, 'modules.Debug.DebugGalaxySim')
 			if okDbg and DebugGalaxySim and DebugGalaxySim.flags and DebugGalaxySim.flags.showNewsEffects then
@@ -197,9 +246,25 @@ local newsTable = Table.New("NewsDispatchTable", false, {
 					catText = "[FX] " .. catText
 				end
 			end
-			local catW = ui.calcTextSize(catText).x
+			local catW = 0
+			ui.withFont(pionillium.details, function()
+				catW = ui.calcTextSize(catText).x
+			end)
+
+			local prefixW = 22 + widgetSizes.itemInnerSpacing.x * 2 + commIconSize + 8
+			local maxHeadW = math.max(80, region.x - prefixW - catW - 14)
+
+			-- Headline Text (truncated cleanly before badge)
+			ui.withFont(pionillium.body, function()
+				local displayHeadline = truncateToWidth(art.headline or "", maxHeadW)
+				ui.textColored(headlineColor, displayHeadline)
+				if displayHeadline ~= (art.headline or "") and ui.isItemHovered() then
+					ui.setTooltip(art.headline)
+				end
+			end)
+
 			if region.x > catW + 40 then
-				ui.sameLine(region.x - catW)
+				ui.sameLine(math.max(prefixW + 80, region.x - catW - 4))
 				ui.withFont(pionillium.details, function()
 					ui.textColored(catColor, catText)
 				end)
@@ -275,7 +340,12 @@ local function renderFilterBar()
 			local selected = (selectedCategory == cat.id)
 			local btnVariant = selected and ui.theme.buttonColors.selected or ui.theme.buttonColors.default
 			if ui.button(label .. "##CatBtn", Vector2(0, 0), btnVariant) then
-				if selectedCategory ~= cat.id then
+				if cat.id == "ALL" then
+					selectedCategory = "ALL"
+					selectedWireFaction = "ALL"
+					selectedArticleId = nil
+					newsTable.scrollReset = true
+				elseif selectedCategory ~= cat.id then
 					selectedCategory = cat.id
 					selectedArticleId = nil
 					newsTable.scrollReset = true
@@ -285,7 +355,58 @@ local function renderFilterBar()
 		end
 		ui.newLine()
 
-		-- Row 2: Transmission Date Navigator Bar
+		-- Row 2: Wire Tier Tabs + Faction Filter + Date Navigator Bar
+		ui.withFont(pionillium.details, function()
+			ui.textColored(colors.fontDim, "WIRE:")
+			ui.sameLine(nil, 4)
+			for _, tDef in ipairs({ { id = "ALL", lbl = "All Wire" }, { id = "MAJOR", lbl = "Front Page" }, { id = "REGIONAL", lbl = "Regional & Local" } }) do
+				local isSelT = (selectedTier == tDef.id)
+				if ui.button(tDef.lbl .. "##Tier_" .. tDef.id, Vector2(0, 0), isSelT and ui.theme.buttonColors.selected or ui.theme.buttonColors.default) then
+					selectedTier = tDef.id
+					if tDef.id == "ALL" then
+						selectedWireFaction = "ALL"
+						selectedDate = "ALL"
+					end
+					selectedArticleId = nil
+					newsTable.scrollReset = true
+				end
+				ui.sameLine(nil, 4)
+			end
+
+			local filterOpts = InterCast.GetFilterOptions and InterCast.GetFilterOptions() or { factions = {} }
+			local facItems = { "All Factions" }
+			local curFacIdx = 0
+			for i, fn in ipairs(filterOpts.factions or {}) do
+				table.insert(facItems, fn)
+				if fn == selectedWireFaction then curFacIdx = i end
+			end
+			ui.sameLine(nil, 8)
+			ui.pushItemWidth(175 * rescaleVector.x)
+			local chFac, newFacIdx = ui.combo("##wireFactionCombo", curFacIdx, facItems)
+			ui.popItemWidth()
+			if chFac then
+				selectedWireFaction = (newFacIdx == 0) and "ALL" or facItems[newFacIdx + 1]
+				selectedArticleId = nil
+				newsTable.scrollReset = true
+			end
+
+			local hasAnyFilter = (selectedCategory ~= "ALL") or (selectedTier ~= "ALL") or (selectedWireFaction ~= "ALL")
+				or (selectedDate ~= "ALL") or (searchText and searchText ~= "")
+			if hasAnyFilter then
+				ui.sameLine(nil, 6)
+				if ui.button("Reset##wireResetAll", Vector2(0, 0), ui.theme.buttonColors.default) then
+					selectedCategory = "ALL"
+					selectedTier = "ALL"
+					selectedWireFaction = "ALL"
+					selectedDate = "ALL"
+					searchText = ""
+					selectedArticleId = nil
+					newsTable.scrollReset = true
+				end
+			end
+		end)
+
+		-- Row 3: Transmission Date Navigator Bar
 		local uniqueDates = InterCast.GetUniqueDates()
 		ui.withFont(pionillium.details, function()
 			ui.textColored(colors.fontDim, "TRANSMISSION DATE:")
@@ -494,7 +615,10 @@ end
 
 local function drawWireDispatchesView()
 	-- Fetch and filter articles
-		local allArticles = InterCast.GetArticles(selectedCategory == "FLAGGED" and "ALL" or selectedCategory)
+		local allArticles = InterCast.GetArticles(selectedCategory == "FLAGGED" and "ALL" or selectedCategory, {
+			tier = selectedTier,
+			faction = (selectedWireFaction ~= "ALL") and selectedWireFaction or nil,
+		})
 		local filteredArticles = {}
 		local query = searchText and string.lower(searchText) or ""
 		for _, art in ipairs(allArticles) do
@@ -513,6 +637,8 @@ local function drawWireDispatchesView()
 				or string.find(string.lower(art.summary or ""), query, 1, true)
 				or string.find(string.lower(art.bureau or ""), query, 1, true)
 				or string.find(string.lower(art.system or ""), query, 1, true)
+				or string.find(string.lower(art.factionName or ""), query, 1, true)
+				or string.find(string.lower(art.leaderName or ""), query, 1, true)
 
 			if matchesCat and matchesDate and matchesQuery then
 				table.insert(filteredArticles, art)
@@ -647,11 +773,47 @@ local function drawWireDispatchesView()
 				local textWidth = availableRegion.x - faceWidth - widgetSizes.itemSpacing.x
 
 				ui.child("NewsArticleText", Vector2(textWidth, 0), function()
-					-- Metadata line
+					-- Metadata line + Map / Filter action chips
 					ui.withFont(pionillium.details, function()
 						local dtHdr = activeArticle.date .. (activeArticle.timeStr and (" " .. activeArticle.timeStr) or "")
 						ui.textColored(colors.fontDim, string.format("TRANSMISSION DATE: %s   |   ORIGIN: %s", dtHdr, formatSystemWithDistance(activeArticle)))
-						ui.textColored(colors.fontDim, string.format("REPORTING BUREAU: %s", activeArticle.bureau))
+						ui.textColored(colors.fontDim, string.format("REPORTING BUREAU: %s   |   WIRE: %s",
+							activeArticle.bureau, (activeArticle.tier == "REGIONAL") and "REGIONAL & LOCAL" or "FRONT PAGE"))
+
+						local navPath = resolveArticleSystemPath(activeArticle)
+						local hasChips = (navPath ~= nil) or (activeArticle.factionName and activeArticle.factionName ~= "") or (activeArticle.leaderName and activeArticle.leaderName ~= "")
+						if hasChips then
+							ui.spacing()
+							if navPath then
+								if ui.button("Locate on Map##locMapBtn", Vector2(0, 0), ui.theme.buttonColors.default) then
+									if Game.sectorView and Game.sectorView.SwitchToPath then
+										Game.SetView("SectorView")
+										Game.sectorView:SwitchToPath(navPath)
+										if Game.sectorView.GetMap then
+											local m = Game.sectorView:GetMap()
+											if m and m.SetDrawConflictOverlay then
+												m:SetDrawConflictOverlay(true)
+											end
+										end
+									end
+								end
+								ui.sameLine(nil, 6)
+							end
+							if activeArticle.factionName and activeArticle.factionName ~= "" then
+								if ui.button("Faction: " .. activeArticle.factionName .. "##facChipBtn", Vector2(0, 0), ui.theme.buttonColors.default) then
+									selectedWireFaction = activeArticle.factionName
+									newsTable.scrollReset = true
+								end
+								ui.sameLine(nil, 6)
+							end
+							if activeArticle.leaderName and activeArticle.leaderName ~= "" then
+								if ui.button("Figure: " .. activeArticle.leaderName .. "##ldrChipBtn", Vector2(0, 0), ui.theme.buttonColors.default) then
+									searchText = activeArticle.leaderName
+									newsTable.scrollReset = true
+								end
+							end
+							ui.newLine()
+						end
 					end)
 
 					ui.spacing()

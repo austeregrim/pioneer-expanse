@@ -68,6 +68,15 @@ local cachedFactionStanding = false
 local cachedPlayerState = false
 local cachedComms = false
 local cachedLoopProfiler = false
+local cachedInterCastWriter = false
+
+local function getInterCastWriter()
+	if cachedInterCastWriter == false then
+		local ok, mod = pcall(require, 'InterCastWriter')
+		cachedInterCastWriter = ok and mod or nil
+	end
+	return cachedInterCastWriter
+end
 
 local function getLoopProfiler()
 	if cachedLoopProfiler == false then
@@ -155,6 +164,7 @@ local timerActive = false
 local catchupPending = false
 local lastParallelSliceClock = 0
 local nextPollWireAt = 0
+local nextRegionalWireAt = 0
 local nextSweepAt = 0
 local nextInstPulseAt = 0
 local nextWarlordWireAt = 0
@@ -170,6 +180,7 @@ local function makeDefaultState()
 		nextEventSeq = 1,
 		nextOfficialSeq = 1,
 		pollCursor = 1,
+		regionalCursor = 1,
 		directiveCursor = 1,
 		initialized = false,
 		factions = {},       -- factionName -> { govModel, isColonial, isMajor, parentFaction, homeworldKey, homeworldMeta, leader, heir, rulingPartyId, inst, platformId, termStartYear, termCount, electionCount, scandalPenalty, exposureRisk, fearMaskBrokenUntil, recentHistory, candidatePool, oppositionPool, nextCycleAt, nextMidtermAt }
@@ -253,21 +264,57 @@ local function makeOfficeSlotKey(sysKey, bodyIndex, officeSlot)
 	return string.format("%s:%d:%s", tostring(sysKey or "0,0,0,0"), tonumber(bodyIndex) or 0, tostring(officeSlot or "SYSTEM_REP"))
 end
 
+local function getFactionSystemAnchor(fData, overrideSysName, overrideSysPath)
+	local sysPathObj = nil
+	if overrideSysPath and (overrideSysPath.sectorX ~= nil or overrideSysPath.x ~= nil) then
+		if overrideSysPath.sectorX ~= nil then
+			sysPathObj = overrideSysPath
+		elseif SystemPath and SystemPath.New then
+			local okP, sp = pcall(SystemPath.New, overrideSysPath.x, overrideSysPath.y, overrideSysPath.z, overrideSysPath.i or 0)
+			if okP then sysPathObj = sp end
+		end
+	end
+	if not sysPathObj and fData then
+		if not fData.homeworldPath and Game and Game.GetFaction then
+			local okF, fObj = pcall(Game.GetFaction, fData.name)
+			if okF and fObj and fObj.hasHomeworld and fObj.homeworld then
+				local hw = fObj.homeworld.SystemOnly and fObj.homeworld:SystemOnly() or fObj.homeworld
+				if hw and hw.sectorX ~= nil then
+					fData.homeworldPath = { x = hw.sectorX, y = hw.sectorY, z = hw.sectorZ, i = hw.systemIndex or 0 }
+				end
+			end
+		end
+		if fData.homeworldPath and SystemPath and SystemPath.New then
+			local hp = fData.homeworldPath
+			local okP, sp = pcall(SystemPath.New, hp.x, hp.y, hp.z, hp.i or 0)
+			if okP then sysPathObj = sp end
+		end
+	end
+	local sysName = overrideSysName
+	if not sysName or sysName == "" or (fData and sysName == fData.name and fData.homeworldMeta and fData.homeworldMeta.sysName and fData.homeworldMeta.sysName ~= fData.name) then
+		sysName = (fData and fData.homeworldMeta and fData.homeworldMeta.sysName) or (fData and fData.name) or overrideSysName or "Galactic Capital"
+	end
+	return sysName, sysPathObj
+end
+
 local function emitPoliticalArticle(opts)
 	local ic = getInterCast()
 	if not ic or not ic.AddArticle then return end
 	local ts = opts.timestamp or (Game and Game.time) or 0
 	local dateStr = ic.FormatDate and ic.FormatDate(ts) or nil
 	local timeStr = ic.FormatTime and ic.FormatTime(ts) or nil
-	local sysPathObj = nil
-	if opts.systemPath and opts.systemPath.sectorX ~= nil then
-		sysPathObj = opts.systemPath
-	end
+	local fData = opts.factionName and state.factions[opts.factionName] or (opts.system and state.factions[opts.system]) or nil
+	local sysName, sysPathObj = getFactionSystemAnchor(fData, opts.system, opts.systemPath)
+	local tier = opts.tier or ((fData and not fData.isMajor) and "REGIONAL" or "MAJOR")
 	ic.AddArticle({
 		id = opts.id or ("pol_" .. tostring(math.floor(ts)) .. "_" .. tostring(state.nextEventSeq)),
 		category = opts.category or "POLITICS",
+		tier = tier,
+		isAmbient = opts.isAmbient == true,
+		factionName = opts.factionName or (fData and fData.name) or nil,
+		leaderName = opts.leaderName,
 		headline = opts.headline or "POLITICAL DISPATCH",
-		system = opts.system or "Galactic Capital",
+		system = sysName or "Galactic Capital",
 		systemPath = sysPathObj,
 		date = dateStr,
 		timeStr = timeStr,
@@ -552,6 +599,13 @@ local function initFactionRecord(fObj, now, staggerIdx)
 		scheduleEvent(nextCycleAt, "WARLORD_CHALLENGE", fName)
 	end
 
+	local hwPath = nil
+	if fObj.hasHomeworld and fObj.homeworld then
+		local hw = fObj.homeworld.SystemOnly and fObj.homeworld:SystemOnly() or fObj.homeworld
+		if hw and hw.sectorX ~= nil then
+			hwPath = { x = hw.sectorX, y = hw.sectorY, z = hw.sectorZ, i = hw.systemIndex or 0 }
+		end
+	end
 	local fData = {
 		name = fName,
 		govModel = govModel,
@@ -559,6 +613,7 @@ local function initFactionRecord(fObj, now, staggerIdx)
 		isMajor = fObj.isMajor == true,
 		parentFaction = (not fObj.isMajor and fObj.parentFaction and fObj.parentFaction ~= "") and fObj.parentFaction or nil,
 		homeworldKey = hwKey,
+		homeworldPath = hwPath,
 		homeworldMeta = hwMeta,
 		leader = leader,
 		heir = heir,
@@ -1020,6 +1075,9 @@ function PoliticsEngine.TriggerScandalExpose(factionName, breachedEntry, simTime
 	emitPoliticalArticle({
 		id = string.format("pol_expose_%s_%d", fData.name, math.floor(now)),
 		category = "POLITICS",
+		tier = fData.isMajor and "MAJOR" or "REGIONAL",
+		factionName = fData.name,
+		leaderName = leaderName,
 		headline = string.format("SCANDAL EXPOSÉ: %s IMPLICATED IN %s REVERSAL", string.upper(leaderName), string.upper(axisLabel)),
 		system = fData.name,
 		timestamp = now,
@@ -1069,6 +1127,9 @@ function PoliticsEngine.RecordOfficialAction(factionName, issueAxis, actionDirec
 		emitPoliticalArticle({
 			id = string.format("pol_reversal_%s_%d", fData.name, math.floor(now)),
 			category = "POLITICS",
+			tier = fData.isMajor and "MAJOR" or "REGIONAL",
+			factionName = fData.name,
+			leaderName = leaderName,
 			headline = string.format("CAREER REVERSAL: %s BREAKS %s PLEDGE IN %s", string.upper(leaderName), string.upper(issueAxis), string.upper(fData.name)),
 			system = fData.name,
 			timestamp = now,
@@ -1231,6 +1292,8 @@ local function openElectionWindow(fData, now, isSnap, closeAt)
 	emitPoliticalArticle({
 		id = string.format("pol_win_%s_%d", fData.name, math.floor(now)),
 		category = "POLITICS",
+		tier = fData.isMajor and "MAJOR" or "REGIONAL",
+		factionName = fData.name,
 		headline = string.format("%s: EARLY & MAIL-IN VOTING OPEN IN %s",
 			isSnap and "SNAP ELECTION" or "ELECTION NOTICE", string.upper(fData.name)),
 		system = fData.name,
@@ -1365,6 +1428,9 @@ local function handleElection(fData, now, isSnap)
 	emitPoliticalArticle({
 		id = string.format("pol_elec_%s_%d", fData.name, math.floor(now)),
 		category = "POLITICS",
+		tier = fData.isMajor and "MAJOR" or "REGIONAL",
+		factionName = fData.name,
+		leaderName = leaderName,
 		headline = string.format("%s: %s WINS %s ON %s MANDATE",
 			isSnap and "SNAP ELECTION" or "ELECTION RESULT",
 			string.upper(leaderName), string.upper(fData.name), string.upper(winner.platform.name)),
@@ -1412,6 +1478,8 @@ function PoliticsEngine.TriggerParliamentaryWalkoutCheck(factionName, now, force
 		emitPoliticalArticle({
 			id = string.format("pol_noconf_%s_%d", fData.name, math.floor(now)),
 			category = "POLITICS",
+			tier = fData.isMajor and "MAJOR" or "REGIONAL",
+			factionName = fData.name,
 			headline = string.format("GOVERNMENT FALLS: %s NO-CONFIDENCE VOTE IN %s", string.upper(juniorDef.name), string.upper(fData.name)),
 			system = fData.name,
 			timestamp = now,
@@ -1448,6 +1516,8 @@ local function handleMidterm(fData, now)
 	emitPoliticalArticle({
 		id = string.format("pol_mid_%s_%d", fData.name, math.floor(now)),
 		category = "POLITICS",
+		tier = fData.isMajor and "MAJOR" or "REGIONAL",
+		factionName = fData.name,
 		headline = string.format("MIDTERM RESULTS IN %s: %s",
 			string.upper(fData.name), fData.inst.gridlock and "DIVIDED SENATE GRIDLOCK" or "RULING PARTY HOLDS SENATE"),
 		system = fData.name,
@@ -1695,15 +1765,19 @@ local function runInstitutionalAndMotivePulse(now)
 					handleCoup(fData, now, "Noble House rebellion")
 				elseif fData.inst.nobleLoyalty < 35 and not fData.inst.ultimatumSent then
 					fData.inst.ultimatumSent = true
+					local leaderFull = PoliticalNames.GetFullTitleName(fData.leader, "MONARCHY", "MAJOR_EXEC")
 					emitPoliticalArticle({
 						id = string.format("pol_ult_%s_%d", fName, math.floor(now)),
 						category = "POLITICS",
+						tier = fData.isMajor and "MAJOR" or "REGIONAL",
+						factionName = fName,
+						leaderName = leaderFull,
 						headline = string.format("NOBLE HOUSE ULTIMATUM IN %s", string.upper(fName)),
 						system = fName,
 						timestamp = now,
 						bureau = "InterCast Royal Desk",
-						summary = string.format("Great Houses warn %s as court loyalty falls to %d%%.", PoliticalNames.GetFullTitleName(fData.leader, "MONARCHY", "MAJOR_EXEC"), math.floor(fData.inst.nobleLoyalty)),
-						body = string.format("Regional dukes in %s have issued a formal ultimatum over rising strain and royal policy.", fName),
+						summary = string.format("Great Houses deliver a formal ultimatum to %s over escalating economic pressure and court policy.", leaderFull),
+						body = string.format("Regional dukes and hereditary houses across %s have issued a joint ultimatum demanding immediate relief on trade and living costs, signaling deep friction inside the royal court.", fName),
 						urgent = true,
 					})
 				elseif fData.inst.nobleLoyalty >= 45 then
@@ -1926,9 +2000,9 @@ function PoliticsEngine.OnMacroTick(deltaDays, activeCrises, now, activeCampaign
 		end
 	end
 
-	-- Rate-limited polling summary bulletin (rotates across Major Powers)
+	-- Rate-limited polling summary bulletin (rotates across Major Powers every 8 days)
 	if now >= nextPollWireAt then
-		nextPollWireAt = now + 21 * SECONDS_PER_DAY
+		nextPollWireAt = now + 8 * SECONDS_PER_DAY
 		local majors = {}
 		for fName, fData in pairs(state.factions) do
 			if fData.isMajor and fData.homeworldKey then
@@ -1942,20 +2016,78 @@ function PoliticsEngine.OnMacroTick(deltaDays, activeCrises, now, activeCampaign
 			local fName = majors[idx]
 			local fData = state.factions[fName]
 			local op = PoliticsEngine.GetSystemOpinion(fData.homeworldKey, now, nil, fData.homeworldMeta)
-			emitPoliticalArticle({
-				id = string.format("pol_poll_%s_%d", fName, math.floor(now)),
-				category = "POLITICS",
-				headline = string.format("PUBLIC CONFIDENCE POLL: %s AT %d%% IN %s",
-					string.upper(PoliticalNames.GetFullTitleName(fData.leader, fData.govModel, "MAJOR_EXEC")),
-					op.reportedApproval, string.upper(fName)),
-				system = fName,
-				timestamp = now,
-				bureau = "InterCast Polling Desk",
-				summary = string.format("Reported approval stands at %d%%; top civic concern: %s.", op.reportedApproval, op.topIssue),
-				body = string.format("Latest sector polling for %s shows %d%% confidence in current leadership, with %s strain dominating public debate.",
-					fName, op.reportedApproval, op.topIssue),
-				urgent = false,
-			})
+			local leaderFull = PoliticalNames.GetFullTitleName(fData.leader, fData.govModel, "MAJOR_EXEC")
+			local issueMap = { fuel = "propellant prices", food = "food and water costs", ind = "industrial bottlenecks", civil = "public security and taxes" }
+			local issueLbl = issueMap[op.topIssue or "civil"] or "cost of living"
+			local emo = (op.unrestRisk or 0) >= 55 and "ANGER" or ((op.unrestRisk or 0) >= 35 and "DISTRUST" or "DEFAULT")
+			local icw = getInterCastWriter()
+			if icw and icw.Compose then
+				local sysName, sysPath = getFactionSystemAnchor(fData)
+				local randW = PoliticalNames.NewRand("POLLWIRE:" .. fName .. ":" .. tostring(math.floor(now / SECONDS_PER_DAY)))
+				local composed = icw.Compose({
+					topic = "POLL_AND_CONFIDENCE",
+					tier = "MAJOR",
+					govModel = fData.govModel,
+					factionName = fName,
+					systemName = sysName,
+					leaderName = leaderFull,
+					reportedApproval = op.reportedApproval,
+					fearMasked = op.fearMasked,
+					issueLabel = issueLbl,
+					dominantBloc = op.dominantBloc or "URBAN",
+					emotion = emo,
+				}, randW)
+				emitPoliticalArticle({
+					id = string.format("pol_poll_%s_%d", fName, math.floor(now)),
+					category = composed.category,
+					tier = "MAJOR",
+					factionName = fName,
+					leaderName = leaderFull,
+					headline = composed.headline,
+					system = sysName,
+					systemPath = sysPath,
+					timestamp = now,
+					bureau = composed.bureau,
+					summary = composed.summary,
+					body = composed.body,
+					urgent = false,
+				})
+			end
+		end
+	end
+
+	-- Regional & Minor Faction Wire (rotates every 4 days across minor powers & outer ports)
+	if now >= nextRegionalWireAt then
+		nextRegionalWireAt = now + 4 * SECONDS_PER_DAY
+		local icw = getInterCastWriter()
+		if icw and icw.Compose then
+			local randR = PoliticalNames.NewRand("REGWIRE:" .. tostring(math.floor(now / SECONDS_PER_DAY)))
+			local ctx = PoliticsEngine.GetWireStoryContext(randR, now, true)
+			if ctx then
+				local topics = { "POLITICAL_SCANDAL_DISTRUST", "PUBLIC_ANGER_UNREST", "ECONOMIC_FALLOUT", "POLL_AND_CONFIDENCE" }
+				local pickTopic = topics[randR:Integer(1, #topics)]
+				if ctx.parentFaction and pickTopic == "POLITICAL_SCANDAL_DISTRUST" and randR:Number(0, 1) < 0.55 then
+					ctx.subKind = "MINOR_CLASH"
+				end
+				ctx.topic = pickTopic
+				ctx.tier = "REGIONAL"
+				local composed = icw.Compose(ctx, randR)
+				emitPoliticalArticle({
+					id = string.format("pol_reg_%s_%d", tostring(ctx.factionName), math.floor(now)),
+					category = composed.category,
+					tier = "REGIONAL",
+					factionName = ctx.factionName,
+					leaderName = ctx.leaderName,
+					headline = composed.headline,
+					system = ctx.systemName,
+					systemPath = ctx.systemPath,
+					timestamp = now,
+					bureau = composed.bureau,
+					summary = composed.summary,
+					body = composed.body,
+					urgent = composed.urgent,
+				})
+			end
 		end
 	end
 
@@ -1999,20 +2131,60 @@ function PoliticsEngine.OnExpansionCompleted(proj, now)
 					if fData.homeworldKey then
 						PoliticsEngine.ApplyOpinionShock(fData.homeworldKey, 10, 0, now, fData.homeworldMeta)
 					end
-					emitPoliticalArticle({
-						id = string.format("pol_dir_done_%s_%d", dirFac, math.floor(now)),
-						category = "POLITICS",
-						headline = string.format("DIRECTIVE DELIVERED: %s COMPLETES %s IN %s",
-							string.upper(dirFac), string.upper(dir.name or "CHARTER"), string.upper(proj.targetName or "FRONTIER")),
-						system = dirFac,
-						timestamp = now,
-						bureau = "InterCast Political Desk",
-						summary = string.format("%s fulfilled its %s mandate with the commissioning of %s.",
-							PoliticalNames.GetFullTitleName(fData.leader, fData.govModel, "MAJOR_EXEC"), dir.name or "directive", proj.stationName or "new station"),
-						body = string.format("Regional strain eased following the completion of %s in %s, boosting public confidence in %s.",
-							proj.stationName or "the new facility", proj.targetName or "the frontier", dirFac),
-						urgent = false,
-					})
+					local leaderFull = PoliticalNames.GetFullTitleName(fData.leader, fData.govModel, "MAJOR_EXEC")
+					local icw = getInterCastWriter()
+					local sysName, sysPath = getFactionSystemAnchor(fData, proj.targetName, proj.targetPath)
+					if icw and icw.Compose then
+						local randD = PoliticalNames.NewRand("DIRDONE:" .. dirFac .. ":" .. tostring(math.floor(now)))
+						local composed = icw.Compose({
+							topic = "DIRECTIVE_LIFECYCLE",
+							stage = "DELIVERED",
+							tier = fData.isMajor and "MAJOR" or "REGIONAL",
+							govModel = fData.govModel,
+							factionName = dirFac,
+							systemName = sysName,
+							targetName = proj.targetName or sysName,
+							stationName = proj.stationName or "new orbital facility",
+							leaderName = leaderFull,
+							directiveName = dir.name or "Strategic Charter",
+							dominantBloc = "FRONTIER",
+							emotion = "RELIEF",
+						}, randD)
+						emitPoliticalArticle({
+							id = string.format("pol_dir_done_%s_%d", dirFac, math.floor(now)),
+							category = "POLITICS",
+							tier = fData.isMajor and "MAJOR" or "REGIONAL",
+							factionName = dirFac,
+							leaderName = leaderFull,
+							headline = composed.headline,
+							system = sysName,
+							systemPath = sysPath,
+							timestamp = now,
+							bureau = composed.bureau,
+							summary = composed.summary,
+							body = composed.body,
+							urgent = false,
+						})
+					else
+						emitPoliticalArticle({
+							id = string.format("pol_dir_done_%s_%d", dirFac, math.floor(now)),
+							category = "POLITICS",
+							tier = fData.isMajor and "MAJOR" or "REGIONAL",
+							factionName = dirFac,
+							leaderName = leaderFull,
+							headline = string.format("CHARTER DELIVERED: %s COMPLETES %s IN %s",
+								string.upper(dirFac), string.upper(dir.name or "CHARTER"), string.upper(proj.targetName or "FRONTIER")),
+							system = sysName,
+							systemPath = sysPath,
+							timestamp = now,
+							bureau = "InterCast Political Desk",
+							summary = string.format("%s fulfilled its %s mandate with the commissioning of %s.",
+								leaderFull, dir.name or "directive", proj.stationName or "new station"),
+							body = string.format("Supply pressures eased following the completion of %s in %s, lifting public confidence in %s.",
+								proj.stationName or "the new facility", proj.targetName or "the frontier", dirFac),
+							urgent = false,
+						})
+					end
 					break
 				end
 			end
@@ -2128,6 +2300,8 @@ function PoliticsEngine.SchedulePolicyChange(factionName, policyKind, payload, n
 	emitPoliticalArticle({
 		id = "pol_grace_" .. entry.id,
 		category = "POLITICS",
+		tier = fData.isMajor and "MAJOR" or "REGIONAL",
+		factionName = factionName,
 		headline = string.format("POLICY GRACE NOTICE IN %s: %s", string.upper(factionName), string.upper(tostring(entry.reason))),
 		system = factionName,
 		timestamp = now,
@@ -2370,18 +2544,56 @@ function PoliticsEngine.ProposeDirective(factionName, directiveId, now, opts)
 		fData.reportCard.blocked = (fData.reportCard.blocked or 0) + 1
 		fData.directiveCooldownUntil = now + 20 * SECONDS_PER_DAY
 
-		emitPoliticalArticle({
-			id = "pol_dir_blk_" .. dirRecord.uid,
-			category = "POLITICS",
-			headline = string.format("DIRECTIVE BLOCKED: %s DEFEATS %s", string.upper(factionName), string.upper(def.name)),
-			system = factionName,
-			timestamp = now,
-			bureau = "InterCast Capitol Desk",
-			summary = string.format("%s failed to secure institutional backing (%s).", def.name, vote.gridlock and "Senate Gridlock" or "Vote Failed"),
-			body = string.format("Lawmakers in %s rejected %s proposed by %s.",
-				factionName, def.name, PoliticalNames.GetFullTitleName(fData.leader, fData.govModel, "MAJOR_EXEC")),
-			urgent = false,
-		})
+		local leaderFull = PoliticalNames.GetFullTitleName(fData.leader, fData.govModel, "MAJOR_EXEC")
+		local icw = getInterCastWriter()
+		local sysName, sysPath = getFactionSystemAnchor(fData)
+		if icw and icw.Compose then
+			local randB = PoliticalNames.NewRand("DIRBLK:" .. factionName .. ":" .. tostring(math.floor(now)))
+			local composed = icw.Compose({
+				topic = "DIRECTIVE_LIFECYCLE",
+				stage = "BLOCKED",
+				tier = fData.isMajor and "MAJOR" or "REGIONAL",
+				govModel = fData.govModel,
+				factionName = factionName,
+				systemName = sysName,
+				leaderName = leaderFull,
+				directiveName = def.name,
+				dominantBloc = "URBAN",
+				emotion = "DISTRUST",
+			}, randB)
+			emitPoliticalArticle({
+				id = "pol_dir_blk_" .. dirRecord.uid,
+				category = "POLITICS",
+				tier = fData.isMajor and "MAJOR" or "REGIONAL",
+				factionName = factionName,
+				leaderName = leaderFull,
+				headline = composed.headline,
+				system = sysName,
+				systemPath = sysPath,
+				timestamp = now,
+				bureau = composed.bureau,
+				summary = composed.summary,
+				body = composed.body,
+				urgent = false,
+			})
+		else
+			emitPoliticalArticle({
+				id = "pol_dir_blk_" .. dirRecord.uid,
+				category = "POLITICS",
+				tier = fData.isMajor and "MAJOR" or "REGIONAL",
+				factionName = factionName,
+				leaderName = leaderFull,
+				headline = string.format("DIRECTIVE BLOCKED: %s DEFEATS %s", string.upper(factionName), string.upper(def.name)),
+				system = sysName,
+				systemPath = sysPath,
+				timestamp = now,
+				bureau = "InterCast Capitol Desk",
+				summary = string.format("%s failed to secure institutional backing (%s).", def.name, vote.gridlock and "Senate Gridlock" or "Vote Failed"),
+				body = string.format("Lawmakers in %s rejected %s proposed by %s.",
+					factionName, def.name, leaderFull),
+				urgent = false,
+			})
+		end
 
 		if vote.snapElection then
 			PoliticsEngine.TriggerParliamentaryWalkoutCheck(factionName, now, "confidence_vote_lost")
@@ -2497,18 +2709,57 @@ function PoliticsEngine.ProposeDirective(factionName, directiveId, now, opts)
 	table.insert(fData.directives, 1, dirRecord)
 	while #fData.directives > 8 do table.remove(fData.directives) end
 
-	emitPoliticalArticle({
-		id = "pol_dir_start_" .. dirRecord.uid,
-		category = "POLITICS",
-		headline = string.format("EXECUTIVE DIRECTIVE: %s LAUNCHES %s", string.upper(factionName), string.upper(def.name)),
-		system = factionName,
-		timestamp = now,
-		bureau = "InterCast Political Desk",
-		summary = string.format("%s authorized %s (%s).",
-			PoliticalNames.GetFullTitleName(fData.leader, fData.govModel, "MAJOR_EXEC"), def.name, dirRecord.status),
-		body = string.format("%s in %s has entered %s phase. %s", def.name, factionName, dirRecord.status, def.summary),
-		urgent = (def.kind == "WAR"),
-	})
+	local leaderFull = PoliticalNames.GetFullTitleName(fData.leader, fData.govModel, "MAJOR_EXEC")
+	local icw = getInterCastWriter()
+	local sysName, sysPath = getFactionSystemAnchor(fData)
+	if icw and icw.Compose then
+		local randS = PoliticalNames.NewRand("DIRSTART:" .. factionName .. ":" .. tostring(math.floor(now)))
+		local composed = icw.Compose({
+			topic = "DIRECTIVE_LIFECYCLE",
+			stage = "LAUNCHED",
+			tier = fData.isMajor and "MAJOR" or "REGIONAL",
+			govModel = fData.govModel,
+			factionName = factionName,
+			systemName = sysName,
+			targetName = dirRecord.targetName or sysName,
+			leaderName = leaderFull,
+			directiveName = def.name,
+			urgent = (def.kind == "WAR"),
+			dominantBloc = (def.axis == "fuel" or def.axis == "ind") and "MINERS" or ((def.axis == "defense") and "MILITARY" or "FRONTIER"),
+			emotion = (def.kind == "WAR") and "ANXIETY" or "DEFAULT",
+		}, randS)
+		emitPoliticalArticle({
+			id = "pol_dir_start_" .. dirRecord.uid,
+			category = "POLITICS",
+			tier = fData.isMajor and "MAJOR" or "REGIONAL",
+			factionName = factionName,
+			leaderName = leaderFull,
+			headline = composed.headline,
+			system = sysName,
+			systemPath = sysPath,
+			timestamp = now,
+			bureau = composed.bureau,
+			summary = composed.summary,
+			body = composed.body,
+			urgent = (def.kind == "WAR"),
+		})
+	else
+		emitPoliticalArticle({
+			id = "pol_dir_start_" .. dirRecord.uid,
+			category = "POLITICS",
+			tier = fData.isMajor and "MAJOR" or "REGIONAL",
+			factionName = factionName,
+			leaderName = leaderFull,
+			headline = string.format("EXECUTIVE DIRECTIVE: %s LAUNCHES %s", string.upper(factionName), string.upper(def.name)),
+			system = sysName,
+			systemPath = sysPath,
+			timestamp = now,
+			bureau = "InterCast Political Desk",
+			summary = string.format("%s authorized %s.", leaderFull, def.name),
+			body = string.format("%s in %s is now underway. %s", def.name, factionName, def.summary),
+			urgent = (def.kind == "WAR"),
+		})
+	end
 
 	return { ok = (dirRecord.status ~= "FAILED" and dirRecord.status ~= "BLOCKED"), directive = dirRecord }
 end
@@ -2660,6 +2911,9 @@ function PoliticsEngine.KillLeader(factionName, cause, opts, now)
 	emitPoliticalArticle({
 		id = string.format("pol_kill_%s_%d", factionName, math.floor(now)),
 		category = "POLITICS",
+		tier = fData.isMajor and "MAJOR" or "REGIONAL",
+		factionName = factionName,
+		leaderName = newName,
 		headline = string.format("CRISIS IN %s: %s REMOVED (%s); %s ASSUMES OFFICE",
 			string.upper(factionName), string.upper(oldName), string.upper(tostring(cause or "SUCCESSION")), string.upper(newName)),
 		system = factionName,
@@ -2711,6 +2965,8 @@ function PoliticsEngine.OnOfficialAssassinated(factionName, officialId, tier, ki
 	emitPoliticalArticle({
 		id = string.format("pol_assass_%s_%d", factionName, math.floor(now)),
 		category = "POLITICS",
+		tier = fData.isMajor and "MAJOR" or "REGIONAL",
+		factionName = factionName,
 		headline = string.format("POLITICAL ASSASSINATION IN %s: SENIOR OFFICIAL KILLED", string.upper(factionName)),
 		system = factionName,
 		timestamp = now,
@@ -2966,6 +3222,8 @@ function PoliticsEngine.LobbyGoverningBody(factionName, axis, amount, isDarkMone
 			emitPoliticalArticle({
 				id = string.format("pol_darklob_%s_%d", factionName, math.floor(now)),
 				category = "POLITICS",
+				tier = fData.isMajor and "MAJOR" or "REGIONAL",
+				factionName = factionName,
 				headline = string.format("DARK-MONEY SCANDAL: %s LOBBYING LEAK ROCKS %s", string.upper(axis), string.upper(factionName)),
 				system = factionName,
 				timestamp = now,
@@ -3301,6 +3559,74 @@ function PoliticsEngine.GetAllFactionSummaries()
 	return out
 end
 
+-- Return live faction/leader context for InterCastWriter (zero C++ GetStarSystem calls)
+function PoliticsEngine.GetWireStoryContext(rand, now, preferMinor)
+	now = now or (Game and Game.time) or state.lastSimulationTime or 0
+	ensureInitialized(now)
+	local pool = {}
+	for fName, fData in pairs(state.factions) do
+		if fData and fData.leader then
+			if preferMinor == true then
+				if not fData.isMajor then table.insert(pool, fName) end
+			elseif preferMinor == false then
+				if fData.isMajor then table.insert(pool, fName) end
+			else
+				table.insert(pool, fName)
+			end
+		end
+	end
+	if #pool == 0 then
+		for fName, fData in pairs(state.factions) do
+			if fData and fData.leader then table.insert(pool, fName) end
+		end
+	end
+	if #pool == 0 then return nil end
+	table.sort(pool)
+	local fName = pool[(rand and rand.Integer) and rand:Integer(1, #pool) or math.random(1, #pool)]
+	local fData = state.factions[fName]
+	local sysName, sysPath = getFactionSystemAnchor(fData)
+	local op = fData.homeworldKey and PoliticsEngine.GetSystemOpinion(fData.homeworldKey, now, nil, fData.homeworldMeta) or {
+		reportedApproval = 60,
+		unrestRisk = 20,
+		topIssue = "civil",
+		dominantBloc = "URBAN",
+		fearMasked = false,
+	}
+	local issueMap = { fuel = "propellant prices", food = "food and water costs", ind = "industrial bottlenecks", civil = "public security and taxes" }
+	local emotion = "DEFAULT"
+	if (op.unrestRisk or 0) >= 55 or (fData.scandalPenalty or 0) >= 20 then
+		emotion = "ANGER"
+	elseif (op.unrestRisk or 0) >= 35 or (fData.scandalPenalty or 0) >= 10 then
+		emotion = "DISTRUST"
+	elseif (op.reportedApproval or 60) >= 72 then
+		emotion = "RELIEF"
+	end
+	local leaderFull = PoliticalNames.GetFullTitleName(fData.leader, fData.govModel, fData.isMajor and "MAJOR_EXEC" or "MINOR_GOV")
+	local localRep = nil
+	if fData.homeworldKey then
+		local off = PoliticsEngine.GetLocalOfficial(fData.homeworldKey, 1, "PORT_DIRECTOR", now)
+		if off then localRep = off.fullTitleName end
+	end
+	return {
+		factionName = fName,
+		isMajor = fData.isMajor == true,
+		parentFaction = fData.parentFaction,
+		govModel = fData.govModel,
+		leaderName = leaderFull,
+		rulingPartyName = PoliticsModel.GetPartyDef(fData.govModel, fData.rulingPartyId).name,
+		systemName = sysName,
+		systemPath = sysPath,
+		dominantBloc = op.dominantBloc or "URBAN",
+		topIssue = op.topIssue or "civil",
+		issueLabel = issueMap[op.topIssue or "civil"] or "cost of living",
+		emotion = emotion,
+		fearMasked = op.fearMasked == true,
+		reportedApproval = op.reportedApproval or 60,
+		localOfficialName = localRep,
+		tier = fData.isMajor and "MAJOR" or "REGIONAL",
+	}
+end
+
 function PoliticsEngine.GetUpcomingEvents(limit)
 	local now = (Game and Game.time) or state.lastSimulationTime or 0
 	ensureInitialized(now)
@@ -3478,6 +3804,7 @@ Event.Register("onGameEnd", function()
 	catchupPending = false
 	lastParallelSliceClock = 0
 	nextPollWireAt = 0
+	nextRegionalWireAt = 0
 	nextSweepAt = 0
 	nextInstPulseAt = 0
 	nextWarlordWireAt = 0
