@@ -520,7 +520,9 @@ local function drawMacroGalacticDossier()
 					if geo.borderTensions and #geo.borderTensions > 0 then
 						local tnParts = {}
 						for _, tn in ipairs(geo.borderTensions) do
-							table.insert(tnParts, string.format("%s (%d%%)", tn.faction, tn.tension))
+							local tVal = tonumber(tn.tension) or 0
+							local tTier = (tVal >= 75 and "Brink") or (tVal >= 50 and "High") or "Elevated"
+							table.insert(tnParts, string.format("%s (%s)", tn.faction, tTier))
 						end
 						ui.textWrapped("Border Tension: " .. table.concat(tnParts, ", "))
 					end
@@ -547,12 +549,21 @@ local function drawMacroGalacticDossier()
 					end
 					ui.textWrapped(string.format("  Institution: %s", pol.institutionalSummary or pol.rulingPartyName or "Council"))
 					ui.textWrapped(string.format("  Mandate: %s", pol.activeMandateName or "Stability"))
-					ui.textWrapped(string.format("  Approval: %d%% | Unrest: %s", pol.reportedApproval or 50, pol.unrestLabel or "Calm"))
+					ui.textWrapped("  " .. (pol.publicConfidenceLine or "Confidence: Stable"))
+					if pol.civicClimate then
+						ui.textWrapped("  " .. pol.civicClimate)
+					end
+					if pol.pilotLaw and pol.pilotLaw.compactLine then
+						ui.textWrapped("  Law: " .. pol.pilotLaw.compactLine)
+					end
+					if pol.activePledgeSummary then
+						ui.textWrapped("  Active Pledge: " .. pol.activePledgeSummary)
+					end
 					if pol.nextEventDays then
 						ui.textWrapped(string.format("  %s: %d days", pol.nextEventLabel or "Next Cycle", pol.nextEventDays))
 					end
 					if pol.activeDirectiveSummary then
-						ui.textWrapped(string.format("  Directive: %s", pol.activeDirectiveSummary))
+						ui.textWrapped(string.format("  Charter: %s", pol.activeDirectiveSummary))
 					end
 					if pol.ballotOpenDays then
 						ui.textColored(Color(115, 235, 145, 255), string.format("  Ballot Window: OPEN (%dd left)", pol.ballotOpenDays))
@@ -567,9 +578,10 @@ local function drawMacroGalacticDossier()
 					ui.textColored(Color(115, 225, 255, 255), "Active Expansion Projects:")
 					for _, proj in ipairs(exps) do
 						local tLabel = proj.isDistantOutpost and "Outpost" or (proj.tier == 3 and "Starport" or (proj.tier == 2 and "Mining" or "Outpost"))
+						local prog = tonumber(proj.progress) or 0
 						local stLabel = (proj.status == "CONVOY_TRANSIT")
-							and string.format("Convoy In Transit (%.0f%%)", proj.convoyProgress or 0)
-							or string.format("Staging %.0f%%", proj.progress or 0)
+							and "Builder Convoy En Route"
+							or ((prog >= 75 and "Final Pre-Launch Staging") or (prog >= 35 and "Depot Staging Underway") or "Early Staging & Survey")
 						ui.textWrapped(string.format("  • %s [%s]: %s (Depot: %s)", proj.targetName, tLabel, stLabel, proj.stagingSystemName))
 					end
 				end
@@ -731,45 +743,6 @@ local infoView = {
 			end)
 		end)
 
-		-- InterCast Crisis & Conflict Intel Dossier
-		local okInter, InterCast = pcall(require, 'modules.InterCast.InterCast')
-		if okInter and InterCast then
-			local sysArticles = {}
-			local allArticles = InterCast.GetArticles("ALL")
-			if allArticles then
-				for _, art in ipairs(allArticles) do
-					if art.system and string.lower(art.system) == string.lower(system.name) then
-						table.insert(sysArticles, art)
-					end
-				end
-			end
-			if #sysArticles > 0 then
-				local topArt = sysArticles[1]
-				local catCol = colors.alertYellow
-				if topArt.category == "FRONTLINE" then
-					catCol = Color(255, 65, 65, 255)
-				elseif topArt.category == "FRONTIER" then
-					catCol = Color(80, 235, 165, 255)
-				elseif topArt.category == "HUMANITARIAN" then
-					catCol = Color(55, 220, 255, 255)
-				elseif topArt.category == "MARKET" then
-					catCol = Color(255, 185, 30, 255)
-				elseif topArt.category == "POLITICS" then
-					catCol = Color(215, 90, 255, 255)
-				end
-
-				ui.separatorText("INTERCAST CRISIS DISPATCH")
-				ui.withFont(pionillium.details, function()
-					if topArt.urgent then
-						ui.textColored(Color(255, 50, 50, 255), "⚠ FLASH ADVISORY: ACTIVE HAZARD ZONE")
-					end
-					ui.textColored(catCol, string.format("[%s INTEL]  %s", topArt.category, topArt.date))
-					ui.textWrapped(topArt.headline)
-					ui.textColored(Color(190, 190, 190, 225), topArt.summary)
-				end)
-			end
-		end
-
 		ui.separatorText(lui.SYSTEM_INFORMATION)
 
 		ui.withFont(pionillium.details, function()
@@ -787,17 +760,26 @@ local infoView = {
 				if okPE and PoliticsEngine then
 					local pol = PoliticsEngine.GetFactionDossierSummary and PoliticsEngine.GetFactionDossierSummary(system.faction.name)
 					if pol then
-						local nextTxt = pol.nextEventDays and string.format(" | %s: %dd", pol.nextEventLabel or "Next", pol.nextEventDays) or ""
-						textIcon(icons.comms, "Faction Governance")
+						textIcon(icons.comms, "Pilot Governance Brief")
 						ui.textWrapped(string.format("%s (%s)", pol.leaderFullName or "Vacant", pol.govLabel or "Unknown"))
-						ui.textWrapped(string.format("  Mandate: %s | Approval: %d%% (%s)%s",
-							pol.activeMandateName or "Stability", pol.reportedApproval or 50, pol.unrestLabel or "Calm", nextTxt))
+						if pol.publicConfidenceLine then
+							ui.textWrapped("  " .. pol.publicConfidenceLine)
+						end
+						if pol.pilotLaw and pol.pilotLaw.compactLine then
+							ui.textWrapped("  Law: " .. pol.pilotLaw.compactLine)
+						end
+						if pol.activePledgeSummary then
+							ui.textWrapped("  Pledge: " .. pol.activePledgeSummary)
+						end
+						if pol.ballotOpenDays then
+							ui.textColored(Color(115, 235, 145, 255), string.format("  Early Ballot: OPEN (%dd left)", pol.ballotOpenDays))
+						end
 					end
 					if PoliticsEngine.GetLocalOfficial then
 						local rep = PoliticsEngine.GetLocalOfficial(path:SystemOnly(), 0, "SYSTEM_REP")
 						if rep then
 							textIcon(icons.info, "System Representative")
-							ui.textWrapped(string.format("System Official: %s (Pop %d%%)", rep.fullTitleName, rep.popularity or 50))
+							ui.textWrapped("System Official: " .. rep.fullTitleName)
 						end
 					end
 				end

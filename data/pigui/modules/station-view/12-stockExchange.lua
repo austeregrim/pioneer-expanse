@@ -881,7 +881,9 @@ local function drawStockExchange()
 				ui.separator()
 
 				if selectedLocal.crisisNote then
-					ui.textColored(colors.alertYellow, "CRISIS IMPACT ALERT: " .. selectedLocal.crisisNote)
+					ui.withStyleColors({ Text = colors.alertYellow }, function()
+						ui.textWrapped("ANALYST MARKET NOTE: " .. selectedLocal.crisisNote)
+					end)
 				end
 
 				-- Header Price & 24h Stats Row
@@ -894,13 +896,13 @@ local function drawStockExchange()
 				if StockExchange.GetLocalActivityDriver and selectedLocal.system and selectedLocal.parent then
 					local act = StockExchange.GetLocalActivityDriver(selectedLocal.system, selectedLocal.parent)
 					if act then
-						local parts = {}
-						if (act.npc or 0) > 0 then table.insert(parts, string.format("NPC %d", act.npc)) end
-						if (act.player or 0) > 0 then table.insert(parts, string.format("Player %d", act.player)) end
-						if (act.fleet or 0) > 0 then table.insert(parts, string.format("Fleet %d", act.fleet)) end
-						if (act.kills or 0) > 0 then table.insert(parts, string.format("Sec %d", act.kills)) end
-						local srcStr = #parts > 0 and (" [" .. table.concat(parts, ", ") .. "]") or ""
-						ui.textColored(colors.econProfit, string.format("Local Activity: %+.2f%%/day (%dt volume%s)", act.driftPct or 0, act.tons or 0, srcStr))
+						local d = tonumber(act.driftPct) or 0
+						local momentumLabel = (d >= 0.25 and "Strong buying momentum")
+							or (d > 0.03 and "Positive regional volume")
+							or (d <= -0.25 and "Heavy selling pressure")
+							or (d < -0.03 and "Soft regional demand")
+							or "Steady local trading"
+						ui.textColored(colors.econProfit, string.format("Regional Desk: %s (%dt recent freight volume)", momentumLabel, math.floor(act.tons or 0)))
 					end
 				end
 
@@ -1067,7 +1069,9 @@ local function drawStockExchange()
 				ui.separator()
 
 				if stock and stock.crisisNote then
-					ui.textColored(colors.alertYellow, "CRISIS IMPACT ALERT: " .. stock.crisisNote)
+					ui.withStyleColors({ Text = colors.alertYellow }, function()
+						ui.textWrapped("ANALYST MARKET NOTE: " .. stock.crisisNote)
+					end)
 				end
 
 				-- Header Price & 24h Stats Row
