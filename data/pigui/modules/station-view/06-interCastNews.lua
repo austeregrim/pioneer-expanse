@@ -34,6 +34,10 @@ local commsChildFlags = ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders' }
 local selectedCategory = "ALL"
 local selectedTier = "ALL" -- "ALL" | "MAJOR" | "REGIONAL"
 local selectedWireFaction = "ALL"
+local selectedThreadId = nil
+local selectedThreadTitle = nil
+local selectedTrendId = nil
+local selectedTrendName = nil
 local selectedDate = "ALL"
 local selectedArticleId = nil
 local searchText = ""
@@ -220,8 +224,9 @@ local newsTable = Table.New("NewsDispatchTable", false, {
 				or { Button = Color(25, 30, 42, 160), Text = not isRead and colors.uiPrimaryLight or Color(90, 105, 125, 160) }
 
 			ui.withStyleColors(flagBtnStyle, function()
-				if ui.button(flagBtnText .. "##flg" .. art.id, Vector2(22, 20)) then
-					InterCast.ToggleFlagged(art.id)
+				local artId = tostring(art.id or key)
+				if ui.button(flagBtnText .. "##flg" .. artId, Vector2(22, 20)) then
+					if art.id then InterCast.ToggleFlagged(art.id) end
 				end
 			end)
 			if ui.isItemHovered() then
@@ -366,6 +371,10 @@ local function renderFilterBar()
 					selectedTier = tDef.id
 					if tDef.id == "ALL" then
 						selectedWireFaction = "ALL"
+						selectedThreadId = nil
+						selectedThreadTitle = nil
+						selectedTrendId = nil
+						selectedTrendName = nil
 						selectedDate = "ALL"
 					end
 					selectedArticleId = nil
@@ -392,6 +401,7 @@ local function renderFilterBar()
 			end
 
 			local hasAnyFilter = (selectedCategory ~= "ALL") or (selectedTier ~= "ALL") or (selectedWireFaction ~= "ALL")
+				or (selectedThreadId ~= nil) or (selectedTrendId ~= nil)
 				or (selectedDate ~= "ALL") or (searchText and searchText ~= "")
 			if hasAnyFilter then
 				ui.sameLine(nil, 6)
@@ -399,6 +409,10 @@ local function renderFilterBar()
 					selectedCategory = "ALL"
 					selectedTier = "ALL"
 					selectedWireFaction = "ALL"
+					selectedThreadId = nil
+					selectedThreadTitle = nil
+					selectedTrendId = nil
+					selectedTrendName = nil
 					selectedDate = "ALL"
 					searchText = ""
 					selectedArticleId = nil
@@ -406,6 +420,30 @@ local function renderFilterBar()
 				end
 			end
 		end)
+
+		if selectedThreadId or selectedTrendId then
+			ui.withFont(pionillium.details, function()
+				if selectedThreadId then
+					ui.textColored(colors.uiPrimaryLight, "THREAD: " .. (selectedThreadTitle or selectedThreadId))
+					ui.sameLine(nil, 6)
+					if ui.button("x##clearThreadFilt", Vector2(0, 0), ui.theme.buttonColors.default) then
+						selectedThreadId = nil
+						selectedThreadTitle = nil
+						newsTable.scrollReset = true
+					end
+				end
+				if selectedTrendId then
+					if selectedThreadId then ui.sameLine(nil, 10) end
+					ui.textColored(colors.alertYellow, "MEGA-TREND: " .. (selectedTrendName or selectedTrendId))
+					ui.sameLine(nil, 6)
+					if ui.button("x##clearTrendFilt", Vector2(0, 0), ui.theme.buttonColors.default) then
+						selectedTrendId = nil
+						selectedTrendName = nil
+						newsTable.scrollReset = true
+					end
+				end
+			end)
+		end
 
 		-- Row 3: Transmission Date Navigator Bar
 		local uniqueDates = InterCast.GetUniqueDates()
@@ -687,6 +725,8 @@ local function drawWireDispatchesView()
 		local allArticles = InterCast.GetArticles(selectedCategory == "FLAGGED" and "ALL" or selectedCategory, {
 			tier = selectedTier,
 			faction = (selectedWireFaction ~= "ALL") and selectedWireFaction or nil,
+			threadId = selectedThreadId,
+			trendId = selectedTrendId,
 		})
 		local filteredArticles = {}
 		local query = searchText and string.lower(searchText) or ""
@@ -846,11 +886,26 @@ local function drawWireDispatchesView()
 					ui.withFont(pionillium.details, function()
 						local dtHdr = activeArticle.date .. (activeArticle.timeStr and (" " .. activeArticle.timeStr) or "")
 						ui.textColored(colors.fontDim, string.format("TRANSMISSION DATE: %s   |   ORIGIN: %s", dtHdr, formatSystemWithDistance(activeArticle)))
-						ui.textColored(colors.fontDim, string.format("REPORTING BUREAU: %s   |   WIRE: %s",
-							activeArticle.bureau, (activeArticle.tier == "REGIONAL") and "REGIONAL & LOCAL" or "FRONT PAGE"))
+						if activeArticle.isIndependent then
+							ui.textColored(Color(145, 225, 200, 235), string.format("INDEPENDENT DISPATCH: %s (%s)   |   WIRE: %s",
+								activeArticle.agencyName or activeArticle.byline or "Freelance Correspondent",
+								activeArticle.agencyStation or activeArticle.system or "Subspace",
+								(activeArticle.tier == "REGIONAL") and "REGIONAL & LOCAL" or "FRONT PAGE"))
+						else
+							ui.textColored(colors.fontDim, string.format("PUBLISHED BY: %s   |   WIRE: %s",
+								activeArticle.bureau or activeArticle.agencyName or "InterCast Wire",
+								(activeArticle.tier == "REGIONAL") and "REGIONAL & LOCAL" or "FRONT PAGE"))
+						end
+						if activeArticle.byline then
+							ui.textColored(colors.fontDim, "BY " .. string.upper(activeArticle.byline))
+						end
+						if activeArticle.isIndependent and activeArticle.normalBeat then
+							ui.textColored(Color(145, 225, 200, 215), "Independent Contributor — Usually covers " .. activeArticle.normalBeat)
+						end
 
 						local navPath = resolveArticleSystemPath(activeArticle)
 						local hasChips = (navPath ~= nil) or (activeArticle.factionName and activeArticle.factionName ~= "") or (activeArticle.leaderName and activeArticle.leaderName ~= "")
+							or (activeArticle.threadId ~= nil) or (activeArticle.trendId ~= nil)
 						if hasChips then
 							ui.spacing()
 							if navPath then
@@ -881,6 +936,22 @@ local function drawWireDispatchesView()
 							if activeArticle.leaderName and activeArticle.leaderName ~= "" then
 								if ui.button("Figure: " .. activeArticle.leaderName .. "##ldrChipBtn", Vector2(0, 0), ui.theme.buttonColors.default) then
 									searchText = activeArticle.leaderName
+									newsTable.scrollReset = true
+								end
+								ui.sameLine(nil, 6)
+							end
+							if activeArticle.threadId and activeArticle.threadId ~= "" then
+								if ui.button("Thread: " .. (activeArticle.threadTitle or activeArticle.threadId) .. "##thrChipBtn", Vector2(0, 0), ui.theme.buttonColors.default) then
+									selectedThreadId = activeArticle.threadId
+									selectedThreadTitle = activeArticle.threadTitle
+									newsTable.scrollReset = true
+								end
+								ui.sameLine(nil, 6)
+							end
+							if activeArticle.trendId and activeArticle.trendId ~= "" then
+								if ui.button("Trend: " .. (activeArticle.trendName or activeArticle.trendId) .. "##trdChipBtn", Vector2(0, 0), ui.theme.buttonColors.default) then
+									selectedTrendId = activeArticle.trendId
+									selectedTrendName = activeArticle.trendName
 									newsTable.scrollReset = true
 								end
 							end
@@ -1020,6 +1091,28 @@ local function drawWireDispatchesView()
 								if not hasAny and not fx.crisis then
 									ui.textColored(colors.fontDim, "No mechanical modifiers (atmospheric wire dispatch).")
 								end
+							end)
+						end
+					end
+
+					if activeArticle.threadId and InterCast.GetThreadArticles then
+						local threadArts = InterCast.GetThreadArticles(activeArticle.threadId)
+						if threadArts and #threadArts >= 2 then
+							ui.spacing()
+							ui.child("StoryThreadBox", Vector2(textWidth, 0), nil, ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders', 'AutoResizeY' }, function()
+								ui.textColored(colors.uiPrimaryLight, "EARLIER & RELATED COVERAGE IN THIS STORY:")
+								ui.separator()
+								ui.withFont(pionillium.details, function()
+									for bIdx, bArt in ipairs(threadArts) do
+										local isCur = (bArt.id == activeArticle.id)
+										local tag = isCur and " (Reading)" or ""
+										local outlet = bArt.agencyName or bArt.bureau or "InterCast"
+										local rowTxt = string.format("%d. [%s] [%s] %s%s##thrBeat_%s", bIdx, bArt.date or "?", outlet, bArt.headline or "Dispatch", tag, tostring(bArt.id or bIdx))
+										if ui.selectable(rowTxt, isCur) and not isCur then
+											selectedArticleId = bArt.id
+										end
+									end
+								end)
 							end)
 						end
 					end

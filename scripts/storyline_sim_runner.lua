@@ -108,6 +108,7 @@ local GameMock = {
 package.preload['Game'] = function() return GameMock end
 
 local InterCast       = require 'modules.InterCast.InterCast'
+local FastNewsArcs    = require 'FastNewsArcs'
 local InterCastWriter = require 'InterCastWriter'
 local PoliticsEngine  = require 'modules.MacroGalaxy.PoliticsEngine'
 
@@ -151,6 +152,17 @@ InterCast.AddArticle = function(art)
 			leaderName = art.leaderName,
 			system = art.system or "Galactic Capital",
 			bureau = art.bureau or "InterCast Wire",
+			editorialBadge = art.editorialBadge,
+			editorialVoice = art.editorialVoice,
+			byline = art.byline,
+			isIndependent = art.isIndependent == true,
+			normalBeat = art.normalBeat,
+			stanceLabel = art.stanceLabel,
+			threadId = art.threadId,
+			threadTitle = art.threadTitle,
+			beatIndex = art.beatIndex,
+			trendId = art.trendId,
+			trendName = art.trendName,
 			headline = art.headline or "",
 			summary = art.summary or "",
 			body = art.body or "",
@@ -182,6 +194,7 @@ for step = 1, totalSteps do
 	end
 
 	PoliticsEngine.OnMacroTick(stepDays, {}, curT, {})
+	FastNewsArcs.AdvanceTo(curT)
 	if step % 2 == 0 then
 		InterCast.UpdateWireToTime(curT, 4)
 	end
@@ -340,6 +353,67 @@ if mode == "wire" or mode == "both" then
 		addLine("_No wire articles matched the filter._")
 	end
 	addLine("")
+end
+
+-- Section C: Fast-Turnover Micro-Arcs & Anti-Repetition Audit (Plan N M5)
+if mode == "arcs" or mode == "both" then
+	local fSnap = FastNewsArcs.GetDebugSnapshot()
+	addLine("---")
+	addLine("## Section C — Fast-Turnover Micro-Arcs & Thematic Mega-Trends")
+	addLine("")
+	addLine("### Active Thematic Mega-Trends")
+	for _, tr in ipairs(fSnap.trends or {}) do
+		addLine(string.format("- **%s** (`%dd` left) — %s", tr.name, tr.daysLeft or 0, tr.summary or ""))
+	end
+	addLine("")
+
+	local byThread = {}
+	local thrOrder = {}
+	for _, item in ipairs(traceLog) do
+		if item.threadId then
+			if not byThread[item.threadId] then
+				byThread[item.threadId] = { title = item.threadTitle or item.threadId, trend = item.trendName, items = {} }
+				table.insert(thrOrder, item.threadId)
+			end
+			table.insert(byThread[item.threadId].items, item)
+		end
+	end
+
+	local prevArch, backToBackArch = nil, 0
+	local archSeen, indieCount, multiPerspThreads = {}, 0, 0
+	for _, a in ipairs(fSnap.completedArcs or {}) do
+		if prevArch and prevArch == a.archetypeId then backToBackArch = backToBackArch + 1 end
+		prevArch = a.archetypeId
+		if a.archetypeId then archSeen[a.archetypeId] = true end
+	end
+	for _, item in ipairs(traceLog) do
+		if item.isIndependent then indieCount = indieCount + 1 end
+	end
+	for _, tid in ipairs(thrOrder) do
+		if #byThread[tid].items >= 3 then multiPerspThreads = multiPerspThreads + 1 end
+	end
+	local uniqueArchCount = 0
+	for _ in pairs(archSeen) do uniqueArchCount = uniqueArchCount + 1 end
+
+	addLine(string.format("- **Fast Micro-Arc Threads Captured**: `%d` (`%d` Multi-Perspective) | **Unique Archetypes Completed**: `%d` | **Independent Journalist Scoops**: `%d` | **Back-to-Back Archetype Repeats**: `%d`",
+		#thrOrder, multiPerspThreads, uniqueArchCount, indieCount, backToBackArch))
+	addLine("")
+
+	local shownThr = 0
+	for _, tid in ipairs(thrOrder) do
+		shownThr = shownThr + 1
+		if shownThr > 8 then break end
+		local grp = byThread[tid]
+		addLine(string.format("### Thread: %s%s", grp.title, grp.trend and (" *(Mega-Trend: " .. grp.trend .. ")*") or ""))
+		for _, art in ipairs(grp.items) do
+			local stStr = art.stanceLabel and (" " .. art.stanceLabel) or ""
+			local beatStr = (art.isIndependent and art.normalBeat) and (" *(Beat: " .. art.normalBeat .. ")*") or ""
+			addLine(string.format("- **Beat %s** (`%s`) %s%s **%s** — *%s*%s",
+				tostring(art.beatIndex or "Reply"), art.date, art.editorialBadge or "[WIRE]", stStr, art.headline, art.bureau, beatStr))
+			addLine(string.format("  > %s", art.summary))
+		end
+		addLine("")
+	end
 end
 
 local outputText = table.concat(lines, "\n")

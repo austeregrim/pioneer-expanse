@@ -1,7 +1,7 @@
 # Plan N: Living Politics, Journalism & Galactic Map Overlays
 
 **Document Version**: 1.1  
-**Status**: M1–M4 Completed; M5 Planned (Fast-Turnover News Cycles & Thematic Mega-Trends)  
+**Status**: Completed (Milestones 1–5)  
 **Priority Tier**: Plan N (Living Geopolitics, Zero-Meta Journalism & Multi-Lens Galactic Map — builds on Plans J, K, M, InterCast, TaxAuthority, Economy & SectorMap)  
 **Parent Roadmap**: [`01_EXPANSE_LONG_TERM_ROADMAP.md`](./01_EXPANSE_LONG_TERM_ROADMAP.md)  
 

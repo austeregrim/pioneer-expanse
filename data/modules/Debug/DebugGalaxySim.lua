@@ -782,6 +782,46 @@ local function drawDebugGalaxySim()
 			end
 		end
 	end
+
+	-- Plan N M5: Fast-Turnover Micro-Arcs & Thematic Mega-Trends
+	local okFna, FastNewsArcs = pcall(require, 'FastNewsArcs')
+	if okFna and FastNewsArcs and FastNewsArcs.GetDebugSnapshot then
+		local snap = FastNewsArcs.GetDebugSnapshot()
+		if ui.collapsingHeader(string.format("Fast News Micro-Arcs & Thematic Mega-Trends (%d Trends | %d Active Arcs)###DbgFastArcs", #(snap.trends or {}), #(snap.arcs or {})), { "DefaultOpen" }) then
+			ui.textColored(colors.alertYellow, "Active Multi-Month Thematic Mega-Trends:")
+			for _, tr in ipairs(snap.trends or {}) do
+				local cList = {}
+				for k, v in pairs(tr.commodities or {}) do
+					table.insert(cList, string.format("%s %.2fx", k, v))
+				end
+				ui.textWrapped(string.format("  • %s (%dd left) | Corps: %s | Commodities: %s",
+					tr.name, tr.daysLeft or 0, table.concat(tr.corps or {}, ", "), table.concat(cList, ", ")))
+			end
+			ui.spacing()
+			ui.textColored(colors.uiPrimaryLight, string.format("Active Fast Micro-Arcs (%d | Completed: %d):", #(snap.arcs or {}), snap.completedCount or 0))
+			for _, a in ipairs(snap.arcs or {}) do
+				local remD = math.max(0, math.floor(((a.nextBeatAt or 0) - (Game.time or 0)) / 86400 + 0.5))
+				ui.textWrapped(string.format("  • [%s] %s | Beat %d/%d (Next: %dd) | Twist: %s | Trend: %s",
+					a.archetypeId or "?", a.threadTitle or a.id, a.beat or 1, a.maxBeats or 4, remD, a.twistId or "?", a.trendName or "Standalone"))
+			end
+			drawButtonGrid({
+				{
+					label = "Spawn Fast Micro-Arc",
+					minW = 165,
+					onClick = function()
+						FastNewsArcs.DebugSpawnMicroArc(Game.time or 0)
+					end
+				},
+				{
+					label = "Step First Active Arc",
+					minW = 165,
+					onClick = function()
+						FastNewsArcs.DebugForceStepArc(nil, Game.time or 0)
+					end
+				},
+			})
+		end
+	end
 end
 
 debugView.registerTab("debug-galaxy-sim", {

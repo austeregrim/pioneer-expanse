@@ -27,9 +27,9 @@ local InterCast = {}
 ---@field urgent boolean
 ---@field effects table?
 
-local MAX_ARTICLES = 600
-local MAX_MAJOR_ARTICLES = 240
-local MAX_REGIONAL_ARTICLES = 360
+local MAX_ARTICLES = 900
+local MAX_MAJOR_ARTICLES = 360
+local MAX_REGIONAL_ARTICLES = 540
 local WIRE_MIN_STEP_SEC = 1800  -- 30 game min (~1.5/hr avg)
 local WIRE_MAX_STEP_SEC = 3600  -- 60 game min
 local WIRE_CATCHUP_WINDOW_SEC = 43200 -- Cap backfill to latest 12 game hours
@@ -52,7 +52,27 @@ local cachedStockExchange = false
 local cachedLoopProfiler = false
 local cachedPoliticsEngine = false
 local cachedInterCastWriter = false
+local cachedFastNewsArcs = false
+local cachedInterCastVoices = false
+local spawningPerspectives = false
+local lastPerspectiveAtByFac = {}
 local lastWireWallClock = 0
+
+local function getInterCastVoices()
+	if cachedInterCastVoices == false then
+		local ok, mod = pcall(require, 'InterCastVoices')
+		cachedInterCastVoices = ok and mod or nil
+	end
+	return cachedInterCastVoices
+end
+
+local function getFastNewsArcs()
+	if cachedFastNewsArcs == false then
+		local ok, mod = pcall(require, 'FastNewsArcs')
+		cachedFastNewsArcs = ok and mod or nil
+	end
+	return cachedFastNewsArcs
+end
 
 local function getPoliticsEngine()
 	if cachedPoliticsEngine == false then
@@ -1153,6 +1173,10 @@ function InterCast.UpdateWireToTime(curTime, maxBatch)
 	local profT = lp and lp.Begin()
 
 	isUpdatingWire = true
+	local fna = getFastNewsArcs()
+	if fna and fna.AdvanceTo then
+		pcall(fna.AdvanceTo, curTime)
+	end
 	-- Never backfill years of discarded stories on huge time jumps: jump to the latest 2h window
 	if (curTime - lastWireGenTime) > WIRE_CATCHUP_WINDOW_SEC then
 		lastWireGenTime = curTime - WIRE_CATCHUP_WINDOW_SEC
@@ -1269,12 +1293,16 @@ function InterCast.GetArticles(categoryFilter, opts)
 	local tierFilter = opts and opts.tier or "ALL"
 	local factionFilter = opts and opts.faction or nil
 	local leaderFilter = opts and opts.leader or nil
+	local threadFilter = opts and opts.threadId or nil
+	local trendFilter = opts and opts.trendId or nil
 	local hasCat = categoryFilter and categoryFilter ~= "ALL"
 	local hasTier = tierFilter and tierFilter ~= "ALL"
 	local hasFac = factionFilter and factionFilter ~= "" and factionFilter ~= "ALL"
 	local hasLdr = leaderFilter and leaderFilter ~= ""
+	local hasThr = threadFilter and threadFilter ~= ""
+	local hasTrd = trendFilter and trendFilter ~= ""
 
-	if not hasCat and not hasTier and not hasFac and not hasLdr then
+	if not hasCat and not hasTier and not hasFac and not hasLdr and not hasThr and not hasTrd then
 		return articles
 	end
 
@@ -1285,11 +1313,27 @@ function InterCast.GetArticles(categoryFilter, opts)
 		if ok and hasTier and (art.tier or "MAJOR") ~= tierFilter then ok = false end
 		if ok and hasFac and art.factionName ~= factionFilter then ok = false end
 		if ok and hasLdr and art.leaderName ~= leaderFilter then ok = false end
+		if ok and hasThr and art.threadId ~= threadFilter then ok = false end
+		if ok and hasTrd and art.trendId ~= trendFilter then ok = false end
 		if ok then
 			table.insert(filtered, art)
 		end
 	end
 	return filtered
+end
+
+function InterCast.GetThreadArticles(threadId)
+	local out = {}
+	if not threadId or threadId == "" then return out end
+	for _, art in ipairs(articles) do
+		if art.threadId == threadId then
+			table.insert(out, art)
+		end
+	end
+	table.sort(out, function(a, b)
+		return (a.timestamp or 0) < (b.timestamp or 0)
+	end)
+	return out
 end
 
 function InterCast.GetFilterOptions()
@@ -1390,12 +1434,38 @@ end
 function InterCast.AddArticle(art)
 	if not art then return end
 	art.timestamp = art.timestamp or (Game.time or 0)
+	if not art.id or art.id == "" then
+		wireSeqCounter = (wireSeqCounter or 0) + 1
+		art.id = string.format("ic_art_%d_%d", math.floor(art.timestamp), wireSeqCounter)
+	end
 	art.date = InterCast.NormalizeDate(art.date, art.timestamp)
 	art.timeStr = art.timeStr or InterCast.FormatTime(art.timestamp)
 	art.tier = (art.tier == "REGIONAL") and "REGIONAL" or "MAJOR"
 	art.isAmbient = (art.isAmbient == true)
 	if type(art.systemPath) == "table" and art.systemPath.x ~= nil then
 		art.systemPath = toSystemPath(art.systemPath)
+	end
+
+	local rng = Engine and Engine.rand or nil
+	local voices = getInterCastVoices()
+	if voices and voices.EnrichArticleOutlet then
+		pcall(voices.EnrichArticleOutlet, art, rng)
+	end
+
+	local shouldSpawnPersp = false
+	if (not spawningPerspectives) and voices and voices.BuildOpposingPerspectives
+		and (not art.isAmbient) and (not art.isPerspectiveReply) and (not art.skipPerspectives) then
+		local idStr = tostring(art.id or "")
+		local headStr = tostring(art.headline or "")
+		local isGraceNotice = (idStr:find("^pol_grace_") ~= nil) or (headStr:find("^POLICY GRACE NOTICE") ~= nil)
+		if not isGraceNotice then
+			local pKey = tostring(art.threadId or art.factionName or art.system or "GALAXY")
+			local prevT = lastPerspectiveAtByFac[pKey] or -100000
+			if (art.timestamp - prevT) >= 43200 then
+				lastPerspectiveAtByFac[pKey] = art.timestamp
+				shouldSpawnPersp = true
+			end
+		end
 	end
 
 	-- Insert in descending chronological order (newest timestamp first)
@@ -1406,6 +1476,17 @@ function InterCast.AddArticle(art)
 	end
 	table.insert(articles, insIdx, art)
 	trimArticles(art.id)
+
+	if shouldSpawnPersp then
+		spawningPerspectives = true
+		local okP, replies = pcall(voices.BuildOpposingPerspectives, art, rng)
+		if okP and type(replies) == "table" then
+			for _, rep in ipairs(replies) do
+				InterCast.AddArticle(rep)
+			end
+		end
+		spawningPerspectives = false
+	end
 end
 
 function InterCast.IsRead(artId)
@@ -1577,11 +1658,16 @@ Event.Register("onGameEnd", function()
 	readArticles = {}
 	flaggedArticles = {}
 	currentHeadlineIndex = 1
+	local fna = getFastNewsArcs()
+	if fna and fna.Reset then fna.Reset() end
+	spawningPerspectives = false
+	lastPerspectiveAtByFac = {}
 end)
 
 Event.Register("onEnterSystem", onEnterSystem)
 
 local function serialize()
+	local fna = getFastNewsArcs()
 	return {
 		articles = articles,
 		currentIndex = currentHeadlineIndex,
@@ -1590,14 +1676,23 @@ local function serialize()
 		lastWireGenTime = lastWireGenTime,
 		nextWireAt = nextWireAt,
 		wireSeqCounter = wireSeqCounter,
+		fastArcsState = fna and fna.Serialize and fna.Serialize() or nil,
 	}
 end
 
 local function unserialize(data)
+	local fna = getFastNewsArcs()
+	if fna and fna.Unserialize and data and data.fastArcsState then
+		fna.Unserialize(data.fastArcsState)
+	end
 	if data and data.articles and #data.articles > 0 then
 		articles = data.articles
-		for _, art in ipairs(articles) do
+		for idx, art in ipairs(articles) do
 			art.timestamp = art.timestamp or (Game.time or 0)
+			if not art.id or art.id == "" then
+				art.id = string.format("ic_mig_%d_%d", math.floor(art.timestamp), idx)
+			end
+			art.stanceLabel = nil
 			art.date = InterCast.NormalizeDate(art.date, art.timestamp)
 			art.timeStr = art.timeStr or InterCast.FormatTime(art.timestamp)
 			art.tier = (art.tier == "REGIONAL") and "REGIONAL" or "MAJOR"
