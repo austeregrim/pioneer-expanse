@@ -719,7 +719,7 @@ function MacroGalaxyEngine.GetCommodityEffectsForCrisis(crisis)
 				patterns = { "MACHINERY", "COMPUTER", "ROBOT", "CONSUMER", "PLASTIC" },
 				buyMult = tariffMult,
 				sellMult = 1.0 / tariffMult,
-				note = string.format("CUSTOMS TARIFF: +%.0f%% Import Buy Surcharge / -%.0f%% Sell Margin", (tariffMult - 1.0) * 100, (1.0 - 1.0 / tariffMult) * 100),
+				note = string.format("Customs tariffs adding ~%.0f%% to import buy prices (sell margins ~%.0f%% lower)", (tariffMult - 1.0) * 100, (1.0 - 1.0 / tariffMult) * 100),
 			}
 		}
 	elseif cType == "BLOCKADE" then
@@ -730,7 +730,7 @@ function MacroGalaxyEngine.GetCommodityEffectsForCrisis(crisis)
 				patterns = { "WEAPON", "MEDICINE", "GRAIN", "MEAT", "AIR", "FUEL" },
 				buyMult = mult,
 				sellMult = mult,
-				note = string.format("BLOCKADE SHORTAGE: +%.0f%% Runner Relief Premium", (mult - 1.0) * 100),
+				note = string.format("Blockade shortages pushing relief cargo ~%.0f%% above normal", (mult - 1.0) * 100),
 			}
 		}
 	elseif cType == "SUPPLY_GLUT" then
@@ -741,7 +741,7 @@ function MacroGalaxyEngine.GetCommodityEffectsForCrisis(crisis)
 				patterns = { "ORE", "METAL", "ALLOY", "MINERAL" },
 				buyMult = mult,
 				sellMult = mult,
-				note = isRes and "INVENTORY REBALANCE: -15% Residual Overhang" or "SUPPLY OVERHANG: -55% Smelting Glut Spot Crash",
+				note = isRes and "Warehouse metal surplus easing (~15% below normal spot prices)" or "Heavy smelting oversupply depressing ore & alloy spot prices (~55% below normal)",
 			}
 		}
 	elseif cType == "OUTBREAK" then
@@ -752,7 +752,7 @@ function MacroGalaxyEngine.GetCommodityEffectsForCrisis(crisis)
 				patterns = { "MEDICINE", "AIR", "WATER" },
 				buyMult = mult,
 				sellMult = mult,
-				note = isRes and "POST-EPIDEMIC COOLING: -20% Medical Stockpile Surfeit" or string.format("OUTBREAK EPIDEMIC: +%.0f%% Vaccine & Medical Premium", (mult - 1.0) * 100),
+				note = isRes and "Post-outbreak medical stockpile surplus (~20% below normal prices)" or string.format("Emergency medical & water demand (~%.0f%% above normal)", (mult - 1.0) * 100),
 			}
 		}
 	elseif cType == "FAMINE" then
@@ -763,7 +763,7 @@ function MacroGalaxyEngine.GetCommodityEffectsForCrisis(crisis)
 				patterns = { "GRAIN", "MEAT", "FRUIT", "FERTILIZER", "ANIMAL" },
 				buyMult = mult,
 				sellMult = mult,
-				note = isRes and "RELIEF STABILIZING: -15% Grain Reserve Normalization" or string.format("FAMINE RELIEF: +%.0f%% Emergency Caloric Subsidy", (mult - 1.0) * 100),
+				note = isRes and "Emergency food reserves easing (~15% below normal prices)" or string.format("Severe food shortages pushing staple prices ~%.0f%% above normal", (mult - 1.0) * 100),
 			}
 		}
 	elseif cType == "MINERAL_RUSH" then
@@ -774,7 +774,7 @@ function MacroGalaxyEngine.GetCommodityEffectsForCrisis(crisis)
 				patterns = { "MINING_MACHINERY", "PRECIOUS_METALS" },
 				buyMult = mult,
 				sellMult = mult,
-				note = isRes and "VEINS DEPLETED: -30% Speculation Retraction" or string.format("MINERAL RUSH: +%.0f%% Extraction Speculation Surge", (mult - 1.0) * 100),
+				note = isRes and "Mining boom fading as local veins thin (~30% below normal)" or string.format("Prospecting boom lifting equipment & precious metals ~%.0f%%", (mult - 1.0) * 100),
 			}
 		}
 	elseif cType == "LABOR_STRIKE" then
@@ -784,7 +784,7 @@ function MacroGalaxyEngine.GetCommodityEffectsForCrisis(crisis)
 				patterns = { "INDUSTRIAL_MACHINERY", "CONSUMER", "ALLOY" },
 				buyMult = 1.18,
 				sellMult = 1.18,
-				note = "DOCKWORKERS STRIKE: +18% Port Throughput Bottleneck",
+				note = "Dockworker slowdowns adding ~18% port handling premium",
 			}
 		}
 	elseif cType == "INDUSTRIAL_DISASTER" then
@@ -794,7 +794,7 @@ function MacroGalaxyEngine.GetCommodityEffectsForCrisis(crisis)
 				patterns = { "HYDROGEN", "OXYGEN", "INDUSTRIAL_MACHINERY" },
 				buyMult = isRes and 1.10 or 1.45,
 				sellMult = isRes and 1.10 or 1.45,
-				note = isRes and "RECERTIFICATION RECOVERY: +10% Supply Tightness" or "REFINERY CORE BREACH: +45% Propellant & Parts Shortage",
+				note = isRes and "Refinery restarts keeping fuel & parts ~10% above normal" or "Refinery breach causing ~45% propellant & industrial parts premium",
 			}
 		}
 	elseif cType == "PIRATE_RAID" then
@@ -804,7 +804,7 @@ function MacroGalaxyEngine.GetCommodityEffectsForCrisis(crisis)
 				patterns = { "WEAPON", "CONSUMER", "ALLOY" },
 				buyMult = isRes and 1.05 or 1.35,
 				sellMult = isRes and 1.05 or 1.35,
-				note = isRes and "LANES REOPENING: +5% Residual Transit Premium" or "CORSAIR RAIDS: +35% Escort & Replacement Parts Premium",
+				note = isRes and "Shipping lanes reopening (~5% lingering transit premium)" or "Corsair raids pushing defense & repair cargo ~35% above normal",
 			}
 		}
 	elseif cType == "PEACE_SUMMIT" then
@@ -814,14 +814,14 @@ function MacroGalaxyEngine.GetCommodityEffectsForCrisis(crisis)
 				patterns = { "CONSUMER", "COMPUTER" },
 				buyMult = isRes and 1.10 or 1.28,
 				sellMult = isRes and 1.10 or 1.28,
-				note = isRes and "POST-SUMMIT COMMERCE: +10% Trade Dividend" or "PEACE ACCORD BOOM: +28% Civil Commerce Demand",
+				note = isRes and "Post-accord trade uptick (~10% above normal)" or "Peace accord boosting civil commerce (~28% above normal)",
 			},
 			{
 				label = "Weapons",
 				patterns = { "WEAPON" },
 				buyMult = isRes and 0.90 or 0.75,
 				sellMult = isRes and 0.90 or 0.75,
-				note = isRes and "DEMOBILIZATION: -10% Arms Surplus" or "DISARMAMENT ACCORD: -25% Ordnance Surplus",
+				note = isRes and "Regional demobilization easing ordnance prices (~10% below normal)" or "Disarmament accord creating arms surplus (~25% below normal)",
 			}
 		}
 	elseif cType == "FUEL_SHORTAGE" then
@@ -832,7 +832,7 @@ function MacroGalaxyEngine.GetCommodityEffectsForCrisis(crisis)
 				patterns = { "HYDROGEN", "OXYGEN", "FUEL", "WATER" },
 				buyMult = mult,
 				sellMult = mult,
-				note = isRes and "DEPOT RECOVERY: +10% Residual Propellant Tightness" or string.format("PROPELLANT RATIONING: +%.0f%% Fuel & Oxidizer Premium", (mult - 1.0) * 100),
+				note = isRes and "Propellant depots refilling (~10% lingering tightness)" or string.format("Propellant rationing pushing fuel & oxidizer ~%.0f%% above normal", (mult - 1.0) * 100),
 			}
 		}
 	elseif cType == "SOLAR_STORM" then
@@ -843,7 +843,7 @@ function MacroGalaxyEngine.GetCommodityEffectsForCrisis(crisis)
 				patterns = { "COMPUTER", "ROBOT", "MEDICINE", "AIR" },
 				buyMult = mult,
 				sellMult = mult,
-				note = isRes and "GRID RECOVERY: +8% Relay Replacement Demand" or string.format("GEOMAGNETIC BLACKOUT: +%.0f%% Avionics & Rad-Med Premium", (mult - 1.0) * 100),
+				note = isRes and "Relay repairs keeping electronics ~8% above normal" or string.format("Solar flare damage pushing avionics & rad-meds ~%.0f%% above normal", (mult - 1.0) * 100),
 			}
 		}
 	elseif cType == "TECH_BOOM" then
@@ -854,7 +854,7 @@ function MacroGalaxyEngine.GetCommodityEffectsForCrisis(crisis)
 				patterns = { "COMPUTER", "ROBOT", "MACHINERY", "PRECIOUS_METALS" },
 				buyMult = mult,
 				sellMult = mult,
-				note = isRes and "SECTOR MATURATION: -10% Fab Capacity Normalization" or string.format("INNOVATION SURGE: +%.0f%% High-Tech Fab Demand", (mult - 1.0) * 100),
+				note = isRes and "Fab capacity catching up with demand (~10% below normal)" or string.format("High-tech investment surge lifting fab goods ~%.0f%%", (mult - 1.0) * 100),
 			}
 		}
 	elseif cType == "FINANCIAL_CRASH" then
@@ -864,14 +864,14 @@ function MacroGalaxyEngine.GetCommodityEffectsForCrisis(crisis)
 				patterns = { "CONSUMER", "ROBOT", "MACHINERY" },
 				buyMult = isRes and 0.90 or 0.65,
 				sellMult = isRes and 0.90 or 0.65,
-				note = isRes and "CREDIT STABILIZING: -10% Residual Demand Drag" or "LIQUIDITY CRUNCH: -35% Capital & Luxury Demand Slump",
+				note = isRes and "Credit markets stabilizing (~10% sluggish demand)" or "Liquidity crunch depressing industrial & consumer demand (~35% below normal)",
 			},
 			{
 				label = "Precious Metals",
 				patterns = { "PRECIOUS_METALS" },
 				buyMult = isRes and 1.05 or 1.30,
 				sellMult = isRes and 1.05 or 1.30,
-				note = isRes and "SAFE-HAVEN COOLING: +5% Bullion Hold" or "FLIGHT TO SAFETY: +30% Precious Metals Bullion Premium",
+				note = isRes and "Safe-haven bullion demand easing (~5% above normal)" or "Investors flocking to bullion (~30% precious metals premium)",
 			}
 		}
 	elseif cType == "REFUGEE_INFLUX" then
@@ -882,7 +882,7 @@ function MacroGalaxyEngine.GetCommodityEffectsForCrisis(crisis)
 				patterns = { "GRAIN", "MEAT", "FRUIT", "WATER", "AIR", "MEDICINE" },
 				buyMult = mult,
 				sellMult = mult,
-				note = isRes and "RESETTLEMENT EASING: +5% Habitat Provisioning" or string.format("HABITAT OVERCROWDING: +%.0f%% Relief Provisions Premium", (mult - 1.0) * 100),
+				note = isRes and "Resettlement camps stabilizing (~5% elevated provisioning demand)" or string.format("Habitat crowding pushing food, water & medical supplies ~%.0f%% higher", (mult - 1.0) * 100),
 			}
 		}
 	elseif cType == "CYBER_WARFARE" then
@@ -893,7 +893,7 @@ function MacroGalaxyEngine.GetCommodityEffectsForCrisis(crisis)
 				patterns = { "COMPUTER", "ROBOT" },
 				buyMult = mult,
 				sellMult = mult,
-				note = isRes and "NETWORK HARDENING: +8% Clean Hardware Demand" or string.format("CYBER DISRUPTION: +%.0f%% Air-Gapped Hardware Premium", (mult - 1.0) * 100),
+				note = isRes and "Network hardening keeping clean hardware ~8% above normal" or string.format("Cyber attacks pushing air-gapped hardware ~%.0f%% above normal", (mult - 1.0) * 100),
 			}
 		}
 	elseif cType == "SMUGGLING_CRACKDOWN" then
@@ -904,7 +904,7 @@ function MacroGalaxyEngine.GetCommodityEffectsForCrisis(crisis)
 				patterns = { "NARCOTIC", "LIQUOR", "WEAPON", "SLAVE" },
 				buyMult = mult,
 				sellMult = mult,
-				note = isRes and "POST-DRAGNET SCARCITY: +15% Black-Market Residual" or string.format("CUSTOMS DRAGNET: +%.0f%% Contraband Scarcity Premium", (mult - 1.0) * 100),
+				note = isRes and "Tightened port audits keeping restricted goods ~15% higher" or string.format("Customs dragnet creating ~%.0f%% scarcity on restricted goods", (mult - 1.0) * 100),
 			}
 		}
 	elseif cType == "PROXY_SKIRMISH" then
@@ -915,7 +915,7 @@ function MacroGalaxyEngine.GetCommodityEffectsForCrisis(crisis)
 				patterns = { "WEAPON", "FUEL", "ALLOY", "MEDICINE" },
 				buyMult = mult,
 				sellMult = mult,
-				note = isRes and "POST-SKIRMISH REPAIRS: +8% Hull & Munition Restock" or string.format("PROXY CLASH: +%.0f%% Ordnance & Hull Repair Premium", (mult - 1.0) * 100),
+				note = isRes and "Post-skirmish fleet repairs keeping hull & munition parts ~8% higher" or string.format("Border clashes lifting ordnance, fuel & repair parts ~%.0f%%", (mult - 1.0) * 100),
 			}
 		}
 	end
@@ -988,25 +988,29 @@ function MacroGalaxyEngine.GetPiracyEffectForCrisis(crisis)
 	if not crisis then return nil end
 	local base = nil
 	if crisis.type == "INSURGENCY" then
-		base = { threatDeltaPct = 6.0, note = "Insurgent Raiding Activity (+6% effective lawlessness / interdiction risk)" }
+		base = { threatDeltaPct = 6.0, note = "Flight Warning: Insurgent raiding reported along outer shipping lanes." }
 	elseif crisis.type == "BLOCKADE" then
-		base = { threatDeltaPct = 6.0, note = "Contested Exclusion Zone (+6% interdiction & hostile patrol risk)" }
+		base = { threatDeltaPct = 6.0, note = "Naval Advisory: Contested orbital exclusion zone; expect aggressive patrol stops." }
 	elseif crisis.type == "PIRATE_RAID" then
-		base = { threatDeltaPct = 8.0, note = "Active Pirate Cartel Raids (+8% interdiction & hostile patrol risk)" }
+		base = { threatDeltaPct = 8.0, note = "Security Alert: Heavy pirate cartel raiding reported across transit corridors." }
 	elseif crisis.type == "PROXY_SKIRMISH" then
-		base = { threatDeltaPct = 7.0, note = "Privateer Mercenary Raids (+7% interdiction & hostile patrol risk)" }
+		base = { threatDeltaPct = 7.0, note = "Flight Warning: Privateer wings active along contested hyperlanes." }
 	elseif crisis.type == "CYBER_WARFARE" then
-		base = { threatDeltaPct = 5.0, note = "Degraded Sensor Telemetry (+5% interdiction & hostile patrol risk)" }
+		base = { threatDeltaPct = 5.0, note = "Navigational Advisory: Sensor interference increasing ambush risk in-system." }
 	elseif crisis.type == "FINANCIAL_CRASH" then
-		base = { threatDeltaPct = 4.0, note = "Economic Desperation Piracy (+4% interdiction & hostile patrol risk)" }
+		base = { threatDeltaPct = 4.0, note = "Security Notice: Opportunistic piracy elevated amid regional downturn." }
 	elseif crisis.type == "SMUGGLING_CRACKDOWN" then
-		base = { threatDeltaPct = 4.0, note = "Aggressive Customs & Syndicate Skirmishes (+4% interdiction risk)" }
+		base = { threatDeltaPct = 4.0, note = "Port Advisory: Heightened customs interdictions and syndicate clashes." }
 	end
 	if not base then return nil end
 	local mod = crisis.factionName and MacroGalaxyEngine.GetRegionalCampaignModifier(crisis.factionName) or nil
 	if mod and (mod.piracyDeltaPct or 0) ~= 0 then
 		base.threatDeltaPct = math.max(0.0, base.threatDeltaPct + mod.piracyDeltaPct)
-		base.note = string.format("%s [%s campaign: %+.0f%%]", base.note, mod.outcome, mod.piracyDeltaPct)
+		if mod.piracyDeltaPct < 0 then
+			base.note = base.note .. " Allied patrol sweeps are helping contain threats."
+		else
+			base.note = base.note .. " Stretched local garrisons have widened patrol gaps."
+		end
 	end
 	return base
 end
@@ -1925,7 +1929,7 @@ local function concludeCampaign(camp)
 		headline = string.format("EXHAUSTION ARMISTICE: %s ENDS IN STALEMATE", string.upper(camp.name))
 		summary = string.format("%s and %s signed a 90-day exhaustion ceasefire (War Score %.0f%%).",
 			camp.factionName, camp.opponentFaction, score)
-		body = string.format("With both sides at 100%% war exhaustion across %s, %s and %s agreed to a mandatory 90-day armistice along existing borders.",
+		body = string.format("With depleted fleets and stretched supply lines across %s, %s and %s agreed to a 90-day armistice along existing borders.",
 			table.concat(camp.systems or {}, ", "), camp.factionName, camp.opponentFaction)
 	elseif outcome == "VICTORY" then
 		headline = string.format("CAMPAIGN VICTORY: %s SECURES %s", string.upper(camp.factionName), string.upper(camp.name))
@@ -4227,7 +4231,7 @@ function MacroGalaxyEngine.ApplyWarSurge(factionName, campaignId, now)
 				date = formatCurrentDate(now),
 				bureau = string.format("InterCast %s Defense Desk", factionName),
 				summary = string.format("%s leadership ordered an emergency War Surge, overriding standard armistice thresholds (+90d ceiling).", factionName),
-				body = string.format("Commanders in %s have been authorized to press offensive operations despite mounting war exhaustion, backed by emergency war levies.", camp.name),
+				body = string.format("Commanders in %s have been authorized to press offensive operations despite mounting war fatigue, backed by emergency war levies.", camp.name),
 				urgent = true,
 			})
 			return { ok = true, campaignId = camp.id, campaignName = camp.name }

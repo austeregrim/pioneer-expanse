@@ -3666,6 +3666,133 @@ function PoliticsEngine.LobbyGoverningBody(factionName, axis, amount, isDarkMone
 	return true, string.format("%s lobbying on '%s' registered with %s.", isDarkMoney and "Covert" or "Registered", axis, factionName), false
 end
 
+local function formatPublicConfidence(govModel, reportedApproval, fearMasked)
+	local app = math.floor((reportedApproval or 55) + 0.5)
+	if govModel == "FEDERAL_REPUBLIC" or govModel == "PARLIAMENTARY" then
+		return string.format("Public Approval Poll: %d%%", app), string.format("Poll %d%%", app)
+	elseif govModel == "CORPORATE" then
+		return string.format("Shareholder Sentiment: %d%%", app), string.format("Board %d%%", app)
+	elseif govModel == "MILITARY_JUNTA" then
+		local msg = (app >= 75) and "State Confidence Bulletin: Overwhelming Backing" or "State Confidence Bulletin: Stable Compliance"
+		return msg, "State Media"
+	elseif govModel == "MONARCHY" then
+		local msg = (app >= 70) and "Royal Court Bulletin: Broad Public Acclaim" or "Royal Court Bulletin: Steady Loyalty"
+		return msg, "Court Bulletin"
+	elseif govModel == "TECHNOCRACY" then
+		local idx = math.max(72, math.min(98, app))
+		return string.format("Planning Directorate Index: %d%% Compliance", idx), "State Index"
+	elseif govModel == "WARLORD" then
+		return "No Public Polling", "No Polling"
+	end
+	return string.format("Public Confidence: %d%%", app), string.format("%d%%", app)
+end
+
+local function formatPublicCivicClimate(strain, op, govModel)
+	strain = strain or {}
+	op = op or {}
+	local axes = {
+		{ k = "fuel", v = tonumber(strain.fuel) or 20 },
+		{ k = "food", v = tonumber(strain.food) or 20 },
+		{ k = "ind",  v = tonumber(strain.ind)  or 20 },
+		{ k = "civil", v = tonumber(strain.civil) or 20 },
+	}
+	table.sort(axes, function(a, b) return a.v > b.v end)
+	local top = axes[1]
+	local line = "Regional markets and port logistics remain broadly stable."
+	if top.v >= 70 then
+		if top.k == "fuel" then
+			line = "Severe propellant shortages are straining regional depots and berth schedules."
+		elseif top.k == "food" then
+			line = "Acute food and water supply pressures are reported across outer habitats."
+		elseif top.k == "ind" then
+			line = "Heavy industrial bottlenecks are slowing yard throughput and freight corridors."
+		else
+			line = "Widespread dockside protests and civic agitation are disrupting commercial districts."
+		end
+	elseif top.v >= 45 then
+		if top.k == "fuel" then
+			line = "Fuel reserves are reported tight across regional starport depots."
+		elseif top.k == "food" then
+			line = "Agricultural and water imports face noticeable cost pressure."
+		elseif top.k == "ind" then
+			line = "Manufacturing and freight corridors are operating under noticeable strain."
+		else
+			line = "Heightened civic debate and labor restlessness are reported near major ports."
+		end
+	end
+	if op.fearMasked and (govModel == "MILITARY_JUNTA" or govModel == "MONARCHY") then
+		line = line .. " Official bulletins report calm, while independent haulers note heightened port patrols."
+	end
+	return line
+end
+
+local function formatArcStageBadge(arc)
+	if not arc then return "" end
+	local st = arc.stage or "PLEDGED"
+	local br = arc.branch or "INIT"
+	if st == "PLEDGED" then
+		return "Announced"
+	elseif st == "ENACTED" then
+		return (br == "COMPROMISED") and "Compromise Enacted" or "Enacted"
+	elseif st == "MID_TERM_FRICTION" then
+		if br == "SUPPLY_RELIEF" then return "Gaining Momentum" end
+		if br == "WHISTLEBLOWER_LEAK" then return "Under Scrutiny" end
+		return "Facing Pushback"
+	elseif st == "RESOLVED" then
+		if br == "FULFILLED" then return "Delivered" end
+		if br == "REPEALED" then return "Repealed" end
+		if br == "BLOCKED" then return "Blocked" end
+		return "Stalled"
+	end
+	return st
+end
+
+local function buildPilotLawSummary(fData, now)
+	local ap = (fData and fData.activePolicy) or {}
+	local taxPct = (ap.taxDelta or 0) * 100
+	local dockMult = ap.dockingFeeMult or 1.0
+	local bountyMult = ap.bountyMult or 1.0
+	local contrabandMode = ap.contrabandMode or "NORMAL"
+
+	local commList = {}
+	local function addComm(label, mult)
+		if mult and math.abs(mult - 1.0) >= 0.03 then
+			local pct = math.floor((mult - 1.0) * 100 + 0.5)
+			local tag = (pct < 0) and "Subsidy" or "Levy"
+			table.insert(commList, string.format("%s %+d%% (%s)", label, pct, tag))
+		end
+	end
+	addComm("Fuel", ap.fuelPriceMult)
+	addComm("Food/Water", ap.foodPriceMult)
+	addComm("Industrial", ap.indPriceMult)
+	addComm("Medical", ap.medPriceMult)
+
+	local parts = {}
+	if math.abs(taxPct) >= 0.1 then
+		table.insert(parts, string.format("Tax %+.1f%%", taxPct))
+	end
+	if math.abs(dockMult - 1.0) >= 0.05 then
+		table.insert(parts, string.format("Docking %.1fx", dockMult))
+	end
+	if math.abs(bountyMult - 1.0) >= 0.05 then
+		local bpct = math.floor((bountyMult - 1.0) * 100 + 0.5)
+		table.insert(parts, string.format("Bounties %+d%%", bpct))
+	end
+	if contrabandMode ~= "NORMAL" then
+		table.insert(parts, "Customs: " .. contrabandMode)
+	end
+	local compactLine = (#parts > 0) and table.concat(parts, " | ") or "Standard Tariffs & Port Fees"
+
+	return {
+		taxDeltaPct = taxPct,
+		dockingFeeMult = dockMult,
+		bountyMult = bountyMult,
+		contrabandMode = contrabandMode,
+		commodityPolicies = commList,
+		compactLine = compactLine,
+	}
+end
+
 -- M5: Rich UI snapshot (strictly hides hiddenMotive, integrity, and tiebreaker internals)
 function PoliticsEngine.GetFactionFullStatus(factionName, sysOrPath)
 	if not factionName or factionName == "" or factionName == "Independent" or factionName == "No faction" then
@@ -3704,6 +3831,12 @@ function PoliticsEngine.GetFactionFullStatus(factionName, sysOrPath)
 	local op = targetSys and PoliticsEngine.GetSystemOpinion(targetSys, now, nil, fData.homeworldMeta) or {
 		reportedApproval = 65, unrestRisk = 15, topIssue = "civil", blocs = {},
 	}
+	local fullConf, _ = formatPublicConfidence(fData.govModel, op.reportedApproval or 65, op.fearMasked)
+	local civicClimate = formatPublicCivicClimate(strain, op, fData.govModel)
+	local pilotLaw = buildPilotLawSummary(fData, now)
+	local arcs = PoliticsEngine.GetActiveStoryArcs(factionName)
+	local oppWatch = PoliticsEngine.GetOppositionWatch(factionName, now)
+	local rivals = PoliticsEngine.GetFactionRivals(factionName)
 
 	local activeElec = nil
 	if fData.activeElection and (fData.activeElection.closesAt or 0) > now then
@@ -3772,12 +3905,15 @@ function PoliticsEngine.GetFactionFullStatus(factionName, sysOrPath)
 		isMajor = fData.isMajor == true,
 		parentFaction = fData.parentFaction,
 		summary = summary,
-		strengths = tInfo.strengths or {},
-		flaw = tInfo.flaw,
 		seats = seatBreakdown,
 		inst = fData.inst,
 		directives = fData.directives,
-		reportCard = fData.reportCard,
+		activeArcs = arcs,
+		oppositionWatch = oppWatch,
+		rivals = rivals,
+		pilotLaw = pilotLaw,
+		publicConfidenceLine = fullConf,
+		civicClimate = civicClimate,
 		activePolicy = fData.activePolicy,
 		pendingPolicies = PoliticsEngine.GetPendingPolicies(factionName),
 		strain = strain,
@@ -3802,7 +3938,7 @@ function PoliticsEngine.OnCrisisResolved(crisis, now)
 	PoliticsEngine.ApplyOpinionShock(sysKey, 10, 0, now)
 end
 
--- M3a: Read-only dossier summary for map-sector-view.lua (strictly hides hiddenMotive/integrity)
+-- M3a: Read-only dossier summary for map-sector-view.lua (strictly hides hiddenMotive/integrity/meta)
 function PoliticsEngine.GetFactionDossierSummary(factionName)
 	if not factionName or factionName == "" or factionName == "Independent" or factionName == "No faction" then
 		return nil
@@ -3821,6 +3957,7 @@ function PoliticsEngine.GetFactionDossierSummary(factionName)
 	local partyDef = PoliticsModel.GetPartyDef(fData.govModel, fData.rulingPartyId)
 	local plat = PoliticsModel.PLATFORMS[fData.platformId or "ENERGY_SOVEREIGNTY"] or PoliticsModel.PLATFORMS.ENERGY_SOVEREIGNTY
 
+	local strain = fData.homeworldKey and PoliticsEngine.GetSystemStrain(fData.homeworldKey, now, fData.homeworldMeta) or { fuel = 20, food = 20, ind = 20, civil = 20 }
 	local op = fData.homeworldKey and PoliticsEngine.GetSystemOpinion(fData.homeworldKey, now, nil, fData.homeworldMeta) or {
 		reportedApproval = 65,
 		unrestRisk = 15,
@@ -3845,11 +3982,17 @@ function PoliticsEngine.GetFactionDossierSummary(factionName)
 	if fData.inst and fData.inst.seats and (fData.govModel == "FEDERAL_REPUBLIC" or fData.govModel == "PARLIAMENTARY") then
 		local rSeats = fData.inst.seats[fData.rulingPartyId] or 50
 		instSummary = string.format("%s (%d/100 %s)", partyDef.name, rSeats, fData.inst.gridlock and "Gridlock" or "Seats")
-	elseif fData.govModel == "MILITARY_JUNTA" and fData.inst and fData.inst.keys then
-		local avgK = math.floor((fData.inst.keys.military + fData.inst.keys.security + fData.inst.keys.economic) / 3 + 0.5)
-		instSummary = string.format("%s (Keys: %d%%)", partyDef.name, avgK)
-	elseif fData.govModel == "MONARCHY" and fData.inst then
-		instSummary = string.format("%s (Houses: %d%%)", partyDef.name, fData.inst.nobleLoyalty or 70)
+	elseif fData.govModel == "CORPORATE" and fData.inst and fData.inst.seats then
+		local rSeats = fData.inst.seats[fData.rulingPartyId] or 50
+		instSummary = string.format("%s (%d/100 Board Votes)", partyDef.name, rSeats)
+	elseif fData.govModel == "MILITARY_JUNTA" then
+		instSummary = string.format("%s (High Command Council)", partyDef.name)
+	elseif fData.govModel == "MONARCHY" then
+		instSummary = string.format("%s (Privy Council & Great Houses)", partyDef.name)
+	elseif fData.govModel == "TECHNOCRACY" then
+		instSummary = string.format("%s (Central Directorate)", partyDef.name)
+	elseif fData.govModel == "WARLORD" then
+		instSummary = string.format("%s (Command Syndicate)", partyDef.name)
 	end
 
 	local unrestLabel = "Calm"
@@ -3870,10 +4013,20 @@ function PoliticsEngine.GetFactionDossierSummary(factionName)
 			end
 		end
 	end
+	local activePledgeSummary = nil
+	local arcs = PoliticsEngine.GetActiveStoryArcs(factionName)
+	if arcs and arcs[1] then
+		activePledgeSummary = string.format("%s [%s]", arcs[1].promiseName or "Civic Initiative", formatArcStageBadge(arcs[1]))
+	end
+
 	local ballotOpenDays = nil
 	if fData.activeElection and (fData.activeElection.closesAt or 0) > now then
 		ballotOpenDays = math.max(1, math.ceil((fData.activeElection.closesAt - now) / SECONDS_PER_DAY))
 	end
+
+	local fullConf, shortConf = formatPublicConfidence(fData.govModel, op.reportedApproval or 55, op.fearMasked)
+	local civicClimate = formatPublicCivicClimate(strain, op, fData.govModel)
+	local pilotLaw = buildPilotLawSummary(fData, now)
 
 	return {
 		govModel = fData.govModel,
@@ -3885,6 +4038,11 @@ function PoliticsEngine.GetFactionDossierSummary(factionName)
 		institutionalSummary = instSummary,
 		activeMandateName = plat.name,
 		reportedApproval = op.reportedApproval,
+		publicConfidenceLine = fullConf,
+		publicConfidenceShort = shortConf,
+		civicClimate = civicClimate,
+		pilotLaw = pilotLaw,
+		activePledgeSummary = activePledgeSummary,
 		unrestLabel = unrestLabel,
 		nextEventLabel = nextLabel,
 		nextEventDays = nextDays,
@@ -3949,6 +4107,8 @@ function PoliticsEngine.GetAllFactionSummaries()
 				unrestLabel = "Restless"
 			end
 
+			local _, shortConf = formatPublicConfidence(fData.govModel, op.reportedApproval or 50, op.fearMasked)
+
 			table.insert(out, {
 				name = fName,
 				isMajor = fData.isMajor == true,
@@ -3963,6 +4123,7 @@ function PoliticsEngine.GetAllFactionSummaries()
 				institutionalSummary = instSummary,
 				activeMandateName = plat.name,
 				reportedApproval = op.reportedApproval or 50,
+				publicConfidenceShort = shortConf,
 				trueSentiment = op.trueSentiment or 50,
 				fearMasked = op.fearMasked == true,
 				unrestLabel = unrestLabel,
@@ -4120,7 +4281,14 @@ function PoliticsEngine.GetOppositionWatch(factionName)
 	local sa = getStoryArcs()
 	if not sa or not sa.BuildOppositionWatchBlurb then return nil end
 	local rand = PoliticalNames.NewRand("OPPWATCH:" .. factionName .. ":" .. tostring(math.floor(((Game and Game.time) or 0) / (7 * SECONDS_PER_DAY))))
-	return sa.BuildOppositionWatchBlurb(fData, fData.activeArcs, rand)
+	local blurb = sa.BuildOppositionWatchBlurb(fData, fData.activeArcs, rand)
+	if not blurb or blurb == "" then return nil end
+	local rival = fData.rivals and fData.rivals[1]
+	return {
+		rivalName = rival and rival.fullTitleName or nil,
+		rivalParty = rival and rival.partyName or nil,
+		blurb = blurb,
+	}
 end
 
 function PoliticsEngine.GetDebugFactionInspection(factionName, sysOrPath)
