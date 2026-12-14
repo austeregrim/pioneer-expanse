@@ -1,7 +1,7 @@
 # Plan N: Living Politics, Journalism & Galactic Map Overlays
 
-**Document Version**: 1.0  
-**Status**: Approved / Ready for Implementation (Milestones M1–M4)  
+**Document Version**: 1.1  
+**Status**: M1–M4 Completed; M5 Planned (Fast-Turnover News Cycles & Thematic Mega-Trends)  
 **Priority Tier**: Plan N (Living Geopolitics, Zero-Meta Journalism & Multi-Lens Galactic Map — builds on Plans J, K, M, InterCast, TaxAuthority, Economy & SectorMap)  
 **Parent Roadmap**: [`01_EXPANSE_LONG_TERM_ROADMAP.md`](./01_EXPANSE_LONG_TERM_ROADMAP.md)  
 
@@ -271,11 +271,57 @@ Remove all internal simulation numbers from player-facing UI (keeping them stric
 
 ---
 
-## 7. Phased Rollout & Verification Plan
+## 7. Milestone 5 — Fast-Turnover News Cycles, Thematic Mega-Trends & Anti-Repetition Story Engine
+
+### Target Files
+* [`data/libs/FastNewsArcs.lua`](../data/libs/FastNewsArcs.lua) *(New: Combinatorial Micro-Arc + Mega-Trend State Machine & Novelty Ledger)*
+* [`data/libs/InterCastWriter.lua`](../data/libs/InterCastWriter.lua) *(Extended with Mega-Trend & Micro-Arc Beat Composers + Causal Callbacks)*
+* [`data/modules/InterCast/InterCast.lua`](../data/modules/InterCast/InterCast.lua) *(Hooks FastNewsArcs into Wire Updates & Catch-up)*
+* [`data/modules/MacroGalaxy/PoliticsEngine.lua`](../data/modules/MacroGalaxy/PoliticsEngine.lua) *(Political Hearing / Scandal / Regulatory Ripples)*
+* [`data/modules/StockMarket/StockExchange.lua`](../data/modules/StockMarket/StockExchange.lua) *(Short-Term Megacorp Share & Sector Shock Ripples)*
+* [`data/modules/Debug/DebugGalaxySim.lua`](../data/modules/Debug/DebugGalaxySim.lua) *(Mega-Trend & Micro-Arc Inspector)*
+* [`scripts/storyline_sim.py`](../scripts/storyline_sim.py) *(14-Day & 60-Day Fast-Arc Repetition Audit)*
+
+### Problem Statement
+Promise arcs (`14–30` days per beat) and expansion projects (`~90` days) drive long-term strategic history, but normal `2–10` day hyperjump loops and day-to-day play also need snappy, real-world news cycles (`2–14` days) with surprising twists that connect back to multi-month sector trends — without feeling duplicative or repetitive.
+
+### 7.1 Nested Three-Tier Story Architecture
+1. **Thematic Mega-Trends (Multi-Month Super-Arcs, 2–3 Active Galaxy-Wide)**:
+   Long-horizon sector themes that color commodities, corporate valuations, and political hearings across multiple factions without spamming identical articles:
+   * *Autonomous Ship-Core AI Race* (Compute/Robotics demand, military vs. civic AI control hearings, corporate espionage & boardroom upheavals).
+   * *Silica & Compute Hardware Crunch* (RAM, storage, and avionics fab bottlenecks lifting Computers & Robotics prices across industrial hubs).
+   * *Helium & Propellant Refining Squeeze* (Fuel tightness, skimmer cartel pricing disputes, starport rationing politics).
+   * *Orbital Bio-Pharma Patent Wars* (Medicine pricing audits, black-market generics, habitat health outcry).
+   * *Automated Freight vs. Dockworker Guilds* (Autonomous hauler rollouts, port wildcat strikes, labor board hearings).
+   * *Deep-Range Transponder Privacy vs. Naval Surveillance* (Warrant-scanner expansion, smuggler pushback, civil-liberties challenges).
+2. **Fast-Turnover Micro-Arcs (2–14 Days, 3–5 Rapid Beats)**:
+   High-turnover, real-world style story arcs spanning just a few in-game days to two weeks, optionally anchored to an active Mega-Trend so disparate stories weave into a coherent galactic narrative:
+   * *Corporate Espionage & Boardroom Shake-Up* (e.g., spy/honeypot leak or whistleblower scandal → emergency CEO ouster → twist: atypical rehiring after shareholder revolt OR criminal indictment → congressional/directorate oversight hearing).
+   * *Supply-Chain / Fab Shock* (localized refinery/wafer incident → sudden spot-price spike on Computers/Robotics/Alloys → trader rush → emergency reserve release or tariff clash).
+   * *Military / Intelligence Disclosure* (classified autonomous-weapons or border-probe leak → rival power diplomatic protest → closed-door defense subcommittee hearing → admiral resignation or emergency defense bill).
+   * *Port / Labor Flashpoint* (wildcat dockside strike → port authority lockout threat → automated drone bypass OR wage compromise → cargo backlog clearing).
+   * *Courtroom / Regulatory Flashpoint* (controversial orbital safety/zoning/AI-liability ruling → public protest & rival politician grandstanding → appellate reversal or executive veto).
+   * *Frontier Discovery & Claim Dispute* (survey ship finds rich vein/derelict/biosignature → speculative stock & mining rush → minor-vs-parent jurisdiction clash → sovereign charter or quarantine).
+3. **Staggered Lived-In Micro-History**:
+   New games seed 3–4 micro-arcs already mid-cycle alongside active Mega-Trends so the wire feels immediately alive on Day 1.
+
+### 7.2 Anti-Repetition & Combinatorial Novelty Engine (`FastNewsArcs.lua`)
+* **Orthogonal Combinatorial Graph**: Compose each micro-arc from independent slots — **Parent Mega-Trend** × **Catalyst** × **Named Real Actor** (real `StockExchange` Megacorp/CEO, real `PoliticsEngine` Leader/Rival/Local Official, or persistent `PoliticalNames` Executive/Admiral/Judge) × **Mid-Arc Twist** (e.g., *atypical rehiring after revolt*, *leaked counter-memo implicating rival*, *emergency gag order*, *whistleblower seeks asylum*, *wildcat sympathy walkout*, *surprise congressional subpoena*) × **Resolution** — producing hundreds of distinct story shapes rather than repeating fixed mad-libs.
+* **Global Cooldown & Novelty Ledger**: Enforce per-archetype cooldowns (`45–60` days), per-twist cooldowns (`90` days), per-megacorp/actor cooldowns (`30` days), and phrase-block LRU deduplication in `InterCastWriter.lua`.
+* **Causal Continuity Callbacks**: Every beat explicitly references the prior beat's concrete event and the parent Mega-Trend (e.g., *"three days after the emergency board vote"*, *"as the months-long compute hardware squeeze deepens"*).
+
+### 7.3 Real Gameplay Ripples (Zero-Meta) & Tooling
+* Micro-arcs trigger authentic, temporary gameplay ripples: ISX megacorp share shocks (`StockExchange`), short-term local commodity price spikes (`MacroGalaxyEngine` / `Economy`), and political scandal/approval jolts (`PoliticsEngine`) — strictly zero-meta in prose and UI.
+* Expose active Mega-Trends and Fast Micro-Arcs in the `Ctrl+I` Debug screen (`DebugGalaxySim.lua`) and in the standalone CLI simulator (`scripts/storyline_sim.py` — supporting 14-day & 60-day fast-arc repetition audits).
+
+---
+
+## 8. Phased Rollout & Verification Plan
 
 | Milestone | Scope | Verification Criteria |
 | :--- | :--- | :--- |
-| **M1 — Two-Tier News & Zero-Meta Wire** | Tiered `MAJOR`/`REGIONAL` buffers (`MAX_ARTICLES = 600`), ambient eviction priority, time-accel throttling, chronological sorting, `systemPath` anchoring, zero-meta template audit, 5-beat mix, `Locate on Map` & Faction/Politician filter. | Accelerated `10000x` docked test (1–2 in-game years): verify political, frontline, and growth stories are never flushed by filler; grep/inspect wire output to confirm zero `war score %` / `tension %` / `staging %` / `strain` strings. |
-| **M2 — Promises, Trade-Offs & Minor Agency** | Promise catalog (`±15–25%` prices, `±2–4%` taxes, `0.5x–3x` docking fees, `+35–75%` bounties), multi-beat promise lifecycle, player-action influence hooks, minor faction rotating pulse + governance/ideology clash rules, recurring rivals + local officials. | Lua sim test + in-game docked fee/commodity/bounty verification confirming trade-offs apply after 7-day grace and player hauling/cartography/bounties tilt active promises. |
-| **M3 — Diegetic Governance UI & Opposition Watch** | Strip Strengths/Flaws/Report Card/Keys/Strain from `06-interCastNews.lua` & `map-sector-view.lua`; add Public Pledges, Posted Pilot Law, Authentic Confidence Framing, Opposition Watch, Press Clippings, and Concise Map Pilot Brief. | Visual inspection of `InterCast -> Political Status` and `SectorView` sidebar confirming zero raw meta-stats leak and no headlines appear in the map sidebar. |
-| **M4 — C++ `SectorMap` Overlays & Lens Bar** | `MapOverlayDot`, `MapOverlayArc`, `FactionTintOverride`, `m_neutralBubbleDimFactor`, `GetHoveredOverlayDot()`, `GetExpansionProspects()`, 8-lens Overlay Bar + stackable News Activity Dots. | `cmake --build build --target pioneer build-data -j 8` & `./build/unittest`; zoom sweep from `2 ly` to `1000+ ly` verifying wide-scale News dots, Frontlines, Intended Growth arcs, hover tooltips, and normal click selection. |
+| **M1 — Two-Tier News & Zero-Meta Wire** *(Completed)* | Tiered `MAJOR`/`REGIONAL` buffers (`MAX_ARTICLES = 600`), ambient eviction priority, time-accel throttling, chronological sorting, `systemPath` anchoring, zero-meta template audit, 5-beat mix, `Locate on Map` & Faction/Politician filter. | Accelerated `10000x` docked test (1–2 in-game years): verify political, frontline, and growth stories are never flushed by filler; grep/inspect wire output to confirm zero `war score %` / `tension %` / `staging %` / `strain` strings. |
+| **M2 — Promises, Trade-Offs & Minor Agency** *(Completed)* | Promise catalog (`±15–25%` prices, `±2–4%` taxes, `0.5x–3x` docking fees, `+35–75%` bounties), multi-beat promise lifecycle, player-action influence hooks, minor faction rotating pulse + governance/ideology clash rules, recurring rivals + local officials. | Lua sim test + in-game docked fee/commodity/bounty verification confirming trade-offs apply after 7-day grace and player hauling/cartography/bounties tilt active promises. |
+| **M3 — Diegetic Governance UI & Opposition Watch** *(Completed)* | Strip Strengths/Flaws/Report Card/Keys/Strain from `06-interCastNews.lua` & `map-sector-view.lua`; add Public Pledges, Posted Pilot Law, Authentic Confidence Framing, Opposition Watch, Press Clippings, and Concise Map Pilot Brief. | Visual inspection of `InterCast -> Political Status` and `SectorView` sidebar confirming zero raw meta-stats leak and no headlines appear in the map sidebar. |
+| **M4 — C++ `SectorMap` Overlays & Lens Bar** *(Completed)* | `MapOverlayDot`, `MapOverlayArc`, `FactionTintOverride`, `m_neutralBubbleDimFactor`, `GetHoveredOverlayDot()`, `GetExpansionProspects()`, 8-lens Left-Sidebar Panel, Lower-Right Legend & stackable News Activity Dots. | `cmake --build build --target pioneer build-data -j 8` & `./build/unittest`; zoom sweep from `2 ly` to `1000+ ly` verifying wide-scale News dots, Frontlines, Intended Growth arcs, hover tooltips, and normal click selection. |
+| **M5 — Fast-Turnover News & Mega-Trends** *(Planned)* | `FastNewsArcs.lua` combinatorial 2–14 day micro-arcs nested under multi-month Thematic Mega-Trends, global cooldown/novelty ledger, causal callbacks, ISX/market/scandal ripples, `Ctrl+I` & CLI simulator support. | 14-day and 60-day CLI simulator & Lua audits verifying rapid multi-beat turnover, 0 back-to-back archetype/twist repeats, 0 forbidden meta strings, and clean `./build/unittest`. |
