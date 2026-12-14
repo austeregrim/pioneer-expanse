@@ -109,6 +109,86 @@ void LuaObject<SectorMap>::RegisterClass()
 			}
 			return 0;
 		})
+		.AddFunction("ClearOverlayDots", [](lua_State *, SectorMap *sm) -> int {
+			sm->ClearOverlayDots();
+			return 0;
+		})
+		.AddFunction("AddOverlayDot", [](lua_State *l, SectorMap *sm) -> int {
+			const SystemPath *path = LuaObject<SystemPath>::CheckFromLua(2);
+			std::string sysName = luaL_optstring(l, 3, "");
+			Uint8 r = static_cast<Uint8>(std::clamp(luaL_optnumber(l, 4, 1.0) * 255.0, 0.0, 255.0));
+			Uint8 g = static_cast<Uint8>(std::clamp(luaL_optnumber(l, 5, 1.0) * 255.0, 0.0, 255.0));
+			Uint8 b = static_cast<Uint8>(std::clamp(luaL_optnumber(l, 6, 1.0) * 255.0, 0.0, 255.0));
+			float radius = static_cast<float>(luaL_optnumber(l, 7, 5.5));
+			bool pulse = lua_toboolean(l, 8) != 0;
+			int shape = luaL_optinteger(l, 9, 0);
+			std::string category = luaL_optstring(l, 10, "");
+			int count = luaL_optinteger(l, 11, 1);
+			std::string key = luaL_optstring(l, 12, "");
+			if (path) {
+				sm->AddOverlayDot(*path, sysName, Color(r, g, b, 240), radius, pulse, shape, category, count, key);
+			}
+			return 0;
+		})
+		.AddFunction("ClearOverlayArcs", [](lua_State *, SectorMap *sm) -> int {
+			sm->ClearOverlayArcs();
+			return 0;
+		})
+		.AddFunction("AddOverlayArc", [](lua_State *l, SectorMap *sm) -> int {
+			const SystemPath *fromPath = LuaObject<SystemPath>::CheckFromLua(2);
+			const SystemPath *toPath = LuaObject<SystemPath>::CheckFromLua(3);
+			Uint8 r = static_cast<Uint8>(std::clamp(luaL_optnumber(l, 4, 1.0) * 255.0, 0.0, 255.0));
+			Uint8 g = static_cast<Uint8>(std::clamp(luaL_optnumber(l, 5, 1.0) * 255.0, 0.0, 255.0));
+			Uint8 b = static_cast<Uint8>(std::clamp(luaL_optnumber(l, 6, 1.0) * 255.0, 0.0, 255.0));
+			int style = luaL_optinteger(l, 7, 0);
+			float progress = static_cast<float>(luaL_optnumber(l, 8, 1.0));
+			bool pulse = lua_toboolean(l, 9) != 0;
+			if (fromPath && toPath) {
+				sm->AddOverlayArc(*fromPath, *toPath, Color(r, g, b, 220), style, progress, pulse);
+			}
+			return 0;
+		})
+		.AddFunction("SetFactionTintOverride", [](lua_State *l, SectorMap *sm) -> int {
+			std::string fName = luaL_checkstring(l, 2);
+			Uint8 r = static_cast<Uint8>(std::clamp(luaL_optnumber(l, 3, 1.0) * 255.0, 0.0, 255.0));
+			Uint8 g = static_cast<Uint8>(std::clamp(luaL_optnumber(l, 4, 1.0) * 255.0, 0.0, 255.0));
+			Uint8 b = static_cast<Uint8>(std::clamp(luaL_optnumber(l, 5, 1.0) * 255.0, 0.0, 255.0));
+			float alphaScale = static_cast<float>(luaL_optnumber(l, 6, 1.0));
+			bool highlight = lua_toboolean(l, 7) != 0;
+			sm->SetFactionTintOverride(fName, Color(r, g, b, 255), alphaScale, highlight);
+			return 0;
+		})
+		.AddFunction("ClearFactionTintOverrides", [](lua_State *, SectorMap *sm) -> int {
+			sm->ClearFactionTintOverrides();
+			return 0;
+		})
+		.AddFunction("SetNeutralBubbleDim", &SectorMap::SetNeutralBubbleDim)
+		.AddFunction("GetNeutralBubbleDim", &SectorMap::GetNeutralBubbleDim)
+		.AddFunction("GetHoveredOverlayDot", [](lua_State *l, SectorMap *sm) -> int {
+			const SectorMap::MapOverlayDot *dot = sm->GetHoveredOverlayDot();
+			if (!dot) {
+				lua_pushnil(l);
+				return 1;
+			}
+			lua_newtable(l);
+			lua_pushstring(l, dot->key.c_str());
+			lua_setfield(l, -2, "key");
+			lua_pushstring(l, dot->systemName.c_str());
+			lua_setfield(l, -2, "systemName");
+			lua_pushstring(l, dot->category.c_str());
+			lua_setfield(l, -2, "category");
+			lua_pushinteger(l, dot->count);
+			lua_setfield(l, -2, "count");
+			lua_pushnumber(l, dot->screenX);
+			lua_setfield(l, -2, "screenX");
+			lua_pushnumber(l, dot->screenY);
+			lua_setfield(l, -2, "screenY");
+			if (dot->systemPath.HasValidSystem()) {
+				LuaObject<SystemPath>::PushToLua(dot->systemPath);
+				lua_setfield(l, -2, "systemPath");
+			}
+			return 1;
+		})
 		.AddFunction("SetVisibleSphereScale", &SectorMap::SetVisibleSphereScale)
 		.AddFunction("GetVisibleSphereScale", &SectorMap::GetVisibleSphereScale)
 		.AddFunction("GotoSectorPath", &SectorMap::GotoSector)

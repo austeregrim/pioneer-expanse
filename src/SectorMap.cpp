@@ -629,6 +629,7 @@ void SectorMap::InitObject()
 	m_customLineVerts.reset(new Graphics::VertexArray(Graphics::ATTRIB_POSITION, 500));
 	m_secLineVerts.reset(new Graphics::VertexArray(Graphics::ATTRIB_POSITION, 500));
 	m_macroLineVerts.reset(new Graphics::VertexArray(Graphics::ATTRIB_POSITION, 2000));
+	m_overlayLineVerts.reset(new Graphics::VertexArray(Graphics::ATTRIB_POSITION | Graphics::ATTRIB_DIFFUSE, 1500));
 	m_starVerts.reset(new Graphics::VertexArray(
 		Graphics::ATTRIB_POSITION | Graphics::ATTRIB_DIFFUSE | Graphics::ATTRIB_UV0, 500));
 	m_galaxyVolumeVerts.reset(new Graphics::VertexArray(Graphics::ATTRIB_POSITION, 6));
@@ -802,6 +803,8 @@ void SectorMap::Draw3D()
 		DrawMacroGalaxy(modelview);
 	}
 
+	DrawOverlays3D(modelview);
+
 	//draw custom line verts in one go
 	renderer->SetTransform(modelview);
 	if (!m_customLineVerts->IsEmpty() && m_macroAlpha < 0.95f) {
@@ -926,6 +929,7 @@ void SectorMap::DrawLabelsInternal(bool interactive, const ImVec2 &imagePos)
 	const size_t NOT_FOUND = m_labels.array.size();
 	// the index of the label the cursor is hovering over
 	size_t hovered_i = NOT_FOUND;
+	m_hoveredOverlayDotIdx = -1;
 
 	m_drawList->_ResetForNewFrame();
 	StarLabel::InitFonts(m_labels, *m_drawList);
@@ -934,6 +938,7 @@ void SectorMap::DrawLabelsInternal(bool interactive, const ImVec2 &imagePos)
 	m_drawList->PushTexture(ImGui::GetFont()->OwnerAtlas->TexRef);
 
 	// iterate over the labels starting with the closest one until we find the one over which the cursor is hanging
+	bool consumedOverlayClick = false;
 	if (interactive) {
 		ImVec2 mpos = ImGui::GetMousePos();
 		mpos.x -= imagePos.x;
@@ -948,8 +953,88 @@ void SectorMap::DrawLabelsInternal(bool interactive, const ImVec2 &imagePos)
 				break;
 			}
 		}
-		if (hovered_i == NOT_FOUND && !m_rotateWithMouseButton && !m_panWithMouseButton && m_voronoiAlpha > 0.1f && m_context.input->IsMouseButtonReleased(SDL_BUTTON_LEFT)) {
+
+		// Overlay dot hover picking (works across near, far, and macro zooms)
+		if (!m_rotateWithMouseButton && !m_panWithMouseButton && !m_overlayDots.empty()) {
+			float bestDistSq = 1e9f;
+			for (size_t i = 0; i < m_overlayDots.size(); ++i) {
+				const MapOverlayDot &dot = m_overlayDots[i];
+				if (!dot.screenVisible) continue;
+				const float hitR = std::max(11.0f, dot.radius + 5.0f);
+				const float dx = mpos.x - dot.screenX;
+				const float dy = mpos.y - dot.screenY;
+				const float distSq = dx * dx + dy * dy;
+				if (distSq <= hitR * hitR && distSq < bestDistSq) {
+					bestDistSq = distSq;
+					m_hoveredOverlayDotIdx = int(i);
+				}
+			}
+			if (hovered_i == NOT_FOUND && m_hoveredOverlayDotIdx >= 0 && m_context.input->IsMouseButtonReleased(SDL_BUTTON_LEFT)) {
+				const MapOverlayDot &dot = m_overlayDots[size_t(m_hoveredOverlayDotIdx)];
+				if (dot.systemPath.HasValidSystem()) {
+					OnClickLabel(dot.systemPath);
+					consumedOverlayClick = true;
+				}
+			}
+		}
+
+		if (!consumedOverlayClick && hovered_i == NOT_FOUND && !m_rotateWithMouseButton && !m_panWithMouseButton && m_voronoiAlpha > 0.1f && m_context.input->IsMouseButtonReleased(SDL_BUTTON_LEFT)) {
 			HandleMacroClick(mpos);
+		}
+	}
+
+	// Render wide-scale overlay dots (News Activity Dots, Growth Reticles, Outpost Diamonds, Crisis Beacons)
+	if (!m_overlayDots.empty()) {
+		bool anyVisibleDot = false;
+		for (const auto &dot : m_overlayDots) {
+			if (dot.screenVisible) { anyVisibleDot = true; break; }
+		}
+		if (anyVisibleDot) {
+			const float tSec = float(SDL_GetTicks()) * 0.001f;
+			m_drawList->AddDrawCmd();
+			m_drawList->CmdBuffer.back().PrimDepth = 0.92f;
+			for (size_t i = 0; i < m_overlayDots.size(); ++i) {
+				const MapOverlayDot &dot = m_overlayDots[i];
+				if (!dot.screenVisible) continue;
+				const ImVec2 center(dot.screenX, dot.screenY);
+				const bool isHov = (int(i) == m_hoveredOverlayDotIdx);
+				const float r = dot.radius * (isHov ? 1.25f : 1.0f);
+				const ImU32 coreCol = IM_COL32(dot.color.r, dot.color.g, dot.color.b, dot.color.a);
+
+				if (dot.pulse || isHov) {
+					const float pPhase = 0.5f + 0.5f * std::sin(tSec * 4.5f + float(i) * 0.7f);
+					const float haloR = r + 3.0f + pPhase * 4.5f;
+					const Uint8 haloA = Uint8((isHov ? 200.0f : 120.0f) * (1.0f - 0.5f * pPhase));
+					m_drawList->AddCircle(center, haloR, IM_COL32(dot.color.r, dot.color.g, dot.color.b, haloA), 20, 1.5f);
+				}
+
+				if (dot.shape == OverlayDotShape::DIAMOND) {
+					const float d = r + 1.0f;
+					ImVec2 pts[4] = {
+						ImVec2(center.x, center.y - d),
+						ImVec2(center.x + d, center.y),
+						ImVec2(center.x, center.y + d),
+						ImVec2(center.x - d, center.y),
+					};
+					m_drawList->AddConvexPolyFilled(pts, 4, coreCol);
+					m_drawList->AddPolyline(pts, 4, IM_COL32(8, 12, 20, 220), ImDrawFlags_Closed, 1.4f);
+				} else if (dot.shape == OverlayDotShape::RING) {
+					m_drawList->AddCircle(center, r + 1.5f, coreCol, 20, 2.0f);
+					const float tick = std::max(2.5f, r * 0.45f);
+					m_drawList->AddLine(ImVec2(center.x - r - tick, center.y), ImVec2(center.x - r + 1.0f, center.y), coreCol, 1.4f);
+					m_drawList->AddLine(ImVec2(center.x + r - 1.0f, center.y), ImVec2(center.x + r + tick, center.y), coreCol, 1.4f);
+					m_drawList->AddLine(ImVec2(center.x, center.y - r - tick), ImVec2(center.x, center.y - r + 1.0f), coreCol, 1.4f);
+					m_drawList->AddLine(ImVec2(center.x, center.y + r - 1.0f), ImVec2(center.x, center.y + r + tick), coreCol, 1.4f);
+				} else {
+					m_drawList->AddCircleFilled(center, r + 1.5f, IM_COL32(8, 12, 20, 210), 16);
+					m_drawList->AddCircleFilled(center, r, coreCol, 16);
+					m_drawList->AddCircleFilled(center, std::max(1.5f, r * 0.35f), IM_COL32(255, 255, 255, 210), 10);
+				}
+
+				if (isHov) {
+					m_drawList->AddCircle(center, r + 3.5f, IM_COL32(255, 255, 255, 235), 20, 1.8f);
+				}
+			}
 		}
 	}
 
@@ -1860,24 +1945,175 @@ void SectorMap::RebuildMacroGalaxy()
 	InitMacroGalaxy();
 }
 
+vector3f SectorMap::ResolvePathToPosLy(const SystemPath &path)
+{
+	vector3f pos = Sector::SIZE * vector3f(float(path.sectorX), float(path.sectorY), float(path.sectorZ));
+	if (path.HasValidSystem()) {
+		RefCountedPtr<Sector> sec = GetCached(path);
+		if (sec && path.systemIndex < sec->m_systems.size()) {
+			pos += sec->m_systems[path.systemIndex].GetPosition();
+		}
+	}
+	return pos;
+}
+
 void SectorMap::AddExpansionCorridor(const SystemPath &fromPath, const SystemPath &toPath, const Color &col, float progress, bool inTransit)
 {
 	if (!fromPath.HasValidSystem() || !toPath.HasValidSystem()) return;
-	auto resolveLy = [&](const SystemPath &p) -> vector3f {
-		vector3f pos = Sector::SIZE * vector3f(float(p.sectorX), float(p.sectorY), float(p.sectorZ));
-		RefCountedPtr<Sector> sec = GetCached(p);
-		if (sec && p.systemIndex < sec->m_systems.size()) {
-			pos += sec->m_systems[p.systemIndex].GetPosition();
-		}
-		return pos;
-	};
 	m_expansionCorridors.push_back({
-		resolveLy(fromPath),
-		resolveLy(toPath),
+		ResolvePathToPosLy(fromPath),
+		ResolvePathToPosLy(toPath),
 		col,
 		std::clamp(progress, 0.0f, 1.0f),
 		inTransit
 	});
+}
+
+void SectorMap::ClearOverlayDots()
+{
+	m_overlayDots.clear();
+	m_hoveredOverlayDotIdx = -1;
+}
+
+void SectorMap::AddOverlayDot(const SystemPath &path, const std::string &systemName, const Color &col, float radius, bool pulse, int shape, const std::string &category, int count, const std::string &key)
+{
+	if (!path.HasValidSystem() && path.sectorX == 0 && path.sectorY == 0 && path.sectorZ == 0 && systemName.empty()) {
+		return;
+	}
+	MapOverlayDot dot;
+	dot.posLy = ResolvePathToPosLy(path);
+	dot.systemPath = path;
+	dot.systemName = systemName;
+	dot.color = col;
+	dot.radius = std::clamp(radius, 3.0f, 14.0f);
+	dot.pulse = pulse;
+	dot.shape = (shape == 1) ? OverlayDotShape::DIAMOND : ((shape == 2) ? OverlayDotShape::RING : OverlayDotShape::CIRCLE);
+	dot.category = category;
+	dot.count = std::max(1, count);
+	dot.key = key;
+	m_overlayDots.push_back(std::move(dot));
+}
+
+void SectorMap::ClearOverlayArcs()
+{
+	m_overlayArcs.clear();
+}
+
+void SectorMap::AddOverlayArc(const SystemPath &fromPath, const SystemPath &toPath, const Color &col, int style, float progress, bool pulse)
+{
+	if (!fromPath.HasValidSystem() || !toPath.HasValidSystem()) return;
+	MapOverlayArc arc;
+	arc.fromLy = ResolvePathToPosLy(fromPath);
+	arc.toLy = ResolvePathToPosLy(toPath);
+	arc.color = col;
+	arc.style = (style == 1) ? OverlayArcStyle::DASHED : ((style == 2) ? OverlayArcStyle::ANIMATED : OverlayArcStyle::SOLID);
+	arc.progress = std::clamp(progress, 0.0f, 1.0f);
+	arc.pulse = pulse;
+	m_overlayArcs.push_back(arc);
+}
+
+void SectorMap::SetFactionTintOverride(const std::string &factionName, const Color &col, float alphaScale, bool highlight)
+{
+	if (factionName.empty()) return;
+	m_factionTintOverrides[factionName] = { col, std::clamp(alphaScale, 0.05f, 2.0f), highlight };
+}
+
+void SectorMap::ClearFactionTintOverrides()
+{
+	m_factionTintOverrides.clear();
+}
+
+void SectorMap::SetNeutralBubbleDim(float factor)
+{
+	m_neutralBubbleDimFactor = std::clamp(factor, 0.05f, 1.0f);
+}
+
+const SectorMap::MapOverlayDot *SectorMap::GetHoveredOverlayDot() const
+{
+	if (m_hoveredOverlayDotIdx < 0 || size_t(m_hoveredOverlayDotIdx) >= m_overlayDots.size()) return nullptr;
+	return &m_overlayDots[size_t(m_hoveredOverlayDotIdx)];
+}
+
+void SectorMap::DrawOverlays3D(const matrix4x4f &modelview)
+{
+	if (m_overlayArcs.empty() && m_overlayDots.empty()) return;
+
+	auto &renderer = m_context.renderer;
+	renderer->SetTransform(modelview);
+
+	if (!m_overlayArcs.empty() && m_overlayLineVerts) {
+		m_overlayLineVerts->Clear();
+		const float tSec = float(SDL_GetTicks()) * 0.001f;
+		const float pulseWave = 0.72f + 0.28f * std::sin(tSec * 4.2f);
+		const float animPhase = std::fmod(tSec * 0.65f, 1.0f);
+
+		auto addCircleXYOverlay = [&](const vector3f &center, float r, int segs, const Color &col) {
+			for (int i = 0; i < segs; ++i) {
+				const float a0 = (2.0f * float(M_PI) * float(i)) / float(segs);
+				const float a1 = (2.0f * float(M_PI) * float(i + 1)) / float(segs);
+				m_overlayLineVerts->Add(center + vector3f(std::cos(a0) * r, std::sin(a0) * r, 0.0f), col);
+				m_overlayLineVerts->Add(center + vector3f(std::cos(a1) * r, std::sin(a1) * r, 0.0f), col);
+			}
+		};
+
+		const float targetRingR = Clamp(m_zoom * 0.05f, 1.2f, 24.0f);
+		for (const auto &arc : m_overlayArcs) {
+			const vector3f delta = arc.toLy - arc.fromLy;
+			if (delta.LengthSqr() < 0.001f) continue;
+
+			if (arc.style == OverlayArcStyle::SOLID) {
+				Color c = arc.color;
+				if (arc.pulse) c.a = Uint8(Clamp(float(c.a) * pulseWave, 20.0f, 255.0f));
+				m_overlayLineVerts->Add(arc.fromLy, c);
+				m_overlayLineVerts->Add(arc.toLy, c);
+				addCircleXYOverlay(arc.toLy, targetRingR, 14, c);
+			} else if (arc.style == OverlayArcStyle::DASHED) {
+				const int totalDashes = 16;
+				for (int d = 0; d < totalDashes; ++d) {
+					const float t0 = float(d) / float(totalDashes);
+					const float t1 = (float(d) + 0.55f) / float(totalDashes);
+					Color segCol = arc.color;
+					const float baseA = (t0 <= arc.progress) ? float(arc.color.a) : float(arc.color.a) * 0.45f;
+					segCol.a = Uint8(Clamp(baseA * (arc.pulse ? pulseWave : 1.0f), 20.0f, 255.0f));
+					m_overlayLineVerts->Add(arc.fromLy + delta * t0, segCol);
+					m_overlayLineVerts->Add(arc.fromLy + delta * t1, segCol);
+				}
+				Color ringCol = arc.color;
+				ringCol.a = Uint8(Clamp(float(arc.color.a) * (arc.pulse ? pulseWave : 0.85f), 20.0f, 255.0f));
+				addCircleXYOverlay(arc.toLy, targetRingR, 14, ringCol);
+			} else { // ANIMATED
+				const int totalDashes = 18;
+				for (int d = 0; d < totalDashes; ++d) {
+					const float t0 = float(d) / float(totalDashes);
+					const float t1 = (float(d) + 0.58f) / float(totalDashes);
+					float distPhase = std::fabs(t0 - animPhase);
+					if (distPhase > 0.5f) distPhase = 1.0f - distPhase;
+					const float waveBoost = (distPhase < 0.18f) ? (1.0f + (0.18f - distPhase) * 3.0f) : 0.65f;
+					Color segCol = arc.color;
+					segCol.a = Uint8(Clamp(float(arc.color.a) * waveBoost, 25.0f, 255.0f));
+					m_overlayLineVerts->Add(arc.fromLy + delta * t0, segCol);
+					m_overlayLineVerts->Add(arc.fromLy + delta * t1, segCol);
+				}
+				Color ringCol = arc.color;
+				ringCol.a = Uint8(Clamp(float(arc.color.a) * pulseWave, 30.0f, 255.0f));
+				addCircleXYOverlay(arc.toLy, targetRingR * 1.15f, 16, ringCol);
+			}
+		}
+
+		if (!m_overlayLineVerts->IsEmpty()) {
+			m_overlayLines.SetData(m_overlayLineVerts->GetNumVerts(), &m_overlayLineVerts->position[0], &m_overlayLineVerts->diffuse[0]);
+			m_overlayLines.Draw(renderer, m_lineMat.Get());
+		}
+	}
+
+	for (auto &dot : m_overlayDots) {
+		vector3d sp = Graphics::ProjectToScreen(renderer, vector3d(dot.posLy));
+		const bool vis = (sp.z < 0.0 && sp.x >= -30.0 && sp.x <= m_size.x + 30.0 && sp.y >= -30.0 && sp.y <= m_size.y + 30.0);
+		dot.screenVisible = vis;
+		dot.screenX = float(sp.x);
+		dot.screenY = float(m_size.y - sp.y);
+		dot.depth = float(sp.z);
+	}
 }
 
 void SectorMap::InitMacroGalaxy()
@@ -2697,6 +2933,25 @@ void SectorMap::DrawMacroGalaxy(const matrix4x4f &modelview)
 	}
 
 	// C. 3D Faction Territory Bubbles (Translucent Fresnel 3D Spheres + 3D Spherical Contours & Anchor Stems)
+	auto resolveFactionVisual = [&](const Faction *f, Color &colOut, float &alphaMultOut, bool &highlightOut) {
+		if (!f) {
+			colOut = Color::WHITE;
+			alphaMultOut = m_neutralBubbleDimFactor;
+			highlightOut = false;
+			return;
+		}
+		auto it = m_factionTintOverrides.find(f->name);
+		if (it != m_factionTintOverrides.end()) {
+			colOut = it->second.color;
+			alphaMultOut = it->second.alphaScale;
+			highlightOut = it->second.highlight;
+		} else {
+			colOut = f->colour;
+			alphaMultOut = m_neutralBubbleDimFactor;
+			highlightOut = false;
+		}
+	};
+
 	if (m_voronoiAlpha > 0.01f) {
 		const float bubbleZoomFade = Clamp(1.0f - (m_zoom - 900.0f) / 1800.0f, 0.10f, 1.0f);
 		const float effBubbleAlpha = m_voronoiAlpha * bubbleZoomFade;
@@ -2728,27 +2983,31 @@ void SectorMap::DrawMacroGalaxy(const matrix4x4f &modelview)
 				const matrix4x4f bubbleTrans = modelview * matrix4x4f::Translation(site.homePosLy) * matrix4x4f::ScaleMatrix(site.radiusLy);
 				renderer->SetTransform(bubbleTrans);
 
-				Color bCol = site.faction->colour;
+				Color bCol;
+				float alphaMult = 1.0f;
+				bool isHighlighted = false;
+				resolveFactionVisual(site.faction, bCol, alphaMult, isHighlighted);
 				if (isSelected) {
 					bCol.r = Uint8(std::min(255, int(bCol.r) + 50));
 					bCol.g = Uint8(std::min(255, int(bCol.g) + 50));
 					bCol.b = Uint8(std::min(255, int(bCol.b) + 50));
 					bCol.a = Uint8(Clamp(225.0f * effBubbleAlpha, 0.0f, 255.0f));
 				} else if (isMajor) {
-					bCol.a = Uint8(Clamp(170.0f * effBubbleAlpha, 0.0f, 255.0f));
+					bCol.a = Uint8(Clamp(170.0f * effBubbleAlpha * alphaMult, 0.0f, 255.0f));
 				} else if (isMinor) {
-					bCol.a = Uint8(Clamp(118.0f * effBubbleAlpha, 0.0f, 255.0f));
+					bCol.a = Uint8(Clamp(118.0f * effBubbleAlpha * alphaMult, 0.0f, 255.0f));
 				} else {
-					bCol.a = Uint8(Clamp(115.0f * effBubbleAlpha, 0.0f, 255.0f));
+					bCol.a = Uint8(Clamp(115.0f * effBubbleAlpha * alphaMult, 0.0f, 255.0f));
 				}
 
 				m_bubbleMat->diffuse = bCol;
 				m_sphere->Draw(renderer, m_bubbleMat.Get());
 
-				// Additive rim glow pass for selected or major superpower bubbles
-				if (m_bubbleGlowMat && (isSelected || isMajor)) {
+				// Additive rim glow pass for selected, highlighted, or major superpower bubbles
+				if (m_bubbleGlowMat && (isSelected || isMajor || isHighlighted)) {
 					Color gCol = bCol;
-					gCol.a = Uint8(Clamp((isSelected ? 150.0f : 85.0f) * effBubbleAlpha, 0.0f, 255.0f));
+					const float glowBase = isSelected ? 150.0f : (isHighlighted ? 120.0f : 85.0f);
+					gCol.a = Uint8(Clamp(glowBase * effBubbleAlpha * (isSelected ? 1.0f : alphaMult), 0.0f, 255.0f));
 					m_bubbleGlowMat->diffuse = gCol;
 					m_sphere->Draw(renderer, m_bubbleGlowMat.Get());
 				}
@@ -2768,11 +3027,18 @@ void SectorMap::DrawMacroGalaxy(const matrix4x4f &modelview)
 			const bool isIntersection = (edge.factionB != nullptr);
 			const bool isCrossBloc = isIntersection && (blocName(edge.factionA) != blocName(edge.factionB));
 
-			Color col = edge.factionA->colour;
+			Color colA, colB;
+			float alphaA = 1.0f, alphaB = 1.0f;
+			bool hlA = false, hlB = false;
+			resolveFactionVisual(edge.factionA, colA, alphaA, hlA);
+			if (isIntersection) resolveFactionVisual(edge.factionB, colB, alphaB, hlB);
+			const float edgeDim = isSelected ? 1.0f : (isIntersection ? std::max(alphaA, alphaB) : alphaA);
+
+			Color col = colA;
 			if (isIntersection && !isSelected) {
-				col.r = Uint8((int(edge.factionA->colour.r) + int(edge.factionB->colour.r)) / 2);
-				col.g = Uint8((int(edge.factionA->colour.g) + int(edge.factionB->colour.g)) / 2);
-				col.b = Uint8((int(edge.factionA->colour.b) + int(edge.factionB->colour.b)) / 2);
+				col.r = Uint8((int(colA.r) + int(colB.r)) / 2);
+				col.g = Uint8((int(colA.g) + int(colB.g)) / 2);
+				col.b = Uint8((int(colA.b) + int(colB.b)) / 2);
 			}
 			if (isSelected) {
 				col = m_selectedFaction->colour;
@@ -2781,7 +3047,7 @@ void SectorMap::DrawMacroGalaxy(const matrix4x4f &modelview)
 				col.b = Uint8(std::min(255, int(col.b) + 65));
 				col.a = Uint8(Clamp((isIntersection ? 255.0f : 220.0f) * effBubbleAlpha, 0.0f, 255.0f));
 			} else if (isCrossBloc) {
-				col.a = Uint8(Clamp(220.0f * effBubbleAlpha, 0.0f, 255.0f));
+				col.a = Uint8(Clamp(220.0f * effBubbleAlpha * edgeDim, 0.0f, 255.0f));
 			} else if (!isIntersection) {
 				float edgeAlpha = 125.0f;
 				if (edge.factionA->IsMajor()) {
@@ -2789,9 +3055,9 @@ void SectorMap::DrawMacroGalaxy(const matrix4x4f &modelview)
 				} else if (edge.factionA->GetParentFaction().empty()) {
 					edgeAlpha = 125.0f;
 				}
-				col.a = Uint8(Clamp(edgeAlpha * effBubbleAlpha, 0.0f, 255.0f));
+				col.a = Uint8(Clamp(edgeAlpha * effBubbleAlpha * edgeDim, 0.0f, 255.0f));
 			} else {
-				col.a = Uint8(Clamp(95.0f * effBubbleAlpha, 0.0f, 255.0f));
+				col.a = Uint8(Clamp(95.0f * effBubbleAlpha * edgeDim, 0.0f, 255.0f));
 			}
 
 			m_macroLineVerts->Add(edge.p0, col);
@@ -2806,8 +3072,11 @@ void SectorMap::DrawMacroGalaxy(const matrix4x4f &modelview)
 			const bool isDistantEnclave = (site.homePosLy.Length() > 1000.0f);
 			if (!isSelected && !isMajor && !isDistantEnclave && std::fabs(site.homePosLy.z) < 15.0f) continue;
 
-			Color hCol = site.faction->colour;
-			hCol.a = Uint8(Clamp((isSelected ? 235.0f : ((isMajor || isDistantEnclave) ? 140.0f : 65.0f)) * effBubbleAlpha, 0.0f, 255.0f));
+			Color hCol;
+			float alphaMult = 1.0f;
+			bool hl = false;
+			resolveFactionVisual(site.faction, hCol, alphaMult, hl);
+			hCol.a = Uint8(Clamp((isSelected ? 235.0f : ((isMajor || isDistantEnclave || hl) ? 140.0f : 65.0f)) * effBubbleAlpha * (isSelected ? 1.0f : alphaMult), 0.0f, 255.0f));
 			const vector3f planePt(site.homePosLy.x, site.homePosLy.y, 0.0f);
 			m_macroLineVerts->Add(planePt, hCol);
 			m_macroLineVerts->Add(site.homePosLy, hCol);

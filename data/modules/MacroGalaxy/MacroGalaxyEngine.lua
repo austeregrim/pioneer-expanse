@@ -3834,6 +3834,83 @@ function MacroGalaxyEngine.GetDistantOutposts()
 	return distantOutposts
 end
 
+function MacroGalaxyEngine.GetExpansionProspects()
+	local out = {}
+	local seen = {}
+
+	local function getHomePath(factionName)
+		if not factionName or not Game or not Game.GetFaction then return nil end
+		local okF, fac = pcall(Game.GetFaction, factionName)
+		if okF and fac and fac.hasHomeworld and fac.homeworld then
+			return fac.homeworld
+		end
+		return nil
+	end
+
+	for factionName, q in pairs(expansionProspects or {}) do
+		if type(q) == "table" then
+			local fromPath = getHomePath(factionName)
+			for _, pr in ipairs(q) do
+				if pr and pr.systemPath then
+					local k = tostring(factionName) .. "::" .. tostring(pr.systemName or "")
+					if not seen[k] then
+						seen[k] = true
+						table.insert(out, {
+							factionName = factionName,
+							fromPath = fromPath,
+							targetName = pr.systemName or "Frontier Prospect",
+							targetPath = pr.systemPath,
+							category = pr.category or "SCIENCE",
+							tier = pr.tier or 1,
+							isDistantOutpost = pr.isDistantOutpost == true,
+							playerSurveyed = pr.playerSurveyed == true,
+							summary = pr.summary or "Queued Frontier Prospect",
+							source = "PROSPECT",
+						})
+					end
+				end
+			end
+		end
+	end
+
+	local pe = getPoliticsEngine()
+	if pe and pe.GetAllFactionSummaries and pe.GetFactionFullStatus then
+		for _, fSum in ipairs(pe.GetAllFactionSummaries() or {}) do
+			local full = pe.GetFactionFullStatus(fSum.name)
+			if full and full.directives then
+				local fromPath = getHomePath(fSum.name)
+				for _, d in ipairs(full.directives) do
+					if (d.status == "SURVEYING" or d.status == "STAGING") and d.targetPath then
+						local tName = d.targetName or "Frontier Prospect"
+						local k = tostring(fSum.name) .. "::" .. tostring(tName)
+						if not seen[k] then
+							seen[k] = true
+							table.insert(out, {
+								factionName = fSum.name,
+								fromPath = fromPath,
+								targetName = tName,
+								targetPath = d.targetPath,
+								category = "EXPANSION",
+								tier = 1,
+								isDistantOutpost = false,
+								playerSurveyed = false,
+								summary = d.name or "Sovereign Expansion Survey",
+								source = "DIRECTIVE",
+							})
+						end
+					end
+				end
+			end
+		end
+	end
+
+	table.sort(out, function(a, b)
+		if a.factionName ~= b.factionName then return a.factionName < b.factionName end
+		return (a.targetName or "") < (b.targetName or "")
+	end)
+	return out
+end
+
 function MacroGalaxyEngine.DeliverConstructionCommodity(stationPathOrSysName, commodityName, tons, sourceLabel)
 	if not stationPathOrSysName or not commodityName or not tons or tons <= 0 then
 		return 0, 0, nil

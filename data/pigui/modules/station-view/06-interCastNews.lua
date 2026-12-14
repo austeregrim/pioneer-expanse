@@ -855,15 +855,13 @@ local function drawWireDispatchesView()
 							ui.spacing()
 							if navPath then
 								if ui.button("Locate on Map##locMapBtn", Vector2(0, 0), ui.theme.buttonColors.default) then
+									local okOv, SectorMapOverlays = pcall(require, 'pigui.modules.sector-map-overlays')
+									if okOv and SectorMapOverlays and SectorMapOverlays.EnsureNewsDotsVisible then
+										SectorMapOverlays.EnsureNewsDotsVisible(activeArticle.category)
+									end
 									if Game.sectorView and Game.sectorView.SwitchToPath then
 										Game.SetView("SectorView")
 										Game.sectorView:SwitchToPath(navPath)
-										if Game.sectorView.GetMap then
-											local m = Game.sectorView:GetMap()
-											if m and m.SetDrawConflictOverlay then
-												m:SetDrawConflictOverlay(true)
-											end
-										end
 									end
 								end
 								ui.sameLine(nil, 6)
