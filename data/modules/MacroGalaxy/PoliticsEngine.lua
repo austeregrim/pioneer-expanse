@@ -345,6 +345,16 @@ local function emitPoliticalArticle(opts)
 		timeStr = timeStr,
 		timestamp = ts,
 		bureau = opts.bureau or "InterCast Political Desk",
+		agencyName = opts.agencyName,
+		agencyStation = opts.agencyStation,
+		editorialVoice = opts.editorialVoice,
+		editorialBadge = opts.editorialBadge,
+		byline = opts.byline,
+		isIndependent = opts.isIndependent,
+		normalBeat = opts.normalBeat,
+		threadId = opts.threadId,
+		threadTitle = opts.threadTitle,
+		beatIndex = opts.beatIndex,
 		summary = opts.summary or "",
 		body = opts.body or "",
 		urgent = opts.urgent == true,
@@ -775,11 +785,16 @@ local function revertPromisePolicyFromActive(ap)
 	ap.activePromiseId = nil
 end
 
-local function emitArcArticles(fData, articleSpecs, ts, rand)
+local function emitArcArticles(fData, articleSpecs, ts, rand, arc)
 	if not articleSpecs or #articleSpecs == 0 then return end
 	local icw = getInterCastWriter()
 	if not icw or not icw.Compose then return end
+	local defaultThreadId = arc and arc.uid and ("pol_arc_" .. tostring(arc.uid)) or nil
+	local defaultThreadTitle = arc and string.format("%s — %s", tostring(fData.name), tostring(arc.promiseName or arc.promiseId or "Initiative")) or nil
 	for idx, spec in ipairs(articleSpecs) do
+		if defaultThreadId and not spec.threadId then spec.threadId = defaultThreadId end
+		if defaultThreadTitle and not spec.threadTitle then spec.threadTitle = defaultThreadTitle end
+		if arc and arc.beatCount and not spec.beatIndex then spec.beatIndex = arc.beatCount end
 		local composed = icw.Compose(spec, rand)
 		emitPoliticalArticle({
 			id = string.format("pol_arc_%s_%d_%d", tostring(fData.name):gsub("%s+", "_"), math.floor(ts), idx),
@@ -793,6 +808,16 @@ local function emitArcArticles(fData, articleSpecs, ts, rand)
 			systemPath = spec.systemPath,
 			timestamp = ts,
 			bureau = composed.bureau,
+			agencyName = composed.agencyName,
+			agencyStation = composed.agencyStation,
+			editorialVoice = composed.editorialVoice,
+			editorialBadge = composed.editorialBadge,
+			byline = composed.byline,
+			isIndependent = composed.isIndependent,
+			normalBeat = composed.normalBeat,
+			threadId = composed.threadId,
+			threadTitle = composed.threadTitle,
+			beatIndex = composed.beatIndex,
 			summary = composed.summary,
 			body = composed.body,
 			urgent = composed.urgent,
@@ -873,7 +898,7 @@ local function stepFactionArc(fData, arc, now, forcedBranch)
 		fData.arcCooldownUntil = now + (fData.isMajor and 18 or 24) * SECONDS_PER_DAY
 	end
 
-	emitArcArticles(fData, res.articles, now, rand)
+	emitArcArticles(fData, res.articles, now, rand, arc)
 	return res
 end
 
@@ -949,7 +974,7 @@ local function seedInitialStoryArcs(now)
 							branch = arc.branch,
 							dominantBloc = (startMode == "MID_FRICTION") and (def and def.hurtBloc) or (def and def.helpedBloc),
 							emotion = (startMode == "MID_FRICTION") and "ANGER" or "DEFAULT",
-						} }, backTs, rand)
+						} }, backTs, rand, arc)
 					end
 				end
 			end
@@ -2295,7 +2320,7 @@ function PoliticsEngine.AdvancePoliticsTick(deltaDays, simTimeOverride)
 							branch = "INIT",
 							dominantBloc = def and def.helpedBloc or "URBAN",
 							emotion = "DEFAULT",
-						} }, targetTime, randSp)
+						} }, targetTime, randSp, arc)
 					end
 				end
 			end
@@ -4364,7 +4389,7 @@ function PoliticsEngine.DebugStartPromise(factionName, promiseId, now)
 			branch = "INIT",
 			dominantBloc = def and def.helpedBloc or "URBAN",
 			emotion = "DEFAULT",
-		} }, now, PoliticalNames.NewRand("DBGARC3:" .. factionName))
+		} }, now, PoliticalNames.NewRand("DBGARC3:" .. factionName), arc)
 	end
 	return arc
 end

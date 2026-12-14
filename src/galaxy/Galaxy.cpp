@@ -139,6 +139,9 @@ void Galaxy::RefreshSystemFactions()
 			if (!s.IsExplored()) {
 				s.SetExplored(StarSystem::eEXPLORED_BY_PLAYER, rec.createdTime);
 			}
+			if (s.GetPopulation() <= fixed(0, 1)) {
+				s.SetPopulation(fixed(1, 100000));
+			}
 		}
 	}
 }

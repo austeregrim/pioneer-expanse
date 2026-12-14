@@ -1956,6 +1956,8 @@ local function concludeCampaign(camp)
 		category = "FRONTLINE",
 		tier = "MAJOR",
 		factionName = camp.factionName,
+		threadId = "war_" .. tostring(camp.id),
+		threadTitle = camp.name,
 		headline = headline,
 		system = (camp.systems and camp.systems[1]) or camp.factionName,
 		systemPath = deserializePath(camp.contestedSystemPath),
@@ -2138,6 +2140,8 @@ local function createCrisisFromCandidate(cand, chosenType, rand)
 		category = crisis.category,
 		tier = ((crisis.severity or 1) >= 2) and "MAJOR" or "REGIONAL",
 		factionName = crisis.factionName,
+		threadId = "cr_" .. tostring(crisis.id),
+		threadTitle = string.format("%s — %s", tostring(crisis.system), tostring(crisis.type or "Crisis"):gsub("_", " ")),
 		headline = crisis.headline,
 		system = crisis.system,
 		systemPath = cand.path,
@@ -2821,7 +2825,7 @@ function MacroGalaxyEngine.IsSiteClaimedOrExcluded(sysOrPath)
 	if not sysOrPath then return true end
 	local sys = nil
 	local sp = nil
-	if type(sysOrPath) == "userdata" then
+	if type(sysOrPath) == "userdata" or (type(sysOrPath) == "table" and (sysOrPath.GetStationPaths or sysOrPath.GetStarSystem)) then
 		if sysOrPath.GetStationPaths then
 			sys = sysOrPath
 			sp = sys.path
@@ -2863,7 +2867,7 @@ end
 function MacroGalaxyEngine.ScoreExpansionProspect(sysOrPath, preferredCategory)
 	if not sysOrPath then return nil end
 	local sys = sysOrPath
-	if type(sysOrPath) == "userdata" and sysOrPath.GetStarSystem then
+	if (type(sysOrPath) == "userdata" or type(sysOrPath) == "table") and sysOrPath.GetStarSystem then
 		local okS, resS = pcall(function() return sysOrPath:GetStarSystem() end)
 		if not okS or not resS then return nil end
 		sys = resS
@@ -3236,6 +3240,9 @@ local function launchExpansionProject(factionName, prospect, now, dateStr)
 		category = "FRONTIER",
 		tier = (tier >= 3 or proj.isDistantOutpost) and "MAJOR" or "REGIONAL",
 		factionName = factionName,
+		threadId = "exp_" .. tostring(proj.id),
+		threadTitle = string.format("%s Expansion: %s", tostring(factionName), tostring(proj.targetName)),
+		beatIndex = 1,
 		headline = string.format("EXPANSION CHARTER: %s COMMISSIONS %s IN %s", string.upper(factionName), string.upper(tierLabel), string.upper(proj.targetName)),
 		system = proj.stagingSystemName,
 		systemPath = deserializePath(proj.stagingSystemPath),
@@ -3385,6 +3392,9 @@ local function completeExpansionProject(proj, now, dateStr)
 		category = "FRONTIER",
 		tier = (proj.tier and proj.tier >= 3 or proj.isDistantOutpost) and "MAJOR" or "REGIONAL",
 		factionName = proj.factionName,
+		threadId = "exp_" .. tostring(proj.id),
+		threadTitle = string.format("%s Expansion: %s", tostring(proj.factionName), tostring(proj.targetName)),
+		beatIndex = 6,
 		headline = string.format("NEW STATION COMMISSIONED: %s OPENS IN %s", string.upper(proj.stationName), string.upper(proj.targetName)),
 		system = proj.targetName,
 		systemPath = targetSp,
@@ -3400,25 +3410,57 @@ local function completeExpansionProject(proj, now, dateStr)
 	return true
 end
 
+local function getSectorEntries(sx, sy, sz)
+	if Game.GetSectorPaths then
+		local ok, entries = pcall(Game.GetSectorPaths, sx, sy, sz)
+		if ok and type(entries) == "table" then
+			return entries
+		end
+	elseif Game.GetSector then
+		local okSec, sec = pcall(function() return Game.GetSector(SystemPath.New(sx, sy, sz)) end)
+		if okSec and sec and sec.m_systems then
+			local entries = {}
+			for idx = 0, #sec.m_systems - 1 do
+				local sysObj = sec.m_systems[idx]
+				local sp = SystemPath.New(sx, sy, sz, idx)
+				local pop = (sysObj and sysObj.population) or 0
+				table.insert(entries, {
+					path = sp,
+					name = sysObj and sysObj.name or nil,
+					inhabited = (pop > 0),
+				})
+			end
+			return entries
+		end
+	end
+	return nil
+end
+
 local function sampleNearbyUninhabitedSystems(anchorPath, maxDistSec, maxCandidates, rand)
 	local out = {}
-	if not anchorPath or not Game.GetSector then return out end
+	if not anchorPath or (not Game.GetSectorPaths and not Game.GetSector) then return out end
 	local ax = anchorPath.sectorX or 0
 	local ay = anchorPath.sectorY or 0
 	local az = anchorPath.sectorZ or 0
 	local rad = math.max(1, maxDistSec or 3)
-	for _ = 1, 6 do
+	for _ = 1, 8 do
 		if #out >= maxCandidates then break end
 		local sx = ax + rand:Integer(-rad, rad)
 		local sy = ay + rand:Integer(-rad, rad)
 		local sz = math.max(-6, math.min(6, az + rand:Integer(-1, 1)))
-		local okSec, sec = pcall(function() return Game.GetSector(SystemPath.New(sx, sy, sz)) end)
-		if okSec and sec and sec.m_systems and #sec.m_systems > 0 then
-			local tries = math.min(4, #sec.m_systems)
+		local entries = getSectorEntries(sx, sy, sz)
+		if entries and #entries > 0 then
+			local uninhabited = {}
+			for _, ent in ipairs(entries) do
+				if ent and ent.path and not ent.inhabited then
+					table.insert(uninhabited, ent.path)
+				end
+			end
+			local tries = math.min(4, #uninhabited)
 			for _ = 1, tries do
-				if #out >= maxCandidates then break end
-				local sysIdx = rand:Integer(0, #sec.m_systems - 1)
-				local sp = SystemPath.New(sx, sy, sz, sysIdx)
+				if #out >= maxCandidates or #uninhabited == 0 then break end
+				local pickIdx = rand:Integer(1, #uninhabited)
+				local sp = table.remove(uninhabited, pickIdx)
 				local okSys, sys = pcall(function() return sp:GetStarSystem() end)
 				if okSys and sys and #sys:GetStationPaths() == 0 then
 					table.insert(out, sys)
@@ -3429,16 +3471,103 @@ local function sampleNearbyUninhabitedSystems(anchorPath, maxDistSec, maxCandida
 	return out
 end
 
-local function tryRunBackgroundSurveyors(deltaDays, frontPace, now, dateStr)
+local function countQueuedProspects()
+	local total = 0
+	for _, q in pairs(expansionProspects or {}) do
+		if type(q) == "table" then
+			total = total + #q
+		end
+	end
+	return total
+end
+
+local function seedIntendedExpansionProspects(targetTotal, now, dateStr, rand)
+	targetTotal = targetTotal or 5
+	if countQueuedProspects() >= targetTotal then return 0 end
+	if not Game.GetFactions or (not Game.GetSectorPaths and not Game.GetSector) then return 0 end
+	local okF, rawFactions = pcall(Game.GetFactions)
+	if not okF or type(rawFactions) ~= "table" or #rawFactions == 0 then return 0 end
+
+	local candidates = {}
+	for _, f in ipairs(rawFactions) do
+		if f and f.name and not isStatelessFaction(f.name) and f.hasHomeworld and f.homeworld
+			and not collapsedFactions[f.name]
+			and not (Game.IsFactionEliminated and Game.IsFactionEliminated(f.name)) then
+			local q = expansionProspects[f.name]
+			if not q or #q == 0 then
+				table.insert(candidates, f)
+			end
+		end
+	end
+	if #candidates == 0 then return 0 end
+
+	local added = 0
+	local articlesSent = 0
+	local attempts = math.min(#candidates, 10)
+	for _ = 1, attempts do
+		if countQueuedProspects() >= targetTotal or #candidates == 0 then break end
+		local picked = table.remove(candidates, rand:Integer(1, #candidates))
+		local entries = resolveFactionSystems(picked.name)
+		local anchorPath = (#entries > 0 and entries[rand:Integer(1, #entries)].path) or picked.homeworld:SystemOnly()
+		local nearUninhabited = sampleNearbyUninhabitedSystems(anchorPath, 3, 6, rand)
+		local bestProspect = nil
+		for _, candSys in ipairs(nearUninhabited) do
+			if candSys and not isSystemTargetedByProject(sameSystemKey(candSys.path)) then
+				local sc = MacroGalaxyEngine.ScoreExpansionProspect(candSys)
+				if sc and (not bestProspect or sc.score > bestProspect.score) then
+					bestProspect = sc
+				end
+			end
+		end
+		if bestProspect then
+			bestProspect.playerSurveyed = false
+			bestProspect.submittedAt = now or (Game.time or 0)
+			expansionProspects[picked.name] = expansionProspects[picked.name] or {}
+			table.insert(expansionProspects[picked.name], bestProspect)
+			added = added + 1
+			if dateStr and articlesSent < 2 then
+				articlesSent = articlesSent + 1
+				local tierLabel = (bestProspect.tier == 3 and "Colonial Starport")
+					or (bestProspect.tier == 2 and "Mining Hub") or "Frontier Outpost"
+				local sysKey = sameSystemKey(bestProspect.systemPath) or tostring(bestProspect.systemName or "frontier")
+				InterCast.AddArticle({
+					id = string.format("art_exp_prosp_%s_%d", sysKey, math.floor(now or 0)),
+					category = "FRONTIER",
+					tier = (bestProspect.tier and bestProspect.tier >= 2) and "MAJOR" or "REGIONAL",
+					factionName = picked.name,
+					threadId = "exp_prospect_" .. tostring(sysKey),
+					threadTitle = string.format("%s Survey: %s", tostring(picked.name), tostring(bestProspect.systemName)),
+					beatIndex = 1,
+					headline = string.format("SURVEY CHARTER FILED: %s TARGETS %s FOR NEW %s",
+						string.upper(picked.name), string.upper(bestProspect.systemName), string.upper(tierLabel)),
+					system = bestProspect.systemName,
+					systemPath = deserializePath(bestProspect.systemPath),
+					date = dateStr,
+					bureau = "InterCast Frontier Cartography Desk",
+					summary = string.format("%s cartography teams registered an intended %s claim in uninhabited %s.",
+						picked.name, tierLabel, bestProspect.systemName),
+					body = string.format("Official beacon filings show %s intends to establish a %s in %s (%s). Regional logistics brokers expect staging tenders to open once preliminary site telemetry clears review.",
+						picked.name, tierLabel, bestProspect.systemName, bestProspect.summary or "Frontier Prospect"),
+					urgent = false,
+				})
+			end
+		end
+	end
+	return added
+end
+
+local function tryRunBackgroundSurveyors(deltaDays, frontPace, now, dateStr, bypassProbeThrottle)
 	if frontPace <= 0.001 then return end
 	if #expansionProjects >= MAX_ACTIVE_EXPANSION_PROJECTS then return end
 
-	surveyorAccum = surveyorAccum + deltaDays * math.max(0.25, frontPace)
-	if surveyorAccum < 10.0 and #expansionProjects >= 2 then return end
-	if surveyorAccum >= 10.0 then
-		surveyorAccum = surveyorAccum - 10.0
+	if not bypassProbeThrottle then
+		surveyorAccum = surveyorAccum + deltaDays * math.max(0.25, frontPace)
+		if surveyorAccum < 10.0 and #expansionProjects >= 2 then return end
+		if surveyorAccum >= 10.0 then
+			surveyorAccum = surveyorAccum - 10.0
+		end
+		if not canRunHeavyProbe(3.0) then return end
 	end
-	if not canRunHeavyProbe(3.0) then return end
 
 	if not Game.GetFactions then return end
 	local okF, rawFactions = pcall(Game.GetFactions)
@@ -3503,7 +3632,7 @@ local function tryRunBackgroundSurveyors(deltaDays, frontPace, now, dateStr)
 	end
 
 	-- Distant Science Outpost seeding (80–320 ly beyond Major Power borders)
-	if #majors > 0 and distantCount < MAX_DISTANT_OUTPOST_PROJECTS and Game.GetSector then
+	if #majors > 0 and distantCount < MAX_DISTANT_OUTPOST_PROJECTS and (Game.GetSectorPaths or Game.GetSector) then
 		local pickedMaj = majors[rand:Integer(1, #majors)]
 		local hw = pickedMaj.homeworld
 		local ang = rand:Number(0, math.pi * 2)
@@ -3511,12 +3640,18 @@ local function tryRunBackgroundSurveyors(deltaDays, frontPace, now, dateStr)
 		local sx = math.floor((hw.sectorX or 0) + math.cos(ang) * distSec)
 		local sy = math.floor((hw.sectorY or 0) + math.sin(ang) * distSec)
 		local sz = math.max(-6, math.min(6, (hw.sectorZ or 0) + rand:Integer(-2, 2)))
-		local okSec, sec = pcall(function() return Game.GetSector(SystemPath.New(sx, sy, sz)) end)
-		if okSec and sec and sec.m_systems and #sec.m_systems > 0 then
+		local entries = getSectorEntries(sx, sy, sz)
+		if entries and #entries > 0 then
+			local uninhabited = {}
+			for _, ent in ipairs(entries) do
+				if ent and ent.path and not ent.inhabited then
+					table.insert(uninhabited, ent.path)
+				end
+			end
 			local bestDistant = nil
-			for i = 1, math.min(6, #sec.m_systems) do
-				local sysIdx = rand:Integer(0, #sec.m_systems - 1)
-				local sp = SystemPath.New(sx, sy, sz, sysIdx)
+			for i = 1, math.min(6, #uninhabited) do
+				local pickIdx = rand:Integer(1, #uninhabited)
+				local sp = table.remove(uninhabited, pickIdx)
 				if not isSystemTargetedByProject(sameSystemKey(sp)) then
 					local sc = MacroGalaxyEngine.ScoreExpansionProspect(sp)
 					if sc and sc.score >= 30 and (not bestDistant or sc.score > bestDistant.score) then
@@ -3534,6 +3669,53 @@ local function tryRunBackgroundSurveyors(deltaDays, frontPace, now, dateStr)
 			end
 		end
 	end
+
+	if countQueuedProspects() < 3 then
+		seedIntendedExpansionProspects(4, now, dateStr, rand)
+	end
+end
+
+local function emitStagingEarlyBeat(proj, now, dateStr)
+	if not proj or proj.milestone25Sent or (proj.progress or 0) < 25.0 or (proj.progress or 0) >= 50.0 then
+		return
+	end
+	proj.milestone25Sent = true
+	local seed = string.len(proj.id or "exp") + math.floor(proj.progress or 0)
+	local angle = (seed % 3) + 1
+	local hl, sum, body
+	if angle == 1 then
+		hl = string.format("CONTRACTOR BIDDING HEATS UP FOR %s %s", string.upper(proj.factionName), string.upper(proj.targetName))
+		sum = string.format("Regional alloy syndicates compete for %s orbital construction tenders at %s.", proj.factionName, proj.stagingStationName)
+		body = string.format("Procurement officers at %s (%s) opened competitive hull-truss tenders for %s in %s. Independent haulers report brisk spot demand for metal alloys and industrial machinery along the staging corridor.",
+			proj.stagingStationName, proj.stagingSystemName, proj.stationName, proj.targetName)
+	elseif angle == 2 then
+		hl = string.format("DOCKWORKERS DEBATE %s EXPANSION LEVY AT %s", string.upper(proj.factionName), string.upper(proj.stagingSystemName))
+		sum = string.format("Shipyard crews and local guilds weigh overtime quotas tied to %s's %s buildout.", proj.factionName, proj.targetName)
+		body = string.format("Heavy prefabrication shifts for %s (%s) have strained berth capacity at %s, prompting port stewards and labor delegates to negotiate revised docking-fee schedules.",
+			proj.stationName, proj.targetName, proj.stagingStationName)
+	else
+		hl = string.format("NEIGHBORING BLOCS EYE %s CHARTER IN %s", string.upper(proj.factionName), string.upper(proj.targetName))
+		sum = string.format("Diplomatic envoys raised frontier jurisdiction questions over %s's planned station in %s.", proj.factionName, proj.targetName)
+		body = string.format("As assembly ramps up at %s for %s's %s outpost, rival border monitors filed formal inquiries regarding navigation beacon rights and patrol corridors around %s.",
+			proj.stagingStationName, proj.factionName, proj.stationName, proj.targetName)
+	end
+	InterCast.AddArticle({
+		id = "art_exp_25_" .. proj.id,
+		category = "FRONTIER",
+		tier = "REGIONAL",
+		factionName = proj.factionName,
+		threadId = "exp_" .. tostring(proj.id),
+		threadTitle = string.format("%s Expansion: %s", tostring(proj.factionName), tostring(proj.targetName)),
+		beatIndex = 2,
+		headline = hl,
+		system = proj.stagingSystemName,
+		systemPath = deserializePath(proj.stagingSystemPath),
+		date = dateStr or formatCurrentDate(),
+		bureau = "InterCast Frontier Logistics Desk",
+		summary = sum,
+		body = body,
+		urgent = false,
+	})
 end
 
 local function emitStagingHalfwayMilestone(proj, now, dateStr)
@@ -3555,6 +3737,9 @@ local function emitStagingHalfwayMilestone(proj, now, dateStr)
 		category = "FRONTIER",
 		tier = "REGIONAL",
 		factionName = proj.factionName,
+		threadId = "exp_" .. tostring(proj.id),
+		threadTitle = string.format("%s Expansion: %s", tostring(proj.factionName), tostring(proj.targetName)),
+		beatIndex = 3,
 		headline = string.format("DEPOT HALFWAY MARK: %s QUARTERMASTERS SEEK FINAL CARGO FOR %s", string.upper(proj.stagingSystemName), string.upper(proj.targetName)),
 		system = proj.stagingSystemName,
 		systemPath = deserializePath(proj.stagingSystemPath),
@@ -3565,6 +3750,52 @@ local function emitStagingHalfwayMilestone(proj, now, dateStr)
 		body = string.format("Half of the prefabricated hull trusses and habitat modules for %s (%s) have cleared assembly at %s. Independent haulers and fleet captains are offered +35%%–+55%% scarcity margins on remaining manifest deliveries.%s",
 			proj.stationName, proj.targetName, proj.stagingStationName, needNote),
 		urgent = false,
+	})
+end
+
+local function emitStagingLateBeat(proj, now, dateStr)
+	if not proj or proj.milestone75Sent or (proj.progress or 0) < 75.0 or (proj.progress or 0) >= 100.0 then
+		return
+	end
+	proj.milestone75Sent = true
+	local seed = string.len(proj.targetName or "T") + math.floor(proj.progress or 0)
+	local angle = (seed % 3) + 1
+	local hl, sum, body, urgent
+	if angle == 1 then
+		hl = string.format("LIFE-SUPPORT AUDIT CLEARS FINAL HURDLE FOR %s", string.upper(proj.stationName))
+		sum = string.format("Safety inspectors signed off on habitat seals for %s's %s bound for %s.", proj.factionName, proj.stationName, proj.targetName)
+		body = string.format("Following brief delays over atmospheric scrubber certification at %s, %s engineering leads cleared %s's pressurized core for final convoy integration.",
+			proj.stagingStationName, proj.factionName, proj.stationName)
+		urgent = false
+	elseif angle == 2 then
+		hl = string.format("CORSAIR SCOUTS SPOTTED NEAR %s STAGING CORRIDOR", string.upper(proj.stagingSystemName))
+		sum = string.format("Security patrols tightened escort rules ahead of %s's %s convoy departure.", proj.factionName, proj.targetName)
+		body = string.format("Long-range pickets detected unmarked raider transponders shadowing freighters out of %s as %s prepares to dispatch constructor tugs to %s.",
+			proj.stagingStationName, proj.factionName, proj.targetName)
+		urgent = true
+	else
+		hl = string.format("PREFAB BREAKTHROUGH SPEEDS %s BUILD AT %s", string.upper(proj.targetName), string.upper(proj.stagingStationName))
+		sum = string.format("Modular docking-ring welding finished ahead of schedule for %s's %s project.", proj.factionName, proj.targetName)
+		body = string.format("Automated gantry teams at %s completed primary docking-ring alignment for %s ahead of projections, clearing the way for final tug assembly toward %s.",
+			proj.stagingStationName, proj.stationName, proj.targetName)
+		urgent = false
+	end
+	InterCast.AddArticle({
+		id = "art_exp_75_" .. proj.id,
+		category = urgent and "FRONTLINE" or "FRONTIER",
+		tier = "REGIONAL",
+		factionName = proj.factionName,
+		threadId = "exp_" .. tostring(proj.id),
+		threadTitle = string.format("%s Expansion: %s", tostring(proj.factionName), tostring(proj.targetName)),
+		beatIndex = 4,
+		headline = hl,
+		system = proj.stagingSystemName,
+		systemPath = deserializePath(proj.stagingSystemPath),
+		date = dateStr or formatCurrentDate(),
+		bureau = "InterCast Frontier Logistics Desk",
+		summary = sum,
+		body = body,
+		urgent = urgent,
 	})
 end
 
@@ -3582,7 +3813,8 @@ local function tickExpansionProjects(deltaDays, frontPace, now, dateStr)
 					peMod = mVal
 				end
 			end
-			local stepPct = deltaDays * 1.11 * frontPace * (proj.stagingSpeedMult or 1.0) * peMod -- ~90 days NPC baseline
+			local baseRate = (proj.tier == 3 and 1.6) or (proj.tier == 2 and 2.2) or 3.1
+			local stepPct = deltaDays * baseRate * frontPace * (proj.stagingSpeedMult or 1.0) * peMod
 			proj.progress = math.min(100.0, (proj.progress or 0.0) + stepPct)
 
 			-- Advance NPC trickle across manifest items proportionally
@@ -3594,8 +3826,14 @@ local function tickExpansionProjects(deltaDays, frontPace, now, dateStr)
 				end
 			end
 
+			if proj.progress >= 25.0 and proj.progress < 50.0 then
+				emitStagingEarlyBeat(proj, now, dateStr)
+			end
 			if proj.progress >= 50.0 and proj.progress < 100.0 then
 				emitStagingHalfwayMilestone(proj, now, dateStr)
+			end
+			if proj.progress >= 75.0 and proj.progress < 100.0 then
+				emitStagingLateBeat(proj, now, dateStr)
 			end
 
 			if proj.progress >= 100.0 then
@@ -3610,6 +3848,9 @@ local function tickExpansionProjects(deltaDays, frontPace, now, dateStr)
 					category = "FRONTLINE",
 					tier = "REGIONAL",
 					factionName = proj.factionName,
+					threadId = "exp_" .. tostring(proj.id),
+					threadTitle = string.format("%s Expansion: %s", tostring(proj.factionName), tostring(proj.targetName)),
+					beatIndex = 5,
 					headline = string.format("BUILDER CONVOY DISPATCHED: %s -> %s", string.upper(proj.stagingSystemName), string.upper(proj.targetName)),
 					system = proj.stagingSystemName,
 					systemPath = deserializePath(proj.stagingSystemPath),
@@ -3642,6 +3883,8 @@ local function tickExpansionProjects(deltaDays, frontPace, now, dateStr)
 						category = "FRONTLINE",
 						tier = "MAJOR",
 						factionName = proj.factionName,
+						threadId = "exp_" .. tostring(proj.id),
+						threadTitle = string.format("%s Expansion: %s", tostring(proj.factionName), tostring(proj.targetName)),
 						headline = string.format("BUILDER CONVOY RAIDED: %s EXPANSION STALLED", string.upper(proj.targetName)),
 						system = proj.stagingSystemName,
 						systemPath = deserializePath(proj.stagingSystemPath),
@@ -4080,7 +4323,7 @@ function MacroGalaxyEngine.LaunchDirectiveExpansion(factionName, category, opts)
 	local targetFaction = factionName
 
 	if opts.distant and isMaj then
-		if Game.GetFaction and Game.GetSector then
+		if Game.GetFaction and (Game.GetSectorPaths or Game.GetSector) then
 			local okFac, fObj = pcall(Game.GetFaction, factionName)
 			local hw = okFac and fObj and fObj.homeworld
 			if hw then
@@ -4089,12 +4332,18 @@ function MacroGalaxyEngine.LaunchDirectiveExpansion(factionName, category, opts)
 				local sx = math.floor((hw.sectorX or 0) + math.cos(ang) * distSec)
 				local sy = math.floor((hw.sectorY or 0) + math.sin(ang) * distSec)
 				local sz = math.max(-6, math.min(6, (hw.sectorZ or 0) + rand:Integer(-2, 2)))
-				local okSec, sec = pcall(function() return Game.GetSector(SystemPath.New(sx, sy, sz)) end)
-				if okSec and sec and sec.m_systems and #sec.m_systems > 0 then
+				local entries = getSectorEntries(sx, sy, sz)
+				if entries and #entries > 0 then
+					local uninhabited = {}
+					for _, ent in ipairs(entries) do
+						if ent and ent.path and not ent.inhabited then
+							table.insert(uninhabited, ent.path)
+						end
+					end
 					local bestDistant = nil
-					for i = 1, math.min(8, #sec.m_systems) do
-						local sysIdx = rand:Integer(0, #sec.m_systems - 1)
-						local sp = SystemPath.New(sx, sy, sz, sysIdx)
+					for i = 1, math.min(8, #uninhabited) do
+						local pickIdx = rand:Integer(1, #uninhabited)
+						local sp = table.remove(uninhabited, pickIdx)
 						if not MacroGalaxyEngine.IsSiteClaimedOrExcluded(sp) then
 							local sc = MacroGalaxyEngine.ScoreExpansionProspect(sp, "SCIENCE")
 							if sc and (not bestDistant or sc.score > bestDistant.score) then
@@ -5030,16 +5279,45 @@ Event.Register("onGameStart", function()
 	end
 	maintainGalaxyCrises(math.min(getTargetGalaxyCrises(), 8))
 	syncCampaignsFromCrises()
+	local now = Game.time or 0
+	local dateStr = formatCurrentDate()
+	local frontPace = UniverseOptions.GetValue("frontierExpansion") or 1.0
 	if #expansionProjects == 0 then
-		local now = Game.time or 0
-		local dateStr = formatCurrentDate()
-		local frontPace = UniverseOptions.GetValue("frontierExpansion") or 1.0
 		if frontPace > 0.001 then
-			for _ = 1, 2 do
-				tryRunBackgroundSurveyors(12.0, frontPace, now, dateStr)
+			for _ = 1, 7 do
+				if #expansionProjects >= 5 then break end
+				tryRunBackgroundSurveyors(12.0, frontPace, now, dateStr, true)
 			end
+			-- Stagger initial projects mid-flight so active convoys & history exist from Day 1
+			local stagger = {
+				{ prog = 84.0, m25 = true, m50 = true, m75 = true },
+				{ prog = 100.0, convoy = true, cProg = 45.0, m25 = true, m50 = true, m75 = true },
+				{ prog = 56.0, m25 = true, m50 = true },
+				{ prog = 30.0, m25 = true },
+				{ prog = 12.0 },
+			}
+			for idx, proj in ipairs(expansionProjects) do
+				local stg = stagger[idx]
+				if stg then
+					proj.progress = stg.prog
+					proj.milestone25Sent = stg.m25 == true
+					proj.milestone50Sent = stg.m50 == true
+					proj.milestone75Sent = stg.m75 == true
+					if stg.convoy then
+						proj.status = "CONVOY_TRANSIT"
+						proj.convoyProgress = stg.cProg or 45.0
+					end
+					local ratio = (proj.progress or 0) / 100.0
+					for _, mItem in pairs(proj.manifest or {}) do
+						mItem.delivered = math.floor((mItem.required or 0) * ratio)
+					end
+				end
+			end
+			seedIntendedExpansionProspects(5, now, dateStr, Rand.New(math.floor(now) + 9137))
 		end
 		tryRunLivingGalaxyEvents(6.0, UniverseOptions.GetValue("geopoliticsScale") or 1.0, now, dateStr)
+	elseif frontPace > 0.001 and countQueuedProspects() == 0 then
+		seedIntendedExpansionProspects(4, now, nil, Rand.New(math.floor(now) + 9139))
 	end
 	if not macroTimerActive then
 		macroTimerActive = true

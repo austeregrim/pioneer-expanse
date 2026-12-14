@@ -29,6 +29,7 @@
 #include "core/GZipFormat.h"
 #include "galaxy/Factions.h"
 #include "galaxy/Galaxy.h"
+#include "galaxy/Sector.h"
 #include "galaxy/SystemBody.h"
 #include "pigui/LuaPiGui.h"
 
@@ -1201,6 +1202,9 @@ static int l_game_register_constructed_station(lua_State *l)
 			if (!secSys.IsExplored()) {
 				secSys.SetExplored(StarSystem::eEXPLORED_BY_PLAYER, rec.createdTime);
 			}
+			if (secSys.GetPopulation() <= fixed(0, 1)) {
+				secSys.SetPopulation(fixed(1, 100000));
+			}
 		}
 		const bool isActiveSpaceSys = Pi::game->GetSpace() &&
 			Pi::game->GetSpace()->GetStarSystem() &&
@@ -1226,6 +1230,42 @@ static int l_game_get_constructed_stations(lua_State *l)
 		push_constructed_stations_to_lua(l, sp ? db->GetConstructedStationsForSystem(*sp) : std::vector<FactionsDatabase::ConstructedStationRecord>{});
 	} else {
 		push_constructed_stations_to_lua(l, db->GetAllConstructedStations());
+	}
+	return 1;
+}
+
+static int l_game_get_sector_paths(lua_State *l)
+{
+	if (!Pi::game || !Pi::game->GetGalaxy()) {
+		lua_newtable(l);
+		return 1;
+	}
+	int sx = 0, sy = 0, sz = 0;
+	if (const SystemPath *sp = LuaObject<SystemPath>::GetFromLua(1)) {
+		sx = sp->sectorX;
+		sy = sp->sectorY;
+		sz = sp->sectorZ;
+	} else {
+		sx = LuaPull<int>(l, 1);
+		sy = LuaPull<int>(l, 2);
+		sz = LuaPull<int>(l, 3);
+	}
+	RefCountedPtr<const Sector> sector = Pi::game->GetGalaxy()->GetSector(SystemPath(sx, sy, sz));
+	if (!sector) {
+		lua_newtable(l);
+		return 1;
+	}
+	lua_createtable(l, static_cast<int>(sector->m_systems.size()), 0);
+	for (unsigned i = 0; i < sector->m_systems.size(); ++i) {
+		const Sector::System &sys = sector->m_systems[i];
+		lua_createtable(l, 0, 3);
+		LuaObject<SystemPath>::PushToLua(sys.GetPath());
+		lua_setfield(l, -2, "path");
+		LuaPush(l, sys.GetName());
+		lua_setfield(l, -2, "name");
+		lua_pushboolean(l, sys.GetPopulation() > fixed(0, 1));
+		lua_setfield(l, -2, "inhabited");
+		lua_rawseti(l, -2, i + 1);
 	}
 	return 1;
 }
@@ -1301,6 +1341,7 @@ void LuaGame::Register()
 		{ "RefreshGalaxyBorders", l_game_refresh_galaxy_borders },
 		{ "RegisterConstructedStation", l_game_register_constructed_station },
 		{ "GetConstructedStations", l_game_get_constructed_stations },
+		{ "GetSectorPaths", l_game_get_sector_paths },
 
 		{ 0, 0 }
 	};

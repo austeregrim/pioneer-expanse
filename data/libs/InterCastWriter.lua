@@ -883,6 +883,43 @@ function InterCastWriter.Compose(ctx, rand)
 		reaction,
 		core.stakes or "")
 
+	local agencyName, agencyStation, editorialVoice, editorialBadge, byline, isIndependent, normalBeat
+	local okV, InterCastVoices = pcall(require, 'InterCastVoices')
+	if okV and InterCastVoices and InterCastVoices.PickAgency then
+		local isScandal = (topic == "POLITICAL_SCANDAL_DISTRUST")
+			or (ctx.branch == "WHISTLEBLOWER_LEAK")
+			or (ctx.subKind == "BROKEN_PLEDGE")
+			or (ctx.subKind == "MINOR_CLASH")
+		local useIndie = isScandal and rand and rand.Number and (rand:Number(0, 1) < 0.35)
+		local outlet
+		if useIndie and InterCastVoices.PickIndependentJournalist then
+			outlet = InterCastVoices.PickIndependentJournalist(rand, nil)
+			if outlet and outlet.normalBeat and InterCastVoices.BuildIndieScoopOpener then
+				body = InterCastVoices.BuildIndieScoopOpener(outlet, ctx.promiseName or ctx.subjectName or "local governance irregularities") .. body
+			end
+		else
+			local prefs = { "FACTUAL", "INVESTIGATIVE" }
+			if voice == "STATE_WIRE" then
+				prefs = { "ESTABLISHMENT" }
+			elseif voice == "CORPORATE_WIRE" then
+				prefs = { "CORPORATE_HAWK", "FACTUAL" }
+			else
+				prefs = { "INVESTIGATIVE", "FACTUAL", "SATIRE", "FRINGE" }
+			end
+			outlet = InterCastVoices.PickAgency(prefs, ctx.govModel, rand, nil)
+		end
+		if outlet then
+			agencyName = outlet.name
+			agencyStation = outlet.station
+			editorialVoice = outlet.voice
+			editorialBadge = outlet.badge
+			byline = outlet.byline
+			isIndependent = outlet.isIndependent == true
+			normalBeat = outlet.normalBeat
+			bureau = string.format("%s (%s)", outlet.name, outlet.station)
+		end
+	end
+
 	return {
 		category = category,
 		tier = tier,
@@ -890,6 +927,16 @@ function InterCastWriter.Compose(ctx, rand)
 		summary = core.summary,
 		body = body,
 		bureau = bureau,
+		agencyName = agencyName,
+		agencyStation = agencyStation,
+		editorialVoice = editorialVoice,
+		editorialBadge = editorialBadge,
+		byline = byline,
+		isIndependent = isIndependent,
+		normalBeat = normalBeat,
+		threadId = ctx.threadId,
+		threadTitle = ctx.threadTitle,
+		beatIndex = ctx.beatIndex,
 		urgent = (ctx.urgent ~= nil) and (ctx.urgent == true) or (core.urgent == true),
 		factionName = ctx.factionName,
 		leaderName = ctx.leaderName,

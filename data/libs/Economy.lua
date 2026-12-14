@@ -688,13 +688,16 @@ end
 local function getCrisisAverageMultiplier(systemName, commodityId)
 	if not systemName or not commodityId then return 1.0 end
 	local polMult = getPolicyCommodityMultiplier(systemName, commodityId, true)
+	local okFna, FastNewsArcs = pcall(require, 'FastNewsArcs')
+	local fnaMult = (okFna and FastNewsArcs and FastNewsArcs.GetCommodityMultiplier)
+		and (FastNewsArcs.GetCommodityMultiplier(systemName, commodityId) or 1.0) or 1.0
 	local MacroEngine = getMacroEngine()
 	if MacroEngine and MacroEngine.GetCommodityMultiplier then
 		local buyMult = MacroEngine.GetCommodityMultiplier(systemName, commodityId, true) or 1.0
 		local sellMult = MacroEngine.GetCommodityMultiplier(systemName, commodityId, false) or 1.0
-		return ((buyMult + sellMult) * 0.5) * polMult
+		return ((buyMult + sellMult) * 0.5) * polMult * fnaMult
 	end
-	return polMult
+	return polMult * fnaMult
 end
 
 ---@param systemName string?
@@ -714,10 +717,13 @@ local function getCrisisDirectionalMultiplier(systemName, commodityId, isBuy)
 		return cached
 	end
 	local polMult = getPolicyCommodityMultiplier(systemName, commodityId, isBuy)
+	local okFna, FastNewsArcs = pcall(require, 'FastNewsArcs')
+	local fnaMult = (okFna and FastNewsArcs and FastNewsArcs.GetCommodityMultiplier)
+		and (FastNewsArcs.GetCommodityMultiplier(systemName, commodityId) or 1.0) or 1.0
 	local MacroEngine = getMacroEngine()
-	local res = polMult
+	local res = polMult * fnaMult
 	if MacroEngine and MacroEngine.GetCommodityMultiplier then
-		res = (MacroEngine.GetCommodityMultiplier(systemName, commodityId, isBuy) or 1.0) * polMult
+		res = (MacroEngine.GetCommodityMultiplier(systemName, commodityId, isBuy) or 1.0) * polMult * fnaMult
 	end
 	crisisMultCache[key] = res
 	crisisMultCacheCount = crisisMultCacheCount + 1
