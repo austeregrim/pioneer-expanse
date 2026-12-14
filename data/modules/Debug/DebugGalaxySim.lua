@@ -21,6 +21,7 @@ local DebugGalaxySim = {
 		politicsMajorOnly = false,
 	},
 	selectedCrisisIdx = 0,
+	selectedPolFactionIdx = 0,
 	spawnStatusMsg = nil,
 	politicsStatusMsg = nil,
 	politicsCache = { lastRefresh = -1, allPol = {}, upcomingEvs = {}, strainCount = 0 },
@@ -607,6 +608,116 @@ local function drawDebugGalaxySim()
 						end
 					},
 				})
+			end
+
+			ui.spacing()
+			ui.separator()
+			ui.textColored(colors.alertYellow, "Any-Faction & Storyline Inspector (Hidden Meta + Arcs):")
+			if PoliticsEngine.GetDebugFactionInspection then
+				local comboLabels = { "Current System Faction" }
+				local comboValues = { (Game.system and Game.system.faction and Game.system.faction.name) or (allPol[1] and allPol[1].name) or "Solar Federation" }
+				for _, f in ipairs(allPol) do
+					local tag = f.isMajor and "[MAJOR] " or "[MINOR] "
+					table.insert(comboLabels, tag .. f.name)
+					table.insert(comboValues, f.name)
+				end
+				if (DebugGalaxySim.selectedPolFactionIdx or 0) >= #comboLabels then
+					DebugGalaxySim.selectedPolFactionIdx = 0
+				end
+				ui.pushItemWidth(320)
+				local chPF, newPFIdx = ui.combo("##dbgPolFactionSel", DebugGalaxySim.selectedPolFactionIdx or 0, comboLabels)
+				ui.popItemWidth()
+				if chPF then
+					DebugGalaxySim.selectedPolFactionIdx = newPFIdx
+				end
+
+				local inspectFacName = comboValues[(DebugGalaxySim.selectedPolFactionIdx or 0) + 1]
+				local insp = inspectFacName and PoliticsEngine.GetDebugFactionInspection(inspectFacName, Game.system) or nil
+				if insp then
+					ui.text(string.format("  %s (%s) | Leader: %s (Age %d, d.%s)",
+						insp.name, insp.isMajor and "MAJOR" or ("MINOR -> " .. tostring(insp.parentFaction or "Indep")),
+						insp.leaderFullName or "?", insp.leaderAge or 45, tostring(insp.deathYear or "?")))
+					local sNames = {}
+					for _, s in ipairs(insp.strengths or {}) do table.insert(sNames, s.name) end
+					ui.textColored(colors.econProfit, "  Strengths: " .. (#sNames > 0 and table.concat(sNames, ", ") or "None"))
+					ui.textColored(colors.alertYellow, string.format("  Flaw: %s | Sincerity: %s | Hidden Motive: %s | Scandal: %d",
+						insp.flaw and insp.flaw.name or "None", tostring(insp.sincerity), tostring(insp.hiddenMotive), insp.scandalPenalty or 0))
+					if insp.rivals and #insp.rivals > 0 then
+						local rNames = {}
+						for _, r in ipairs(insp.rivals) do table.insert(rNames, r.fullTitleName) end
+						ui.text("  Persistent Rivals: " .. table.concat(rNames, " | "))
+					end
+					if not insp.isMajor and insp.parentAlignment then
+						ui.text(string.format("  Parent Alignment: %s (%s, clashScore=%d)",
+							insp.parentAlignment.mode or "?", insp.parentAlignment.clashStyle or "NONE", insp.parentAlignment.clashScore or 0))
+					end
+					local st = insp.strain or {}
+					local op = insp.opinion or {}
+					ui.text(string.format("  Strain F/Fd/I/C: %.0f / %.0f / %.0f / %.0f | Opinion True:%d%% Rep:%d%%%s",
+						st.fuel or 0, st.food or 0, st.ind or 0, st.civil or 0,
+						op.trueSentiment or 50, op.reportedApproval or 50, op.fearMasked and " [MASKED]" or ""))
+					local ap = insp.activePolicy or {}
+					ui.text(string.format("  Active Policy: Tax %+.1f%% | Docking %.2fx | Bounty %.2fx | Fuel %.2fx | Food %.2fx | Ind %.2fx | Customs %s",
+						(ap.taxDelta or 0) * 100, ap.dockingFeeMult or 1.0, ap.bountyMult or 1.0,
+						ap.fuelPriceMult or 1.0, ap.foodPriceMult or 1.0, ap.indPriceMult or 1.0, ap.contrabandMode or "NORMAL"))
+
+					local arcs = insp.activeArcs or {}
+					ui.textColored(colors.uiPrimaryLight, string.format("  Active Story Arcs (%d):", #arcs))
+					for _, a in ipairs(arcs) do
+						local remD = math.max(0, math.floor(((a.nextBeatAt or 0) - (Game.time or 0)) / 86400 + 0.5))
+						ui.text(string.format("    • %s [%s / %s] Prog:%.0f PlayerBoost:%+.0f NextBeat:%dd | Tags:%s",
+							a.promiseName or a.promiseId, a.stage, a.branch, a.progress or 0, a.playerBoost or 0, remD, table.concat(a.historyTags or {}, "->")))
+					end
+					drawButtonGrid({
+						{
+							label = "Start New Promise",
+							minW = 145,
+							onClick = function()
+								local a = PoliticsEngine.DebugStartPromise and PoliticsEngine.DebugStartPromise(insp.name, nil, Game.time or 0)
+								DebugGalaxySim.politicsStatusMsg = a and ("Started arc: " .. (a.promiseName or a.promiseId)) or "Could not start promise."
+							end
+						},
+						{
+							label = "Step Active Arc",
+							minW = 135,
+							onClick = function()
+								local r = PoliticsEngine.DebugForceStepArc and PoliticsEngine.DebugForceStepArc(insp.name, nil, nil, Game.time or 0)
+								DebugGalaxySim.politicsStatusMsg = r and ("Stepped arc -> " .. tostring(r.outcome or "next beat")) or "No active arc to step."
+							end
+						},
+						{
+							label = "Force Leak",
+							minW = 105,
+							onClick = function()
+								local r = PoliticsEngine.DebugForceStepArc and PoliticsEngine.DebugForceStepArc(insp.name, nil, "WHISTLEBLOWER_LEAK", Game.time or 0)
+								DebugGalaxySim.politicsStatusMsg = r and "Forced WHISTLEBLOWER_LEAK beat." or "No active arc."
+							end
+						},
+						{
+							label = "Force Boycott",
+							minW = 115,
+							onClick = function()
+								local r = PoliticsEngine.DebugForceStepArc and PoliticsEngine.DebugForceStepArc(insp.name, nil, "PORT_BOYCOTT", Game.time or 0)
+								DebugGalaxySim.politicsStatusMsg = r and "Forced PORT_BOYCOTT beat." or "No active arc."
+							end
+						},
+						{
+							label = "Force Relief",
+							minW = 110,
+							onClick = function()
+								local r = PoliticsEngine.DebugForceStepArc and PoliticsEngine.DebugForceStepArc(insp.name, nil, "SUPPLY_RELIEF", Game.time or 0)
+								DebugGalaxySim.politicsStatusMsg = r and "Forced SUPPLY_RELIEF beat." or "No active arc."
+							end
+						},
+					})
+					if insp.arcMemory and #insp.arcMemory > 0 then
+						local memParts = {}
+						for _, m in ipairs(insp.arcMemory) do
+							table.insert(memParts, string.format("%s [%s]", m.promiseName or m.promiseId, m.outcome))
+						end
+						ui.textWrapped("  Prior Term Memory: " .. table.concat(memParts, " | "))
+					end
+				end
 			end
 
 			ui.spacing()

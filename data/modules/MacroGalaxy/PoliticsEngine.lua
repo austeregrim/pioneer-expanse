@@ -46,7 +46,7 @@ end
 
 local PoliticsEngine = {}
 
-PoliticsEngine.SCHEMA_VERSION = 2
+PoliticsEngine.SCHEMA_VERSION = 3
 PoliticsEngine.NAME_REGISTRY_VERSION = PoliticalNames.NAME_REGISTRY_VERSION
 
 local SECONDS_PER_DAY = 86400
@@ -69,6 +69,15 @@ local cachedPlayerState = false
 local cachedComms = false
 local cachedLoopProfiler = false
 local cachedInterCastWriter = false
+local cachedStoryArcs = false
+
+local function getStoryArcs()
+	if cachedStoryArcs == false then
+		local ok, mod = pcall(require, 'PoliticalStoryArcs')
+		cachedStoryArcs = ok and mod or nil
+	end
+	return cachedStoryArcs
+end
 
 local function getInterCastWriter()
 	if cachedInterCastWriter == false then
@@ -165,6 +174,7 @@ local catchupPending = false
 local lastParallelSliceClock = 0
 local nextPollWireAt = 0
 local nextRegionalWireAt = 0
+local nextArcSpawnAt = 0
 local nextSweepAt = 0
 local nextInstPulseAt = 0
 local nextWarlordWireAt = 0
@@ -181,7 +191,9 @@ local function makeDefaultState()
 		nextOfficialSeq = 1,
 		pollCursor = 1,
 		regionalCursor = 1,
+		minorArcCursor = 1,
 		directiveCursor = 1,
+		initialArcsSeeded = false,
 		initialized = false,
 		factions = {},       -- factionName -> { govModel, isColonial, isMajor, parentFaction, homeworldKey, homeworldMeta, leader, heir, rulingPartyId, inst, platformId, termStartYear, termCount, electionCount, scandalPenalty, exposureRisk, fearMaskBrokenUntil, recentHistory, candidatePool, oppositionPool, nextCycleAt, nextMidtermAt }
 		officeState = {},    -- "x,y,z,i:b:slot" -> { gen, termStartYear, ownerFaction }
@@ -205,15 +217,28 @@ local function ensureFactionPhase2Fields(fData)
 		loosened = {},
 		fuelPriceMult = 1.0,
 		foodPriceMult = 1.0,
+		indPriceMult = 1.0,
+		medPriceMult = 1.0,
+		dockingFeeMult = 1.0,
+		bountyMult = 1.0,
+		activePromiseId = nil,
 		cartographyBonus = nil,
 	}
 	fData.activePolicy.extraIllegal = fData.activePolicy.extraIllegal or {}
 	fData.activePolicy.loosened = fData.activePolicy.loosened or {}
+	fData.activePolicy.indPriceMult = fData.activePolicy.indPriceMult or 1.0
+	fData.activePolicy.medPriceMult = fData.activePolicy.medPriceMult or 1.0
+	fData.activePolicy.dockingFeeMult = fData.activePolicy.dockingFeeMult or 1.0
+	fData.activePolicy.bountyMult = fData.activePolicy.bountyMult or 1.0
 	fData.pendingPolicies = fData.pendingPolicies or {}
 	fData.lobbyingMods = fData.lobbyingMods or {}
 	fData.sabotageState = fData.sabotageState or { active = false, axis = nil, stalledProjectId = nil, priceMarkup = 0 }
 	fData.martialLawUntil = fData.martialLawUntil or 0
 	fData.removedOfficialIds = fData.removedOfficialIds or {}
+	fData.rivals = fData.rivals or {}
+	fData.activeArcs = fData.activeArcs or {}
+	fData.arcMemory = fData.arcMemory or {}
+	fData.arcCooldownUntil = fData.arcCooldownUntil or 0
 end
 
 local function recordRemovedOfficial(fData, officialId, cause, newLeader)
@@ -654,6 +679,284 @@ local function initFactionRecord(fObj, now, staggerIdx)
 	return fData
 end
 
+local function ensureFactionRivals(fData, now)
+	if not fData then return {} end
+	ensureFactionPhase2Fields(fData)
+	if #fData.rivals >= 1 then return fData.rivals end
+	local curYear = getYearForTime(now or (Game and Game.time) or 0)
+	local parties = PoliticsModel.PARTIES_BY_MODEL[fData.govModel] or PoliticsModel.PARTIES_BY_MODEL.PARLIAMENTARY
+	local maxRivals = fData.isMajor and 2 or 1
+	local slot = fData.isMajor and "CANDIDATE" or "SYSTEM_REP"
+	for i = 1, maxRivals do
+		local oppParty = ((fData.rulingPartyId or 1) + i - 1) % math.max(1, #parties) + 1
+		local riv = PoliticalNames.ResolveOfficial({
+			seedKey = "RIVAL:" .. fData.name .. ":" .. tostring(i),
+			bodyIndex = i,
+			officeSlot = slot,
+			successionGen = 0,
+			termStartYear = curYear,
+			govModel = fData.govModel,
+			maxPartyId = #parties,
+			forcedAffil = oppParty,
+		})
+		assignNewOfficialId(riv)
+		riv.fullTitleName = PoliticalNames.GetFullTitleName(riv, fData.govModel, slot)
+		table.insert(fData.rivals, riv)
+	end
+	return fData.rivals
+end
+
+local function applyPromisePolicyToActive(ap, promiseId, scale, now)
+	local sa = getStoryArcs()
+	local def = sa and sa.PROMISE_CATALOG and sa.PROMISE_CATALOG[promiseId]
+	if not ap or not def or not def.policy then return end
+	local pol = def.policy
+	local s = tonumber(scale) or 1.0
+	local lerp = function(base, target)
+		return base + (target - base) * s
+	end
+	ap.activePromiseId = promiseId
+	if pol.taxDelta then
+		ap.taxDelta = math.max(-0.04, math.min(0.06, (ap.taxDelta or 0) + pol.taxDelta * s))
+	end
+	if pol.fuelPriceMult then
+		ap.fuelPriceMult = math.max(0.75, math.min(1.25, lerp(1.0, pol.fuelPriceMult)))
+	end
+	if pol.foodPriceMult then
+		ap.foodPriceMult = math.max(0.75, math.min(1.25, lerp(1.0, pol.foodPriceMult)))
+	end
+	if pol.indPriceMult then
+		ap.indPriceMult = math.max(0.75, math.min(1.25, lerp(1.0, pol.indPriceMult)))
+	end
+	if pol.medPriceMult then
+		ap.medPriceMult = math.max(0.75, math.min(1.25, lerp(1.0, pol.medPriceMult)))
+	end
+	if pol.dockingFeeMult then
+		ap.dockingFeeMult = math.max(0.45, math.min(3.25, lerp(1.0, pol.dockingFeeMult)))
+	end
+	if pol.bountyMult then
+		ap.bountyMult = math.max(0.70, math.min(2.00, lerp(1.0, pol.bountyMult)))
+	end
+	if pol.contrabandMode then
+		ap.contrabandMode = pol.contrabandMode
+		if ap.contrabandMode == "STRICT" then
+			ap.extraIllegal["hand_weapons"] = now or 0
+			ap.extraIllegal["liquor"] = now or 0
+			ap.loosened = {}
+		elseif ap.contrabandMode == "LOOSE" then
+			ap.extraIllegal = {}
+			ap.loosened["liquor"] = true
+			ap.loosened["narcotics"] = true
+		end
+	end
+	if pol.cartoBonus and pol.cartoTarget then
+		ap.cartographyBonus = {
+			target = pol.cartoTarget,
+			bonusPct = pol.cartoBonus * s,
+			label = def.name .. " Finder's Bounty",
+			directiveId = def.id,
+			expiresAt = (now or 0) + 180 * SECONDS_PER_DAY,
+		}
+	end
+end
+
+local function revertPromisePolicyFromActive(ap)
+	if not ap then return end
+	ap.fuelPriceMult = 1.0
+	ap.foodPriceMult = 1.0
+	ap.indPriceMult = 1.0
+	ap.medPriceMult = 1.0
+	ap.dockingFeeMult = 1.0
+	ap.bountyMult = 1.0
+	ap.taxDelta = 0
+	ap.contrabandMode = "NORMAL"
+	ap.extraIllegal = {}
+	ap.loosened = {}
+	ap.activePromiseId = nil
+end
+
+local function emitArcArticles(fData, articleSpecs, ts, rand)
+	if not articleSpecs or #articleSpecs == 0 then return end
+	local icw = getInterCastWriter()
+	if not icw or not icw.Compose then return end
+	for idx, spec in ipairs(articleSpecs) do
+		local composed = icw.Compose(spec, rand)
+		emitPoliticalArticle({
+			id = string.format("pol_arc_%s_%d_%d", tostring(fData.name):gsub("%s+", "_"), math.floor(ts), idx),
+			category = composed.category,
+			tier = spec.tier or (fData.isMajor and "MAJOR" or "REGIONAL"),
+			isAmbient = false,
+			factionName = fData.name,
+			leaderName = spec.leaderName,
+			headline = composed.headline,
+			system = spec.systemName,
+			systemPath = spec.systemPath,
+			timestamp = ts,
+			bureau = composed.bureau,
+			summary = composed.summary,
+			body = composed.body,
+			urgent = composed.urgent,
+		})
+	end
+end
+
+local function stepFactionArc(fData, arc, now, forcedBranch)
+	local sa = getStoryArcs()
+	if not sa or not fData or not arc then return nil end
+	ensureFactionPhase2Fields(fData)
+	ensureFactionRivals(fData, now)
+
+	local rand = PoliticalNames.NewRand("STEPARC:" .. fData.name .. ":" .. tostring(arc.uid) .. ":" .. tostring(arc.beatCount or 0))
+	local strain = fData.homeworldKey and PoliticsEngine.GetSystemStrain(fData.homeworldKey, now, fData.homeworldMeta) or { fuel = 20, food = 20, ind = 20, civil = 20 }
+	local op = fData.homeworldKey and PoliticsEngine.GetSystemOpinion(fData.homeworldKey, now, nil, fData.homeworldMeta) or { reportedApproval = 55, trueSentiment = 55, fearMasked = false, unrestRisk = 20 }
+	local tInfo = PoliticalNames.GetTraitInfo(fData.leader)
+	local sinc = PoliticalNames.GetSincerityTier(fData.leader)
+	local parentData = (not fData.isMajor and fData.parentFaction) and state.factions[fData.parentFaction] or nil
+	local pAlign = sa.EvaluateMinorParentAlignment(fData, parentData, PoliticsModel)
+
+	local def = sa.PROMISE_CATALOG[arc.promiseId]
+	local lobbyMod = (def and fData.lobbyingMods and fData.lobbyingMods[def.axis] and (fData.lobbyingMods[def.axis].expiresAt or 0) > now)
+		and (fData.lobbyingMods[def.axis].mod or 0) or 0
+	local voteRes = PoliticsModel.EvaluateInstitutionalVote(fData.govModel, fData.inst, fData.rulingPartyId, {
+		strainUrgency = ((strain[def and def.axis or "civil"] or 20) - 25) * 0.45,
+		leaderWhipBonus = 8,
+		scandalPenalty = (fData.scandalPenalty or 0) * 0.4,
+		lobbyingModifier = lobbyMod,
+	})
+
+	local sysName, sysPath = getFactionSystemAnchor(fData)
+	local leaderFull = PoliticalNames.GetFullTitleName(fData.leader, fData.govModel, fData.isMajor and "MAJOR_EXEC" or "MINOR_GOV")
+	local rivalName = fData.rivals[1] and fData.rivals[1].fullTitleName or nil
+	local localOff = fData.homeworldKey and PoliticsEngine.GetLocalOfficial(fData.homeworldKey, 1, "PORT_DIRECTOR", now) or nil
+
+	local res = sa.StepArc(arc, fData, {
+		strain = strain,
+		opinion = op,
+		voteResult = voteRes,
+		traitInfo = tInfo,
+		sincerity = sinc,
+		parentAlignment = pAlign,
+		systemName = sysName,
+		systemPath = sysPath,
+		leaderName = leaderFull,
+		rivalName = rivalName,
+		localOfficialName = localOff and localOff.fullTitleName or nil,
+	}, rand, now, forcedBranch)
+
+	if (res.scandalDelta or 0) > 0 then
+		fData.scandalPenalty = math.min(45, (fData.scandalPenalty or 0) + res.scandalDelta)
+	end
+	if res.policyAction then
+		PoliticsEngine.SchedulePolicyChange(fData.name, res.policyAction.kind, res.policyAction, now)
+	end
+	if res.outcome then
+		table.insert(fData.arcMemory, 1, {
+			promiseId = arc.promiseId,
+			promiseName = arc.promiseName,
+			outcome = res.outcome,
+			resolvedAt = now,
+		})
+		while #fData.arcMemory > 5 do table.remove(fData.arcMemory) end
+		if res.outcome == "FULFILLED" then
+			fData.reportCard.delivered = (fData.reportCard.delivered or 0) + 1
+			if fData.homeworldKey then
+				PoliticsEngine.ApplyOpinionShock(fData.homeworldKey, 8, 0, now, fData.homeworldMeta)
+			end
+		elseif res.outcome == "BLOCKED" then
+			fData.reportCard.blocked = (fData.reportCard.blocked or 0) + 1
+		else
+			fData.reportCard.failed = (fData.reportCard.failed or 0) + 1
+			if fData.homeworldKey then
+				PoliticsEngine.ApplyOpinionShock(fData.homeworldKey, -7, 0, now, fData.homeworldMeta)
+			end
+		end
+		fData.arcCooldownUntil = now + (fData.isMajor and 18 or 24) * SECONDS_PER_DAY
+	end
+
+	emitArcArticles(fData, res.articles, now, rand)
+	return res
+end
+
+local function seedInitialStoryArcs(now)
+	if state.initialArcsSeeded then return end
+	local sa = getStoryArcs()
+	if not sa then return end
+	state.initialArcsSeeded = true
+
+	local majors, minors = {}, {}
+	for fName, fData in pairs(state.factions) do
+		if fData and fData.leader then
+			ensureFactionPhase2Fields(fData)
+			ensureFactionRivals(fData, now)
+			if fData.isMajor then
+				table.insert(majors, fName)
+			else
+				table.insert(minors, fName)
+			end
+		end
+	end
+	table.sort(majors)
+	table.sort(minors)
+
+	local targets = {}
+	for _, fn in ipairs(majors) do table.insert(targets, fn) end
+	for i = 1, math.min(24, #minors) do table.insert(targets, minors[i]) end
+
+	local seedArticlesLeft = 16
+	for idx, fName in ipairs(targets) do
+		local fData = state.factions[fName]
+		local rand = PoliticalNames.NewRand("SEEDARC:" .. fName)
+		sa.SeedInitialMemory(fData, now, rand)
+
+		local roll = (idx % 10)
+		local startMode = nil
+		if roll < 4 then
+			startMode = (idx % 2 == 0) and "MID_FRICTION" or "MID_ENACTED"
+		elseif roll < 8 then
+			startMode = "FRESH"
+		end
+
+		if startMode and #fData.activeArcs == 0 then
+			local strain = fData.homeworldKey and PoliticsEngine.GetSystemStrain(fData.homeworldKey, now, fData.homeworldMeta) or { fuel = 20, food = 20, ind = 20, civil = 20 }
+			local pid = sa.SelectPromiseForFaction(fData, strain, nil, rand)
+			if pid then
+				local arc = sa.CreateArc(fData, pid, now, rand, startMode)
+				if arc then
+					table.insert(fData.activeArcs, arc)
+					if startMode == "MID_ENACTED" or startMode == "MID_FRICTION" then
+						applyPromisePolicyToActive(fData.activePolicy, pid, 1.0, now)
+					end
+					if seedArticlesLeft > 0 then
+						seedArticlesLeft = seedArticlesLeft - 1
+						local sysName, sysPath = getFactionSystemAnchor(fData)
+						local def = sa.PROMISE_CATALOG[pid]
+						local leaderFull = PoliticalNames.GetFullTitleName(fData.leader, fData.govModel, fData.isMajor and "MAJOR_EXEC" or "MINOR_GOV")
+						local backTs = math.max(0, now - rand:Integer(1, 5) * SECONDS_PER_DAY)
+						emitArcArticles(fData, { {
+							topic = "PROMISE_ARC_BEAT",
+							tier = fData.isMajor and "MAJOR" or "REGIONAL",
+							govModel = fData.govModel,
+							factionName = fData.name,
+							parentFaction = fData.parentFaction,
+							systemName = sysName,
+							systemPath = sysPath,
+							leaderName = leaderFull,
+							rivalName = fData.rivals[1] and fData.rivals[1].fullTitleName or nil,
+							promiseName = def and def.name or pid,
+							benefitDesc = def and def.benefitDesc or nil,
+							tradeOffDesc = def and def.tradeOffDesc or nil,
+							stage = arc.stage,
+							branch = arc.branch,
+							dominantBloc = (startMode == "MID_FRICTION") and (def and def.hurtBloc) or (def and def.helpedBloc),
+							emotion = (startMode == "MID_FRICTION") and "ANGER" or "DEFAULT",
+						} }, backTs, rand)
+					end
+				end
+			end
+		end
+	end
+end
+
 function PoliticsEngine.SyncAllFactions(now)
 	now = now or (Game and Game.time) or 0
 	if state.lastSimulationTime == 0 then
@@ -683,11 +986,19 @@ function PoliticsEngine.SyncAllFactions(now)
 	end
 
 	state.initialized = (next(state.factions) ~= nil)
+	if state.initialized then
+		seedInitialStoryArcs(now)
+	end
 	return added
 end
 
 local function ensureInitialized(now)
-	if state.initialized and next(state.factions) ~= nil then return end
+	if state.initialized and next(state.factions) ~= nil then
+		if not state.initialArcsSeeded then
+			seedInitialStoryArcs(now)
+		end
+		return
+	end
 	PoliticsEngine.SyncAllFactions(now)
 end
 
@@ -821,6 +1132,11 @@ function PoliticsEngine.RecordMarketTrade(sysOrPath, commodityId, deltaTons, _so
 		opRec.tradeBoost = math.min(15, (opRec.tradeBoost or 0) + math.min(6, math.abs(deltaTons) / 25.0))
 		opRec.updatedAt = now
 		state.systemOpinion[meta.sysKey] = opRec
+		local actMap = { fuel = "TRADE_FUEL", food = "TRADE_FOOD", ind = "TRADE_IND", civil = "TRADE_CIVIL" }
+		local actKind = actMap[axis] or "TRADE_ANY"
+		if meta.factionName and PoliticsEngine.RecordPlayerActionInfluence then
+			PoliticsEngine.RecordPlayerActionInfluence(meta.factionName, actKind, math.min(12, math.abs(deltaTons) / 18.0), now)
+		end
 	end
 end
 
@@ -1903,6 +2219,89 @@ function PoliticsEngine.AdvancePoliticsTick(deltaDays, simTimeOverride)
 		ensureQueueSorted()
 	end
 
+	-- Step due Story Arc beats (Major & Minor factions, capped per slice)
+	local arcSteps = 0
+	for _, fData in pairs(state.factions) do
+		if fData and fData.activeArcs then
+			for i = #fData.activeArcs, 1, -1 do
+				local arc = fData.activeArcs[i]
+				if arc.stage == "RESOLVED" then
+					table.remove(fData.activeArcs, i)
+				elseif (arc.nextBeatAt or 0) <= targetTime and arcSteps < 6 then
+					arcSteps = arcSteps + 1
+					stepFactionArc(fData, arc, targetTime)
+					if arc.stage == "RESOLVED" then
+						table.remove(fData.activeArcs, i)
+					end
+				end
+			end
+		end
+	end
+
+	-- Periodic 10-day Story Arc spawning for idle Major & rotating Minor factions
+	if nextArcSpawnAt == 0 then
+		nextArcSpawnAt = targetTime + 10 * SECONDS_PER_DAY
+	end
+	if targetTime >= nextArcSpawnAt then
+		nextArcSpawnAt = targetTime + 10 * SECONDS_PER_DAY
+		local sa = getStoryArcs()
+		if sa then
+			local mg = getMacroEngine()
+			local activeCamps = (mg and mg.GetActiveCampaigns) and mg.GetActiveCampaigns() or {}
+			local majors, minors = {}, {}
+			for fName, fData in pairs(state.factions) do
+				if fData and fData.leader and #(fData.activeArcs or {}) == 0 and targetTime >= (fData.arcCooldownUntil or 0) then
+					if fData.isMajor then table.insert(majors, fName) else table.insert(minors, fName) end
+				end
+			end
+			table.sort(majors)
+			table.sort(minors)
+			local randSp = PoliticalNames.NewRand("ARCSPAWN:" .. tostring(math.floor(targetTime / SECONDS_PER_DAY)))
+			local spawnList = {}
+			for i = 1, math.min(2, #majors) do table.insert(spawnList, majors[i]) end
+			if #minors > 0 then
+				for i = 1, math.min(3, #minors) do
+					local idx = ((state.minorArcCursor or 1) - 1) % #minors + 1
+					state.minorArcCursor = (idx % #minors) + 1
+					table.insert(spawnList, minors[idx])
+				end
+			end
+			for _, fName in ipairs(spawnList) do
+				local fData = state.factions[fName]
+				local strain = fData.homeworldKey and PoliticsEngine.GetSystemStrain(fData.homeworldKey, targetTime, fData.homeworldMeta) or { fuel = 20, food = 20, ind = 20, civil = 20 }
+				local pid = sa.SelectPromiseForFaction(fData, strain, activeCamps, randSp)
+				if pid then
+					local arc = sa.CreateArc(fData, pid, targetTime, randSp, "FRESH")
+					if arc then
+						table.insert(fData.activeArcs, arc)
+						local sysName, sysPath = getFactionSystemAnchor(fData)
+						local def = sa.PROMISE_CATALOG[pid]
+						local leaderFull = PoliticalNames.GetFullTitleName(fData.leader, fData.govModel, fData.isMajor and "MAJOR_EXEC" or "MINOR_GOV")
+						ensureFactionRivals(fData, targetTime)
+						emitArcArticles(fData, { {
+							topic = "PROMISE_ARC_BEAT",
+							tier = fData.isMajor and "MAJOR" or "REGIONAL",
+							govModel = fData.govModel,
+							factionName = fName,
+							parentFaction = fData.parentFaction,
+							systemName = sysName,
+							systemPath = sysPath,
+							leaderName = leaderFull,
+							rivalName = fData.rivals[1] and fData.rivals[1].fullTitleName or nil,
+							promiseName = def and def.name or pid,
+							benefitDesc = def and def.benefitDesc or nil,
+							tradeOffDesc = def and def.tradeOffDesc or nil,
+							stage = "PLEDGED",
+							branch = "INIT",
+							dominantBloc = def and def.helpedBloc or "URBAN",
+							emotion = "DEFAULT",
+						} }, targetTime, randSp)
+					end
+				end
+			end
+		end
+	end
+
 	-- Periodic 30-day Institutional & Motive Pulse
 	if nextInstPulseAt == 0 then
 		nextInstPulseAt = targetTime + 30 * SECONDS_PER_DAY
@@ -2121,6 +2520,7 @@ function PoliticsEngine.OnExpansionCompleted(proj, now)
 			PoliticsEngine.ApplyStrainDelta(fData.homeworldKey, relief, now, fData.homeworldMeta)
 			PoliticsEngine.ApplyOpinionShock(fData.homeworldKey, 8, 0, now, fData.homeworldMeta)
 		end
+		PoliticsEngine.RecordPlayerActionInfluence(dirFac, "EXPANSION_ANY", 12, now)
 		if proj.directiveId then
 			for _, dir in ipairs(fData.directives) do
 				if dir.projectId == proj.id or (dir.id == proj.directiveId and (dir.status == "STAGING" or dir.status == "IN_PROGRESS" or dir.status == "SURVEYING")) then
@@ -2346,6 +2746,10 @@ function PoliticsEngine._ApplyPendingPolicy(fData, entry, now)
 			ap.extraIllegal = {}
 			ap.loosened = {}
 		end
+	elseif entry.kind == "PROMISE_PACKAGE" then
+		applyPromisePolicyToActive(ap, p.promiseId, p.scale or 1.0, now)
+	elseif entry.kind == "PROMISE_REVERT" then
+		revertPromisePolicyFromActive(ap)
 	end
 
 	for i = #fData.pendingPolicies, 1, -1 do
@@ -2360,6 +2764,18 @@ function PoliticsEngine.GetFactionTaxDelta(factionName)
 	local fData = factionName and state.factions[factionName]
 	if not fData or not fData.activePolicy then return 0 end
 	return fData.activePolicy.taxDelta or 0
+end
+
+function PoliticsEngine.GetDockingFeeMultiplier(factionName)
+	local fData = factionName and state.factions[factionName]
+	if not fData or not fData.activePolicy then return 1.0 end
+	return fData.activePolicy.dockingFeeMult or 1.0
+end
+
+function PoliticsEngine.GetBountyMultiplier(factionName)
+	local fData = factionName and state.factions[factionName]
+	if not fData or not fData.activePolicy then return 1.0 end
+	return fData.activePolicy.bountyMult or 1.0
 end
 
 function PoliticsEngine.GetPendingPolicies(factionName)
@@ -2398,6 +2814,10 @@ function PoliticsEngine.GetCommodityPolicyMultiplier(systemName, factionName, co
 		end
 	elseif axis == "food" then
 		mult = mult * (fData.activePolicy.foodPriceMult or 1.0)
+	elseif axis == "ind" then
+		mult = mult * (fData.activePolicy.indPriceMult or 1.0)
+	elseif commodityId == "medicines" or commodityId == "air_processors" then
+		mult = mult * (fData.activePolicy.medPriceMult or 1.0)
 	end
 	return mult
 end
@@ -2456,6 +2876,7 @@ function PoliticsEngine.OnCartographyCharterMatch(factionName, prospect, now)
 	local fData = state.factions[factionName]
 	if not fData then return end
 	ensureFactionPhase2Fields(fData)
+	PoliticsEngine.RecordPlayerActionInfluence(factionName, "CARTOGRAPHY", 15, now)
 	for _, dir in ipairs(fData.directives) do
 		if dir.status == "SURVEYING" and (dir.id == "HABITABLE_COLONY_CHARTER" or dir.id == "DEEP_FRONTIER_SCIENCE") then
 			dir.status = "STAGING"
@@ -2845,6 +3266,9 @@ function PoliticsEngine.OnCampaignConcluded(camp, outcome, now)
 					end
 				end
 			end
+			if isWinner then
+				PoliticsEngine.RecordPlayerActionInfluence(fName, "WAR_SUPPORT", 14, now)
+			end
 			if isLoser then
 				if fData.govModel == "MILITARY_JUNTA" and fData.inst and fData.inst.keys then
 					fData.inst.keys.military = math.max(5, fData.inst.keys.military - 18)
@@ -3206,6 +3630,7 @@ function PoliticsEngine.LobbyGoverningBody(factionName, axis, amount, isDarkMone
 		expiresAt = now + 180 * SECONDS_PER_DAY,
 	}
 	PoliticsEngine.RecordStance(fData.leader.id, factionName, axis, 1, isDarkMoney and "DARK_LOBBY" or "LOBBY", getYearForTime(now))
+	PoliticsEngine.RecordPlayerActionInfluence(factionName, "LOBBY", math.min(12, boost), now)
 
 	local leaked = false
 	if isDarkMoney then
@@ -3607,12 +4032,20 @@ function PoliticsEngine.GetWireStoryContext(rand, now, preferMinor)
 		local off = PoliticsEngine.GetLocalOfficial(fData.homeworldKey, 1, "PORT_DIRECTOR", now)
 		if off then localRep = off.fullTitleName end
 	end
+	ensureFactionRivals(fData, now)
+	local broken, scandal = 0, 0
+	for _, m in ipairs(fData.arcMemory or {}) do
+		if m.outcome == "SCANDAL_COLLAPSE" then scandal = scandal + 1; broken = broken + 1
+		elseif m.outcome == "STALLED" or m.outcome == "REPEALED" or m.outcome == "BLOCKED" then broken = broken + 1 end
+	end
 	return {
 		factionName = fName,
 		isMajor = fData.isMajor == true,
 		parentFaction = fData.parentFaction,
 		govModel = fData.govModel,
 		leaderName = leaderFull,
+		rivalName = fData.rivals[1] and fData.rivals[1].fullTitleName or nil,
+		memory = { brokenPledges = broken, recentScandal = scandal },
 		rulingPartyName = PoliticsModel.GetPartyDef(fData.govModel, fData.rulingPartyId).name,
 		systemName = sysName,
 		systemPath = sysPath,
@@ -3625,6 +4058,163 @@ function PoliticsEngine.GetWireStoryContext(rand, now, preferMinor)
 		localOfficialName = localRep,
 		tier = fData.isMajor and "MAJOR" or "REGIONAL",
 	}
+end
+
+-- Player Action Influence Hooks (Plan N M2)
+function PoliticsEngine.RecordPlayerActionInfluence(factionName, actionKind, magnitude, now)
+	if not factionName or factionName == "" then return 0 end
+	local fData = state.factions[factionName]
+	if not fData then return 0 end
+	ensureFactionPhase2Fields(fData)
+	local sa = getStoryArcs()
+	if not sa then return 0 end
+	local mag = math.max(1, tonumber(magnitude) or 5)
+	local boosted = 0
+	for _, arc in ipairs(fData.activeArcs or {}) do
+		if arc.stage ~= "RESOLVED" then
+			local def = sa.PROMISE_CATALOG[arc.promiseId]
+			local match = (actionKind == "LOBBY")
+				or (def and def.actions and (def.actions[actionKind] or def.actions.TRADE_ANY))
+				or (actionKind == "EXPANSION_ANY" and def and def.axis == "food")
+			if match then
+				arc.playerBoost = math.min(45, (arc.playerBoost or 0) + mag)
+				arc.progress = math.min(100, (arc.progress or 20) + mag * 0.65)
+				boosted = boosted + 1
+			end
+		end
+	end
+	return boosted
+end
+
+function PoliticsEngine.RecordBountyKill(factionName, bountyAmount, now)
+	if not factionName or factionName == "" then return 0 end
+	local mag = math.max(4, math.min(16, (tonumber(bountyAmount) or 1500) / 350.0))
+	return PoliticsEngine.RecordPlayerActionInfluence(factionName, "BOUNTY_KILL", mag, now)
+end
+
+function PoliticsEngine.GetFactionRivals(factionName)
+	local fData = factionName and state.factions[factionName]
+	if not fData then return {} end
+	return ensureFactionRivals(fData)
+end
+
+function PoliticsEngine.GetActiveStoryArcs(factionName)
+	local fData = factionName and state.factions[factionName]
+	if not fData then return {} end
+	ensureFactionPhase2Fields(fData)
+	return fData.activeArcs or {}
+end
+
+function PoliticsEngine.GetFactionArcMemory(factionName)
+	local fData = factionName and state.factions[factionName]
+	if not fData then return {} end
+	ensureFactionPhase2Fields(fData)
+	return fData.arcMemory or {}
+end
+
+function PoliticsEngine.GetOppositionWatch(factionName)
+	local fData = factionName and state.factions[factionName]
+	if not fData then return nil end
+	ensureFactionPhase2Fields(fData)
+	ensureFactionRivals(fData)
+	local sa = getStoryArcs()
+	if not sa or not sa.BuildOppositionWatchBlurb then return nil end
+	local rand = PoliticalNames.NewRand("OPPWATCH:" .. factionName .. ":" .. tostring(math.floor(((Game and Game.time) or 0) / (7 * SECONDS_PER_DAY))))
+	return sa.BuildOppositionWatchBlurb(fData, fData.activeArcs, rand)
+end
+
+function PoliticsEngine.GetDebugFactionInspection(factionName, sysOrPath)
+	local now = (Game and Game.time) or state.lastSimulationTime or 0
+	ensureInitialized(now)
+	local fData = factionName and state.factions[factionName]
+	if not fData then return nil end
+	ensureFactionPhase2Fields(fData)
+	ensureFactionRivals(fData, now)
+	local sa = getStoryArcs()
+	local tInfo = PoliticalNames.GetTraitInfo(fData.leader)
+	local sinc = PoliticalNames.GetSincerityTier(fData.leader)
+	local mDef = PoliticalNames.GetHiddenMotiveDef(fData.leader and fData.leader.hiddenMotive)
+	local strain = fData.homeworldKey and PoliticsEngine.GetSystemStrain(fData.homeworldKey, now, fData.homeworldMeta) or { fuel = 20, food = 20, ind = 20, civil = 20 }
+	local op = fData.homeworldKey and PoliticsEngine.GetSystemOpinion(fData.homeworldKey, now, nil, fData.homeworldMeta) or { reportedApproval = 55, trueSentiment = 55, fearMasked = false, unrestRisk = 20 }
+	local parentData = (not fData.isMajor and fData.parentFaction) and state.factions[fData.parentFaction] or nil
+	local pAlign = (sa and sa.EvaluateMinorParentAlignment) and sa.EvaluateMinorParentAlignment(fData, parentData, PoliticsModel) or { mode = "INDEPENDENT", clashStyle = "NONE", clashScore = 0 }
+	local full = PoliticsEngine.GetFactionFullStatus(factionName, sysOrPath)
+	return {
+		name = factionName,
+		isMajor = fData.isMajor == true,
+		parentFaction = fData.parentFaction,
+		govModel = fData.govModel,
+		leaderFullName = PoliticalNames.GetFullTitleName(fData.leader, fData.govModel, fData.isMajor and "MAJOR_EXEC" or "MINOR_GOV"),
+		leaderAge = full and full.summary and full.summary.leaderAge or 45,
+		deathYear = fData.leader and fData.leader.deathYear,
+		strengths = tInfo.strengths or {},
+		flaw = tInfo.flaw,
+		sincerity = sinc,
+		hiddenMotive = mDef and mDef.label or "None",
+		rivals = fData.rivals,
+		inst = fData.inst,
+		seats = full and full.seats or {},
+		strain = strain,
+		opinion = op,
+		activePolicy = fData.activePolicy,
+		activeArcs = fData.activeArcs,
+		arcMemory = fData.arcMemory,
+		parentAlignment = pAlign,
+		scandalPenalty = fData.scandalPenalty or 0,
+	}
+end
+
+function PoliticsEngine.DebugStartPromise(factionName, promiseId, now)
+	now = now or (Game and Game.time) or 0
+	local fData = factionName and state.factions[factionName]
+	local sa = getStoryArcs()
+	if not fData or not sa then return nil end
+	ensureFactionPhase2Fields(fData)
+	ensureFactionRivals(fData, now)
+	local pid = promiseId or sa.SelectPromiseForFaction(fData, nil, nil, PoliticalNames.NewRand("DBGARC:" .. factionName .. ":" .. tostring(math.floor(now))))
+	if not pid then return nil end
+	local arc = sa.CreateArc(fData, pid, now, PoliticalNames.NewRand("DBGARC2:" .. factionName), "FRESH")
+	if arc then
+		table.insert(fData.activeArcs, 1, arc)
+		local sysName, sysPath = getFactionSystemAnchor(fData)
+		local def = sa.PROMISE_CATALOG[pid]
+		local leaderFull = PoliticalNames.GetFullTitleName(fData.leader, fData.govModel, fData.isMajor and "MAJOR_EXEC" or "MINOR_GOV")
+		emitArcArticles(fData, { {
+			topic = "PROMISE_ARC_BEAT",
+			tier = fData.isMajor and "MAJOR" or "REGIONAL",
+			govModel = fData.govModel,
+			factionName = factionName,
+			parentFaction = fData.parentFaction,
+			systemName = sysName,
+			systemPath = sysPath,
+			leaderName = leaderFull,
+			rivalName = fData.rivals[1] and fData.rivals[1].fullTitleName or nil,
+			promiseName = def and def.name or pid,
+			benefitDesc = def and def.benefitDesc or nil,
+			tradeOffDesc = def and def.tradeOffDesc or nil,
+			stage = "PLEDGED",
+			branch = "INIT",
+			dominantBloc = def and def.helpedBloc or "URBAN",
+			emotion = "DEFAULT",
+		} }, now, PoliticalNames.NewRand("DBGARC3:" .. factionName))
+	end
+	return arc
+end
+
+function PoliticsEngine.DebugForceStepArc(factionName, arcUid, forcedBranch, now)
+	now = now or (Game and Game.time) or 0
+	local fData = factionName and state.factions[factionName]
+	if not fData or not fData.activeArcs then return nil end
+	for i, arc in ipairs(fData.activeArcs) do
+		if (not arcUid or arc.uid == arcUid) and arc.stage ~= "RESOLVED" then
+			local res = stepFactionArc(fData, arc, now, forcedBranch)
+			if arc.stage == "RESOLVED" then
+				table.remove(fData.activeArcs, i)
+			end
+			return res
+		end
+	end
+	return nil
 end
 
 function PoliticsEngine.GetUpcomingEvents(limit)
@@ -3805,6 +4395,7 @@ Event.Register("onGameEnd", function()
 	lastParallelSliceClock = 0
 	nextPollWireAt = 0
 	nextRegionalWireAt = 0
+	nextArcSpawnAt = 0
 	nextSweepAt = 0
 	nextInstPulseAt = 0
 	nextWarlordWireAt = 0

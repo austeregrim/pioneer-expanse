@@ -371,7 +371,16 @@ local function spawnSystemPirates(player)
 				if rec then
 					ShipRegistry.ApplyRecordToShip(ship, rec)
 				end
-				ship:SetWanted(true, math.floor(1500 + threat * 150))
+				local bMult = 1.0
+				local facName = Game.system and Game.system.faction and Game.system.faction.name
+				if facName and facName ~= "" then
+					local okPE, PoliticsEngine = pcall(require, 'modules.MacroGalaxy.PoliticsEngine')
+					if okPE and PoliticsEngine and PoliticsEngine.GetBountyMultiplier then
+						local okM, m = pcall(PoliticsEngine.GetBountyMultiplier, facName)
+						if okM and type(m) == "number" and m > 0 then bMult = m end
+					end
+				end
+				ship:SetWanted(true, math.floor((1500 + threat * 150) * bMult))
 				configurePirateState(ship, hostSb and hostSb.body or nil, threat, isAmbush)
 				if not placedOnLane then
 					pirates[ship].planet = assignSupercruisePatrol(ship, pirates[ship].planet)
@@ -412,9 +421,19 @@ local onShipHit = function (ship, attacker)
 	end
 end
 
-local onShipDestroyed = function (ship)
+local onShipDestroyed = function (ship, attacker)
 	if pirates[ship] then
 		pirates[ship] = nil
+		if attacker and attacker.IsPlayer and attacker:IsPlayer() then
+			local facName = Game.system and Game.system.faction and Game.system.faction.name
+			local bAmt = (ship.GetBounty and ship:GetBounty()) or 1500
+			if facName and facName ~= "" then
+				local okPE, PoliticsEngine = pcall(require, 'modules.MacroGalaxy.PoliticsEngine')
+				if okPE and PoliticsEngine and PoliticsEngine.RecordBountyKill then
+					pcall(PoliticsEngine.RecordBountyKill, facName, bAmt, Game.time)
+				end
+			end
+		end
 
 		if #planets == 0 or not Game.system or systemBeyondInhabited then return end
 		local threat = calculateThreat(Game.system.lawlessness)
@@ -430,7 +449,16 @@ local onShipDestroyed = function (ship)
 			if rec then
 				ShipRegistry.ApplyRecordToShip(newPirate, rec)
 			end
-			newPirate:SetWanted(true, math.floor(1500 + threat * 150))
+			local bMult = 1.0
+			local facName = Game.system and Game.system.faction and Game.system.faction.name
+			if facName and facName ~= "" then
+				local okPE, PoliticsEngine = pcall(require, 'modules.MacroGalaxy.PoliticsEngine')
+				if okPE and PoliticsEngine and PoliticsEngine.GetBountyMultiplier then
+					local okM, m = pcall(PoliticsEngine.GetBountyMultiplier, facName)
+					if okM and type(m) == "number" and m > 0 then bMult = m end
+				end
+			end
+			newPirate:SetWanted(true, math.floor((1500 + threat * 150) * bMult))
 			configurePirateState(newPirate, planet.body, threat, false)
 			assignSupercruisePatrol(newPirate, planet.body)
 		elseif rec then
