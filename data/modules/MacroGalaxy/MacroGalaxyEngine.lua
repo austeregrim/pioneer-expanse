@@ -1219,6 +1219,8 @@ local function raiseBorderTension(blocA, blocB, amount, dateStr)
 		InterCast.AddArticle({
 			id = "art_treaty_collapse_" .. key .. "_" .. tostring(math.floor(Game.time or 0)),
 			category = "FRONTLINE",
+			tier = "MAJOR",
+			factionName = blocA,
 			headline = string.format("TREATY COLLAPSE: BORDER ENCROACHMENT TRIGGERS %s vs %s MOBILIZATION", string.upper(blocA), string.upper(blocB)),
 			system = blocA,
 			date = dateStr or formatCurrentDate(),
@@ -1680,6 +1682,8 @@ local function checkAndApplyFactionCollapse(losingFaction, victorFaction, now)
 	InterCast.AddArticle({
 		id = "art_collapse_" .. losingFaction .. "_" .. tostring(math.floor(now)),
 		category = "POLITICS",
+		tier = "MAJOR",
+		factionName = losingFaction,
 		headline = string.format("HISTORIC COLLAPSE: %s DISSOLVES FOLLOWING TERRITORIAL DEFEAT", string.upper(losingFaction)),
 		system = losingFaction,
 		date = formatCurrentDate(),
@@ -1925,20 +1929,20 @@ local function concludeCampaign(camp)
 			table.concat(camp.systems or {}, ", "), camp.factionName, camp.opponentFaction)
 	elseif outcome == "VICTORY" then
 		headline = string.format("CAMPAIGN VICTORY: %s SECURES %s", string.upper(camp.factionName), string.upper(camp.name))
-		summary = string.format("%s forces prevailed against %s (War Score %.0f%%).%s",
-			camp.factionName, camp.opponentFaction, score, geoNote)
+		summary = string.format("%s forces prevailed against %s across contested border lanes.%s",
+			camp.factionName, camp.opponentFaction, geoNote)
 		body = string.format("Following decisive theater operations across %s, %s Naval Command announced strategic victory in the %s.%s",
 			table.concat(camp.systems or {}, ", "), camp.factionName, camp.name, geoNote)
 	elseif outcome == "DEFEAT" then
 		headline = string.format("CAMPAIGN SETBACK: %s REGROUPS AFTER %s", string.upper(camp.factionName), string.upper(camp.name))
-		summary = string.format("%s suffered strategic setbacks against %s (War Score %.0f%%).%s",
-			camp.factionName, camp.opponentFaction, score, geoNote)
+		summary = string.format("%s suffered strategic setbacks against %s and withdrew from contested sectors.%s",
+			camp.factionName, camp.opponentFaction, geoNote)
 		body = string.format("Hostile pressure across %s forced %s squadrons to concede theater initiative at the conclusion of the %s.%s",
 			table.concat(camp.systems or {}, ", "), camp.factionName, camp.name, geoNote)
 	else
 		headline = string.format("THEATER ARMISTICE: %s CONCLUDES IN STALEMATE", string.upper(camp.name))
-		summary = string.format("%s and %s signed an interim theater armistice (War Score %.0f%%). Patrol posture normalized.",
-			camp.factionName, camp.opponentFaction, score)
+		summary = string.format("%s and %s signed an interim theater armistice. Patrol posture normalized.",
+			camp.factionName, camp.opponentFaction)
 		body = string.format("Sustained engagements across %s ended in a negotiated ceasefire between %s and %s forces. Regional shipping and defense patrols are returning to baseline readiness.",
 			table.concat(camp.systems or {}, ", "), camp.factionName, camp.opponentFaction)
 	end
@@ -1946,8 +1950,11 @@ local function concludeCampaign(camp)
 	InterCast.AddArticle({
 		id = "art_" .. tostring(camp.id) .. "_end_" .. tostring(math.floor(now)),
 		category = "FRONTLINE",
+		tier = "MAJOR",
+		factionName = camp.factionName,
 		headline = headline,
 		system = (camp.systems and camp.systems[1]) or camp.factionName,
+		systemPath = deserializePath(camp.contestedSystemPath),
 		date = formatCurrentDate(),
 		bureau = string.format("InterCast %s Defense Desk", camp.factionName),
 		summary = summary,
@@ -2125,6 +2132,8 @@ local function createCrisisFromCandidate(cand, chosenType, rand)
 	InterCast.AddArticle({
 		id = "art_" .. crisis.id,
 		category = crisis.category,
+		tier = ((crisis.severity or 1) >= 2) and "MAJOR" or "REGIONAL",
+		factionName = crisis.factionName,
 		headline = crisis.headline,
 		system = crisis.system,
 		systemPath = cand.path,
@@ -2680,6 +2689,8 @@ local function tryAdvanceFrontierExpansion(deltaDays, geoScale, pressureTbl, now
 					InterCast.AddArticle({
 						id = "art_frontier_" .. picked.name .. "_" .. tostring(math.floor(now)),
 						category = "FRONTIER",
+						tier = "REGIONAL",
+						factionName = picked.name,
 						headline = string.format("FRONTIER SURVEY: %s EXTENDS OUTER COLONIAL CLAIMS", string.upper(picked.name)),
 						system = picked.name,
 						date = dateStr,
@@ -3219,6 +3230,8 @@ local function launchExpansionProject(factionName, prospect, now, dateStr)
 	InterCast.AddArticle({
 		id = "art_exp_start_" .. proj.id,
 		category = "FRONTIER",
+		tier = (tier >= 3 or proj.isDistantOutpost) and "MAJOR" or "REGIONAL",
+		factionName = factionName,
 		headline = string.format("EXPANSION CHARTER: %s COMMISSIONS %s IN %s", string.upper(factionName), string.upper(tierLabel), string.upper(proj.targetName)),
 		system = proj.stagingSystemName,
 		systemPath = deserializePath(proj.stagingSystemPath),
@@ -3366,6 +3379,8 @@ local function completeExpansionProject(proj, now, dateStr)
 	InterCast.AddArticle({
 		id = "art_exp_done_" .. proj.id .. "_" .. tostring(math.floor(now)),
 		category = "FRONTIER",
+		tier = (proj.tier and proj.tier >= 3 or proj.isDistantOutpost) and "MAJOR" or "REGIONAL",
+		factionName = proj.factionName,
 		headline = string.format("NEW STATION COMMISSIONED: %s OPENS IN %s", string.upper(proj.stationName), string.upper(proj.targetName)),
 		system = proj.targetName,
 		systemPath = targetSp,
@@ -3534,12 +3549,14 @@ local function emitStagingHalfwayMilestone(proj, now, dateStr)
 	InterCast.AddArticle({
 		id = "art_exp_50_" .. proj.id,
 		category = "FRONTIER",
-		headline = string.format("STAGING AT 50%%: %s DEPOT SEEKING FINAL FREIGHT FOR %s", string.upper(proj.stagingSystemName), string.upper(proj.targetName)),
+		tier = "REGIONAL",
+		factionName = proj.factionName,
+		headline = string.format("DEPOT HALFWAY MARK: %s QUARTERMASTERS SEEK FINAL CARGO FOR %s", string.upper(proj.stagingSystemName), string.upper(proj.targetName)),
 		system = proj.stagingSystemName,
 		systemPath = deserializePath(proj.stagingSystemPath),
 		date = dateStr or formatCurrentDate(),
 		bureau = "InterCast Frontier Logistics Desk",
-		summary = string.format("%s construction staging at %s reached 50%% completion.%s",
+		summary = string.format("%s construction staging at %s passed its halfway assembly milestone.%s",
 			proj.targetName, proj.stagingStationName, needNote),
 		body = string.format("Half of the prefabricated hull trusses and habitat modules for %s (%s) have cleared assembly at %s. Independent haulers and fleet captains are offered +35%%–+55%% scarcity margins on remaining manifest deliveries.%s",
 			proj.stationName, proj.targetName, proj.stagingStationName, needNote),
@@ -3587,6 +3604,8 @@ local function tickExpansionProjects(deltaDays, frontPace, now, dateStr)
 				InterCast.AddArticle({
 					id = "art_convoy_launch_" .. proj.id .. "_" .. tostring(math.floor(now)),
 					category = "FRONTLINE",
+					tier = "REGIONAL",
+					factionName = proj.factionName,
 					headline = string.format("BUILDER CONVOY DISPATCHED: %s -> %s", string.upper(proj.stagingSystemName), string.upper(proj.targetName)),
 					system = proj.stagingSystemName,
 					systemPath = deserializePath(proj.stagingSystemPath),
@@ -3617,12 +3636,14 @@ local function tickExpansionProjects(deltaDays, frontPace, now, dateStr)
 					InterCast.AddArticle({
 						id = "art_convoy_raid_" .. proj.id .. "_" .. tostring(math.floor(now)),
 						category = "FRONTLINE",
+						tier = "MAJOR",
+						factionName = proj.factionName,
 						headline = string.format("BUILDER CONVOY RAIDED: %s EXPANSION STALLED", string.upper(proj.targetName)),
 						system = proj.stagingSystemName,
 						systemPath = deserializePath(proj.stagingSystemPath),
 						date = dateStr or formatCurrentDate(),
 						bureau = "InterCast Frontier Security Desk",
-						summary = string.format("Hostile raiders intercepted the %s Builder Convoy en route to %s, forcing reconstruction at %s (65%%).",
+						summary = string.format("Hostile raiders intercepted the %s Builder Convoy en route to %s, forcing emergency restaging at %s.",
 							proj.factionName, proj.targetName, proj.stagingStationName),
 						body = string.format("Armed corsairs ambushed the unescorted %s constructor flotilla near %s, destroying structural trusses and forcing surviving tugs back to %s for emergency restaging.",
 							proj.factionName, proj.targetName, proj.stagingStationName),

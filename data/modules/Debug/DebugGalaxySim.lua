@@ -27,6 +27,30 @@ local DebugGalaxySim = {
 	crisisCategoryFilter = "ALL",
 }
 
+local function drawButtonGrid(buttons, btnHeight)
+	if not buttons or #buttons == 0 then return end
+	local availW = math.max(180, ui.getContentRegion().x)
+	local spacing = 6
+	local usedW = 0
+	for i, b in ipairs(buttons) do
+		local lblW = ui.calcTextSize(b.label).x + 20
+		local w = math.min(availW, math.max(b.minW or 120, lblW))
+		if i > 1 then
+			if (usedW + spacing + w) <= availW then
+				ui.sameLine(0, spacing)
+				usedW = usedW + spacing + w
+			else
+				usedW = w
+			end
+		else
+			usedW = w
+		end
+		if ui.button(b.label, Vector2(w, btnHeight or 0)) then
+			if b.onClick then b.onClick() end
+		end
+	end
+end
+
 local function drawDebugGalaxySim()
 	ui.textColored(colors.uiPrimaryLight, "GALAXY, NEWS & STOCK SIMULATION DEBUGGER")
 	ui.separator()
@@ -65,20 +89,31 @@ local function drawDebugGalaxySim()
 	local okFleet, PlayerFleet = pcall(require, 'modules.PlayerFleet.PlayerFleet')
 
 	-- 2. Quick Actions
+	local topBtns = {}
 	if okInterCast and InterCast and InterCast.ForceGenerateBatch then
-		if ui.button("Generate +15 Wire Articles", Vector2(210, 0)) then
-			InterCast.ForceGenerateBatch(15)
-		end
+		table.insert(topBtns, {
+			label = "Generate +15 Wire Articles",
+			minW = 195,
+			onClick = function()
+				local gen, maj, reg = InterCast.ForceGenerateBatch(15)
+				DebugGalaxySim.spawnStatusMsg = string.format("Generated %d wire articles (%d Front Page, %d Regional).",
+					tonumber(gen) or 0, tonumber(maj) or 0, tonumber(reg) or 0)
+			end
+		})
 	end
 	if okMacro and MacroEngine and MacroEngine.AdvanceMacroTick then
-		ui.sameLine()
-		if ui.button("Advance Macro Tick (+1 Day)", Vector2(220, 0)) then
-			if MacroEngine.FlushPendingSimulation then
-				MacroEngine.FlushPendingSimulation()
+		table.insert(topBtns, {
+			label = "Advance Macro Tick (+1 Day)",
+			minW = 205,
+			onClick = function()
+				if MacroEngine.FlushPendingSimulation then
+					MacroEngine.FlushPendingSimulation()
+				end
+				MacroEngine.AdvanceMacroTick(1.0)
 			end
-			MacroEngine.AdvanceMacroTick(1.0)
-		end
+		})
 	end
+	drawButtonGrid(topBtns)
 
 	if okMacro and MacroEngine and MacroEngine.GetPendingCatchupDays then
 		local pendingDays = MacroEngine.GetPendingCatchupDays()
@@ -416,31 +451,46 @@ local function drawDebugGalaxySim()
 					tostring(peState.schemaVersion or 1), strainCount))
 			end
 
-			if ui.button("Sync / Migrate Factions", Vector2(180, 0)) then
-				local added = PoliticsEngine.SyncAllFactions and PoliticsEngine.SyncAllFactions(Game.time or 0) or 0
-				DebugGalaxySim.politicsCache.lastRefresh = -1
-				DebugGalaxySim.politicsStatusMsg = string.format("Synced factions (%d newly initialized).", added)
-			end
-			ui.sameLine()
-			if ui.button("Flush Politics Catch-up", Vector2(180, 0)) then
-				if PoliticsEngine.FlushPendingSimulation then PoliticsEngine.FlushPendingSimulation() end
-				DebugGalaxySim.politicsCache.lastRefresh = -1
-				DebugGalaxySim.politicsStatusMsg = "Flushed pending politics catch-up."
-			end
-			ui.sameLine()
-			if ui.button("Advance Politics (+30d)", Vector2(180, 0)) then
-				local tNow = Game.time or 0
-				PoliticsEngine.AdvancePoliticsTick(30, tNow + 30 * 86400)
-				DebugGalaxySim.politicsCache.lastRefresh = -1
-				DebugGalaxySim.politicsStatusMsg = "Advanced PoliticsEngine +30 days."
-			end
-			ui.sameLine()
-			if ui.button("Advance Politics (+180d)", Vector2(180, 0)) then
-				local tNow = Game.time or 0
-				PoliticsEngine.AdvancePoliticsTick(180, tNow + 180 * 86400)
-				DebugGalaxySim.politicsCache.lastRefresh = -1
-				DebugGalaxySim.politicsStatusMsg = "Advanced PoliticsEngine +180 days."
-			end
+			drawButtonGrid({
+				{
+					label = "Sync / Migrate Factions",
+					minW = 170,
+					onClick = function()
+						local added = PoliticsEngine.SyncAllFactions and PoliticsEngine.SyncAllFactions(Game.time or 0) or 0
+						DebugGalaxySim.politicsCache.lastRefresh = -1
+						DebugGalaxySim.politicsStatusMsg = string.format("Synced factions (%d newly initialized).", added)
+					end
+				},
+				{
+					label = "Flush Politics Catch-up",
+					minW = 170,
+					onClick = function()
+						if PoliticsEngine.FlushPendingSimulation then PoliticsEngine.FlushPendingSimulation() end
+						DebugGalaxySim.politicsCache.lastRefresh = -1
+						DebugGalaxySim.politicsStatusMsg = "Flushed pending politics catch-up."
+					end
+				},
+				{
+					label = "Advance Politics (+30d)",
+					minW = 165,
+					onClick = function()
+						local tNow = Game.time or 0
+						PoliticsEngine.AdvancePoliticsTick(30, tNow + 30 * 86400)
+						DebugGalaxySim.politicsCache.lastRefresh = -1
+						DebugGalaxySim.politicsStatusMsg = "Advanced PoliticsEngine +30 days."
+					end
+				},
+				{
+					label = "Advance Politics (+180d)",
+					minW = 170,
+					onClick = function()
+						local tNow = Game.time or 0
+						PoliticsEngine.AdvancePoliticsTick(180, tNow + 180 * 86400)
+						DebugGalaxySim.politicsCache.lastRefresh = -1
+						DebugGalaxySim.politicsStatusMsg = "Advanced PoliticsEngine +180 days."
+					end
+				},
+			})
 
 			if DebugGalaxySim.politicsStatusMsg then
 				ui.textColored(colors.alertYellow, DebugGalaxySim.politicsStatusMsg)
@@ -473,57 +523,90 @@ local function drawDebugGalaxySim()
 					ui.text(string.format("  Layer 5: %s (gen %d, pop %d%%)", port.fullTitleName, port.gen or 0, port.popularity or 50))
 				end
 
-				if ui.button("Spike Fuel Strain (+40)", Vector2(180, 0)) then
-					PoliticsEngine.ApplyStrainDelta(Game.system, { fuel = 40 }, Game.time or 0)
-					DebugGalaxySim.politicsStatusMsg = "Applied +40 fuelStrain to " .. (Game.system.name or "system")
-				end
-				ui.sameLine()
-				if ui.button("Relieve Strain (-25)", Vector2(170, 0)) then
-					PoliticsEngine.ApplyStrainDelta(Game.system, { fuel = -25, food = -25, ind = -25, civil = -25 }, Game.time or 0)
-					DebugGalaxySim.politicsStatusMsg = "Relieved strain (-25 all axes) in " .. (Game.system.name or "system")
-				end
-				ui.sameLine()
-				if ui.button("Promote Port Director", Vector2(175, 0)) then
-					local facName = (Game.system.faction and Game.system.faction.name) or "Solar Federation"
-					local prom = PoliticsEngine.PromoteLocalOfficial(facName, Game.system, 1, "PORT_DIRECTOR", Game.time or 0)
-					DebugGalaxySim.politicsStatusMsg = prom and ("Promoted local Port Director into " .. facName .. " roster (id=" .. tostring(prom.id) .. ").") or "Promotion skipped (ungoverned)."
-				end
-				ui.sameLine()
-				if ui.button("Walkout Check (CIW)", Vector2(175, 0)) then
-					local trig = PoliticsEngine.TriggerParliamentaryWalkoutCheck("Commonwealth of Independent Worlds", Game.time or 0, "debug_test")
-					DebugGalaxySim.politicsStatusMsg = trig and "Triggered CIW No-Confidence Snap Election! Check InterCast." or "CIW coalition held (>50 seats)."
-				end
-
 				local curFac = (Game.system.faction and Game.system.faction.name) or "Solar Federation"
-				if ui.button("Propose Fuel Charter", Vector2(165, 0)) then
-					local res = PoliticsEngine.ProposeDirective and PoliticsEngine.ProposeDirective(curFac, "FUEL_EXTRACTION_CHARTER", Game.time or 0, { force = true })
-					DebugGalaxySim.politicsStatusMsg = res and res.directive and ("Fuel Charter: " .. res.directive.status) or "Failed"
-				end
-				ui.sameLine()
-				if ui.button("Propose Colony Charter", Vector2(175, 0)) then
-					local res = PoliticsEngine.ProposeDirective and PoliticsEngine.ProposeDirective(curFac, "HABITABLE_COLONY_CHARTER", Game.time or 0, { force = true })
-					DebugGalaxySim.politicsStatusMsg = res and res.directive and ("Colony Charter: " .. res.directive.status) or "Failed"
-				end
-				ui.sameLine()
-				if ui.button("Open Voting Window", Vector2(165, 0)) then
-					local w = PoliticsEngine.OpenVotingWindow and PoliticsEngine.OpenVotingWindow(curFac, Game.time or 0)
-					DebugGalaxySim.politicsStatusMsg = w and ("Opened Early Voting window for " .. curFac) or (curFac .. " does not hold citizen elections.")
-				end
-				ui.sameLine()
-				if ui.button("Trigger NPC Assassination", Vector2(185, 0)) then
-					local nl = PoliticsEngine.KillLeader and PoliticsEngine.KillLeader(curFac, "NPC_ASSASSINATION", { killer = "debug" }, Game.time or 0)
-					DebugGalaxySim.politicsStatusMsg = nl and ("Killed leader of " .. curFac .. "; caretaker installed.") or "Failed."
-				end
-				ui.sameLine()
-				if ui.button("War Surge", Vector2(105, 0)) then
-					local res = PoliticsEngine.ProposeDirective and PoliticsEngine.ProposeDirective(curFac, "WAR_SURGE", Game.time or 0, { force = true })
-					DebugGalaxySim.politicsStatusMsg = res and res.directive and ("War Surge: " .. res.directive.status) or "No active war."
-				end
-				ui.sameLine()
-				if ui.button("Peace Summit", Vector2(115, 0)) then
-					local res = PoliticsEngine.ProposeDirective and PoliticsEngine.ProposeDirective(curFac, "PEACE_SUMMIT", Game.time or 0, { force = true })
-					DebugGalaxySim.politicsStatusMsg = res and res.directive and ("Peace Summit: " .. res.directive.status) or "No active war."
-				end
+				drawButtonGrid({
+					{
+						label = "Spike Fuel Strain (+40)",
+						minW = 165,
+						onClick = function()
+							PoliticsEngine.ApplyStrainDelta(Game.system, { fuel = 40 }, Game.time or 0)
+							DebugGalaxySim.politicsStatusMsg = "Applied +40 fuelStrain to " .. (Game.system.name or "system")
+						end
+					},
+					{
+						label = "Relieve Strain (-25)",
+						minW = 155,
+						onClick = function()
+							PoliticsEngine.ApplyStrainDelta(Game.system, { fuel = -25, food = -25, ind = -25, civil = -25 }, Game.time or 0)
+							DebugGalaxySim.politicsStatusMsg = "Relieved strain (-25 all axes) in " .. (Game.system.name or "system")
+						end
+					},
+					{
+						label = "Promote Port Director",
+						minW = 165,
+						onClick = function()
+							local facName = (Game.system.faction and Game.system.faction.name) or "Solar Federation"
+							local prom = PoliticsEngine.PromoteLocalOfficial(facName, Game.system, 1, "PORT_DIRECTOR", Game.time or 0)
+							DebugGalaxySim.politicsStatusMsg = prom and ("Promoted local Port Director into " .. facName .. " roster (id=" .. tostring(prom.id) .. ").") or "Promotion skipped (ungoverned)."
+						end
+					},
+					{
+						label = "Walkout Check (CIW)",
+						minW = 165,
+						onClick = function()
+							local trig = PoliticsEngine.TriggerParliamentaryWalkoutCheck("Commonwealth of Independent Worlds", Game.time or 0, "debug_test")
+							DebugGalaxySim.politicsStatusMsg = trig and "Triggered CIW No-Confidence Snap Election! Check InterCast." or "CIW coalition held (>50 seats)."
+						end
+					},
+					{
+						label = "Propose Fuel Charter",
+						minW = 160,
+						onClick = function()
+							local res = PoliticsEngine.ProposeDirective and PoliticsEngine.ProposeDirective(curFac, "FUEL_EXTRACTION_CHARTER", Game.time or 0, { force = true })
+							DebugGalaxySim.politicsStatusMsg = res and res.directive and ("Fuel Charter: " .. res.directive.status) or "Failed"
+						end
+					},
+					{
+						label = "Propose Colony Charter",
+						minW = 165,
+						onClick = function()
+							local res = PoliticsEngine.ProposeDirective and PoliticsEngine.ProposeDirective(curFac, "HABITABLE_COLONY_CHARTER", Game.time or 0, { force = true })
+							DebugGalaxySim.politicsStatusMsg = res and res.directive and ("Colony Charter: " .. res.directive.status) or "Failed"
+						end
+					},
+					{
+						label = "Open Voting Window",
+						minW = 155,
+						onClick = function()
+							local w = PoliticsEngine.OpenVotingWindow and PoliticsEngine.OpenVotingWindow(curFac, Game.time or 0)
+							DebugGalaxySim.politicsStatusMsg = w and ("Opened Early Voting window for " .. curFac) or (curFac .. " does not hold citizen elections.")
+						end
+					},
+					{
+						label = "Trigger NPC Assassination",
+						minW = 175,
+						onClick = function()
+							local nl = PoliticsEngine.KillLeader and PoliticsEngine.KillLeader(curFac, "NPC_ASSASSINATION", { killer = "debug" }, Game.time or 0)
+							DebugGalaxySim.politicsStatusMsg = nl and ("Killed leader of " .. curFac .. "; caretaker installed.") or "Failed."
+						end
+					},
+					{
+						label = "War Surge",
+						minW = 105,
+						onClick = function()
+							local res = PoliticsEngine.ProposeDirective and PoliticsEngine.ProposeDirective(curFac, "WAR_SURGE", Game.time or 0, { force = true })
+							DebugGalaxySim.politicsStatusMsg = res and res.directive and ("War Surge: " .. res.directive.status) or "No active war."
+						end
+					},
+					{
+						label = "Peace Summit",
+						minW = 115,
+						onClick = function()
+							local res = PoliticsEngine.ProposeDirective and PoliticsEngine.ProposeDirective(curFac, "PEACE_SUMMIT", Game.time or 0, { force = true })
+							DebugGalaxySim.politicsStatusMsg = res and res.directive and ("Peace Summit: " .. res.directive.status) or "No active war."
+						end
+					},
+				})
 			end
 
 			ui.spacing()

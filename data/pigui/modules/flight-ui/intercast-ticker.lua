@@ -14,6 +14,7 @@ local Vector2 = _G.Vector2
 local Color = _G.Color
 
 local selectedCategory = "ALL"
+local selectedTier = "ALL" -- "ALL" | "MAJOR"
 local expandedArticleId = nil
 
 local CATEGORIES = {
@@ -57,18 +58,31 @@ gameView.registerSidebarModule("intercast-news", {
 	end,
 
 	drawBody = function()
-		local articles = InterCast.GetArticles(selectedCategory)
+		local articles = InterCast.GetArticles(selectedCategory, { tier = selectedTier })
 		if not articles or #articles == 0 then
 			ui.textColored(colors.fontDim, "No active dispatches available for this category.")
 			return
 		end
 
-		-- Category Filter Row
+		-- Tier & Category Filter Row
 		local availW = ui.getContentRegion().x
 		local numCats = #CATEGORIES
 		local btnW = math.floor((availW - (numCats - 1) * 4) / numCats)
 
 		ui.group(function()
+			local halfW = math.floor((availW - 4) * 0.5)
+			for idx, tDef in ipairs({ { id = "ALL", lbl = "All Wire" }, { id = "MAJOR", lbl = "Front Page" } }) do
+				local isSelT = (selectedTier == tDef.id)
+				local tStyle = isSelT and { Button = colors.uiPrimary or colors.white, Text = colors.black } or {}
+				ui.withStyleColors(tStyle, function()
+					if ui.button(tDef.lbl .. "##SideTier_" .. tDef.id, Vector2(halfW, 22)) then
+						selectedTier = tDef.id
+						expandedArticleId = nil
+					end
+				end)
+				if idx == 1 then ui.sameLine(0, 4) end
+			end
+			ui.newLine()
 			for i, cat in ipairs(CATEGORIES) do
 				local isSel = (selectedCategory == cat.id)
 				local btnStyle = isSel and { Button = colors.uiPrimary or colors.white, Text = colors.black } or {}

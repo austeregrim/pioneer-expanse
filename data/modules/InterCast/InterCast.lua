@@ -27,11 +27,13 @@ local InterCast = {}
 ---@field urgent boolean
 ---@field effects table?
 
-local MAX_ARTICLES = 320
-local WIRE_MIN_STEP_SEC = 180   -- ~20/hr max cadence
-local WIRE_MAX_STEP_SEC = 280   -- ~13/hr min cadence (avg ~16/hr)
-local WIRE_CATCHUP_WINDOW_SEC = 7200 -- Cap backfill to latest 2 game hours on huge skips
-local WIRE_MAX_BATCH_PER_TICK = 36
+local MAX_ARTICLES = 600
+local MAX_MAJOR_ARTICLES = 240
+local MAX_REGIONAL_ARTICLES = 360
+local WIRE_MIN_STEP_SEC = 1800  -- 30 game min (~1.5/hr avg)
+local WIRE_MAX_STEP_SEC = 3600  -- 60 game min
+local WIRE_CATCHUP_WINDOW_SEC = 43200 -- Cap backfill to latest 12 game hours
+local WIRE_MAX_BATCH_PER_TICK = 12
 
 local articles = {}
 local readArticles = {}
@@ -48,7 +50,25 @@ local TICKER_CYCLE_INTERVAL = 14.0 -- Cycle headline every 14 seconds
 local cachedMacroEngine = false
 local cachedStockExchange = false
 local cachedLoopProfiler = false
+local cachedPoliticsEngine = false
+local cachedInterCastWriter = false
 local lastWireWallClock = 0
+
+local function getPoliticsEngine()
+	if cachedPoliticsEngine == false then
+		local ok, mod = pcall(require, 'modules.MacroGalaxy.PoliticsEngine')
+		cachedPoliticsEngine = ok and mod or nil
+	end
+	return cachedPoliticsEngine
+end
+
+local function getInterCastWriter()
+	if cachedInterCastWriter == false then
+		local ok, mod = pcall(require, 'InterCastWriter')
+		cachedInterCastWriter = ok and mod or nil
+	end
+	return cachedInterCastWriter
+end
 
 local function getLoopProfiler()
 	if cachedLoopProfiler == false then
@@ -477,6 +497,8 @@ local function generateSeedArticles()
 			table.insert(articles, {
 				id = "art_" .. tostring(articleIdCounter),
 				category = categoryName,
+				tier = "MAJOR",
+				isAmbient = true,
 				headline = t.headline,
 				system = t.system or (t.headline:match("IN ([%a%s%d']+)") or t.headline:match("ON ([%a%s%d']+)") or "Sol"),
 				systemPath = t.systemPath,
@@ -562,29 +584,60 @@ local function generateSingleWireArticle(ts, rand)
 
 	local dateStr = InterCast.FormatDate(ts)
 	local timeStr = InterCast.FormatTime(ts)
+	local PoliticsEngine = getPoliticsEngine()
+	local InterCastWriter = getInterCastWriter()
 	local roll = rand:Number(0, 1)
 
-	-- 1. Live Expansion / Staging Depot / Convoy Wire (~18%)
-	if roll < 0.18 and #projects > 0 then
-		local proj = projects[rand:Integer(1, #projects)]
-		local stockEffects = {}
-		local headline, summary, body, cat, urgent
-		local sysName = proj.stagingSystemName or proj.targetName or "Frontier"
-		local sysPath = toSystemPath(proj.stagingSystemPath) or toSystemPath(proj.targetPath)
+	-- Beat 1 (~20%): Political Distrust, Scandals & Governance (Live PoliticsEngine + InterCastWriter)
+	if roll < 0.20 and PoliticsEngine and PoliticsEngine.GetWireStoryContext and InterCastWriter and InterCastWriter.Compose then
+		local preferMinor = (rand:Number(0, 1) < 0.55)
+		local ctx = PoliticsEngine.GetWireStoryContext(rand, ts, preferMinor)
+		if ctx then
+			local topicRoll = rand:Number(0, 1)
+			if topicRoll < 0.45 then
+				ctx.topic = "POLITICAL_SCANDAL_DISTRUST"
+				if ctx.parentFaction and rand:Number(0, 1) < 0.50 then
+					ctx.subKind = "MINOR_CLASH"
+				elseif rand:Number(0, 1) < 0.50 then
+					ctx.subKind = "BROKEN_PLEDGE"
+				else
+					ctx.subKind = "LEAK"
+				end
+			elseif topicRoll < 0.75 then
+				ctx.topic = "POLL_AND_CONFIDENCE"
+			else
+				ctx.topic = "PUBLIC_ANGER_UNREST"
+			end
+			local composed = InterCastWriter.Compose(ctx, rand)
+			return {
+				id = string.format("art_wire_%d_%d", math.floor(ts), wireSeqCounter),
+				category = composed.category,
+				tier = ctx.tier or (ctx.isMajor and "MAJOR" or "REGIONAL"),
+				isAmbient = (ctx.topic == "POLL_AND_CONFIDENCE"),
+				factionName = ctx.factionName,
+				leaderName = ctx.leaderName,
+				headline = composed.headline,
+				system = ctx.systemName,
+				systemPath = ctx.systemPath,
+				timestamp = ts,
+				date = dateStr,
+				timeStr = timeStr,
+				bureau = composed.bureau,
+				summary = composed.summary,
+				body = composed.body,
+				urgent = composed.urgent,
+				effects = { source = "Live Political Wire", stocks = {}, commodities = {} },
+			}
+		end
+	end
 
-		if proj.status == "CONVOY_TRANSIT" then
-			cat = "FRONTLINE"
-			urgent = true
-			headline = string.format("CONVOY TRACKING: %s CONSTRUCTOR FLEET APPROACHING %s", string.upper(proj.factionName), string.upper(proj.targetName))
-			summary = string.format("Builder Convoy from %s is %.0f%% through deployment transit to %s.", proj.stagingSystemName, proj.convoyProgress or 0, proj.targetName)
-			body = string.format("Long-range transponders confirm %s heavy constructor tugs en route from %s to %s (%s). Escort pilots and rival privateers are converging on the target corridor.",
-				proj.factionName, proj.stagingStationName, proj.targetName, proj.stationName)
-			sysName = proj.targetName
-			sysPath = toSystemPath(proj.targetPath)
-			applyWireStockRipple(StockExchange, "COREDYN", 0.011, 0.007, headline, stockEffects)
-		else
-			cat = "FRONTIER"
-			urgent = false
+	-- Beat 2 (~20%): Frontier Gold Rush & Expansion Races (Zero-Meta)
+	if roll < 0.40 and (#projects > 0 or #outposts > 0 or #constructed > 0) then
+		if #projects > 0 and rand:Number(0, 1) < 0.65 then
+			local proj = projects[rand:Integer(1, #projects)]
+			local stockEffects = {}
+			local sysName = proj.stagingSystemName or proj.targetName or "Frontier"
+			local sysPath = toSystemPath(proj.stagingSystemPath) or toSystemPath(proj.targetPath)
 			local topComm, topRem = "metal alloys", 0
 			for cname, mItem in pairs(proj.manifest or {}) do
 				local rem = math.max(0, (mItem.required or 0) - (mItem.delivered or 0))
@@ -593,131 +646,66 @@ local function generateSingleWireArticle(ts, rand)
 					topComm = cname:gsub("_", " ")
 				end
 			end
-			local variant = rand:Integer(1, 3)
-			if variant == 1 then
-				headline = string.format("STAGING DEMAND: %s PAYING PREMIUM FOR %s AT %s", string.upper(proj.factionName), string.upper(topComm), string.upper(proj.stagingSystemName))
-				summary = string.format("%s staging depot is %.0f%% complete; %dt %s urgently sought for %s.",
-					proj.stagingStationName, proj.progress or 0, topRem, topComm, proj.targetName)
-				body = string.format("Quartermasters at %s (%s) report strong scarcity premiums (+35%%–+55%%) on %s and construction hardware as %s prepares %s in %s.",
-					proj.stagingStationName, proj.stagingSystemName, topComm, proj.factionName, proj.stationName, proj.targetName)
-				applyWireStockRipple(StockExchange, "SIRIUS", 0.012, 0.008, headline, stockEffects)
-			elseif variant == 2 then
-				headline = string.format("EXPANSION PROGRESS: %s REACHES %.0f%% STAGING FOR %s", string.upper(proj.targetName), proj.progress or 0, string.upper(proj.factionName))
-				summary = string.format("Autonomous freighters and independent haulers accelerate %s assembly at %s.", proj.stationName, proj.stagingStationName)
-				body = string.format("Assembly gantries in %s continue fabricating orbital trusses for %s (%s). Regional logistics brokers note steady outbound demand from nearby industrial worlds.",
-					proj.stagingSystemName, proj.stationName, proj.targetName)
-				applyWireStockRipple(StockExchange, "UNITRANS", 0.010, 0.006, headline, stockEffects)
+			local subKind = (proj.status == "CONVOY_TRANSIT") and "CONVOY_TRANSIT" or "STAGING"
+			if subKind == "CONVOY_TRANSIT" then
+				sysName = proj.targetName
+				sysPath = toSystemPath(proj.targetPath)
+				applyWireStockRipple(StockExchange, "COREDYN", 0.011, 0.007, "Convoy Dispatch: " .. tostring(proj.targetName), stockEffects)
 			else
-				headline = string.format("FRONTIER OUTLOOK: %s CLAIMS DRAW SCRUTINY NEAR %s", string.upper(proj.factionName), string.upper(proj.targetName))
-				summary = string.format("Neighboring powers monitor %s's ongoing %s project (%s).", proj.factionName, proj.stationName, proj.targetSummary or "Frontier")
-				body = string.format("Diplomatic observers across nearby sectors are tracking %s's expansion charter toward %s, noting potential shifts in regional patrol spheres once %s comes online.",
-					proj.factionName, proj.targetName, proj.stationName)
-				applyWireStockRipple(StockExchange, "ACHILLES", 0.009, 0.005, headline, stockEffects)
+				applyWireStockRipple(StockExchange, "SIRIUS", 0.011, 0.007, "Staging Demand: " .. tostring(proj.stagingSystemName), stockEffects)
 			end
-		end
-
-		return {
-			id = string.format("art_wire_%d_%d", math.floor(ts), wireSeqCounter),
-			category = cat,
-			headline = headline,
-			system = sysName,
-			systemPath = sysPath,
-			timestamp = ts,
-			date = dateStr,
-			timeStr = timeStr,
-			bureau = "InterCast Frontier Expansion Wire",
-			summary = summary,
-			body = body,
-			urgent = urgent,
-			effects = {
-				source = "Live Expansion Logistics",
-				stocks = stockEffects,
-				commodities = {
-					{
-						label = "Metal Alloys, Industrial Machinery, Mining Machinery, Computers",
-						note = string.format("STAGING DEPOT: %s (%s) active manifest", proj.stagingStationName, proj.stagingSystemName),
-					}
-				},
-			},
-		}
-
-	-- 2. Live Two-Tier Geopolitics, Campaigns, Treaties & Tensions (~14%)
-	elseif roll < 0.32 and (#campaigns > 0 or #tensions > 0 or #treaties > 0) then
-		local stockEffects = {}
-		if #campaigns > 0 and rand:Number(0, 1) < 0.50 then
-			local camp = campaigns[rand:Integer(1, #campaigns)]
-			local sysName = (camp.systems and camp.systems[1]) or camp.contestedSystem or camp.factionName
-			local headline = string.format("THEATER SITREP: %s WAR SCORE AT %.0f%% AGAINST %s",
-				string.upper(camp.factionName), camp.warScore or 50, string.upper(camp.opponentFaction or "HOSTILES"))
-			local summary = string.format("Active operations across %s (%dd elapsed); naval support and logistics contracts open.",
-				table.concat(camp.systems or { sysName }, ", "), math.floor(camp.daysActive or 0))
-			local body = string.format("Military correspondents in the %s report sustained frontline engagements around %s. Enlisted deputies and independent haulers continue influencing theater momentum.",
-				camp.name or "Frontier Theater", sysName)
-			applyWireStockRipple(StockExchange, "COREDYN", 0.012, 0.008, headline, stockEffects)
+			local artData = (InterCastWriter and InterCastWriter.Compose) and InterCastWriter.Compose({
+				topic = "FRONTIER_EXPANSION",
+				subKind = subKind,
+				tier = (proj.tier and proj.tier >= 3 or subKind == "CONVOY_TRANSIT") and "MAJOR" or "REGIONAL",
+				factionName = proj.factionName,
+				systemName = sysName,
+				targetName = proj.targetName,
+				stagingSystemName = proj.stagingSystemName,
+				stationName = proj.stationName,
+				topCommodity = topComm,
+				tonsNeeded = topRem,
+				dominantBloc = "FRONTIER",
+				emotion = "DEFAULT",
+			}, rand) or {
+				category = (subKind == "CONVOY_TRANSIT") and "FRONTLINE" or "FRONTIER",
+				tier = "REGIONAL",
+				headline = string.format("FRONTIER LOGISTICS: %s DEPOT SEEKS %s FOR %s", string.upper(sysName), string.upper(topComm), string.upper(proj.targetName)),
+				summary = string.format("%s quartermasters offer scarcity premiums for %s bound for %s.", proj.stagingStationName, topComm, proj.targetName),
+				body = string.format("Haulers and fleet captains in %s are supplying %s to assemble %s in %s.", sysName, topComm, proj.stationName, proj.targetName),
+				bureau = "InterCast Frontier Expansion Wire",
+				urgent = (subKind == "CONVOY_TRANSIT"),
+			}
 			return {
 				id = string.format("art_wire_%d_%d", math.floor(ts), wireSeqCounter),
-				category = "FRONTLINE",
-				headline = headline,
+				category = artData.category,
+				tier = artData.tier,
+				isAmbient = false,
+				factionName = proj.factionName,
+				headline = artData.headline,
 				system = sysName,
-				systemPath = toSystemPath(camp.contestedSystemPath),
+				systemPath = sysPath,
 				timestamp = ts,
 				date = dateStr,
 				timeStr = timeStr,
-				bureau = string.format("InterCast %s Defense Desk", camp.factionName),
-				summary = summary,
-				body = body,
-				urgent = (camp.warScore or 50) <= 35 or (camp.warScore or 50) >= 65,
-				effects = { source = "Live Theater Command Wire", stocks = stockEffects, commodities = {} },
+				bureau = artData.bureau,
+				summary = artData.summary,
+				body = artData.body,
+				urgent = artData.urgent,
+				effects = {
+					source = "Live Expansion Logistics",
+					stocks = stockEffects,
+					commodities = {
+						{
+							label = "Metal Alloys, Industrial Machinery, Mining Machinery, Computers",
+							note = string.format("STAGING DEPOT: %s (%s) active manifest", proj.stagingStationName, proj.stagingSystemName),
+						}
+					},
+				},
 			}
-		elseif #tensions > 0 and rand:Number(0, 1) < 0.60 then
-			local tn = tensions[rand:Integer(1, #tensions)]
-			local headline = string.format("BORDER WATCH: %s–%s TENSION MEASURES %d%%", string.upper(tn.factionA), string.upper(tn.factionB), math.floor(tn.tension or 0))
-			local summary = string.format("Rival minor-faction prospecting and patrol overlaps keep %s and %s on heightened alert.", tn.factionA, tn.factionB)
-			local body = string.format("Strategic analysts warn that continued frontier encroachment between %s and %s blocs could trigger formal border skirmishes if diplomatic talks stall.", tn.factionA, tn.factionB)
-			applyWireStockRipple(StockExchange, "COREDYN", 0.008, 0.005, headline, stockEffects)
-			return {
-				id = string.format("art_wire_%d_%d", math.floor(ts), wireSeqCounter),
-				category = "POLITICS",
-				headline = headline,
-				system = tn.factionA,
-				timestamp = ts,
-				date = dateStr,
-				timeStr = timeStr,
-				bureau = "InterCast Diplomatic Desk",
-				summary = summary,
-				body = body,
-				urgent = (tn.tension or 0) >= 65,
-				effects = { source = "Geopolitical Tension Wire", stocks = stockEffects, commodities = {} },
-			}
-		elseif #treaties > 0 then
-			local tr = treaties[rand:Integer(1, #treaties)]
-			local headline = string.format("TREATY MONITOR: %s–%s %s ACCORD HOLDS (%dD LEFT)",
-				string.upper(tr.factionA), string.upper(tr.factionB), string.upper(tr.kind or "NON-AGGRESSION"), tr.daysLeft or 0)
-			local summary = string.format("Mutual non-aggression covenant keeps core borders stable between %s and %s.", tr.factionA, tr.factionB)
-			local body = string.format("Commercial shipping continues flowing unimpeded across the %s–%s frontier under standing diplomatic guarantees, though minor-faction expansion outside treaty zones remains active.",
-				tr.factionA, tr.factionB)
-			applyWireStockRipple(StockExchange, "UNITRANS", 0.007, 0.004, headline, stockEffects)
-			return {
-				id = string.format("art_wire_%d_%d", math.floor(ts), wireSeqCounter),
-				category = "POLITICS",
-				headline = headline,
-				system = tr.factionA,
-				timestamp = ts,
-				date = dateStr,
-				timeStr = timeStr,
-				bureau = "InterCast Diplomatic Desk",
-				summary = summary,
-				body = body,
-				urgent = false,
-				effects = { source = "Treaty Compliance Wire", stocks = stockEffects, commodities = {} },
-			}
-		end
-
-	-- 3. Newly Constructed Station & Distant Outpost Wire (~8%)
-	elseif roll < 0.40 and (#constructed > 0 or #outposts > 0) then
-		local stockEffects = {}
-		if #outposts > 0 and (#constructed == 0 or rand:Number(0, 1) < 0.45) then
+		elseif #outposts > 0 and (#constructed == 0 or rand:Number(0, 1) < 0.45) then
 			local outp = outposts[rand:Integer(1, #outposts)]
+			local stockEffects = {}
 			local headline = outp.flipped
 				and string.format("SECURITY ALERT: %s REMAINS UNDER ROGUE CONTROL IN %s", string.upper(outp.stationName), string.upper(outp.systemName))
 				or string.format("SCIENCE WIRE: %s TRANSMITS DEEP-SPACE ASSAYS FROM %s", string.upper(outp.stationName), string.upper(outp.systemName))
@@ -731,6 +719,9 @@ local function generateSingleWireArticle(ts, rand)
 			return {
 				id = string.format("art_wire_%d_%d", math.floor(ts), wireSeqCounter),
 				category = outp.flipped and "FRONTLINE" or "FRONTIER",
+				tier = "REGIONAL",
+				isAmbient = true,
+				factionName = outp.ownerFaction,
 				headline = headline,
 				system = outp.systemName,
 				systemPath = toSystemPath(outp.systemPath),
@@ -743,17 +734,18 @@ local function generateSingleWireArticle(ts, rand)
 				urgent = outp.flipped == true,
 				effects = { source = "Deep Outpost Telemetry", stocks = stockEffects, commodities = {} },
 			}
-		else
+		elseif #constructed > 0 then
 			local rec = constructed[rand:Integer(1, #constructed)]
+			local stockEffects = {}
 			local sName = rec.stationName or ((rec.ownerFaction or "Frontier") .. " Sector")
 			local headline = string.format("NEW COLONY REPORT: %s EXPANDS COMMERCE IN %s", string.upper(rec.stationName or sName), string.upper(rec.ownerFaction or "FRONTIER"))
-			local summary = string.format("%s frontier port reports growing trade volume and docking traffic.", rec.ownerFaction)
-			local body = string.format("Constructed under %s charter, %s in %s now supports active commodity markets, refueling services, and regional bulletin board tenders.",
-				rec.ownerFaction, rec.stationName, sName)
 			applyWireStockRipple(StockExchange, "AGRICORE", 0.009, 0.006, headline, stockEffects)
 			return {
 				id = string.format("art_wire_%d_%d", math.floor(ts), wireSeqCounter),
 				category = "FRONTIER",
+				tier = "REGIONAL",
+				isAmbient = true,
+				factionName = rec.ownerFaction,
 				headline = headline,
 				system = sName,
 				systemPath = rec.systemPath,
@@ -761,63 +753,144 @@ local function generateSingleWireArticle(ts, rand)
 				date = dateStr,
 				timeStr = timeStr,
 				bureau = "InterCast Frontier Commerce Wire",
-				summary = summary,
-				body = body,
+				summary = string.format("%s frontier port reports growing trade volume and docking traffic.", rec.ownerFaction),
+				body = string.format("Constructed under %s charter, %s in %s now supports active commodity markets, refueling services, and regional bulletin board tenders.",
+					rec.ownerFaction, rec.stationName, sName),
 				urgent = false,
 				effects = { source = "Frontier Settlement Wire", stocks = stockEffects, commodities = {} },
 			}
 		end
 	end
 
-	-- 4. Corporate / Stock Market Dispatch (~24%)
-	if roll < 0.64 then
-		local tmpl = CORP_NEWS_EVENTS[rand:Integer(1, #CORP_NEWS_EVENTS)]
-		local isPositive = rand:Number(0, 1) < 0.52
-		local sign = isPositive and 1 or -1
-		local instPct = sign * tmpl.instMag * rand:Number(0.65, 1.35)
-		local driftPct = sign * tmpl.driftMag * rand:Number(0.65, 1.35)
-		local headline = isPositive and tmpl.posHead or tmpl.negHead
-		local summary = isPositive and tmpl.posSum or tmpl.negSum
-		local body = isPositive and tmpl.posBody or tmpl.negBody
-
+	-- Beat 3 (~20%): Geopolitical Brinkmanship & Frontlines (Zero-Meta)
+	if roll < 0.60 and (#campaigns > 0 or #tensions > 0 or #treaties > 0) then
 		local stockEffects = {}
-		if okStock and StockExchange and StockExchange.ApplyNewsShock then
-			StockExchange.ApplyNewsShock(tmpl.ticker, instPct, driftPct, 24, headline)
-			local stObj = StockExchange.GetStock(tmpl.ticker)
-			if stObj then
-				table.insert(stockEffects, {
-					ticker = stObj.ticker,
-					name = stObj.name,
-					instantPct = instPct * 100.0,
-					dailyDriftPct = driftPct * 100.0,
-					currentPrice = stObj.price,
-					basePrice = stObj.basePrice,
-					note = string.format("Direct Wire Shock (%+.2f%% instant, %+.2f%%/day for 24h)", instPct * 100.0, driftPct * 100.0),
-				})
-			end
+		if #campaigns > 0 and rand:Number(0, 1) < 0.50 then
+			local camp = campaigns[rand:Integer(1, #campaigns)]
+			local sysName = (camp.systems and camp.systems[1]) or camp.contestedSystem or camp.factionName
+			local artData = (InterCastWriter and InterCastWriter.Compose) and InterCastWriter.Compose({
+				topic = "GEOPOLITICAL_BRINKMANSHIP",
+				subKind = "ACTIVE_THEATER",
+				tier = "MAJOR",
+				factionName = camp.factionName,
+				factionA = camp.factionName,
+				factionB = camp.opponentFaction,
+				systemName = sysName,
+				dominantBloc = "MILITARY",
+				emotion = "ANXIETY",
+				urgent = true,
+			}, rand) or {
+				category = "FRONTLINE",
+				tier = "MAJOR",
+				headline = string.format("THEATER SITREP: %s AND %s CLASH NEAR %s", string.upper(camp.factionName), string.upper(camp.opponentFaction or "HOSTILES"), string.upper(sysName)),
+				summary = string.format("Active naval operations reported across %s.", table.concat(camp.systems or { sysName }, ", ")),
+				body = string.format("Military correspondents report sustained frontline engagements around %s between %s and %s.", sysName, camp.factionName, camp.opponentFaction or "hostile forces"),
+				bureau = string.format("InterCast %s Defense Desk", camp.factionName),
+				urgent = true,
+			}
+			applyWireStockRipple(StockExchange, "COREDYN", 0.012, 0.008, artData.headline, stockEffects)
+			return {
+				id = string.format("art_wire_%d_%d", math.floor(ts), wireSeqCounter),
+				category = "FRONTLINE",
+				tier = "MAJOR",
+				isAmbient = false,
+				factionName = camp.factionName,
+				headline = artData.headline,
+				system = sysName,
+				systemPath = toSystemPath(camp.contestedSystemPath),
+				timestamp = ts,
+				date = dateStr,
+				timeStr = timeStr,
+				bureau = artData.bureau,
+				summary = artData.summary,
+				body = artData.body,
+				urgent = true,
+				effects = { source = "Live Theater Command Wire", stocks = stockEffects, commodities = {} },
+			}
+		elseif #tensions > 0 and rand:Number(0, 1) < 0.65 then
+			local tn = tensions[rand:Integer(1, #tensions)]
+			local artData = (InterCastWriter and InterCastWriter.Compose) and InterCastWriter.Compose({
+				topic = "GEOPOLITICAL_BRINKMANSHIP",
+				subKind = "STANDOFF",
+				tier = "MAJOR",
+				factionName = tn.factionA,
+				factionA = tn.factionA,
+				factionB = tn.factionB,
+				systemName = tn.factionA,
+				dominantBloc = "MERCHANTS",
+				emotion = "ANXIETY",
+				urgent = (tn.tension or 0) >= 65,
+			}, rand) or {
+				category = "POLITICS",
+				tier = "MAJOR",
+				headline = string.format("BORDER BRINKMANSHIP: %s–%s STANDOFF ESCALATES", string.upper(tn.factionA), string.upper(tn.factionB)),
+				summary = string.format("Rival prospecting and patrol overlaps keep %s and %s on heightened alert.", tn.factionA, tn.factionB),
+				body = string.format("Strategic analysts warn that continued frontier encroachment between %s and %s could trigger formal border skirmishes.", tn.factionA, tn.factionB),
+				bureau = "InterCast Diplomatic Desk",
+				urgent = (tn.tension or 0) >= 65,
+			}
+			applyWireStockRipple(StockExchange, "COREDYN", 0.008, 0.005, artData.headline, stockEffects)
+			return {
+				id = string.format("art_wire_%d_%d", math.floor(ts), wireSeqCounter),
+				category = "POLITICS",
+				tier = "MAJOR",
+				isAmbient = false,
+				factionName = tn.factionA,
+				headline = artData.headline,
+				system = tn.factionA,
+				timestamp = ts,
+				date = dateStr,
+				timeStr = timeStr,
+				bureau = artData.bureau,
+				summary = artData.summary,
+				body = artData.body,
+				urgent = artData.urgent,
+				effects = { source = "Geopolitical Tension Wire", stocks = stockEffects, commodities = {} },
+			}
+		elseif #treaties > 0 then
+			local tr = treaties[rand:Integer(1, #treaties)]
+			local artData = (InterCastWriter and InterCastWriter.Compose) and InterCastWriter.Compose({
+				topic = "GEOPOLITICAL_BRINKMANSHIP",
+				subKind = "TREATY",
+				tier = "MAJOR",
+				factionName = tr.factionA,
+				factionA = tr.factionA,
+				factionB = tr.factionB,
+				systemName = tr.factionA,
+				dominantBloc = "MERCHANTS",
+				emotion = "RELIEF",
+			}, rand) or {
+				category = "POLITICS",
+				tier = "MAJOR",
+				headline = string.format("%s AND %s RENEW FRAGILE BORDER ACCORD", string.upper(tr.factionA), string.upper(tr.factionB)),
+				summary = string.format("Mutual non-aggression covenant keeps core borders stable between %s and %s.", tr.factionA, tr.factionB),
+				body = string.format("Commercial shipping continues flowing across the %s–%s frontier under standing diplomatic guarantees.", tr.factionA, tr.factionB),
+				bureau = "InterCast Diplomatic Desk",
+				urgent = false,
+			}
+			applyWireStockRipple(StockExchange, "UNITRANS", 0.007, 0.004, artData.headline, stockEffects)
+			return {
+				id = string.format("art_wire_%d_%d", math.floor(ts), wireSeqCounter),
+				category = "POLITICS",
+				tier = "MAJOR",
+				isAmbient = true,
+				factionName = tr.factionA,
+				headline = artData.headline,
+				system = tr.factionA,
+				timestamp = ts,
+				date = dateStr,
+				timeStr = timeStr,
+				bureau = artData.bureau,
+				summary = artData.summary,
+				body = artData.body,
+				urgent = false,
+				effects = { source = "Treaty Compliance Wire", stocks = stockEffects, commodities = {} },
+			}
 		end
+	end
 
-		return {
-			id = string.format("art_wire_%d_%d", math.floor(ts), wireSeqCounter),
-			category = tmpl.category,
-			headline = headline,
-			system = tmpl.system,
-			timestamp = ts,
-			date = dateStr,
-			timeStr = timeStr,
-			bureau = "InterCast Financial Wire",
-			summary = summary,
-			body = body,
-			urgent = math.abs(instPct) >= 0.022,
-			effects = {
-				source = "Corporate Equity Wire",
-				stocks = stockEffects,
-				commodities = {},
-			},
-		}
-
-	-- 5. Active Macro Crisis Follow-up Dispatch (~18%)
-	elseif roll < 0.82 and #crises > 0 then
+	-- Beat 4 (~20%): Mass Public Anger, Crises & Humanitarian Fallout
+	if roll < 0.80 and #crises > 0 then
 		local c = crises[rand:Integer(1, #crises)]
 		local cSysUpper = string.upper(c.system or "CORE")
 		local followHeads = {
@@ -886,6 +959,9 @@ local function generateSingleWireArticle(ts, rand)
 		return {
 			id = string.format("art_wire_%d_%d", math.floor(ts), wireSeqCounter),
 			category = c.category or "MARKET",
+			tier = ((c.severity or 1) >= 2) and "MAJOR" or "REGIONAL",
+			isAmbient = false,
+			factionName = c.factionName,
 			headline = tpl[1],
 			system = c.system,
 			systemPath = toSystemPath(c.systemPath),
@@ -903,8 +979,6 @@ local function generateSingleWireArticle(ts, rand)
 					system = c.system,
 					type = c.type,
 					severity = c.severity,
-					progress = c.progress,
-					progressRate = c.progressRate,
 				},
 				stocks = stockFx,
 				commodities = commFx,
@@ -912,9 +986,58 @@ local function generateSingleWireArticle(ts, rand)
 				piracy = piracyFx,
 			},
 		}
+	end
 
-	-- 6. Security / Piracy Dispatch (~9%)
-	elseif roll < 0.91 then
+	-- Beat 5 (~20%): Street-Level Economic Fallout, Corporate & Security Wire (ambient fallback)
+	local subRoll = rand:Number(0, 1)
+	if subRoll < 0.45 then
+		local tmpl = CORP_NEWS_EVENTS[rand:Integer(1, #CORP_NEWS_EVENTS)]
+		local isPositive = rand:Number(0, 1) < 0.52
+		local sign = isPositive and 1 or -1
+		local instPct = sign * tmpl.instMag * rand:Number(0.65, 1.35)
+		local driftPct = sign * tmpl.driftMag * rand:Number(0.65, 1.35)
+		local headline = isPositive and tmpl.posHead or tmpl.negHead
+		local summary = isPositive and tmpl.posSum or tmpl.negSum
+		local body = isPositive and tmpl.posBody or tmpl.negBody
+
+		local stockEffects = {}
+		if okStock and StockExchange and StockExchange.ApplyNewsShock then
+			StockExchange.ApplyNewsShock(tmpl.ticker, instPct, driftPct, 24, headline)
+			local stObj = StockExchange.GetStock(tmpl.ticker)
+			if stObj then
+				table.insert(stockEffects, {
+					ticker = stObj.ticker,
+					name = stObj.name,
+					instantPct = instPct * 100.0,
+					dailyDriftPct = driftPct * 100.0,
+					currentPrice = stObj.price,
+					basePrice = stObj.basePrice,
+					note = string.format("Direct Wire Shock (%+.2f%% instant, %+.2f%%/day for 24h)", instPct * 100.0, driftPct * 100.0),
+				})
+			end
+		end
+
+		return {
+			id = string.format("art_wire_%d_%d", math.floor(ts), wireSeqCounter),
+			category = tmpl.category,
+			tier = "MAJOR",
+			isAmbient = true,
+			headline = headline,
+			system = tmpl.system,
+			timestamp = ts,
+			date = dateStr,
+			timeStr = timeStr,
+			bureau = "InterCast Financial Wire",
+			summary = summary,
+			body = body,
+			urgent = math.abs(instPct) >= 0.022,
+			effects = {
+				source = "Corporate Equity Wire",
+				stocks = stockEffects,
+				commodities = {},
+			},
+		}
+	elseif subRoll < 0.72 then
 		local sysName, sysPath = pickDynamicSystemName(MacroEngine, rand, systems)
 		local sec = SECURITY_DISPATCHES[rand:Integer(1, #SECURITY_DISPATCHES)]
 		local stockEffects = {}
@@ -936,6 +1059,8 @@ local function generateSingleWireArticle(ts, rand)
 		return {
 			id = string.format("art_wire_%d_%d", math.floor(ts), wireSeqCounter),
 			category = sec.cat,
+			tier = "REGIONAL",
+			isAmbient = true,
 			headline = string.format(sec.head, string.upper(sysName)),
 			system = sysName,
 			systemPath = sysPath,
@@ -956,8 +1081,6 @@ local function generateSingleWireArticle(ts, rand)
 				} or nil,
 			},
 		}
-
-	-- 7. Civic / Trade / Infrastructure Dispatch (~9%)
 	else
 		local sysName, sysPath = pickDynamicSystemName(MacroEngine, rand, systems)
 		if Game.system and rand:Number(0, 1) < 0.20 then
@@ -987,6 +1110,8 @@ local function generateSingleWireArticle(ts, rand)
 		return {
 			id = string.format("art_wire_%d_%d", math.floor(ts), wireSeqCounter),
 			category = civ.cat,
+			tier = "REGIONAL",
+			isAmbient = true,
 			headline = string.format(civ.head, string.upper(sysName)),
 			system = sysName,
 			systemPath = sysPath,
@@ -1063,16 +1188,23 @@ function InterCast.ForceGenerateBatch(count)
 	local n = math.clamp(tonumber(count) or 12, 1, 40)
 	local curTime = Game.time or 0
 	local rand = Rand.New(math.floor(curTime) + wireSeqCounter * 17 + 77)
+	local generated, majorCount, regionalCount = 0, 0, 0
 	for i = 1, n do
-		local ts = math.max(0, curTime - (n - i) * 180)
+		local ts = math.max(0, curTime - (n - i) * 2)
 		local art = generateSingleWireArticle(ts, rand)
 		if art then
 			InterCast.AddArticle(art)
+			generated = generated + 1
+			if (art.tier or "MAJOR") == "REGIONAL" then
+				regionalCount = regionalCount + 1
+			else
+				majorCount = majorCount + 1
+			end
 		end
 	end
 	lastWireGenTime = curTime
 	nextWireAt = curTime + WIRE_MIN_STEP_SEC
-	return n
+	return generated, majorCount, regionalCount
 end
 
 function InterCast.GetArticleDebugEffects(art)
@@ -1126,7 +1258,7 @@ function InterCast.GetArticleDebugEffects(art)
 	return fx
 end
 
-function InterCast.GetArticles(categoryFilter)
+function InterCast.GetArticles(categoryFilter, opts)
 	if #articles == 0 then
 		generateSeedArticles()
 	end
@@ -1134,17 +1266,48 @@ function InterCast.GetArticles(categoryFilter)
 		InterCast.UpdateWireToTime(Game.time)
 	end
 
-	if not categoryFilter or categoryFilter == "ALL" then
+	local tierFilter = opts and opts.tier or "ALL"
+	local factionFilter = opts and opts.faction or nil
+	local leaderFilter = opts and opts.leader or nil
+	local hasCat = categoryFilter and categoryFilter ~= "ALL"
+	local hasTier = tierFilter and tierFilter ~= "ALL"
+	local hasFac = factionFilter and factionFilter ~= "" and factionFilter ~= "ALL"
+	local hasLdr = leaderFilter and leaderFilter ~= ""
+
+	if not hasCat and not hasTier and not hasFac and not hasLdr then
 		return articles
 	end
 
 	local filtered = {}
 	for _, art in ipairs(articles) do
-		if art.category == categoryFilter then
+		local ok = true
+		if hasCat and art.category ~= categoryFilter then ok = false end
+		if ok and hasTier and (art.tier or "MAJOR") ~= tierFilter then ok = false end
+		if ok and hasFac and art.factionName ~= factionFilter then ok = false end
+		if ok and hasLdr and art.leaderName ~= leaderFilter then ok = false end
+		if ok then
 			table.insert(filtered, art)
 		end
 	end
 	return filtered
+end
+
+function InterCast.GetFilterOptions()
+	local facSet, ldrSet = {}, {}
+	local factions, leaders = {}, {}
+	for _, art in ipairs(articles) do
+		if art.factionName and art.factionName ~= "" and not facSet[art.factionName] then
+			facSet[art.factionName] = true
+			table.insert(factions, art.factionName)
+		end
+		if art.leaderName and art.leaderName ~= "" and not ldrSet[art.leaderName] then
+			ldrSet[art.leaderName] = true
+			table.insert(leaders, art.leaderName)
+		end
+	end
+	table.sort(factions)
+	table.sort(leaders)
+	return { factions = factions, leaders = leaders }
 end
 
 function InterCast.GetLatestHeadline(uiTime)
@@ -1174,25 +1337,75 @@ function InterCast.CycleNextHeadline()
 	return articles[currentHeadlineIndex]
 end
 
+local function evictOldestFromPool(targetTier, protectId)
+	-- Priority 1: evict oldest unflagged ambient filler in the target tier (outside newest 15)
+	for i = #articles, 16, -1 do
+		local a = articles[i]
+		if a.id ~= protectId and not flaggedArticles[a.id] and a.isAmbient == true and (not targetTier or (a.tier or "MAJOR") == targetTier) then
+			table.remove(articles, i)
+			return true
+		end
+	end
+	-- Priority 2: evict oldest unflagged entry in the target tier (never the just-inserted article)
+	for i = #articles, 1, -1 do
+		local a = articles[i]
+		if a.id ~= protectId and not flaggedArticles[a.id] and (not targetTier or (a.tier or "MAJOR") == targetTier) then
+			table.remove(articles, i)
+			return true
+		end
+	end
+	return false
+end
+
+local function trimArticles(protectId)
+	local majCount, regCount = 0, 0
+	for _, a in ipairs(articles) do
+		if (a.tier or "MAJOR") == "REGIONAL" then
+			regCount = regCount + 1
+		else
+			majCount = majCount + 1
+		end
+	end
+	while majCount > MAX_MAJOR_ARTICLES do
+		if evictOldestFromPool("MAJOR", protectId) then
+			majCount = majCount - 1
+		else
+			break
+		end
+	end
+	while regCount > MAX_REGIONAL_ARTICLES do
+		if evictOldestFromPool("REGIONAL", protectId) then
+			regCount = regCount - 1
+		else
+			break
+		end
+	end
+	while #articles > MAX_ARTICLES do
+		if not evictOldestFromPool(nil, protectId) then
+			table.remove(articles)
+		end
+	end
+end
+
 function InterCast.AddArticle(art)
 	if not art then return end
 	art.timestamp = art.timestamp or (Game.time or 0)
 	art.date = InterCast.NormalizeDate(art.date, art.timestamp)
 	art.timeStr = art.timeStr or InterCast.FormatTime(art.timestamp)
-	table.insert(articles, 1, art)
-	while #articles > MAX_ARTICLES do
-		local removed = false
-		for i = #articles, 1, -1 do
-			if not flaggedArticles[articles[i].id] then
-				table.remove(articles, i)
-				removed = true
-				break
-			end
-		end
-		if not removed then
-			table.remove(articles)
-		end
+	art.tier = (art.tier == "REGIONAL") and "REGIONAL" or "MAJOR"
+	art.isAmbient = (art.isAmbient == true)
+	if type(art.systemPath) == "table" and art.systemPath.x ~= nil then
+		art.systemPath = toSystemPath(art.systemPath)
 	end
+
+	-- Insert in descending chronological order (newest timestamp first)
+	local insIdx = 1
+	local n = #articles
+	while insIdx <= n and (articles[insIdx].timestamp or 0) > art.timestamp do
+		insIdx = insIdx + 1
+	end
+	table.insert(articles, insIdx, art)
+	trimArticles(art.id)
 end
 
 function InterCast.IsRead(artId)
@@ -1278,8 +1491,8 @@ local function onEnterSystem()
 				end
 			end
 			headline = string.format("LOCAL STAGING WIRE: %s DEPOT SEEKING %s FOR %s", string.upper(sysName), string.upper(topComm), string.upper(stagingProj.targetName))
-			summary = string.format("%s staging is %.1f%% complete (%dt %s needed). Scarcity margins (+35%%–+55%%) active.",
-				stagingProj.stagingStationName, stagingProj.progress or 0, topRem, topComm)
+			summary = string.format("%s staging depot seeks %dt of %s for %s. Scarcity margins (+35%%–+55%%) active.",
+				stagingProj.stagingStationName, topRem, topComm, stagingProj.targetName)
 			body = string.format("Arriving haulers in %s can accelerate %s's %s expansion by delivering construction commodities directly to %s or accepting [EXPANSION HAUL] contracts on the bulletin board.",
 				sysName, stagingProj.factionName, stagingProj.targetName, stagingProj.stagingStationName)
 		elseif constructedHere and #constructedHere > 0 then
@@ -1300,6 +1513,9 @@ local function onEnterSystem()
 		local localArticle = {
 			id = "art_local_" .. tostring(math.floor(ts)) .. "_" .. tostring(wireSeqCounter),
 			category = cat,
+			tier = "REGIONAL",
+			isAmbient = true,
+			factionName = (fac and fac.name ~= "Independent") and fac.name or nil,
 			headline = headline,
 			system = sysName,
 			systemPath = Game.system.path,
@@ -1336,11 +1552,11 @@ Event.Register("onGameStart", function()
 			local profT = (okProf and lp and lp.Begin) and lp.Begin() or nil
 			if accel == "1000x" or accel == "10000x" then
 				local wallNow = (Engine and (Engine.nowTime or (Engine.ticks and Engine.ticks * 0.001))) or 0
-				if wallNow > 0 and (wallNow - lastWireWallClock) < 0.5 then
+				if wallNow > 0 and (wallNow - lastWireWallClock) < 1.5 then
 					return false
 				end
 				lastWireWallClock = wallNow
-				InterCast.UpdateWireToTime(Game.time or 0, 4)
+				InterCast.UpdateWireToTime(Game.time or 0, 2)
 			else
 				InterCast.UpdateWireToTime(Game.time or 0)
 			end
@@ -1384,6 +1600,8 @@ local function unserialize(data)
 			art.timestamp = art.timestamp or (Game.time or 0)
 			art.date = InterCast.NormalizeDate(art.date, art.timestamp)
 			art.timeStr = art.timeStr or InterCast.FormatTime(art.timestamp)
+			art.tier = (art.tier == "REGIONAL") and "REGIONAL" or "MAJOR"
+			art.isAmbient = (art.isAmbient == true)
 		end
 		currentHeadlineIndex = data.currentIndex or 1
 		readArticles = data.readArticles or {}
