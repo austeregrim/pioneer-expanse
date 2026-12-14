@@ -225,10 +225,10 @@ local function buildReactionParagraph(ctx, rand)
 		}
 		local rq = pickFresh(rivalQuotes, recentReactions, rand, "rivalq")
 		local targetRef = ctx.leaderName or ctx.factionName or "the administration"
-		if rq:find("%%s.*%%s") then
-			baseReact = baseReact .. string.format(rq, ctx.rivalName, targetRef)
-		else
+		if rq:find("patience in %%s") then
 			baseReact = baseReact .. string.format(rq, ctx.rivalName, sysLabel)
+		else
+			baseReact = baseReact .. string.format(rq, ctx.rivalName, targetRef)
 		end
 	elseif ctx.localOfficialName and ctx.localOfficialName ~= "" then
 		local localNotes = {
@@ -647,6 +647,206 @@ local function composeDirectiveLifecycle(ctx, rand)
 	}
 end
 
+local function composePromiseArcBeat(ctx, rand)
+	local fac = ctx.factionName or "Regional Authority"
+	local sysLabel = ctx.systemName or fac
+	local leader = ctx.leaderName or "Executive Leadership"
+	local pName = ctx.promiseName or "Civic Reform Pact"
+	local benefit = ctx.benefitDesc or "regional price and security relief"
+	local tradeoff = ctx.tradeOffDesc or "adjusted regional levies"
+	local rival = ctx.rivalName or "opposition lawmakers"
+	local stage = ctx.stage or "PLEDGED"
+	local branch = ctx.branch or "INIT"
+	local pBoost = tonumber(ctx.playerBoost) or 0
+
+	local playerNote = ""
+	if pBoost >= 15 then
+		playerNote = " Independent pilots and autonomous freighters operating in the sector have visibly reinforced supply and patrol targets."
+	end
+
+	local heads, leads, stakes
+	local urgent = (ctx.urgent == true)
+	local cat = "POLITICS"
+
+	if stage == "PLEDGED" then
+		heads = {
+			string.format("%s PLEDGES %s FOR %s", leader:upper(), fmtUpper(pName), fmtUpper(fac)),
+			string.format("NEW AGENDA IN %s: %s UNVEILS %s", fmtUpper(sysLabel), leader:upper(), fmtUpper(pName)),
+		}
+		leads = {
+			string.format("%s announced the %s in %s, promising %s paired with %s.", leader, pName, fac, benefit, tradeoff),
+			string.format("Speaking from %s, %s committed %s to the %s, pairing %s with %s.", sysLabel, leader, fac, pName, benefit, tradeoff),
+		}
+		stakes = {
+			string.format("The proposal now heads for institutional review, where %s has already signaled stiff scrutiny.", rival),
+			"Haulers and local port directors are weighing how the trade-off will alter trade margins across nearby systems.",
+		}
+	elseif stage == "ENACTED" then
+		if branch == "COMPROMISED" then
+			heads = {
+				string.format("COMPROMISE DEAL: %s PASSES SCALED-BACK %s", fmtUpper(fac), fmtUpper(pName)),
+				string.format("%s ACCEPTS WATERED-DOWN %s AFTER %s STANDOFF", leader:upper(), fmtUpper(pName), fmtUpper(sysLabel)),
+			}
+			leads = {
+				string.format("After tense negotiations in %s, %s secured a trimmed version of the %s, delivering partial %s alongside moderated %s.", fac, leader, pName, benefit, tradeoff),
+			}
+			stakes = {
+				"Neither supporters nor critics appear satisfied, leaving the measure vulnerable to mid-term backlash.",
+			}
+		else
+			cat = "MARKET"
+			heads = {
+				string.format("POLICY ENACTED: %s APPROVES %s", fmtUpper(fac), fmtUpper(pName)),
+				string.format("%s TAKES EFFECT IN %s FOLLOWING 7-DAY NOTICE", fmtUpper(pName), fmtUpper(sysLabel)),
+			}
+			leads = {
+				string.format("%s cleared institutional hurdles in %s to enact the %s, bringing %s while introducing %s.", leader, fac, pName, benefit, tradeoff),
+			}
+			stakes = {
+				"Pilots and commercial syndicates are adjusting routes and contracts as the 7-day regulatory transition takes hold.",
+			}
+		end
+	elseif stage == "MID_TERM_FRICTION" then
+		if branch == "WHISTLEBLOWER_LEAK" then
+			urgent = true
+			heads = {
+				string.format("SCANDAL LEAK: %s INSIDERS ACCUSED OF EXPLOITING %s", fmtUpper(fac), fmtUpper(pName)),
+				string.format("WHISTLEBLOWER FILES ROCK %s OVER %s", leader:upper(), fmtUpper(pName)),
+			}
+			leads = {
+				string.format("Leaked port ledgers in %s allege that well-connected syndicates quietly profited from %s while %s failed to curb %s.", sysLabel, pName, leader, tradeoff),
+			}
+			stakes = {
+				string.format("%s is demanding emergency hearings, threatening to derail %s before the end of the term.", rival, pName),
+			}
+		elseif branch == "STATE_SPIN_CRACK" then
+			if ctx.stateSpin then
+				heads = {
+					string.format("STATE BULLETIN: %s REPORTS SMOOTH PROGRESS ON %s", fmtUpper(fac), fmtUpper(pName)),
+				}
+				leads = {
+					string.format("Official dispatches from %s praised %s's %s for delivering steady %s across core stations.", fac, leader, pName, benefit),
+				}
+				stakes = {
+					"State planners reaffirmed full confidence in ongoing regional compliance.",
+				}
+			else
+				cat = "POLITICS"
+				urgent = true
+				heads = {
+					string.format("PORT UNREST IN %s: CREWS PROTEST %s FALLOUT", fmtUpper(sysLabel), fmtUpper(pName)),
+					string.format("DOCKSIDE ANGER MOUNTS IN %s DESPITE CAPITAL BULLETINS", fmtUpper(sysLabel)),
+				}
+				leads = {
+					string.format("Independent freighters and habitat workers in %s staged noisy pickets over %s, contradicting rosy capital claims around %s.", sysLabel, tradeoff, pName),
+				}
+				stakes = {
+					"Local security cutters have tightened cordons around outer docks as simmering resentment spreads.",
+				}
+			end
+		elseif branch == "MINOR_CLASH" then
+			local parentName = ctx.parentFaction or "central authorities"
+			heads = {
+				string.format("%s CLASHES WITH %s OVER %s", fmtUpper(fac), fmtUpper(parentName), fmtUpper(pName)),
+				string.format("REGIONAL FRICTION: %s CHALLENGES %s MANDATE", leader:upper(), fmtUpper(parentName)),
+			}
+			leads = {
+				string.format("%s of %s pushed back sharply against %s pressure over %s, warning that local ports cannot sustain %s.", leader, fac, parentName, pName, tradeoff),
+			}
+			stakes = {
+				string.format("The dispute tests how much autonomy %s will tolerate along its outer sphere.", parentName),
+			}
+		elseif branch == "SUPPLY_RELIEF" then
+			cat = "MARKET"
+			heads = {
+				string.format("MOMENTUM BUILDS FOR %s IN %s AS SUPPLY QUEUES EASE", fmtUpper(pName), fmtUpper(sysLabel)),
+				string.format("%s SEES RELIEF UNDER %s", fmtUpper(sysLabel), fmtUpper(pName)),
+			}
+			leads = {
+				string.format("Regional depots in %s report tangible %s under %s's %s, softening early complaints over %s.%s", sysLabel, benefit, leader, pName, tradeoff, playerNote),
+			}
+			stakes = {
+				"If current delivery and patrol pacing holds, the administration stands to claim a clear policy win.",
+			}
+		else -- PORT_BOYCOTT
+			heads = {
+				string.format("PORT PUSHBACK: HAULERS & WORKERS PROTEST %s IN %s", fmtUpper(pName), fmtUpper(sysLabel)),
+				string.format("BACKLASH GROWS AGAINST %s OVER %s", fmtUpper(pName), fmtUpper(tradeoff)),
+			}
+			leads = {
+				string.format("Commercial captains and dockside unions in %s organized slowdowns against %s, arguing that %s outweighs the promised %s.", sysLabel, pName, tradeoff, benefit),
+			}
+			stakes = {
+				string.format("%s is pressuring %s to repeal or renegotiate the measure before traffic diverts permanently.", rival, leader),
+			}
+		end
+	else -- RESOLVED / BLOCKED
+		if branch == "FULFILLED" then
+			heads = {
+				string.format("PROMISE DELIVERED: %s COMPLETES %s IN %s", leader:upper(), fmtUpper(pName), fmtUpper(fac)),
+				string.format("%s HAILS SUCCESS OF %s", fmtUpper(fac), fmtUpper(pName)),
+			}
+			leads = {
+				string.format("%s formally delivered on the %s pledge in %s, locking in %s across regional starports.%s", leader, pName, fac, benefit, playerNote),
+			}
+			stakes = {
+				"Supporters point to the result as proof of steady governance ahead of the next political cycle.",
+			}
+		elseif branch == "SCANDAL_COLLAPSE" then
+			urgent = true
+			heads = {
+				string.format("PLEDGE COLLAPSES IN SCANDAL: %s ABANDONS %s", leader:upper(), fmtUpper(pName)),
+				string.format("%s FALLS INTO CRISIS AS %s UNRAVELS", fmtUpper(fac), fmtUpper(pName)),
+			}
+			leads = {
+				string.format("Amid mounting ethics fallout in %s, %s was forced to scrap the %s, leaving citizens with lingering distrust.%s", fac, leader, pName, ""),
+			}
+			stakes = {
+				string.format("%s is already campaigning on the collapse, demanding accountability at the next cycle.", rival),
+			}
+		elseif branch == "REPEALED" then
+			heads = {
+				string.format("POLICY REPEALED: %s BACKS DOWN ON %s", fmtUpper(fac), fmtUpper(pName)),
+			}
+			leads = {
+				string.format("Sustained port protests and coalition pressure forced %s in %s to roll back the %s and unwind %s.", leader, fac, pName, tradeoff),
+			}
+			stakes = {
+				"Rival blocs claim victory while merchants await normalized port tariffs.",
+			}
+		elseif branch == "BLOCKED" then
+			heads = {
+				string.format("INITIATIVE BLOCKED: %s REJECTS %s", fmtUpper(fac), fmtUpper(pName)),
+			}
+			leads = {
+				string.format("Lawmakers and power brokers in %s voted down %s's proposed %s before enactment.", fac, leader, pName),
+			}
+			stakes = {
+				string.format("The defeat leaves %s's agenda stalled while %s presses the advantage.", leader, rival),
+			}
+		else -- STALLED
+			heads = {
+				string.format("PROMISE STALLED: %s FAILS TO DELIVER %s", leader:upper(), fmtUpper(pName)),
+			}
+			leads = {
+				string.format("Observers note that %s's %s has quietly stalled in %s without achieving its promised %s.", leader, pName, fac, benefit),
+			}
+			stakes = {
+				"Public cynicism is deepening as regional officials brace for the next political showdown.",
+			}
+		end
+	end
+
+	return {
+		category = cat,
+		urgent = urgent,
+		headline = pickFresh(heads, recentFrames, rand, "arc_h_" .. stage .. "_" .. branch),
+		summary = pickFresh(leads, recentFrames, rand, "arc_l_" .. stage .. "_" .. branch),
+		lead = pickFresh(leads, recentFrames, rand, "arc_l2_" .. stage .. "_" .. branch),
+		stakes = pickFresh(stakes, recentFrames, rand, "arc_s_" .. stage .. "_" .. branch),
+	}
+end
+
 local TOPIC_COMPOSERS = {
 	POLITICAL_SCANDAL_DISTRUST = composePoliticalScandal,
 	PUBLIC_ANGER_UNREST        = composePublicAnger,
@@ -655,6 +855,7 @@ local TOPIC_COMPOSERS = {
 	ECONOMIC_FALLOUT           = composeEconomicFallout,
 	POLL_AND_CONFIDENCE        = composePollAndConfidence,
 	DIRECTIVE_LIFECYCLE        = composeDirectiveLifecycle,
+	PROMISE_ARC_BEAT           = composePromiseArcBeat,
 }
 
 --- Compose a full 5-block InterCast article table.

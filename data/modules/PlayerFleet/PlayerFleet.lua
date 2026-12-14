@@ -5445,7 +5445,17 @@ resolveOOSPirateEncounter = function(entry, sysPath, context, simTime, silentCom
 	-- 4. Defense Order: DEFEND (never drop cargo; fight or emergency retreat at ~15% hull)
 	local defensePower = profile.weaponCount * 28 + profile.shieldCount * 16 + profile.piloting * 0.9 + ((entry.hullPercent or 100) / 100.0) * 15
 	if profile.weaponCount >= 1 and defensePower >= pirateThreat * Engine.rand:Number(0.78, 1.15) then
-		local bounty = Engine.rand:Integer(900, 3200) + math.floor(pirateThreat * 25)
+		local bMult = 1.0
+		local okPE, PoliticsEngine = pcall(require, 'modules.MacroGalaxy.PoliticsEngine')
+		local facName = Game.system and Game.system.faction and Game.system.faction.name
+		if okPE and PoliticsEngine and PoliticsEngine.GetBountyMultiplier and facName then
+			local okM, m = pcall(PoliticsEngine.GetBountyMultiplier, facName)
+			if okM and type(m) == "number" and m > 0 then bMult = m end
+		end
+		local bounty = math.floor((Engine.rand:Integer(900, 3200) + math.floor(pirateThreat * 25)) * bMult)
+		if okPE and PoliticsEngine and PoliticsEngine.RecordBountyKill and facName then
+			pcall(PoliticsEngine.RecordBountyKill, facName, bounty, simTime)
+		end
 		PlayerState.AddMoney(bounty)
 		local _, tax = TaxAuthority.RecordOperationsIncome("FLEET_PATROL", bounty, 0, "[FLEET] " .. entry.shipName, simTime)
 		entry.stats.taxesGenerated = (entry.stats.taxesGenerated or 0) + (tax or 0)
@@ -7185,7 +7195,17 @@ tickPatrol = function(entry, simNow, isCatchUp, silentComms)
 	local combat = PlayerFleet.GetShipCombatScore(entry)
 	local successChance = math.clamp(0.45 + (combat / 140), 0.45, 0.94)
 	if Engine.rand:Number(0, 1) < successChance then
-		local bounty = Engine.rand:Integer(800, 2600) + combat * 18
+		local bMult = 1.0
+		local okPE, PoliticsEngine = pcall(require, 'modules.MacroGalaxy.PoliticsEngine')
+		local facName = Game.system and Game.system.faction and Game.system.faction.name
+		if okPE and PoliticsEngine and PoliticsEngine.GetBountyMultiplier and facName then
+			local okM, m = pcall(PoliticsEngine.GetBountyMultiplier, facName)
+			if okM and type(m) == "number" and m > 0 then bMult = m end
+		end
+		local bounty = math.floor((Engine.rand:Integer(800, 2600) + combat * 18) * bMult)
+		if okPE and PoliticsEngine and PoliticsEngine.RecordBountyKill and facName then
+			pcall(PoliticsEngine.RecordBountyKill, facName, bounty, sweepEnd)
+		end
 		PlayerState.AddMoney(bounty)
 		local _, tax = TaxAuthority.RecordOperationsIncome("FLEET_PATROL", bounty, 0, "[FLEET] " .. entry.shipName, sweepEnd)
 		entry.stats.taxesGenerated = (entry.stats.taxesGenerated or 0) + (tax or 0)

@@ -14,8 +14,19 @@ local minimum_fee = 1
 local maximum_fee = 6
 
 local calculateFee = function ()
-	local fee = math.ceil(Game.system.population * 3)
-	return math.clamp(fee, minimum_fee, maximum_fee)
+	local baseFee = math.clamp(math.ceil(Game.system.population * 3), minimum_fee, maximum_fee)
+	local mult = 1.0
+	local facName = Game.system and Game.system.faction and Game.system.faction.name
+	if facName and facName ~= "" then
+		local okPE, PoliticsEngine = pcall(require, 'modules.MacroGalaxy.PoliticsEngine')
+		if okPE and PoliticsEngine and PoliticsEngine.GetDockingFeeMultiplier then
+			local okM, m = pcall(PoliticsEngine.GetDockingFeeMultiplier, facName)
+			if okM and type(m) == "number" and m > 0 then
+				mult = m
+			end
+		end
+	end
+	return math.clamp(math.floor(baseFee * mult + 0.5), 1, 30)
 end
 
 

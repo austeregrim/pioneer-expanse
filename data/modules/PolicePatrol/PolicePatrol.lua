@@ -418,7 +418,16 @@ local function executeCargoScan(policeShip, suspect)
 			Comms.ImportantMessage(l.NOTHING_DETECTED, policeShip.label)
 		end
 	elseif detected then
-		local bounty = math.floor(1500 + illegalValue * 0.25)
+		local bMult = 1.0
+		local facName = Game.system and Game.system.faction and Game.system.faction.name
+		if facName and facName ~= "" then
+			local okPE, PoliticsEngine = pcall(require, 'modules.MacroGalaxy.PoliticsEngine')
+			if okPE and PoliticsEngine and PoliticsEngine.GetBountyMultiplier then
+				local okM, m = pcall(PoliticsEngine.GetBountyMultiplier, facName)
+				if okM and type(m) == "number" and m > 0 then bMult = m end
+			end
+		end
+		local bounty = math.floor((1500 + illegalValue * 0.25) * bMult)
 		suspect:SetWanted(true, bounty)
 		if attackShip(suspect) then
 			Comms.ImportantMessage(string.format("Contraband detected aboard %s. Engaging hostile.", suspect:GetLabel()), policeShip.label)
