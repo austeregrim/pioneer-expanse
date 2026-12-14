@@ -10,6 +10,7 @@ local hyperJumpPlanner = require 'pigui.modules.hyperjump-planner'
 local systemEconView = require 'pigui.modules.system-econ-view'.New()
 local PlayerState    = require 'PlayerState'
 local FactionStanding = require 'FactionStanding'
+local SectorMapOverlays = require 'pigui.modules.sector-map-overlays'
 
 local BookmarkView = require 'pigui.modules.sidebar.bookmarks'
 
@@ -219,6 +220,8 @@ local onGameStart = function ()
 	end
 	sectorView:GetMap():SetVisibleSphereScale(settings.visible_sphere_scale or 0.75)
 	sectorView:GetMap():SetLabelParams("sector-map", font.size, 2.0, svColor.LABEL_HIGHLIGHT, svColor.LABEL_SHADE)
+	SectorMapOverlays.InitFromSettings(settings)
+	SectorMapOverlays.SyncOverlays(sectorView:GetMap(), settings, true)
 
 	-- allow hyperjump planner to register its events:
 	hyperJumpPlanner.onGameStart()
@@ -1424,12 +1427,24 @@ local optionView = {
 	end
 }
 
+local overlayView = {
+	icon = icons.galaxy_map,
+	tooltip = "Map Overlays & Lenses",
+	title = "Map Overlays & Lenses",
+	drawBody = function(self)
+		sidebarStyle:push()
+		SectorMapOverlays.DrawSidebarPanel(sectorView:GetMap(), settings)
+		sidebarStyle:pop()
+	end
+}
+
 local bookmarkView = BookmarkView.New()
 bookmarkView.mode = "sector"
 
 table.insert(leftSidebar.modules, infoView)
 table.insert(leftSidebar.modules, econView)
 table.insert(leftSidebar.modules, factionView)
+table.insert(leftSidebar.modules, overlayView)
 table.insert(leftSidebar.modules, optionView)
 
 table.insert(rightSidebar.modules, routeView)
@@ -1572,19 +1587,23 @@ ui.registerHandler("SectorView", function(delta_t, refresh)
 			leftSidebar:MakeActive(infoView)
 		end
 
+		SectorMapOverlays.MarkDirty()
+		SectorMapOverlays.SyncOverlays(sectorView:GetMap(), settings, true)
 		refreshData()
 	end
 
 	drawCurrentSystemName()
 
 	ui.withFont(pionillium.body, function()
+		local map = sectorView:GetMap()
 		if settings.draw_expansion_overlay ~= false then
 			local nowReal = ui.getTime and ui.getTime() or os.clock()
 			if (nowReal - lastExpansionSyncRealTime) >= 2.0 then
 				lastExpansionSyncRealTime = nowReal
-				syncExpansionCorridors(sectorView:GetMap())
+				syncExpansionCorridors(map)
 			end
 		end
+		SectorMapOverlays.SyncOverlays(map, settings, false)
 		leftSidebar:Draw()
 		rightSidebar:Draw()
 
@@ -1593,6 +1612,10 @@ ui.registerHandler("SectorView", function(delta_t, refresh)
 		}, function()
 			drawEdgeButtons()
 		end)
+		if ui_visible then
+			SectorMapOverlays.DrawLegend(map, settings)
+			SectorMapOverlays.DrawHoveredDotTooltip(map)
+		end
 	end)
 
 

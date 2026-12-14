@@ -76,6 +76,52 @@ public:
 	bool GetDrawExpansionOverlay() const { return m_drawExpansionOverlay; }
 	void ClearExpansionCorridors() { m_expansionCorridors.clear(); }
 	void AddExpansionCorridor(const SystemPath &fromPath, const SystemPath &toPath, const Color &col, float progress, bool inTransit);
+
+	// Milestone 4: Multi-Lens Overlay & News Activity Dot Primitives
+	enum class OverlayArcStyle { SOLID = 0, DASHED = 1, ANIMATED = 2 };
+	enum class OverlayDotShape { CIRCLE = 0, DIAMOND = 1, RING = 2 };
+
+	struct MapOverlayDot {
+		vector3f posLy;
+		SystemPath systemPath;
+		std::string systemName;
+		Color color;
+		float radius = 5.5f;
+		bool pulse = false;
+		OverlayDotShape shape = OverlayDotShape::CIRCLE;
+		std::string category;
+		int count = 1;
+		std::string key;
+		float screenX = 0.0f;
+		float screenY = 0.0f;
+		float depth = 0.0f;
+		bool screenVisible = false;
+	};
+
+	struct MapOverlayArc {
+		vector3f fromLy;
+		vector3f toLy;
+		Color color;
+		OverlayArcStyle style = OverlayArcStyle::SOLID;
+		float progress = 1.0f;
+		bool pulse = false;
+	};
+
+	struct FactionTintOverride {
+		Color color;
+		float alphaScale = 1.0f;
+		bool highlight = false;
+	};
+
+	void ClearOverlayDots();
+	void AddOverlayDot(const SystemPath &path, const std::string &systemName, const Color &col, float radius, bool pulse, int shape, const std::string &category, int count, const std::string &key);
+	void ClearOverlayArcs();
+	void AddOverlayArc(const SystemPath &fromPath, const SystemPath &toPath, const Color &col, int style, float progress, bool pulse);
+	void SetFactionTintOverride(const std::string &factionName, const Color &col, float alphaScale, bool highlight);
+	void ClearFactionTintOverrides();
+	void SetNeutralBubbleDim(float factor);
+	float GetNeutralBubbleDim() const { return m_neutralBubbleDimFactor; }
+	const MapOverlayDot *GetHoveredOverlayDot() const;
 	void SetVisibleSphereScale(float scale)
 	{
 		scale = std::clamp(scale, 0.35f, 1.0f);
@@ -163,6 +209,8 @@ private:
 	void InitMacroGalaxy();
 	void DrawMacroGalaxyBackground(const matrix4x4f &modelview);
 	void DrawMacroGalaxy(const matrix4x4f &modelview);
+	void DrawOverlays3D(const matrix4x4f &modelview);
+	vector3f ResolvePathToPosLy(const SystemPath &path);
 	void PutMacroLabels(const matrix4x4f &modelview);
 	void HandleMacroClick(const ImVec2 &mpos);
 
@@ -206,6 +254,13 @@ private:
 		bool inTransit;
 	};
 	std::vector<ExpansionCorridor> m_expansionCorridors;
+	std::vector<MapOverlayDot> m_overlayDots;
+	std::vector<MapOverlayArc> m_overlayArcs;
+	std::map<std::string, FactionTintOverride> m_factionTintOverrides;
+	float m_neutralBubbleDimFactor = 1.0f;
+	int m_hoveredOverlayDotIdx = -1;
+	std::unique_ptr<Graphics::VertexArray> m_overlayLineVerts;
+	Graphics::Drawables::Lines m_overlayLines;
 	float m_visibleSphereScale = 0.75f;
 	bool m_drawVerticalLines = false;
 
