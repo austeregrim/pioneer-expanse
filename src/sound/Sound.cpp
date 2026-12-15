@@ -94,6 +94,11 @@ namespace Sound {
 		m_backend->Play(fx, volume_left, volume_right, op);
 	}
 
+	void PlaySfxFiltered(const char *fx, const float volume_left, const float volume_right, const Op op, float pitch, float lowPassGainHF)
+	{
+		m_backend->PlayFiltered(fx, volume_left, volume_right, op, pitch, lowPassGainHF);
+	}
+
 	void DestroyAllEvents()
 	{
 		CockpitVoice::Clear();

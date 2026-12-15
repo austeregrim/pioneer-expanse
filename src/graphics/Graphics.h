@@ -23,10 +23,16 @@ namespace Graphics {
 
 	const char *RendererNameFromType(const RendererType rType);
 
+	enum WindowMode : int {
+		WINDOW_MODE_WINDOWED = 0,
+		WINDOW_MODE_FULLSCREEN = 1,
+		WINDOW_MODE_BORDERLESS = 2
+	};
+
 	// requested video settings
 	struct Settings {
 		RendererType rendererType;
-		bool fullscreen;
+		WindowMode windowMode;
 		bool hidden;
 		bool useTextureCompression;
 		bool useAnisotropicFiltering;

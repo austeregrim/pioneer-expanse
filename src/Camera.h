@@ -40,6 +40,9 @@ public:
 	// Should be called before ApplyDrawTransforms.
 	void SetFovAng(float newAng);
 
+	// Update the viewport dimensions and recompute the projection matrix/frustum.
+	void SetViewportSize(float width, float height);
+
 	// frame to position the camera relative to
 	void SetCameraFrame(FrameId frame) { m_frame = frame; }
 	// return the parent frame of this camera
@@ -196,6 +199,8 @@ private:
 	std::vector<Body*> m_spaceStations;
 	std::vector<LightSource> m_lightSources;
 	float m_bgIntensity = 1.0f;
+	float m_adaptedExposure = 1.0f;
+	Uint32 m_lastExposureTick = 0;
 	bool m_inAtmosphere = false;
 	bool m_scenicMode = false;
 	bool m_overrideLightEnabled = false;

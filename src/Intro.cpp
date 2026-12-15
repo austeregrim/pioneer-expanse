@@ -114,6 +114,15 @@ static const float ZOOM_OUT_END = 14.0f;
 
 void Intro::Draw(float deltaTime)
 {
+	const int w = m_renderer->GetWindowWidth();
+	const int h = m_renderer->GetWindowHeight();
+	if (w > 0 && h > 0) {
+		m_aspectRatio = float(w) / float(h);
+		m_spinnerLeft = int(float(w) * -.5f - float(w) / 6.f);
+		m_spinnerWidth = w * 2;
+		m_spinnerRatio = w * 2.f / h;
+	}
+
 	if (m_needReset)
 		Reset();
 

@@ -12,7 +12,7 @@ GameConfig::GameConfig(const map_string &override_)
 	map["Lang"] = OS::GetUserLangCode();
 	map["AMD_MESA_HACKS"] = "0";
 	map["DisableSound"] = "0";
-	map["StartFullscreen"] = "0";
+	map["StartFullscreen"] = "0"; // 0=Windowed, 1=Fullscreen, 2=Fullscreen Window (Borderless)
 	map["ScrWidth"] = "1280";
 	map["ScrHeight"] = "720";
 	map["UIScaleFactor"] = "1";
@@ -49,6 +49,8 @@ GameConfig::GameConfig(const map_string &override_)
 	map["WeatherEffectsQuality"] = "3"; // 0=Off, 1=Low, 2=Medium, 3=High, 4=Extreme
 	map["RealisticScattering"] = "2"; // 0=Classic, 1=Fast Rayleigh/Mie, 2=Full Rayleigh/Mie
 	map["EnhancedGraphics"] = "1"; // 0=Classic Fallback, 1=Enhanced Graphics (PBR, Glare, Lens Flare, etc.)
+	map["HdrAutoExposure"] = "1"; // 0=Standard LDR, 1=HDR Auto-Exposure
+	map["StarWhiteBalance"] = "1"; // 0=Raw Starlight, 1=Ship Viewscreen Star White Balance
 	map["VacuumAcoustics"] = "1"; // 0=Off, 1=On (OpenAL EFX low-pass attenuation in vacuum)
 	map["CockpitVoiceEnabled"] = "1"; // 0=Off, 1=On
 	map["CockpitVoiceVolume"] = "0.85"; // 0.0..1.0

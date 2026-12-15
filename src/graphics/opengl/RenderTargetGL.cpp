@@ -45,6 +45,9 @@ namespace Graphics {
 
 		RenderTarget::~RenderTarget()
 		{
+			if (m_renderer && m_renderer->GetStateCache() && m_renderer->GetStateCache()->GetActiveRenderTarget() == this) {
+				m_renderer->GetStateCache()->SetRenderTarget(nullptr);
+			}
 			glDeleteFramebuffers(1, &m_fbo);
 			if (m_depthRenderBuffer)
 				glDeleteRenderbuffers(1, &m_depthRenderBuffer);

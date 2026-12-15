@@ -10,6 +10,7 @@
 #include "LuaPiGui.h"
 #include "ObjectViewerView.h"
 #include "Pi.h"
+#include "Planet.h"
 #include "Player.h"
 #include "SectorView.h"
 #include "Space.h"
@@ -19,6 +20,7 @@
 #include "graphics/Texture.h"
 #include "lua/Lua.h"
 #include "lua/LuaManager.h"
+#include "planet/WeatherSystem.h"
 #include "scenegraph/Model.h"
 #include "JsonUtils.h"
 #include "FileSystem.h"
@@ -55,6 +57,15 @@ struct PerfInfo::ImGuiState {
 
 	bool hasSelectedTexture = false;
 	std::pair<std::string, std::string> selectedTexture;
+
+	bool gpuTimersEnabled = true;
+	bool sortPassesByGpu = true;
+	bool hideZeroPasses = true;
+	float copiedMsgTimer = 0.0f;
+
+	std::array<float, size_t(Graphics::PerfPass::COUNT)> smoothGpuMs{};
+	std::array<float, size_t(Graphics::PerfPass::COUNT)> peakGpuMs{};
+	std::array<float, size_t(Graphics::PerfPass::COUNT)> smoothCpuMs{};
 };
 
 PerfInfo::CounterInfo::CounterInfo(const char *n, const char *u, uint32_t recent) :
@@ -68,7 +79,13 @@ PerfInfo::CounterInfo::CounterInfo(const char *n, const char *u, uint32_t recent
 PerfInfo::PerfInfo() :
 	m_fpsCounter("Frame Time", "ms"),
 	m_physCounter("Update Time", "ms"),
+	m_updateCounter("View Update", "ms"),
+	m_draw3dCounter("Draw3D Record", "ms"),
+	m_flushCounter("GL Flush", "ms"),
 	m_piguiCounter("PiGui Time", "ms"),
+	m_audioCounter("Audio Time", "ms"),
+	m_swapCounter("Swap Wait", "ms"),
+	m_gpuCounter("GPU Frame", "ms"),
 	m_procMemCounter("Process memory usage", "MB", 1),
 	m_luaMemCounter("Lua memory usage", "MB", 1),
 	m_state(new ImGuiState({}))
@@ -132,7 +149,13 @@ PerfInfo::CounterInfo &PerfInfo::GetCounter(CounterType ct)
 	switch (ct) {
 	case COUNTER_FPS: return m_fpsCounter;
 	case COUNTER_PHYS: return m_physCounter;
+	case COUNTER_UPDATE: return m_updateCounter;
+	case COUNTER_DRAW3D: return m_draw3dCounter;
+	case COUNTER_FLUSH: return m_flushCounter;
 	case COUNTER_PIGUI: return m_piguiCounter;
+	case COUNTER_AUDIO: return m_audioCounter;
+	case COUNTER_SWAP: return m_swapCounter;
+	case COUNTER_GPU: return m_gpuCounter;
 	case COUNTER_PROCMEM: return m_procMemCounter;
 	case COUNTER_LUAMEM: return m_luaMemCounter;
 	// default value is never reached, calm down -Werror=return-type
@@ -198,7 +221,25 @@ void PerfInfo::UpdateCounter(CounterType ct, float sample)
 
 void PerfInfo::Update(float deltaTime)
 {
+	if (m_state->copiedMsgTimer > 0.0f) {
+		m_state->copiedMsgTimer = std::max(0.0f, m_state->copiedMsgTimer - deltaTime);
+	}
+
 	UpdateCounter(COUNTER_FPS, deltaTime * 1e3);
+
+	if (!m_state->updatePause && Pi::renderer) {
+		const Graphics::GpuPerfSnapshot &snap = Pi::renderer->GetGpuPerfSnapshot();
+		constexpr float kAlpha = 0.15f;
+		for (size_t i = 0; i < size_t(Graphics::PerfPass::COUNT); ++i) {
+			const float g = snap.passes[i].gpuMs;
+			const float c = snap.passes[i].cpuMs;
+			m_state->smoothGpuMs[i] = (m_state->smoothGpuMs[i] <= 0.0f) ? g : (m_state->smoothGpuMs[i] * (1.0f - kAlpha) + g * kAlpha);
+			m_state->smoothCpuMs[i] = (m_state->smoothCpuMs[i] <= 0.0f) ? c : (m_state->smoothCpuMs[i] * (1.0f - kAlpha) + c * kAlpha);
+			if (g > m_state->peakGpuMs[i]) {
+				m_state->peakGpuMs[i] = g;
+			}
+		}
+	}
 
 	lastUpdateTime += deltaTime;
 	constexpr double update_rate = 0.5;
@@ -223,6 +264,18 @@ void PerfInfo::UpdateFrameInfo(int fS, int pfS)
 void PerfInfo::SetUpdatePause(bool pause)
 {
 	m_state->updatePause = pause;
+}
+
+bool PerfInfo::IsGpuProfilingEnabled() const
+{
+	return m_state->gpuTimersEnabled;
+}
+
+void PerfInfo::ResetPeaks()
+{
+	m_state->peakGpuMs.fill(0.0f);
+	m_state->smoothGpuMs.fill(0.0f);
+	m_state->smoothCpuMs.fill(0.0f);
 }
 
 // ============================================================================
@@ -320,6 +373,16 @@ void PerfInfo::DrawPerfWindow()
 
 	if (ImGui::Begin(perf_text.c_str(), nullptr, ImGuiWindowFlags_NoNav)) {
 
+		const float cpuTotalMs = m_physCounter.recent + m_updateCounter.recent + m_draw3dCounter.recent +
+			m_flushCounter.recent + m_piguiCounter.recent + m_audioCounter.recent;
+		const float gpuMs = m_gpuCounter.recent;
+		const float swapMs = m_swapCounter.recent;
+		const char *boundLabel = "BALANCED/VSYNC";
+		if (gpuMs > cpuTotalMs * 1.15f || swapMs > cpuTotalMs)
+			boundLabel = "GPU-BOUND";
+		else if (cpuTotalMs >= gpuMs * 1.15f && m_fpsCounter.recent > 16.8f)
+			boundLabel = "CPU-BOUND";
+
 		ImVec4 color = ImVec4(1, 1, 1, 1);
 		if (m_fpsCounter.recent > 16.8)
 			color = ImVec4(1.0, 0.6, 0.4, 1);
@@ -327,9 +390,12 @@ void PerfInfo::DrawPerfWindow()
 			color = ImVec4(1.0, 0.4, 0.4, 1);
 
 		ImGui::PushStyleColor(ImGuiCol_Text, color);
-		ImGui::Text("frame: %.1f ms | physics: %.1f ms | gui: %.1f ms",
-			m_fpsCounter.recent, m_physCounter.recent, m_piguiCounter.recent);
+		ImGui::Text("frame: %.1f ms | cpu: %.1f ms | gpu: %.1f ms | swap: %.1f ms [%s]",
+			m_fpsCounter.recent, cpuTotalMs, gpuMs, swapMs, boundLabel);
 		ImGui::PopStyleColor();
+		ImGui::TextDisabled("phys: %.1f | upd: %.1f | draw3d: %.1f | flush: %.1f | gui: %.1f | audio: %.1f ms",
+			m_physCounter.recent, m_updateCounter.recent, m_draw3dCounter.recent,
+			m_flushCounter.recent, m_piguiCounter.recent, m_audioCounter.recent);
 
 		ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
 		DrawCounter(m_fpsCounter, "#ft1", 8.0, 33.3, 30);
@@ -361,6 +427,10 @@ void PerfInfo::DrawPerfWindow()
 					DrawWorldViewStats();
 					EndDebugTab();
 				}
+				if (BeginDebugTab(s_planetIcon, "Weather Debug")) {
+					DrawWeatherDebug();
+					EndDebugTab();
+				}
 			}
 
 			PiGui::RunHandler(Pi::GetFrameTime(), "debug-tabs");
@@ -374,33 +444,281 @@ void PerfInfo::DrawPerfWindow()
 
 void PerfInfo::DrawPerformanceStats()
 {
-	ImGui::SeparatorText("Frame Stats");
+	const Graphics::GpuPerfSnapshot &snap = Pi::renderer->GetGpuPerfSnapshot();
+	const int winW = Pi::renderer ? Pi::renderer->GetWindowWidth() : 0;
+	const int winH = Pi::renderer ? Pi::renderer->GetWindowHeight() : 0;
+	const int vsync = Pi::config ? Pi::config->Int("VSync", 1) : 1;
+	const int maxFps = Pi::config ? Pi::config->Int("MaxFPS", 0) : 0;
 
-	ImGui::Text("Average FPS: %.1f", framesThisSecond);
-	DrawCounter(m_fpsCounter, "##framet", 2.0, 33.0, 45, true);
-	ImGui::Spacing();
+	ImGui::SeparatorText("Hardware & Profiler Controls");
+	ImGui::TextWrapped("GPU: %s (%s)", snap.glRenderer.c_str(), snap.glVersion.c_str());
+	ImGui::Text("Viewport: %dx%d | MSAA: %dx | VSync: %s | MaxFPS: %d",
+		winW, winH, std::max(1, snap.msaaSamples), vsync ? "On" : "Off", maxFps);
 
-	ImGui::Text("Average UPS: %.1f", physFramesThisSecond);
-	DrawCounter(m_physCounter, "##physt", 0.0, 10.0, 45, true);
-	ImGui::Spacing();
-
-	DrawCounter(m_piguiCounter, "##guit", 0.0, 5.0, 45, true);
-	ImGui::Spacing();
-
+	if (snap.supported) {
+		ImGui::Checkbox("Enable GPU Timers", &m_state->gpuTimersEnabled);
+	} else {
+		ImGui::TextDisabled("GPU Timers: unsupported on current OpenGL context");
+	}
+	ImGui::SameLine();
 	if (ImGui::Button(m_state->updatePause ? "Unpause" : "Pause")) {
 		SetUpdatePause(!m_state->updatePause);
 	}
+	ImGui::SameLine();
+	if (ImGui::Button("Reset Peaks")) {
+		ResetPeaks();
+	}
+	ImGui::SameLine();
+	if (ImGui::Button("Copy Report")) {
+		std::ostringstream rep;
+		rep << fmt::format("Pioneer Performance Report | {:.1f} fps ({:.1f} ms)\n", framesThisSecond, m_fpsCounter.recent);
+		rep << fmt::format("GPU: {} ({})\n", snap.glRenderer, snap.glVersion);
+		rep << fmt::format("Viewport: {}x{} | MSAA: {}x | VSync: {} | MaxFPS: {}\n",
+			winW, winH, std::max(1, snap.msaaSamples), vsync ? "On" : "Off", maxFps);
+		rep << fmt::format("CPU Phases (ms): phys={:.2f} upd={:.2f} draw3d={:.2f} flush={:.2f} gui={:.2f} audio={:.2f} swap={:.2f} gpuTotal={:.2f}\n",
+			m_physCounter.recent, m_updateCounter.recent, m_draw3dCounter.recent,
+			m_flushCounter.recent, m_piguiCounter.recent, m_audioCounter.recent,
+			m_swapCounter.recent, m_gpuCounter.recent);
+		rep << "\nRender Passes:\n";
+		for (size_t i = 0; i < size_t(Graphics::PerfPass::COUNT); ++i) {
+			const auto pass = static_cast<Graphics::PerfPass>(i);
+			const auto &ps = snap.passes[i];
+			rep << fmt::format("  {:<28} GPU={:6.2f}ms (peak {:6.2f}ms) | CPU={:5.2f}ms | Draws={:4} | Tris={}\n",
+				Graphics::GetPerfPassName(pass), m_state->smoothGpuMs[i], m_state->peakGpuMs[i],
+				m_state->smoothCpuMs[i], ps.drawCalls, ps.tris);
+		}
+		if (Pi::config) {
+			rep << fmt::format("\nSettings: Enhanced={} DetailPlanets={} DetailCities={} AtmoQ={} WaterQ={} IceQ={} ScatterQ={} ScatterA={} WeatherQ={} Rings={} ScatterMode={} Aniso={} TexComp={}\n",
+				Pi::config->Int("EnhancedGraphics", 1),
+				Pi::detail.planets,
+				Pi::detail.cities,
+				Pi::config->Int("AtmosphereQuality", 3),
+				Pi::config->Int("WaterQuality", 2),
+				Pi::config->Int("IceQuality", 3),
+				Pi::config->Int("SurfaceScatterQuality", 3),
+				Pi::config->Int("SurfaceScatterAmount", 2),
+				Pi::config->Int("WeatherEffectsQuality", 3),
+				Pi::config->Int("VolumetricRings", 3),
+				Pi::config->Int("RealisticScattering", 2),
+				Pi::config->Int("UseAnisotropicFiltering", 1),
+				Pi::config->Int("UseTextureCompression", 1));
+		}
+		ImGui::SetClipboardText(rep.str().c_str());
+		m_state->copiedMsgTimer = 2.0f;
+	}
+	if (m_state->copiedMsgTimer > 0.0f) {
+		ImGui::SameLine();
+		ImGui::TextColored(ImVec4(0.45f, 1.0f, 0.55f, 1.0f), "Copied!");
+	}
 
 	ImGui::Spacing();
+	ImGui::SeparatorText("GPU & Render Pass Breakdown");
+	ImGui::Checkbox("Sort by GPU", &m_state->sortPassesByGpu);
+	ImGui::SameLine();
+	ImGui::Checkbox("Hide Inactive", &m_state->hideZeroPasses);
+	if (snap.spanOverflow) {
+		ImGui::SameLine();
+		ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.3f, 1.0f), "(Query spans capped at 128)");
+	}
 
-	ImGui::SeparatorText("Memory Usage");
+	std::array<size_t, size_t(Graphics::PerfPass::COUNT)> order{};
+	for (size_t i = 0; i < order.size(); ++i)
+		order[i] = i;
+	if (m_state->sortPassesByGpu) {
+		std::sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+			if (m_state->smoothGpuMs[a] != m_state->smoothGpuMs[b])
+				return m_state->smoothGpuMs[a] > m_state->smoothGpuMs[b];
+			return m_state->smoothCpuMs[a] > m_state->smoothCpuMs[b];
+		});
+	}
 
-	if (process_mem.peakMemSize > 0.0)
-		ImGui::Text("Peak memory allocation: %.1f MB", (process_mem.peakMemSize * 1e-3));
-	DrawCounter(m_procMemCounter, "##procmem", 0, 0, 45, true);
+	float totalSmoothGpu = 0.0f;
+	size_t topIdx = 0;
+	float topGpu = -1.0f;
+	for (size_t i = 0; i < order.size(); ++i) {
+		totalSmoothGpu += m_state->smoothGpuMs[i];
+		if (m_state->smoothGpuMs[i] > topGpu) {
+			topGpu = m_state->smoothGpuMs[i];
+			topIdx = i;
+		}
+	}
+
+	if (ImGui::BeginTable("PerfPassTable", 8, ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
+		ImGui::TableSetupColumn("Pass");
+		ImGui::TableSetupColumn("GPU ms");
+		ImGui::TableSetupColumn("Peak");
+		ImGui::TableSetupColumn("%");
+		ImGui::TableSetupColumn("CPU ms");
+		ImGui::TableSetupColumn("Draws");
+		ImGui::TableSetupColumn("Tris");
+		ImGui::TableSetupColumn("Share", ImGuiTableColumnFlags_WidthStretch);
+		ImGui::TableHeadersRow();
+
+		for (size_t idx : order) {
+			const float gMs = m_state->smoothGpuMs[idx];
+			const float cMs = m_state->smoothCpuMs[idx];
+			const auto &ps = snap.passes[idx];
+			if (m_state->hideZeroPasses && gMs < 0.005f && cMs < 0.005f && ps.drawCalls == 0)
+				continue;
+
+			const float pct = (totalSmoothGpu > 0.01f) ? (gMs / totalSmoothGpu) * 100.0f : 0.0f;
+			const bool isHot = (idx == topIdx && gMs > 0.2f);
+			ImGui::TableNextRow();
+			if (isHot) {
+				ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.68f, 0.35f, 1.0f));
+			}
+
+			ImGui::TableSetColumnIndex(0);
+			ImGui::TextUnformatted(Graphics::GetPerfPassName(static_cast<Graphics::PerfPass>(idx)));
+			ImGui::TableSetColumnIndex(1);
+			ImGui::Text("%.2f", gMs);
+			ImGui::TableSetColumnIndex(2);
+			ImGui::Text("%.2f", m_state->peakGpuMs[idx]);
+			ImGui::TableSetColumnIndex(3);
+			ImGui::Text("%.0f%%", pct);
+			ImGui::TableSetColumnIndex(4);
+			ImGui::Text("%.2f", cMs);
+			ImGui::TableSetColumnIndex(5);
+			ImGui::Text("%u", ps.drawCalls);
+			ImGui::TableSetColumnIndex(6);
+			if (ps.tris >= 1000)
+				ImGui::Text("%.1fk", float(ps.tris) * 0.001f);
+			else
+				ImGui::Text("%u", ps.tris);
+			ImGui::TableSetColumnIndex(7);
+			ImGui::ProgressBar(Clamp(pct * 0.01f, 0.0f, 1.0f), ImVec2(-FLT_MIN, 0.0f), "");
+
+			if (isHot) {
+				ImGui::PopStyleColor();
+			}
+		}
+		ImGui::EndTable();
+	}
+
+	if (topGpu > 0.2f) {
+		const auto topPass = static_cast<Graphics::PerfPass>(topIdx);
+		const float topPct = (totalSmoothGpu > 0.01f) ? (topGpu / totalSmoothGpu) * 100.0f : 0.0f;
+		ImGui::TextColored(ImVec4(1.0f, 0.78f, 0.40f, 1.0f), "Top Bottleneck: %s (%.2f ms / %.0f%%) -> Tune: %s",
+			Graphics::GetPerfPassName(topPass), topGpu, topPct, Graphics::GetPerfPassSettingHint(topPass));
+	}
+
 	ImGui::Spacing();
+	ImGui::SeparatorText("CPU Frame Phases");
+	if (ImGui::BeginTable("CpuPhasesTable", 4, ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+		ImGui::TableSetupColumn("Phase");
+		ImGui::TableSetupColumn("Recent (ms)");
+		ImGui::TableSetupColumn("Avg (ms)");
+		ImGui::TableSetupColumn("Max (ms)");
+		ImGui::TableHeadersRow();
 
-	DrawCounter(m_luaMemCounter, "##luamem", 0, 0, 25, true);
+		auto drawPhaseRow = [](const char *label, const CounterInfo &c) {
+			ImGui::TableNextRow();
+			ImGui::TableSetColumnIndex(0);
+			ImGui::TextUnformatted(label);
+			ImGui::TableSetColumnIndex(1);
+			ImGui::Text("%.2f", c.recent);
+			ImGui::TableSetColumnIndex(2);
+			ImGui::Text("%.2f", c.average);
+			ImGui::TableSetColumnIndex(3);
+			ImGui::Text("%.2f", c.max);
+		};
+		drawPhaseRow("Physics", m_physCounter);
+		drawPhaseRow("View Update", m_updateCounter);
+		drawPhaseRow("Draw3D Record", m_draw3dCounter);
+		drawPhaseRow("GL Flush", m_flushCounter);
+		drawPhaseRow("PiGui / ImGui", m_piguiCounter);
+		drawPhaseRow("Audio", m_audioCounter);
+		drawPhaseRow("Swap / GPU Wait", m_swapCounter);
+		ImGui::EndTable();
+	}
+
+	ImGui::Spacing();
+	if (ImGui::CollapsingHeader("Live Graphics Tuning (A/B Test)")) {
+		if (Pi::config && Pi::renderer) {
+			bool enhanced = Pi::renderer->IsEnhancedGraphicsEnabled();
+			if (ImGui::Checkbox("Enhanced Graphics", &enhanced)) {
+				Pi::config->SetInt("EnhancedGraphics", enhanced ? 1 : 0);
+				Pi::renderer->SetEnhancedGraphics(enhanced);
+			}
+			bool hdrExp = Pi::renderer->IsHdrAutoExposureEnabled();
+			if (ImGui::Checkbox("HDR Auto-Exposure", &hdrExp)) {
+				Pi::config->SetInt("HdrAutoExposure", hdrExp ? 1 : 0);
+				Pi::renderer->SetHdrAutoExposure(hdrExp);
+				if (!hdrExp)
+					Pi::renderer->SetSceneExposure(1.0f);
+			}
+			bool starWb = Pi::renderer->IsStarWhiteBalanceEnabled();
+			if (ImGui::Checkbox("Viewscreen White Balance", &starWb)) {
+				Pi::config->SetInt("StarWhiteBalance", starWb ? 1 : 0);
+				Pi::renderer->SetStarWhiteBalance(starWb);
+			}
+
+			static const char *const kDetail5[] = { "Very Low (0)", "Low (1)", "Medium (2)", "High (3)", "Very High (4)" };
+			static const char *const kQual5[] = { "Off (0)", "Low (1)", "Medium (2)", "High (3)", "Extreme (4)" };
+			static const char *const kWater4[] = { "Low (0)", "Medium (1)", "High (2)", "Very High (3)" };
+			static const char *const kScatterA5[] = { "Low (0)", "Medium (1)", "High (2)", "Very High (3)", "Extreme (4)" };
+
+			int planetDet = Clamp(Pi::detail.planets, 0, 4);
+			if (ImGui::Combo("Planet Detail", &planetDet, kDetail5, 5)) {
+				if (planetDet != Pi::detail.planets) {
+					Pi::detail.planets = planetDet;
+					Pi::config->SetInt("DetailPlanets", planetDet);
+					Pi::OnChangeDetailLevel();
+				}
+			}
+
+			auto configCombo = [&](const char *label, const char *key, int defVal, const char *const *items, int count) {
+				int val = Clamp(Pi::config->Int(key, defVal), 0, count - 1);
+				if (ImGui::Combo(label, &val, items, count)) {
+					Pi::config->SetInt(key, val);
+				}
+			};
+
+			configCombo("Atmosphere / Clouds", "AtmosphereQuality", 3, kQual5, 5);
+			configCombo("Water Quality", "WaterQuality", 2, kWater4, 4);
+			configCombo("Ice Quality", "IceQuality", 3, kQual5, 5);
+			configCombo("Surface Scatter Quality", "SurfaceScatterQuality", 3, kQual5, 5);
+			configCombo("Surface Scatter Amount", "SurfaceScatterAmount", 2, kScatterA5, 5);
+			configCombo("Weather FX Quality", "WeatherEffectsQuality", 3, kQual5, 5);
+			configCombo("Volumetric Rings", "VolumetricRings", 3, kQual5, 5);
+
+			ImGui::TextDisabled("Restart-required / Global: MSAA=%dx | Scattering=%d | Cities=%d | Aniso=%d | TexComp=%d | VSync=%d",
+				std::max(1, Pi::config->Int("AntiAliasingMode", 2)),
+				Pi::config->Int("RealisticScattering", 2),
+				Pi::detail.cities,
+				Pi::config->Int("UseAnisotropicFiltering", 1),
+				Pi::config->Int("UseTextureCompression", 1),
+				Pi::config->Int("VSync", 1));
+
+			if (ImGui::Button("Save to config.ini")) {
+				Pi::config->Save();
+			}
+		}
+	}
+
+	if (ImGui::CollapsingHeader("Frame Graphs & Memory")) {
+		ImGui::SeparatorText("Frame Stats");
+
+		ImGui::Text("Average FPS: %.1f", framesThisSecond);
+		DrawCounter(m_fpsCounter, "##framet", 2.0, 33.0, 45, true);
+		ImGui::Spacing();
+
+		ImGui::Text("Average UPS: %.1f", physFramesThisSecond);
+		DrawCounter(m_physCounter, "##physt", 0.0, 10.0, 45, true);
+		ImGui::Spacing();
+
+		DrawCounter(m_piguiCounter, "##guit", 0.0, 5.0, 45, true);
+		ImGui::Spacing();
+
+		ImGui::SeparatorText("Memory Usage");
+
+		if (process_mem.peakMemSize > 0.0)
+			ImGui::Text("Peak memory allocation: %.1f MB", (process_mem.peakMemSize * 1e-3));
+		DrawCounter(m_procMemCounter, "##procmem", 0, 0, 45, true);
+		ImGui::Spacing();
+
+		DrawCounter(m_luaMemCounter, "##luamem", 0, 0, 25, true);
+	}
 }
 
 void PerfInfo::DrawRendererStats()
@@ -816,4 +1134,308 @@ void PerfInfo::DrawTextureInspector()
 		}
 		ImGui::End();
 	}
+}
+
+void PerfInfo::DrawWeatherDebug()
+{
+	ImGui::SeparatorText("Current Planet & Live Weather");
+
+	const Planet *planet = nullptr;
+	if (Pi::game && Pi::player) {
+		const Frame *frame = Frame::GetFrame(Pi::player->GetFrame());
+		const Body *astro = (frame && frame->IsRotFrame()) ? frame->GetBody() : nullptr;
+		if (astro && astro->IsType(ObjectType::PLANET)) {
+			planet = static_cast<const Planet *>(astro);
+		}
+	}
+
+	if (!planet || !planet->GetSystemBody()) {
+		ImGui::TextDisabled("Approach or enter a planet's rotating frame to inspect live weather.");
+	} else {
+		const SystemBody *sbody = planet->GetSystemBody();
+		const double surfPressure = sbody->GetAtmSurfacePressure();
+		const double surfDensity = sbody->GetAtmSurfaceDensity();
+		const bool hasAtmo = sbody->HasAtmosphere() && surfPressure > 0.001;
+
+		static const char *const kChemNames[] = {
+			"O2 / N2", "CO2", "CO", "CH4 (Methane)", "H2", "He", "Ar", "SO2 (Sulfur)", "N2"
+		};
+		const AtmosChemistry chem = WeatherSystem::ClassifyAtmosChemistry(sbody->GetAtmosOxidizing());
+		const char *chemName = kChemNames[Clamp(int(chem), 0, 8)];
+
+		const vector3d pos = Pi::player->GetPosition();
+		const double terrainR = planet->GetTerrainHeight(pos.NormalizedSafe());
+		const double aglM = std::max(0.0, pos.Length() - terrainR);
+
+		ImGui::Text("Body: %s | AGL: %.0f m", sbody->GetName().c_str(), aglM);
+		ImGui::Text("Surface Atmo: %.2f atm | %.2f kg/m3 | Chemistry: %s", surfPressure, surfDensity, chemName);
+
+		if (!hasAtmo) {
+			ImGui::Spacing();
+			ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.30f, 1.0f),
+				"Airless body (no atmosphere): weather overrides do not apply here.");
+			ImGui::TextWrapped("Atmosphere, clouds, wind, precipitation, and lightning require an atmosphere.");
+		} else {
+			const WeatherState w = planet->GetWeatherState(pos, Pi::game->GetTime());
+			ImGui::Text("Temp: %.1f C (%.1f K) | Climate: %s | Season: %s",
+				w.localTempK - 273.15, w.localTempK,
+				WeatherSystem::GetClimateName(w.climateZone),
+				WeatherSystem::GetSeasonName(w.season));
+			ImGui::Text("Condition: %s | Storm: %.0f%% | Lightning: %.0f%%",
+				WeatherSystem::GetConditionName(w.condition),
+				w.stormIntensity * 100.0,
+				w.lightningActivity * 100.0);
+			ImGui::Text("Precip: %s (%.0f%%) | Clouds: Low %.0f%% (%.0fm, %.0fm/s) / High %.0f%% (%.0fm, Jet %.0fm/s)",
+				WeatherSystem::GetPrecipitationName(w.precipType),
+				w.precipIntensity * 100.0,
+				w.lowerCloudCover * 100.0, w.lowerCloudAltM, w.lowerCloudWindSpeed,
+				w.upperCloudCover * 100.0, w.upperCloudAltM, w.jetstreamWindSpeed);
+			ImGui::Text("Wind: %.1f m/s (gust %.1f m/s) from %.0f deg | Turb %.0f%% | Shear %.0f%%",
+				w.totalWindSpeed, w.gustSpeed, w.windHeadingDeg,
+				w.turbulence * 100.0, w.windShear * 100.0);
+		}
+	}
+
+	ImGui::Spacing();
+	ImGui::SeparatorText("Weather Override Controls");
+
+	WeatherDebugOverride ov = WeatherSystem::GetDebugOverride();
+	bool changed = false;
+
+	if (ImGui::Checkbox("Enable Weather Override", &ov.enabled)) {
+		changed = true;
+	}
+	ImGui::SameLine();
+	if (ImGui::Button("Reset to Natural")) {
+		WeatherSystem::ClearDebugOverride();
+		return;
+	}
+
+	auto presetBtn = [&](const char *label, WeatherCondition cond) {
+		if (ImGui::SmallButton(label)) {
+			ov.enabled = true;
+			ov.condition = cond;
+			ov.overridePrecip = false;
+			ov.overridePrecipIntensity = false;
+			ov.overrideClouds = false;
+			ov.overrideLowerCloudAlt = false;
+			ov.overrideUpperCloudAlt = false;
+			ov.overrideLowerCloudWind = false;
+			ov.overrideJetstreamWind = false;
+			ov.overrideWind = false;
+			ov.overrideLightning = false;
+			changed = true;
+		}
+	};
+
+	presetBtn("Clear", WeatherCondition::CLEAR);
+	ImGui::SameLine();
+	presetBtn("Overcast", WeatherCondition::OVERCAST);
+	ImGui::SameLine();
+	presetBtn("Rain", WeatherCondition::RAIN);
+	ImGui::SameLine();
+	presetBtn("Storm", WeatherCondition::STORM);
+	ImGui::SameLine();
+	presetBtn("Severe Storm", WeatherCondition::SEVERE_STORM);
+	ImGui::SameLine();
+	presetBtn("Dust", WeatherCondition::DUST_STORM);
+	ImGui::SameLine();
+	presetBtn("Snow", WeatherCondition::SNOW_STORM);
+
+	if (ImGui::SmallButton("Low Fog")) {
+		ov.enabled = true;
+		ov.condition = WeatherCondition::OVERCAST;
+		ov.overridePrecip = false;
+		ov.overridePrecipIntensity = false;
+		ov.overrideClouds = true;
+		ov.cloudCover = 0.90f;
+		ov.overrideLowerCloudAlt = true;
+		ov.lowerCloudAltM = 95.0f;
+		ov.overrideUpperCloudAlt = true;
+		ov.upperCloudAltM = 9500.0f;
+		ov.overrideLowerCloudWind = true;
+		ov.lowerCloudWindSpeed = 4.0f;
+		ov.overrideJetstreamWind = true;
+		ov.jetstreamWindSpeed = 95.0f;
+		ov.overrideWind = false;
+		ov.overrideLightning = false;
+		changed = true;
+	}
+	ImGui::SameLine();
+	if (ImGui::SmallButton("Light Snow")) {
+		ov.enabled = true;
+		ov.condition = WeatherCondition::OVERCAST;
+		ov.overridePrecip = true;
+		ov.precipType = PrecipitationType::SNOW;
+		ov.overridePrecipIntensity = true;
+		ov.precipIntensity = 0.24f;
+		ov.overrideClouds = false;
+		ov.overrideLowerCloudAlt = false;
+		ov.overrideUpperCloudAlt = false;
+		ov.overrideLowerCloudWind = false;
+		ov.overrideJetstreamWind = false;
+		ov.overrideWind = false;
+		ov.overrideLightning = false;
+		changed = true;
+	}
+	ImGui::SameLine();
+	if (ImGui::SmallButton("Heavy Snow")) {
+		ov.enabled = true;
+		ov.condition = WeatherCondition::SNOW_STORM;
+		ov.overridePrecip = true;
+		ov.precipType = PrecipitationType::SNOW;
+		ov.overridePrecipIntensity = true;
+		ov.precipIntensity = 0.95f;
+		ov.overrideClouds = false;
+		ov.overrideLowerCloudAlt = false;
+		ov.overrideUpperCloudAlt = false;
+		ov.overrideLowerCloudWind = false;
+		ov.overrideJetstreamWind = false;
+		ov.overrideWind = false;
+		ov.overrideLightning = false;
+		changed = true;
+	}
+	ImGui::SameLine();
+	if (ImGui::SmallButton("Ash Fall")) {
+		ov.enabled = true;
+		ov.condition = WeatherCondition::STORM;
+		ov.overridePrecip = true;
+		ov.precipType = PrecipitationType::ASH;
+		ov.overridePrecipIntensity = true;
+		ov.precipIntensity = 0.85f;
+		ov.overrideClouds = false;
+		ov.overrideLowerCloudAlt = false;
+		ov.overrideUpperCloudAlt = false;
+		ov.overrideLowerCloudWind = false;
+		ov.overrideJetstreamWind = false;
+		ov.overrideWind = false;
+		ov.overrideLightning = false;
+		changed = true;
+	}
+
+	static const char *const kCondLabels[] = {
+		"Clear", "Breezy", "Windy", "Overcast", "Rain", "Storm", "Severe Storm", "Dust Storm", "Snow Storm"
+	};
+	int condIdx = Clamp(int(ov.condition), 0, 8);
+	if (ImGui::Combo("Condition", &condIdx, kCondLabels, 9)) {
+		ov.condition = static_cast<WeatherCondition>(condIdx);
+		changed = true;
+	}
+
+	static const char *const kPrecipLabels[] = { "None", "Rain", "Snow", "Dust", "Ash" };
+	if (ImGui::Checkbox("Override Precipitation", &ov.overridePrecip)) {
+		changed = true;
+	}
+	if (ov.overridePrecip) {
+		ImGui::SameLine();
+		int pIdx = Clamp(int(ov.precipType), 0, 4);
+		ImGui::SetNextItemWidth(140.0f);
+		if (ImGui::Combo("##PrecipType", &pIdx, kPrecipLabels, 5)) {
+			ov.precipType = static_cast<PrecipitationType>(pIdx);
+			changed = true;
+		}
+		if (ov.precipType != PrecipitationType::NONE) {
+			if (ImGui::Checkbox("Precip Intensity", &ov.overridePrecipIntensity)) {
+				changed = true;
+			}
+			if (ov.overridePrecipIntensity) {
+				ImGui::SameLine();
+				const char *intensTag = (ov.precipIntensity < 0.35f) ? "Dusting"
+					: (ov.precipIntensity < 0.60f) ? "Light"
+					: (ov.precipIntensity < 0.82f) ? "Moderate" : "Heavy";
+				ImGui::SetNextItemWidth(160.0f);
+				if (ImGui::SliderFloat("##PrecipIntensity", &ov.precipIntensity, 0.05f, 1.0f, "%.2f")) {
+					changed = true;
+				}
+				ImGui::SameLine();
+				ImGui::TextDisabled("(%s)", intensTag);
+			}
+		}
+	}
+
+	if (ImGui::Checkbox("Override Cloud Cover", &ov.overrideClouds)) {
+		changed = true;
+	}
+	if (ov.overrideClouds) {
+		ImGui::SameLine();
+		ImGui::SetNextItemWidth(160.0f);
+		if (ImGui::SliderFloat("##CloudCover", &ov.cloudCover, 0.0f, 1.0f, "%.2f")) {
+			changed = true;
+		}
+	}
+
+	if (ImGui::Checkbox("Override Lower Cloud Alt", &ov.overrideLowerCloudAlt)) {
+		changed = true;
+	}
+	if (ov.overrideLowerCloudAlt) {
+		ImGui::SameLine();
+		ImGui::SetNextItemWidth(160.0f);
+		if (ImGui::SliderFloat("##LowerCloudAlt", &ov.lowerCloudAltM, 30.0f, 6500.0f, "%.0f m")) {
+			changed = true;
+		}
+		ImGui::SameLine();
+		ImGui::TextDisabled("(<250m = fog)");
+	}
+
+	if (ImGui::Checkbox("Override Upper Cloud Alt", &ov.overrideUpperCloudAlt)) {
+		changed = true;
+	}
+	if (ov.overrideUpperCloudAlt) {
+		ImGui::SameLine();
+		ImGui::SetNextItemWidth(160.0f);
+		if (ImGui::SliderFloat("##UpperCloudAlt", &ov.upperCloudAltM, 2500.0f, 20000.0f, "%.0f m")) {
+			changed = true;
+		}
+	}
+
+	if (ImGui::Checkbox("Override Lower Cloud Wind", &ov.overrideLowerCloudWind)) {
+		changed = true;
+	}
+	if (ov.overrideLowerCloudWind) {
+		ImGui::SameLine();
+		ImGui::SetNextItemWidth(160.0f);
+		if (ImGui::SliderFloat("##LowerCloudWind", &ov.lowerCloudWindSpeed, 0.0f, 120.0f, "%.1f m/s")) {
+			changed = true;
+		}
+	}
+
+	if (ImGui::Checkbox("Override Jetstream Wind", &ov.overrideJetstreamWind)) {
+		changed = true;
+	}
+	if (ov.overrideJetstreamWind) {
+		ImGui::SameLine();
+		ImGui::SetNextItemWidth(160.0f);
+		if (ImGui::SliderFloat("##JetstreamWind", &ov.jetstreamWindSpeed, 0.0f, 250.0f, "%.1f m/s")) {
+			changed = true;
+		}
+	}
+
+	if (ImGui::Checkbox("Override Wind Speed", &ov.overrideWind)) {
+		changed = true;
+	}
+	if (ov.overrideWind) {
+		ImGui::SameLine();
+		ImGui::SetNextItemWidth(160.0f);
+		if (ImGui::SliderFloat("##WindSpeed", &ov.windSpeed, 0.0f, 60.0f, "%.1f m/s")) {
+			changed = true;
+		}
+	}
+
+	if (ImGui::Checkbox("Override Lightning Activity", &ov.overrideLightning)) {
+		changed = true;
+	}
+	if (ov.overrideLightning) {
+		ImGui::SameLine();
+		ImGui::SetNextItemWidth(160.0f);
+		if (ImGui::SliderFloat("##LightningAct", &ov.lightningActivity, 0.0f, 1.0f, "%.2f")) {
+			changed = true;
+		}
+	}
+
+	if (changed) {
+		WeatherSystem::SetDebugOverride(ov);
+	}
+
+	ImGui::Spacing();
+	ImGui::TextDisabled("Session-only debug override (not saved). Ignored automatically on airless bodies and above atmosphere.");
 }

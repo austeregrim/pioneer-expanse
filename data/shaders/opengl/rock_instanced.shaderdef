@@ -9,6 +9,9 @@ Texture sampler2D texture6 name=normal
 PushConstant vec4 lightIntensity binding=1
 PushConstant vec4 rockLightScale
 PushConstant float enhancedGraphics
+PushConstant float sceneExposure
+PushConstant float starWhiteBalance
+PushConstant vec4 surfaceEnv
 
 Buffer LightData binding=0
 Buffer DrawData binding=1

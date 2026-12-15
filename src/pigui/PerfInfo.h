@@ -16,7 +16,13 @@ namespace PiGui {
 		enum CounterType {
 			COUNTER_FPS,
 			COUNTER_PHYS,
+			COUNTER_UPDATE,
+			COUNTER_DRAW3D,
+			COUNTER_FLUSH,
 			COUNTER_PIGUI,
+			COUNTER_AUDIO,
+			COUNTER_SWAP,
+			COUNTER_GPU,
 			COUNTER_PROCMEM,
 			COUNTER_LUAMEM,
 		};
@@ -56,6 +62,8 @@ namespace PiGui {
 
 		void SetShowDebugInfo(bool open);
 		void SetUpdatePause(bool pause);
+		bool IsGpuProfilingEnabled() const;
+		void ResetPeaks();
 
 	private:
 		void DrawPerfWindow();
@@ -65,6 +73,7 @@ namespace PiGui {
 		void DrawPerformanceStats();
 		void DrawRendererStats();
 		void DrawWorldViewStats();
+		void DrawWeatherDebug();
 		void DrawImGuiStats();
 		void DrawInputDebug();
 		void DrawTerrainDebug();
@@ -76,7 +85,13 @@ namespace PiGui {
 		// Per-frame counters
 		CounterInfo m_fpsCounter;
 		CounterInfo m_physCounter;
+		CounterInfo m_updateCounter;
+		CounterInfo m_draw3dCounter;
+		CounterInfo m_flushCounter;
 		CounterInfo m_piguiCounter;
+		CounterInfo m_audioCounter;
+		CounterInfo m_swapCounter;
+		CounterInfo m_gpuCounter;
 
 		// Per-second counters
 		CounterInfo m_procMemCounter;

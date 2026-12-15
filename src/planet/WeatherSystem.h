@@ -109,6 +109,8 @@ struct WeatherState {
 	double upperCloudCover = 0.0;   // [0..1] dynamic high cirrus/anvil deck
 	double lowerCloudAltM = 0.0;    // Dynamic altitude of lower cloud base (m)
 	double upperCloudAltM = 0.0;    // Dynamic altitude of upper cirrus deck (m)
+	double lowerCloudWindSpeed = 0.0; // Lower tropospheric cloud drift speed (m/s)
+	double jetstreamWindSpeed = 0.0;  // High-altitude jetstream wind speed (m/s)
 	double precipIntensity = 0.0;   // [0..1]
 	double lightningActivity = 0.0; // [0..1]
 
@@ -136,6 +138,8 @@ struct LightningFlash {
 	float fireballIntensity = 0.0f;   // [0..1] localized hydrocarbon fireball explosion intensity (dense CH4)
 	float fireballProgress = 0.0f;    // [0..1] expansion progress of fireball
 	float durationSec = 0.0f;
+	float restrikeGapSec = 0.0f;
+	float peakStrength = 0.75f;
 	float distanceM = 2500.0f;
 	float azimuthRad = 0.0f;
 	uint32_t boltSeed = 0;
@@ -167,6 +171,30 @@ struct WorldLightningStrike {
 	float distFade = 1.0f;
 };
 
+struct WeatherDebugOverride {
+	bool enabled = false;
+	WeatherCondition condition = WeatherCondition::SEVERE_STORM;
+	bool overridePrecip = false;
+	PrecipitationType precipType = PrecipitationType::RAIN;
+	bool overridePrecipIntensity = false;
+	float precipIntensity = 0.80f;
+	bool overrideClouds = false;
+	float cloudCover = 0.92f;
+	bool overrideLowerCloudAlt = false;
+	float lowerCloudAltM = 2400.0f;
+	bool overrideUpperCloudAlt = false;
+	float upperCloudAltM = 9500.0f;
+	bool overrideLowerCloudWind = false;
+	float lowerCloudWindSpeed = 12.0f;
+	bool overrideJetstreamWind = false;
+	float jetstreamWindSpeed = 95.0f;
+	bool overrideWind = false;
+	float windSpeed = 28.0f;
+	bool overrideLightning = false;
+	float lightningActivity = 0.95f;
+	uint32_t generation = 0;
+};
+
 class WeatherSystem {
 public:
 	static WeatherState Sample(const SystemBody *sbody, const vector3d &posRotFrame, double gameTime);
@@ -192,6 +220,11 @@ public:
 	static const char *GetPrecipitationName(PrecipitationType precip);
 	static const char *GetClimateName(ClimateZone zone);
 	static const char *GetSeasonName(SeasonPhase season);
+
+	static void SetDebugOverride(const WeatherDebugOverride &ov);
+	static const WeatherDebugOverride &GetDebugOverride();
+	static void ClearDebugOverride();
+	static uint32_t GetDebugOverrideGeneration();
 };
 
 #endif /* _WEATHERSYSTEM_H */

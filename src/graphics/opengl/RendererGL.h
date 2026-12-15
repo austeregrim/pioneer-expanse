@@ -8,6 +8,9 @@
 #include "graphics/Types.h"
 #include "graphics/VertexBuffer.h"
 #include "graphics/UniformBuffer.h"
+#include "OpenGLLibs.h"
+#include <array>
+#include <vector>
 
 typedef void *SDL_GLContext;
 
@@ -119,7 +122,14 @@ namespace Graphics {
 		bool ScreendumpRenderTarget(RenderTarget *rt, ScreendumpState &sd) final;
 		int GetMaxTextureSize() const final;
 
-		void RecordDrawStats(PrimitiveType pt, uint32_t numElements, uint32_t numInstances);
+		void RecordDrawStats(PrimitiveType pt, uint32_t numElements, uint32_t numInstances, PerfPass pass = PerfPass::COUNT);
+
+		void SetPerfProfilingEnabled(bool enabled) final;
+		bool IsPerfProfilingEnabled() const final { return m_perfProfilingEnabled; }
+		PerfPass GetCurrentPerfPass() const { return (m_perfProfilingEnabled && !m_passStack.empty()) ? m_passStack.back() : PerfPass::COUNT; }
+		void BeginPerfPass(PerfPass pass) final;
+		void EndPerfPass(PerfPass pass) final;
+		const GpuPerfSnapshot &GetGpuPerfSnapshot() const final { return m_gpuPerfSnapshot; }
 
 	protected:
 		void PushState() final{};
@@ -162,6 +172,40 @@ namespace Graphics {
 		using TempBufferPool = std::vector<TempBuffer<T>>;
 
 		TempBufferPool<VertexBuffer> m_tempVtxBuffers;
+
+		static constexpr size_t NUM_QUERY_FRAMES = 4;
+		static constexpr size_t MAX_QUERY_SPANS = 128;
+		struct QuerySpan {
+			GLuint beginQuery = 0;
+			GLuint endQuery = 0;
+			PerfPass pass = PerfPass::SKYBOX_BG;
+		};
+		struct QueryFrame {
+			std::array<QuerySpan, MAX_QUERY_SPANS> spans{};
+			size_t spanCount = 0;
+			GLuint lastEndQuery = 0;
+			bool pending = false;
+		};
+
+		void EnsurePerfQueriesAllocated();
+		void StartPerfSpan(PerfPass pass);
+		void StopPerfSpan(PerfPass pass);
+		void HarvestCompletedGpuQueries();
+		void FinalizePerfFrame();
+
+		std::array<QueryFrame, NUM_QUERY_FRAMES> m_queryFrames{};
+		bool m_gpuTimersSupported = false;
+		bool m_gpuQueriesAllocated = false;
+		bool m_perfProfilingEnabled = false;
+		bool m_curQueryFrameActive = false;
+		size_t m_queryWriteIdx = 0;
+		std::vector<PerfPass> m_passStack;
+		int m_activeGpuSpanIdx = -1;
+		uint64_t m_activeCpuStartTicks = 0;
+		std::array<uint64_t, size_t(PerfPass::COUNT)> m_curFrameCpuTicks{};
+		std::array<uint32_t, size_t(PerfPass::COUNT)> m_curFrameDrawCalls{};
+		std::array<uint32_t, size_t(PerfPass::COUNT)> m_curFrameTris{};
+		GpuPerfSnapshot m_gpuPerfSnapshot;
 
 		SDL_GLContext m_glContext;
 	};

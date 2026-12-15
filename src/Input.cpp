@@ -251,6 +251,8 @@ Manager::Manager(IniConfig *config, SDL_Window *window) :
 	mouseButton(),
 	mouseMotion(),
 	m_capturingMouse(false),
+	m_heldMouseButtons(0),
+	m_mouseGrabbed(false),
 	joystickEnabled(true),
 	mouseYInvert(false),
 	m_enableBindings(true),
@@ -879,15 +881,64 @@ void Manager::DispatchEvents()
 
 */
 
+void Manager::UpdateMouseGrab()
+{
+	if (!m_window)
+		return;
+	const bool shouldGrab = m_capturingMouse || (m_heldMouseButtons != 0);
+	if (shouldGrab != m_mouseGrabbed) {
+		SDL_SetWindowMouseGrab(m_window, shouldGrab ? SDL_TRUE : SDL_FALSE);
+		m_mouseGrabbed = shouldGrab;
+	}
+}
+
+void Manager::HandleRawMouseButton(const SDL_MouseButtonEvent &ev)
+{
+	if (ev.button >= 32)
+		return;
+	const uint32_t mask = (1u << ev.button);
+	if (ev.type == SDL_MOUSEBUTTONDOWN) {
+		m_heldMouseButtons |= mask;
+	} else if (ev.type == SDL_MOUSEBUTTONUP) {
+		m_heldMouseButtons &= ~mask;
+	}
+	UpdateMouseGrab();
+}
+
+void Manager::SyncMouseGrab()
+{
+	if (!m_window)
+		return;
+	SDL_SetRelativeMouseMode(m_capturingMouse ? SDL_TRUE : SDL_FALSE);
+	const bool shouldGrab = m_capturingMouse || (m_heldMouseButtons != 0);
+	SDL_SetWindowMouseGrab(m_window, shouldGrab ? SDL_TRUE : SDL_FALSE);
+	m_mouseGrabbed = shouldGrab;
+}
+
+void Manager::OnWindowFocusLost()
+{
+	m_heldMouseButtons = 0;
+	ClearAllInput();
+	if (m_window)
+		SDL_SetWindowMouseGrab(m_window, SDL_FALSE);
+	m_mouseGrabbed = false;
+}
+
 void Manager::SetCapturingMouse(bool grabbed)
 {
 	// early-out to avoid changing (possibly) expensive WM state
 	if (grabbed == m_capturingMouse)
 		return;
 
-	SDL_SetWindowGrab(m_window, SDL_bool(grabbed));
-	SDL_SetRelativeMouseMode(SDL_bool(grabbed));
 	m_capturingMouse = grabbed;
+	SDL_SetRelativeMouseMode(grabbed ? SDL_TRUE : SDL_FALSE);
+	// Re-apply window mouse grab after toggling relative mode so an active
+	// drag confinement grab is preserved even when relative mode turns off.
+	if (m_window) {
+		const bool shouldGrab = m_capturingMouse || (m_heldMouseButtons != 0);
+		SDL_SetWindowMouseGrab(m_window, shouldGrab ? SDL_TRUE : SDL_FALSE);
+		m_mouseGrabbed = shouldGrab;
+	}
 }
 
 void Manager::ClearMouse()
@@ -898,7 +949,9 @@ void Manager::ClearMouse()
 
 void Manager::ClearAllInput()
 {
+	m_heldMouseButtons = 0;
 	SetCapturingMouse(false);
+	UpdateMouseGrab();
 	ClearMouse();
 	keyState.clear();
 	keyModState = 0;

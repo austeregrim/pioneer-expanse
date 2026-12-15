@@ -33,6 +33,7 @@ namespace Graphics {
 
 			void SetRenderState(size_t hash);
 			void SetTexture(uint32_t index, TextureGL *texture);
+			void InvalidateTextures();
 			void SetBufferBinding(uint32_t index, BufferBinding<UniformBuffer> binding);
 			void SetProgram(Program *program);
 

@@ -492,6 +492,9 @@ void Instance::Init(Graphics::Renderer *renderer)
 	// unused, but that is slated to change very soon.
 	// We will need to fill this with a valid pointer to the OpenGL context.
 	ImGui_ImplSDL2_InitForOpenGL(m_renderer->GetSDLWindow(), NULL);
+	// Pointer confinement during drags is handled by Input::Manager via SDL_SetWindowMouseGrab;
+	// ImGui's SDL_CaptureMouse on X11 calls XGrabPointer without confine_to and breaks window confinement.
+	ImGui_ImplSDL2_SetMouseCaptureMode(ImGui_ImplSDL2_MouseCaptureMode_Disabled);
 	switch (m_renderer->GetRendererType()) {
 	default:
 	case Graphics::RENDERER_DUMMY:

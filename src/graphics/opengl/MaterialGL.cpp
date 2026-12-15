@@ -38,6 +38,9 @@ namespace Graphics {
 		static size_t s_drawDataName = "DrawData"_hash;
 		static size_t s_lightIntensityName = "lightIntensity"_hash;
 		static size_t s_enhancedGraphicsName = "enhancedGraphics"_hash;
+		static size_t s_sceneExposureName = "sceneExposure"_hash;
+		static size_t s_starWhiteBalanceName = "starWhiteBalance"_hash;
+		static size_t s_spectralScanModeName = "spectralScanMode"_hash;
 		static size_t s_timeName = "uTime"_hash;
 
 		// XXX potential target for allocation optimization
@@ -115,6 +118,9 @@ namespace Graphics {
 
 			SetBuffer(s_spotLightDataName, m_renderer->GetSpotLightUniformBuffer());
 			SetPushConstant(s_enhancedGraphicsName, m_renderer->IsEnhancedGraphicsEnabled() ? 1.0f : 0.0f);
+			SetPushConstant(s_sceneExposureName, m_renderer->GetSceneExposure());
+			SetPushConstant(s_starWhiteBalanceName, m_renderer->IsStarWhiteBalanceEnabled() ? 1.0f : 0.0f);
+			SetPushConstant(s_spectralScanModeName, float(m_renderer->GetSpectralScanMode()));
 			SetPushConstant(s_timeName, m_renderer->GetShaderTime());
 
 			// this should always be present, but just in case...

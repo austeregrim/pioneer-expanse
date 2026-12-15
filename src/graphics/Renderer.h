@@ -12,8 +12,11 @@
 #include "core/StringHash.h"
 #include "graphics/BufferCommon.h"
 #include "matrix4x4.h"
+#include <array>
+#include <cstdint>
 #include <map>
 #include <memory>
+#include <string>
 
 struct SDL_Window;
 
@@ -52,6 +55,76 @@ namespace Graphics {
 	};
 
 	static constexpr uint32_t MAX_SPOT_LIGHTS = 4;
+
+	enum class PerfPass : uint8_t {
+		SKYBOX_BG = 0,
+		TERRAIN,
+		ATMOSPHERE,
+		CLOUDS,
+		SURFACE_SCATTER,
+		RINGS_BELTS,
+		MODELS_SHIPS,
+		WEATHER_FX,
+		POST_OVERLAYS,
+		PIGUI,
+		RESOLVE_BLIT,
+		COUNT
+	};
+
+	inline const char *GetPerfPassName(PerfPass pass)
+	{
+		switch (pass) {
+		case PerfPass::SKYBOX_BG: return "Skybox & Stars";
+		case PerfPass::TERRAIN: return "Terrain (GeoSphere/GasGiant)";
+		case PerfPass::ATMOSPHERE: return "Atmosphere (Rayleigh/Mie)";
+		case PerfPass::CLOUDS: return "Clouds (Dual-Deck)";
+		case PerfPass::SURFACE_SCATTER: return "Surface Scatter (Rocks/Ice)";
+		case PerfPass::RINGS_BELTS: return "Rings & Asteroid Belts";
+		case PerfPass::MODELS_SHIPS: return "Ships, Stations & Models";
+		case PerfPass::WEATHER_FX: return "Weather FX (Rain/Lightning)";
+		case PerfPass::POST_OVERLAYS: return "Lens Flare & Overlays";
+		case PerfPass::PIGUI: return "PiGui / HUD";
+		case PerfPass::RESOLVE_BLIT: return "MSAA Resolve / Blit";
+		default: return "Unknown";
+		}
+	}
+
+	inline const char *GetPerfPassSettingHint(PerfPass pass)
+	{
+		switch (pass) {
+		case PerfPass::SKYBOX_BG: return "Skybox Filler Stars, Procedural Milky Way";
+		case PerfPass::TERRAIN: return "Planet Detail, Water/Ice Quality, Scattering, MSAA";
+		case PerfPass::ATMOSPHERE: return "Atmosphere Quality, Realistic Scattering, MSAA";
+		case PerfPass::CLOUDS: return "Atmosphere Quality";
+		case PerfPass::SURFACE_SCATTER: return "Scatter Quality / Amount";
+		case PerfPass::RINGS_BELTS: return "Volumetric Rings";
+		case PerfPass::MODELS_SHIPS: return "City Detail, Enhanced Graphics";
+		case PerfPass::WEATHER_FX: return "Weather FX Quality";
+		case PerfPass::POST_OVERLAYS: return "Enhanced Graphics (Lens Flare)";
+		case PerfPass::PIGUI: return "UI / Debug Overlays";
+		case PerfPass::RESOLVE_BLIT: return "MSAA (AntiAliasingMode)";
+		default: return "";
+		}
+	}
+
+	struct GpuPassStats {
+		float gpuMs = 0.0f;
+		float cpuMs = 0.0f;
+		uint32_t drawCalls = 0;
+		uint32_t tris = 0;
+	};
+
+	struct GpuPerfSnapshot {
+		bool supported = false;
+		bool active = false;
+		bool spanOverflow = false;
+		float totalGpuMs = 0.0f;
+		float swapWaitMs = 0.0f;
+		int msaaSamples = 0;
+		std::string glRenderer;
+		std::string glVersion;
+		std::array<GpuPassStats, size_t(PerfPass::COUNT)> passes{};
+	};
 
 	// Renderer base, functions return false if
 	// failed/unsupported
@@ -272,8 +345,27 @@ namespace Graphics {
 		void SetEnhancedGraphics(bool enabled) { m_enhancedGraphics = enabled; }
 		bool IsEnhancedGraphicsEnabled() const { return m_enhancedGraphics; }
 
+		void SetHdrAutoExposure(bool enabled) { m_hdrAutoExposure = enabled; }
+		bool IsHdrAutoExposureEnabled() const { return m_hdrAutoExposure; }
+		void SetSceneExposure(float exposure) { m_sceneExposure = exposure; }
+		float GetSceneExposure() const { return m_sceneExposure; }
+		void SetStarWhiteBalance(bool enabled) { m_starWhiteBalance = enabled; }
+		bool IsStarWhiteBalanceEnabled() const { return m_starWhiteBalance; }
+		void SetSpectralScanMode(int mode) { m_spectralScanMode = mode; }
+		int GetSpectralScanMode() const { return m_spectralScanMode; }
+
 		void SetShaderTime(float seconds) { m_shaderTime = seconds; }
 		float GetShaderTime() const { return m_shaderTime; }
+
+		virtual void SetPerfProfilingEnabled(bool) {}
+		virtual bool IsPerfProfilingEnabled() const { return false; }
+		virtual void BeginPerfPass(PerfPass) {}
+		virtual void EndPerfPass(PerfPass) {}
+		virtual const GpuPerfSnapshot &GetGpuPerfSnapshot() const
+		{
+			static const GpuPerfSnapshot s_empty{};
+			return s_empty;
+		}
 
 		Stats &GetStats() { return m_stats; }
 
@@ -288,6 +380,10 @@ namespace Graphics {
 		Stats m_stats;
 		SDL_Window *m_window;
 		bool m_enhancedGraphics = true;
+		bool m_hdrAutoExposure = true;
+		float m_sceneExposure = 1.0f;
+		bool m_starWhiteBalance = true;
+		int m_spectralScanMode = 0; // 0=Optical, 1=Spectral, 2=Enhanced
 		float m_shaderTime = 0.0f;
 
 		virtual void PushState() = 0;
@@ -295,6 +391,27 @@ namespace Graphics {
 
 	private:
 		TextureCacheMap m_textureCache;
+	};
+
+	class ScopedPerfPass {
+	public:
+		ScopedPerfPass(Renderer *r, PerfPass pass) :
+			m_renderer(r), m_pass(pass)
+		{
+			if (m_renderer)
+				m_renderer->BeginPerfPass(m_pass);
+		}
+		~ScopedPerfPass()
+		{
+			if (m_renderer)
+				m_renderer->EndPerfPass(m_pass);
+		}
+		ScopedPerfPass(const ScopedPerfPass &) = delete;
+		ScopedPerfPass &operator=(const ScopedPerfPass &) = delete;
+
+	private:
+		Renderer *m_renderer;
+		PerfPass m_pass;
 	};
 
 } // namespace Graphics

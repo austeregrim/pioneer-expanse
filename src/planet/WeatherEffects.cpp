@@ -49,11 +49,82 @@ namespace {
 		return float(NextLcg(state) >> 8) * (1.0f / 16777216.0f);
 	}
 
+	inline float Smoothstep(float edge0, float edge1, float x)
+	{
+		const float t = Clamp((x - edge0) / std::max(edge1 - edge0, 1e-6f), 0.0f, 1.0f);
+		return t * t * (3.0f - 2.0f * t);
+	}
+
+	inline float Hash2D01(int ix, int iy, uint32_t seed)
+	{
+		uint32_t h = uint32_t(ix) * 0x9E3779B1u ^ uint32_t(iy) * 0x85EBCA77u ^ seed;
+		h ^= h >> 16;
+		h *= 0x7FEB352Du;
+		h ^= h >> 15;
+		h *= 0x846CA68Bu;
+		h ^= h >> 16;
+		return float(h >> 8) * (1.0f / 16777216.0f);
+	}
+
+	inline float ValueNoise2D(float x, float y, uint32_t seed)
+	{
+		const int ix = int(std::floor(x));
+		const int iy = int(std::floor(y));
+		const float fx = x - float(ix);
+		const float fy = y - float(iy);
+		const float sx = fx * fx * (3.0f - 2.0f * fx);
+		const float sy = fy * fy * (3.0f - 2.0f * fy);
+		const float n00 = Hash2D01(ix, iy, seed);
+		const float n10 = Hash2D01(ix + 1, iy, seed);
+		const float n01 = Hash2D01(ix, iy + 1, seed);
+		const float n11 = Hash2D01(ix + 1, iy + 1, seed);
+		const float nx0 = n00 + (n10 - n00) * sx;
+		const float nx1 = n01 + (n11 - n01) * sx;
+		return nx0 + (nx1 - nx0) * sy;
+	}
+
+	inline void EmitQuadBillboard(
+		Graphics::VertexArray &va,
+		const vector3f &pt, const vector3f &fallbackUp,
+		float halfW, float halfH, float rotRad,
+		float u0, float v0, float u1, float v1,
+		const Color &col)
+	{
+		const float dSq = pt.LengthSqr();
+		if (dSq < 0.12f)
+			return;
+		const vector3f toCam = -pt * (1.0f / std::sqrt(dSq));
+		vector3f camRight = fallbackUp.Cross(toCam);
+		if (camRight.LengthSqr() < 1e-6f)
+			camRight = vector3f(1.0f, 0.0f, 0.0f).Cross(toCam);
+		camRight = camRight.NormalizedSafe();
+		const vector3f camUp = toCam.Cross(camRight).NormalizedSafe();
+
+		const float c = std::cos(rotRad);
+		const float s = std::sin(rotRad);
+		const vector3f ax = (camRight * c + camUp * s) * halfW;
+		const vector3f ay = (camUp * c - camRight * s) * halfH;
+
+		const vector3f p00 = pt - ax - ay;
+		const vector3f p10 = pt + ax - ay;
+		const vector3f p11 = pt + ax + ay;
+		const vector3f p01 = pt - ax + ay;
+
+		va.Add(p00, col, vector2f(u0, v0));
+		va.Add(p10, col, vector2f(u1, v0));
+		va.Add(p11, col, vector2f(u1, v1));
+		va.Add(p00, col, vector2f(u0, v0));
+		va.Add(p11, col, vector2f(u1, v1));
+		va.Add(p01, col, vector2f(u0, v1));
+	}
+
 } // namespace
 
 WeatherEffects::WeatherEffects(Ship *ship) :
 	m_ship(ship),
 	m_precipVerts(Graphics::ATTRIB_POSITION | Graphics::ATTRIB_DIFFUSE, NUM_PARTICLES * 2),
+	m_flakeVerts(Graphics::ATTRIB_POSITION | Graphics::ATTRIB_DIFFUSE | Graphics::ATTRIB_UV0, NUM_PARTICLES * 6),
+	m_emberVerts(Graphics::ATTRIB_POSITION | Graphics::ATTRIB_DIFFUSE | Graphics::ATTRIB_UV0, (NUM_PARTICLES / 3 + NUM_VOLCANIC_PARTICLES) * 6),
 	m_volcanicVerts(Graphics::ATTRIB_POSITION | Graphics::ATTRIB_DIFFUSE, NUM_VOLCANIC_PARTICLES * 2),
 	m_lightningVerts(Graphics::ATTRIB_POSITION | Graphics::ATTRIB_DIFFUSE, 12000),
 	m_lightningBloomVerts(Graphics::ATTRIB_POSITION | Graphics::ATTRIB_DIFFUSE | Graphics::ATTRIB_UV0, 192),
@@ -85,10 +156,95 @@ WeatherEffects::WeatherEffects(Ship *ship) :
 	}
 }
 
+void WeatherEffects::InitSpriteAtlas(Graphics::Renderer *r)
+{
+	if (m_spriteAtlasTex.Valid() || !r)
+		return;
+
+	constexpr int ATLAS_SIZE = 128;
+	constexpr int CELL_SIZE = 64;
+	std::vector<uint8_t> pixels(size_t(ATLAS_SIZE * ATLAS_SIZE * 4), 0);
+
+	auto setPixel = [&](int gx, int gy, float lum, float alpha) {
+		const size_t idx = size_t(gy * ATLAS_SIZE + gx) * 4;
+		const uint8_t c = uint8_t(Clamp(lum * 255.0f + 0.5f, 0.0f, 255.0f));
+		const uint8_t a = uint8_t(Clamp(alpha * 255.0f + 0.5f, 0.0f, 255.0f));
+		pixels[idx + 0] = c;
+		pixels[idx + 1] = c;
+		pixels[idx + 2] = c;
+		pixels[idx + 3] = a;
+	};
+
+	for (int py = 0; py < CELL_SIZE; ++py) {
+		for (int px = 0; px < CELL_SIZE; ++px) {
+			// 2 px transparent margin inside each 64x64 cell to prevent atlas bleeding
+			if (px < 2 || px >= CELL_SIZE - 2 || py < 2 || py >= CELL_SIZE - 2)
+				continue;
+
+			const float u = (float(px) + 0.5f) / float(CELL_SIZE);
+			const float v = (float(py) + 0.5f) / float(CELL_SIZE);
+			const float dx = u * 2.0f - 1.0f;
+			const float dy = v * 2.0f - 1.0f;
+			const float r = std::sqrt(dx * dx + dy * dy);
+			const float ang = std::atan2(dy, dx);
+
+			// Cell (0,0): Feathery 6-fold dendritic snowflake with soft cottony halo
+			{
+				const float arm6 = 0.5f + 0.5f * std::cos(ang * 6.0f);
+				const float subBranch = 0.5f + 0.5f * std::cos(r * 16.0f + std::cos(ang * 6.0f) * 1.4f);
+				const float floc = ValueNoise2D(u * 10.0f, v * 10.0f, 0x13572468u);
+				const float core = std::exp(-r * r * 5.2f);
+				const float dendrite = std::exp(-r * 2.7f) * (0.45f + 0.55f * std::pow(arm6, 2.2f)) * (0.72f + 0.28f * subBranch);
+				const float edgeFade = 1.0f - Smoothstep(0.62f, 0.96f, r);
+				const float alpha = Clamp((core * 0.65f + dendrite * 0.72f) * (0.78f + 0.34f * floc) * edgeFade, 0.0f, 1.0f);
+				const float lum = Clamp(0.86f + 0.14f * core, 0.0f, 1.0f);
+				setPixel(px, py, lum, alpha);
+			}
+
+			// Cell (1,0): Irregular tattered volcanic ash flake
+			{
+				const float lobe = 0.22f * std::cos(ang * 2.0f + 0.6f) + 0.16f * std::sin(ang * 3.0f - 0.9f) + 0.10f * std::cos(ang * 5.0f);
+				const float n = ValueNoise2D(u * 9.0f + 3.1f, v * 9.0f + 1.7f, 0x2468ACE0u);
+				const float effR = r / Clamp(0.76f + lobe + (n - 0.5f) * 0.28f, 0.38f, 1.25f);
+				const float body = 1.0f - Smoothstep(0.55f, 0.96f, effR);
+				const float grain = 0.68f + 0.32f * ValueNoise2D(u * 16.0f, v * 16.0f, 0x99887766u);
+				setPixel(CELL_SIZE + px, py, grain, Clamp(body * (0.75f + 0.25f * n), 0.0f, 1.0f));
+			}
+
+			// Cell (0,1): Fine thin discrete dust grain (NO trailing streak)
+			{
+				const float effR = std::sqrt((dx * 1.15f) * (dx * 1.15f) + (dy * 0.88f) * (dy * 0.88f));
+				const float n = ValueNoise2D(u * 11.0f, v * 11.0f, 0x55AA33CCu);
+				const float edge = 1.0f - Smoothstep(0.32f, 0.86f, effR + (n - 0.5f) * 0.14f);
+				setPixel(px, CELL_SIZE + py, 0.82f + 0.18f * n, Clamp(edge * (0.80f + 0.20f * n), 0.0f, 1.0f));
+			}
+
+			// Cell (1,1): Landing-dusting soft puff (matches exhaust.frag circular noise puff)
+			{
+				const float edge = 1.0f - Smoothstep(0.12f, 0.96f, r);
+				const float n = ValueNoise2D(u * 3.5f, v * 3.5f, 0xCAFEBABEu);
+				const float puff = edge * (0.52f + 0.48f * n);
+				setPixel(CELL_SIZE + px, CELL_SIZE + py, 0.88f + 0.12f * n, Clamp(puff, 0.0f, 1.0f));
+			}
+		}
+	}
+
+	const vector3f texSize(float(ATLAS_SIZE), float(ATLAS_SIZE), 0.0f);
+	const Graphics::TextureDescriptor texDesc(
+		Graphics::TEXTURE_RGBA_8888, texSize, Graphics::LINEAR_CLAMP,
+		true, false, false, 0, Graphics::TEXTURE_2D);
+	m_spriteAtlasTex.Reset(r->CreateTexture(texDesc));
+	if (m_spriteAtlasTex.Valid()) {
+		m_spriteAtlasTex->Update(pixels.data(), texSize, Graphics::TEXTURE_RGBA_8888);
+	}
+}
+
 void WeatherEffects::InitMaterials(Graphics::Renderer *r)
 {
 	if (!r)
 		return;
+
+	InitSpriteAtlas(r);
 
 	Graphics::MaterialDescriptor desc;
 	desc.vertexColors = true;
@@ -100,6 +256,21 @@ void WeatherEffects::InitMaterials(Graphics::Renderer *r)
 	precipRsd.depthWrite = false;
 	precipRsd.primitiveType = Graphics::LINE_SINGLE;
 	m_precipMaterial.Reset(r->CreateMaterial("unlit", desc, precipRsd, vfmt));
+
+	Graphics::MaterialDescriptor flakeDesc;
+	flakeDesc.vertexColors = true;
+	flakeDesc.textures = 1;
+	const auto flakeVfmt = Graphics::VertexFormatDesc::FromAttribSet(
+		Graphics::ATTRIB_POSITION | Graphics::ATTRIB_DIFFUSE | Graphics::ATTRIB_UV0);
+	Graphics::RenderStateDesc flakeRsd;
+	flakeRsd.blendMode = Graphics::BLEND_ALPHA;
+	flakeRsd.depthWrite = false;
+	flakeRsd.cullMode = Graphics::CULL_NONE;
+	flakeRsd.primitiveType = Graphics::TRIANGLES;
+	m_flakeMaterial.Reset(r->CreateMaterial("unlit", flakeDesc, flakeRsd, flakeVfmt));
+	if (m_flakeMaterial.Valid() && m_spriteAtlasTex.Valid()) {
+		m_flakeMaterial->SetTexture("texture0"_hash, m_spriteAtlasTex.Get());
+	}
 
 	Graphics::RenderStateDesc lightningRsd;
 	lightningRsd.blendMode = Graphics::BLEND_ADDITIVE;
@@ -159,6 +330,8 @@ void WeatherEffects::AppendLightningBolt(
 		: float(1.0 - aboveCloud * double(cloudCovF) * 0.78)) * strike.distFade;
 
 	const float camDistM = float(std::max(120.0, ((groundRelCam + cloudBaseRelCam) * 0.5).Length()));
+	uint32_t sizeRng = flash.boltSeed ^ 0x5A17C31Du;
+	const float physScale = 2800.0f * (0.85f + 0.35f * LcgUnit(sizeRng));
 
 	auto scaleAdditiveCol = [](float r, float g, float b, float s) -> Color {
 		return Color(
@@ -171,7 +344,7 @@ void WeatherEffects::AppendLightningBolt(
 	const Color edgeZero(0, 0, 0, 0);
 	const vector3f upF = vector3f(strikeUp);
 	const float peakScale = std::max({ flash.intensity, flash.strokeIntensity, flash.cloudFlashIntensity, 0.15f });
-	const float baseWidth = std::clamp(camDistM * 0.0022f, 1.6f, 11.5f) * (0.45f + 0.65f * peakScale);
+	const float baseWidth = std::clamp(std::max(3.0f, camDistM * 0.0014f), 3.0f, 12.0f) * (0.45f + 0.65f * peakScale);
 
 	auto emitRibbon = [&](const vector3f &p0, const vector3f &p1, float halfWidth, const Color &spineCol) {
 		const vector3f seg = p1 - p0;
@@ -290,8 +463,8 @@ void WeatherEffects::AppendLightningBolt(
 			return;
 
 		const float baseRad = isHeavyBlast
-			? std::clamp(camDistM * 0.14f, 95.0f, 460.0f) * (0.55f + 0.45f * palette.fireballStrength)
-			: std::clamp(camDistM * 0.065f, 42.0f, 185.0f) * palette.fireballStrength;
+			? std::clamp(physScale * 0.14f, 95.0f, 460.0f) * (0.55f + 0.45f * palette.fireballStrength)
+			: std::clamp(physScale * 0.065f, 42.0f, 185.0f) * palette.fireballStrength;
 		const float curRadius = baseRad * (0.25f + 0.95f * expand);
 		const vector3f fbCenter = blastOrigin + upF * (curRadius * 0.55f * expand);
 
@@ -377,8 +550,8 @@ void WeatherEffects::AppendLightningBolt(
 				endPt = nextPt;
 			}
 
-			const float cloudGlowR = std::clamp(camDistM * 0.22f, 160.0f, 820.0f) * (0.45f + 0.55f * strokeInt);
-			const float groundGlowR = std::clamp(camDistM * 0.085f, 50.0f, 290.0f) * (0.45f + 0.55f * strokeInt);
+			const float cloudGlowR = std::clamp(physScale * 0.22f, 160.0f, 820.0f) * (0.45f + 0.55f * strokeInt);
+			const float groundGlowR = std::clamp(physScale * 0.085f, 50.0f, 290.0f) * (0.45f + 0.55f * strokeInt);
 			emitBloomDisc(topPt, cloudGlowR, scaleAdditiveCol(palette.boltMidRgb.x, palette.boltMidRgb.y, palette.boltMidRgb.z, strokeInt * 0.55f));
 			emitBloomDisc(endPt, groundGlowR, scaleAdditiveCol(palette.boltCoreRgb.x, palette.boltCoreRgb.y, palette.boltCoreRgb.z, strokeInt * 0.62f));
 
@@ -386,7 +559,7 @@ void WeatherEffects::AppendLightningBolt(
 			if (glareFade > 0.001f) {
 				Color endGlareCol = scaleAdditiveCol(palette.boltCoreRgb.x, palette.boltCoreRgb.y, palette.boltCoreRgb.z, Clamp(strokeInt * 1.02f, 0.0f, 1.0f));
 				endGlareCol.a = Uint8(Clamp(glareFade * 165.0f, 0.0f, 255.0f));
-				emitGlareQuad(endPt, std::clamp(camDistM * 0.07f, 44.0f, 250.0f) * glareFade, endGlareCol);
+				emitGlareQuad(endPt, std::clamp(physScale * 0.07f, 44.0f, 250.0f) * glareFade, endGlareCol);
 			}
 		}
 
@@ -408,14 +581,16 @@ void WeatherEffects::AppendLightningBolt(
 
 		const vector3f cellCorePt = vector3f((cloudBaseRelCam + cloudTopRelCam) * 0.5);
 		const vector3f cellBreakPt = vector3f(startPosRelCam);
-		const float cellRad = std::clamp(camDistM * 0.34f, 280.0f, 1350.0f) * (0.55f + 0.45f * cf);
+		const float cellRad = std::clamp(physScale * 0.34f, 280.0f, 1350.0f) * (0.55f + 0.45f * cf);
 		emitBloomDisc(cellCorePt, cellRad, scaleAdditiveCol(cRgb.x, cRgb.y, cRgb.z, cf * 0.54f));
 		emitBloomDisc(cellBreakPt, cellRad * 0.65f, scaleAdditiveCol(cRgb.x, cRgb.y, cRgb.z, cf * 0.48f));
 
-		if (cf > 0.25f) {
-			Color cloudGlareCol = scaleAdditiveCol(cRgb.x, cRgb.y, cRgb.z, Clamp(cf * 0.90f, 0.0f, 1.0f));
-			cloudGlareCol.a = Uint8(Clamp((cf - 0.20f) * 115.0f, 0.0f, 255.0f));
-			emitGlareQuad(cellCorePt, std::clamp(camDistM * 0.18f, 150.0f, 640.0f) * cf, cloudGlareCol);
+		const float cloudGlareRamp = Clamp((cf - 0.18f) / 0.32f, 0.0f, 1.0f);
+		const float cloudGlareSmooth = cloudGlareRamp * cloudGlareRamp * (3.0f - 2.0f * cloudGlareRamp);
+		if (cloudGlareSmooth > 0.005f) {
+			Color cloudGlareCol = scaleAdditiveCol(cRgb.x, cRgb.y, cRgb.z, Clamp(cf * 0.90f, 0.0f, 1.0f) * cloudGlareSmooth);
+			cloudGlareCol.a = Uint8(Clamp(cloudGlareSmooth * 105.0f, 0.0f, 255.0f));
+			emitGlareQuad(cellCorePt, std::clamp(physScale * 0.15f, 180.0f, 520.0f) * (0.35f + 0.65f * cf) * cloudGlareSmooth, cloudGlareCol);
 		}
 	}
 
@@ -534,8 +709,8 @@ void WeatherEffects::AppendLightningBolt(
 		const vector3f &startPt = trunkPts.front();
 		const vector3f &endPt = trunkPts.back();
 		if (isUpward) {
-			const float breakGlowR = std::clamp(camDistM * 0.20f, 150.0f, 760.0f) * (0.45f + 0.55f * sInt);
-			const float topPlumeR = std::clamp(camDistM * 0.28f, 220.0f, 1050.0f) * (0.45f + 0.55f * sInt);
+			const float breakGlowR = std::clamp(physScale * 0.20f, 150.0f, 760.0f) * (0.45f + 0.55f * sInt);
+			const float topPlumeR = std::clamp(physScale * 0.28f, 220.0f, 1050.0f) * (0.45f + 0.55f * sInt);
 			emitBloomDisc(startPt, breakGlowR, scaleAdditiveCol(palette.boltMidRgb.x, palette.boltMidRgb.y, palette.boltMidRgb.z, sInt * 0.62f));
 			emitBloomDisc(endPt, topPlumeR, scaleAdditiveCol(palette.leaderMidRgb.x, palette.leaderMidRgb.y, palette.leaderMidRgb.z, sInt * 0.52f));
 
@@ -543,15 +718,15 @@ void WeatherEffects::AppendLightningBolt(
 			if (glareFade > 0.001f) {
 				Color breakGlare = scaleAdditiveCol(palette.boltCoreRgb.x, palette.boltCoreRgb.y, palette.boltCoreRgb.z, Clamp(sInt * 1.05f, 0.0f, 1.0f));
 				breakGlare.a = Uint8(Clamp(glareFade * 175.0f, 0.0f, 255.0f));
-				emitGlareQuad(startPt, std::clamp(camDistM * 0.11f, 80.0f, 380.0f) * glareFade, breakGlare);
+				emitGlareQuad(startPt, std::clamp(physScale * 0.11f, 80.0f, 380.0f) * glareFade, breakGlare);
 
 				Color topGlare = scaleAdditiveCol(palette.leaderCoreRgb.x, palette.leaderCoreRgb.y, palette.leaderCoreRgb.z, sInt * 0.90f);
 				topGlare.a = Uint8(Clamp(glareFade * 125.0f, 0.0f, 255.0f));
-				emitGlareQuad(endPt, std::clamp(camDistM * 0.14f, 110.0f, 480.0f) * glareFade, topGlare);
+				emitGlareQuad(endPt, std::clamp(physScale * 0.14f, 110.0f, 480.0f) * glareFade, topGlare);
 			}
 		} else {
-			const float cloudGlowR = std::clamp(camDistM * 0.26f, 200.0f, 980.0f) * (0.45f + 0.55f * sInt);
-			const float groundGlowR = std::clamp(camDistM * 0.11f, 70.0f, 380.0f) * (0.45f + 0.55f * sInt);
+			const float cloudGlowR = std::clamp(physScale * 0.26f, 200.0f, 980.0f) * (0.45f + 0.55f * sInt);
+			const float groundGlowR = std::clamp(physScale * 0.11f, 70.0f, 380.0f) * (0.45f + 0.55f * sInt);
 			emitBloomDisc(startPt, cloudGlowR, scaleAdditiveCol(palette.boltMidRgb.x, palette.boltMidRgb.y, palette.boltMidRgb.z, sInt * 0.62f));
 			emitBloomDisc(endPt, groundGlowR, scaleAdditiveCol(palette.boltCoreRgb.x, palette.boltCoreRgb.y, palette.boltCoreRgb.z, sInt * 0.72f));
 
@@ -559,11 +734,11 @@ void WeatherEffects::AppendLightningBolt(
 			if (glareFade > 0.001f) {
 				Color topGlareCol = scaleAdditiveCol(palette.boltMidRgb.x, palette.boltMidRgb.y, palette.boltMidRgb.z, sInt * 0.92f);
 				topGlareCol.a = Uint8(Clamp(glareFade * 115.0f, 0.0f, 255.0f));
-				emitGlareQuad(startPt, std::clamp(camDistM * 0.15f, 120.0f, 540.0f) * glareFade, topGlareCol);
+				emitGlareQuad(startPt, std::clamp(physScale * 0.15f, 120.0f, 540.0f) * glareFade, topGlareCol);
 
 				Color endGlareCol = scaleAdditiveCol(palette.boltCoreRgb.x, palette.boltCoreRgb.y, palette.boltCoreRgb.z, Clamp(sInt * 1.10f, 0.0f, 1.0f));
 				endGlareCol.a = Uint8(Clamp(glareFade * 210.0f, 0.0f, 255.0f));
-				emitGlareQuad(endPt, std::clamp(camDistM * 0.088f, 58.0f, 320.0f) * glareFade, endGlareCol);
+				emitGlareQuad(endPt, std::clamp(physScale * 0.088f, 58.0f, 320.0f) * glareFade, endGlareCol);
 			}
 		}
 	}
@@ -579,6 +754,8 @@ void WeatherEffects::Update(float timeStep)
 	const int wxQuality = Pi::config ? Clamp(Pi::config->Int("WeatherEffectsQuality", 3), 0, 4) : 3;
 	if (!m_ship || m_ship->IsDead() || wxQuality <= 0) {
 		m_precipVisible = false;
+		m_flakeVisible = false;
+		m_emberVisible = false;
 		m_volcanicVisible = false;
 		m_lightningVisible = false;
 		return;
@@ -596,6 +773,8 @@ void WeatherEffects::Update(float timeStep)
 	const Ship::FlightState fs = m_ship->GetFlightState();
 	if (fs == Ship::SUPERCRUISE || fs == Ship::HYPERSPACE) {
 		m_precipVisible = false;
+		m_flakeVisible = false;
+		m_emberVisible = false;
 		m_volcanicVisible = false;
 		m_lightningVisible = false;
 		return;
@@ -605,6 +784,8 @@ void WeatherEffects::Update(float timeStep)
 		const SpaceStation *station = m_ship->GetDockedWith();
 		if (!station || !station->IsGroundStation()) {
 			m_precipVisible = false;
+			m_flakeVisible = false;
+			m_emberVisible = false;
 			m_volcanicVisible = false;
 			m_lightningVisible = false;
 			return;
@@ -615,6 +796,8 @@ void WeatherEffects::Update(float timeStep)
 	const Body *astro = frame ? frame->GetBody() : nullptr;
 	if (!frame || !frame->IsRotFrame() || !astro || !astro->IsType(ObjectType::PLANET)) {
 		m_precipVisible = false;
+		m_flakeVisible = false;
+		m_emberVisible = false;
 		m_volcanicVisible = false;
 		m_lightningVisible = false;
 		return;
@@ -624,6 +807,8 @@ void WeatherEffects::Update(float timeStep)
 	const SystemBody *sbody = planet->GetSystemBody();
 	if (!sbody) {
 		m_precipVisible = false;
+		m_flakeVisible = false;
+		m_emberVisible = false;
 		m_volcanicVisible = false;
 		m_lightningVisible = false;
 		return;
@@ -638,6 +823,8 @@ void WeatherEffects::Update(float timeStep)
 
 	if (!weather.hasAtmosphere) {
 		m_precipVisible = false;
+		m_flakeVisible = false;
+		m_emberVisible = false;
 		m_volcanicVisible = false;
 		m_lightningVisible = false;
 		return;
@@ -674,83 +861,42 @@ void WeatherEffects::Update(float timeStep)
 		m_lightningVisible = (m_lightningVerts.GetNumVerts() >= 3 || m_lightningBloomVerts.GetNumVerts() >= 3);
 	}
 
-	// 2. Precipitation & blowing dust streaks
+	// 2. Precipitation (Rain streaks + Snow/Ash/Dust textured particles & embers)
 	m_precipVisible = false;
-	if (weather.altitudeM <= cloudCeiling * 1.18 && weather.precipType != PrecipitationType::NONE && weather.precipIntensity > 0.05) {
-		vector3d fallVel(0.0);
-		vector3d windMult = weather.windVec;
-		Color baseCol(198, 222, 245, 232);
-		float minStreak = 0.5f;
-		float maxStreak = 6.0f;
-		float streakTimeScale = 0.052f;
-		bool hasValidPrecip = true;
+	m_flakeVisible = false;
+	m_emberVisible = false;
+	m_flakeVerts.Clear();
+	m_emberVerts.Clear();
 
-		switch (weather.precipType) {
-		case PrecipitationType::RAIN:
-			fallVel = -up * (15.5 + 5.5 * weather.stormIntensity);
-			baseCol = Color(198, 222, 245, 232);
-			minStreak = 0.75f;
-			maxStreak = 6.2f;
-			streakTimeScale = 0.052f;
-			break;
-		case PrecipitationType::SNOW:
-			fallVel = -up * 2.4;
-			baseCol = Color(235, 242, 252, 215);
-			minStreak = 0.18f;
-			maxStreak = 1.2f;
-			streakTimeScale = 0.032f;
-			break;
-		case PrecipitationType::DUST: {
-			fallVel = -up * 1.2;
-			windMult = weather.windVec * 1.15;
-			const Color dust = sbody->CalcSurfaceDustColor();
-			baseCol = Color(dust.r, dust.g, dust.b, 200);
-			minStreak = 0.40f;
-			maxStreak = 3.8f;
-			streakTimeScale = 0.040f;
-			break;
-		}
-		case PrecipitationType::ASH:
-			fallVel = -up * 2.0;
-			baseCol = Color(95, 88, 84, 195);
-			minStreak = 0.22f;
-			maxStreak = 1.6f;
-			streakTimeScale = 0.035f;
-			break;
-		default:
-			hasValidPrecip = false;
-			break;
-		}
+	const double precipCeilingAgl = std::max(cloudCeiling * 1.18, 450.0);
+	if (agl <= precipCeilingAgl && weather.precipType != PrecipitationType::NONE && weather.precipIntensity > 0.05) {
+		const float altFade = float(1.0 - Clamp((agl - precipCeilingAgl * 0.72) / std::max(1.0, precipCeilingAgl * 0.28), 0.0, 1.0));
+		const float intensityAlpha = float(Clamp(0.36 + 0.62 * weather.precipIntensity + 0.12 * weather.stormIntensity, 0.0, 0.98)) * altFade;
+		const vector3f upF = vector3f(up);
+		const vector3f eastF = vector3f(east);
+		const vector3f northF = vector3f(north);
 
-		if (hasValidPrecip) {
-			const vector3d relVelD = fallVel + windMult - shipVel;
+		if (weather.precipType == PrecipitationType::RAIN) {
+			const vector3d fallVel = -up * (15.5 + 5.5 * weather.stormIntensity);
+			const vector3d relVelD = fallVel + weather.windVec - shipVel;
 			const double relSpeedD = relVelD.Length();
 			const vector3f relVel = vector3f(relVelD);
 			const vector3f relDir = (relSpeedD > 1e-4) ? vector3f(relVelD / relSpeedD) : vector3f(-up);
-
-			const float altFade = float(1.0 - Clamp((weather.altitudeM - cloudCeiling * 0.85) / std::max(1.0, cloudCeiling * 0.33), 0.0, 1.0));
 			const int activeCount = Clamp(int((180.0 + 1620.0 * std::pow(weather.precipIntensity, 0.85)) * double(densityScale)), 0, NUM_PARTICLES);
-			const float streakLen = Clamp(float(relSpeedD) * streakTimeScale, minStreak, maxStreak);
+			const float streakLen = Clamp(float(relSpeedD) * 0.052f, 0.75f, 6.2f);
 			const vector3f streakVec = relDir * streakLen;
-			const float intensityAlpha = float(Clamp(0.36 + 0.62 * weather.precipIntensity + 0.12 * weather.stormIntensity, 0.0, 0.98)) * altFade;
+			const Color baseCol(198, 222, 245, 232);
 
 			if (activeCount > 0 && intensityAlpha > 0.02f) {
 				m_precipVerts.Clear();
 				const vector3f step = relVel * timeStep;
-				const vector3f swirlAxis = vector3f(east);
-
 				for (int i = 0; i < activeCount; ++i) {
 					const float bounds = (i < NEAR_PARTICLES) ? NEAR_BOUNDS : BOX_BOUNDS;
 					vector3f &pt = m_particles[i];
 					if (!isPaused) {
-						vector3f curStep = step;
-						if (weather.precipType == PrecipitationType::SNOW || weather.precipType == PrecipitationType::ASH) {
-							const float swirl = std::sin(float(gameTime * 2.2) + float(i) * 0.73f) * 1.4f * timeStep;
-							curStep += swirlAxis * swirl;
-						}
-						pt.x = WrapCoord(pt.x + curStep.x, bounds);
-						pt.y = WrapCoord(pt.y + curStep.y, bounds);
-						pt.z = WrapCoord(pt.z + curStep.z, bounds);
+						pt.x = WrapCoord(pt.x + step.x, bounds);
+						pt.y = WrapCoord(pt.y + step.y, bounds);
+						pt.z = WrapCoord(pt.z + step.z, bounds);
 					}
 
 					const float distFade = Clamp(1.0f - pt.Length() / bounds, 0.0f, 1.0f);
@@ -764,8 +910,219 @@ void WeatherEffects::Update(float timeStep)
 					m_precipVerts.Add(pt, cHead);
 					m_precipVerts.Add(pt - streakVec, cTail);
 				}
-
 				m_precipVisible = (m_precipVerts.GetNumVerts() >= 2);
+			}
+		} else {
+			// Air density buoyancy/drag factor: denser air = more buoyancy & slower fall, thin air = faster fall
+			const float airDragScale = Clamp(std::sqrt(1.225f / std::max(float(weather.densityKgM3), 0.02f)), 0.35f, 2.60f);
+
+			if (weather.precipType == PrecipitationType::SNOW) {
+				// Chemistry-dependent snow crystal density & color
+				float chemFallMult = 1.0f;
+				float chemFlutterMult = 1.0f;
+				Color snowTint(238, 245, 255, 235);
+				switch (weather.atmosChemistry) {
+				case AtmosChemistry::CO2:
+				case AtmosChemistry::CO:
+					chemFallMult = 1.55f;
+					chemFlutterMult = 0.65f;
+					snowTint = Color(224, 232, 244, 230);
+					break;
+				case AtmosChemistry::SO2_SULFUR:
+					chemFallMult = 1.75f;
+					chemFlutterMult = 0.58f;
+					snowTint = Color(238, 232, 192, 230);
+					break;
+				case AtmosChemistry::CH4_METHANE:
+					chemFallMult = 1.38f;
+					chemFlutterMult = 0.72f;
+					snowTint = Color(232, 224, 206, 228);
+					break;
+				case AtmosChemistry::N2:
+				case AtmosChemistry::H2:
+				case AtmosChemistry::HE:
+				case AtmosChemistry::AR:
+					chemFallMult = 1.35f;
+					chemFlutterMult = 0.74f;
+					snowTint = Color(218, 234, 250, 225);
+					break;
+				case AtmosChemistry::O2_N2:
+				default:
+					break;
+				}
+
+				const float heavyFactor = Clamp(float(weather.precipIntensity - 0.30) / 0.55f, 0.0f, 1.0f);
+				const float baseFallSpeed = Clamp((1.05f + 0.55f * heavyFactor) * chemFallMult * airDragScale, 0.45f, 6.5f);
+				const float flutterAmp = (0.65f + 1.45f * heavyFactor) * chemFlutterMult / Clamp(airDragScale, 0.5f, 2.2f);
+				const int activeCount = Clamp(int((140.0f + 1850.0f * std::pow(float(weather.precipIntensity), 1.15f)) * densityScale), 0, NUM_PARTICLES);
+				const vector3f windShipVel = vector3f(weather.windVec * 0.92 - shipVel);
+
+				if (activeCount > 0 && intensityAlpha > 0.02f) {
+					for (int i = 0; i < activeCount; ++i) {
+						const float bounds = (i < NEAR_PARTICLES) ? NEAR_BOUNDS : BOX_BOUNDS;
+						uint32_t h = uint32_t(i) * 0x9E3779B1u ^ 0x4C11DB7u;
+						const float rSize = LcgUnit(h);
+						const float rPhase = LcgUnit(h) * 6.28318f;
+						const float rSpin = LcgSigned(h) * 1.4f;
+						const float fallVar = 0.75f + 0.50f * rSize;
+
+						vector3f &pt = m_particles[i];
+						if (!isPaused) {
+							const float ph = float(gameTime * (1.35 + 0.65 * double(heavyFactor))) + rPhase;
+							const float swayE = std::sin(ph) * flutterAmp;
+							const float swayN = std::cos(ph * 0.79f + 1.1f) * flutterAmp;
+							const float buoyU = std::sin(ph * 1.45f + 2.3f) * (flutterAmp * 0.28f);
+							const vector3f curVel = windShipVel - upF * (baseFallSpeed * fallVar)
+								+ eastF * swayE + northF * swayN + upF * buoyU;
+							pt.x = WrapCoord(pt.x + curVel.x * timeStep, bounds);
+							pt.y = WrapCoord(pt.y + curVel.y * timeStep, bounds);
+							pt.z = WrapCoord(pt.z + curVel.z * timeStep, bounds);
+						}
+
+						const float distFade = Clamp(1.0f - pt.Length() / bounds, 0.0f, 1.0f);
+						Color col = snowTint;
+						col.a = Uint8(Clamp(float(snowTint.a) * (0.68f + 0.32f * heavyFactor) * intensityAlpha * distFade, 0.0f, 255.0f));
+						if (col.a < 4)
+							continue;
+
+						// Light dusting: tiny crisp particles (0.014..0.028m). Heavy snow: thick feathery flakes (0.042..0.115m).
+						const float minR = 0.014f + 0.028f * heavyFactor;
+						const float maxR = 0.028f + 0.087f * heavyFactor;
+						const float halfSize = minR + (maxR - minR) * std::pow(rSize, 1.35f);
+						const float rot = float(gameTime) * rSpin + rPhase;
+						// Cell (0,0): feathery snowflake
+						EmitQuadBillboard(m_flakeVerts, pt, upF, halfSize, halfSize, rot,
+							0.016f, 0.016f, 0.484f, 0.484f, col);
+					}
+					m_flakeVisible = (m_flakeVerts.GetNumVerts() >= 3);
+				}
+			} else if (weather.precipType == PrecipitationType::ASH) {
+				const float fallSpeed = Clamp(1.25f * airDragScale, 0.40f, 5.20f);
+				const float flutterAmp = 1.35f / Clamp(airDragScale, 0.55f, 2.20f);
+				const float emberProb = Clamp(float(0.08 + 0.10 * sbody->GetVolcanicity() + 0.06 * weather.stormIntensity), 0.08f, 0.22f);
+				const int activeCount = Clamp(int((200.0f + 1500.0f * std::pow(float(weather.precipIntensity), 0.85f)) * densityScale), 0, NUM_PARTICLES);
+				const vector3f windShipVel = vector3f(weather.windVec * 0.95 - shipVel);
+
+				if (activeCount > 0 && intensityAlpha > 0.02f) {
+					for (int i = 0; i < activeCount; ++i) {
+						const float bounds = (i < NEAR_PARTICLES) ? NEAR_BOUNDS : BOX_BOUNDS;
+						uint32_t h = uint32_t(i) * 0x85EBCA77u ^ 0xA511E9B3u;
+						const float rType = LcgUnit(h);
+						const float rSize = LcgUnit(h);
+						const float rTone = LcgUnit(h);
+						const float rPhase = LcgUnit(h) * 6.28318f;
+						const float rSpin = LcgSigned(h) * 1.8f;
+						const bool isEmber = (rType < emberProb);
+
+						vector3f &pt = m_particles[i];
+						if (!isPaused) {
+							const float ph = float(gameTime * 1.65) + rPhase;
+							const float swayE = std::sin(ph) * flutterAmp;
+							const float swayN = std::cos(ph * 0.83f + 0.7f) * flutterAmp;
+							const float buoyU = std::sin(ph * 1.30f + 1.9f) * (flutterAmp * 0.35f) + (isEmber ? 0.42f : 0.0f);
+							const float fallVar = isEmber ? (0.55f + 0.30f * rSize) : (0.72f + 0.56f * rSize);
+							const vector3f curVel = windShipVel - upF * (fallSpeed * fallVar)
+								+ eastF * swayE + northF * swayN + upF * buoyU;
+							pt.x = WrapCoord(pt.x + curVel.x * timeStep, bounds);
+							pt.y = WrapCoord(pt.y + curVel.y * timeStep, bounds);
+							pt.z = WrapCoord(pt.z + curVel.z * timeStep, bounds);
+						}
+
+						const float distFade = Clamp(1.0f - pt.Length() / bounds, 0.0f, 1.0f);
+						if (isEmber) {
+							const float flicker = 0.65f + 0.35f * std::sin(float(gameTime * 6.5) + rPhase * 3.0f);
+							const float emberAlpha = Clamp(intensityAlpha * distFade * flicker, 0.0f, 1.0f);
+							if (emberAlpha < 0.04f)
+								continue;
+							const uint8_t gCol = uint8_t(Clamp((78.0f + 95.0f * rTone) * emberAlpha, 0.0f, 255.0f));
+							const uint8_t bCol = uint8_t(Clamp((16.0f + 30.0f * rTone) * emberAlpha, 0.0f, 255.0f));
+							const uint8_t rCol = uint8_t(Clamp(255.0f * emberAlpha, 0.0f, 255.0f));
+							const float emberR = 0.025f + 0.037f * rSize;
+							// Color.a = 0 disables anamorphic/starburst glare in ship_light_glare.frag -> clean hot radial ember
+							EmitQuadBillboard(m_emberVerts, pt, upF, emberR, emberR, 0.0f,
+								-1.0f, -1.0f, 1.0f, 1.0f, Color(rCol, gCol, bCol, 0));
+						} else {
+							const uint8_t lum = uint8_t(62 + int(56.0f * rTone));
+							Color ashCol(lum, uint8_t(lum - 4), uint8_t(lum - 7), 215);
+							ashCol.a = Uint8(Clamp(float(ashCol.a) * intensityAlpha * distFade, 0.0f, 255.0f));
+							if (ashCol.a < 4)
+								continue;
+							const float halfW = 0.032f + 0.063f * rSize;
+							const float halfH = halfW * (0.65f + 0.70f * rTone);
+							const float rot = float(gameTime) * rSpin + rPhase;
+							// Cell (1,0): irregular flaky ash
+							EmitQuadBillboard(m_flakeVerts, pt, upF, halfW, halfH, rot,
+								0.516f, 0.016f, 0.984f, 0.484f, ashCol);
+						}
+					}
+					m_flakeVisible = (m_flakeVerts.GetNumVerts() >= 3);
+					m_emberVisible = (m_emberVerts.GetNumVerts() >= 3);
+				}
+			} else if (weather.precipType == PrecipitationType::DUST) {
+				// Landing-dusting effect: ~22% soft billowing dust puffs + ~78% slightly darker thin discrete dust grains (no trailing lines)
+				const Color surfDust = sbody->CalcSurfaceDustColor();
+				const float settleSpeed = Clamp(0.65f * airDragScale, 0.25f, 2.20f);
+				const int activeCount = Clamp(int((220.0f + 1650.0f * std::pow(float(weather.precipIntensity), 0.85f)) * densityScale), 0, NUM_PARTICLES);
+				const vector3f windShipVel = vector3f(weather.windVec * 1.12 - shipVel);
+
+				if (activeCount > 0 && intensityAlpha > 0.02f) {
+					for (int i = 0; i < activeCount; ++i) {
+						const float bounds = (i < NEAR_PARTICLES) ? NEAR_BOUNDS : BOX_BOUNDS;
+						uint32_t h = uint32_t(i) * 0xC2B2AE35u ^ 0x27D4EB2Fu;
+						const float rKind = LcgUnit(h);
+						const float rSize = LcgUnit(h);
+						const float rTone = LcgUnit(h);
+						const float rPhase = LcgUnit(h) * 6.28318f;
+						const float rSpin = LcgSigned(h) * 2.2f;
+						const bool isPuff = (rKind < 0.22f);
+
+						vector3f &pt = m_particles[i];
+						if (!isPaused) {
+							const float ph = float(gameTime * 2.1) + rPhase;
+							const float eddyAmp = isPuff ? 0.75f : 1.15f;
+							const vector3f eddy = eastF * (std::sin(ph) * eddyAmp)
+								+ northF * (std::cos(ph * 0.87f + 1.4f) * eddyAmp)
+								+ upF * (std::sin(ph * 1.25f) * 0.30f);
+							const vector3f curVel = windShipVel * (isPuff ? 0.85f : 1.0f) - upF * settleSpeed + eddy;
+							pt.x = WrapCoord(pt.x + curVel.x * timeStep, bounds);
+							pt.y = WrapCoord(pt.y + curVel.y * timeStep, bounds);
+							pt.z = WrapCoord(pt.z + curVel.z * timeStep, bounds);
+						}
+
+						const float distFade = Clamp(1.0f - pt.Length() / bounds, 0.0f, 1.0f);
+						if (isPuff) {
+							const float darkScale = 0.72f + 0.16f * rTone;
+							Color puffCol(
+								Uint8(Clamp(float(surfDust.r) * darkScale, 0.0f, 255.0f)),
+								Uint8(Clamp(float(surfDust.g) * darkScale, 0.0f, 255.0f)),
+								Uint8(Clamp(float(surfDust.b) * darkScale, 0.0f, 255.0f)),
+								Uint8(Clamp((24.0f + 30.0f * float(weather.precipIntensity)) * intensityAlpha * distFade, 0.0f, 255.0f)));
+							if (puffCol.a < 2)
+								continue;
+							const float puffR = 0.65f + 1.20f * rSize;
+							const float rot = float(gameTime) * (rSpin * 0.25f) + rPhase;
+							// Cell (1,1): landing dust puff
+							EmitQuadBillboard(m_flakeVerts, pt, upF, puffR, puffR, rot,
+								0.516f, 0.516f, 0.984f, 0.984f, puffCol);
+						} else {
+							const float darkScale = 0.52f + 0.20f * rTone;
+							Color grainCol(
+								Uint8(Clamp(float(surfDust.r) * darkScale, 0.0f, 255.0f)),
+								Uint8(Clamp(float(surfDust.g) * darkScale, 0.0f, 255.0f)),
+								Uint8(Clamp(float(surfDust.b) * darkScale, 0.0f, 255.0f)),
+								Uint8(Clamp((125.0f + 70.0f * rTone) * intensityAlpha * distFade, 0.0f, 255.0f)));
+							if (grainCol.a < 4)
+								continue;
+							const float halfW = 0.018f + 0.028f * rSize;
+							const float halfH = halfW * (0.55f + 0.27f * rTone);
+							const float rot = float(gameTime) * rSpin + rPhase;
+							// Cell (0,1): discrete fine dust grain (no trailing line)
+							EmitQuadBillboard(m_flakeVerts, pt, upF, halfW, halfH, rot,
+								0.016f, 0.516f, 0.484f, 0.984f, grainCol);
+						}
+					}
+					m_flakeVisible = (m_flakeVerts.GetNumVerts() >= 3);
+				}
 			}
 		}
 	}
@@ -812,14 +1169,20 @@ void WeatherEffects::Update(float timeStep)
 					}
 
 					const float distFade = Clamp(1.0f - pt.Length() / VOLCANIC_BOUNDS, 0.0f, 1.0f);
-					Color cHead;
-					if (humidSteam) {
-						cHead = Color(210, 206, 198, 120);
-					} else if ((i & 3) == 0) {
-						cHead = Color(255, 135, 38, 210);
-					} else {
-						cHead = Color(72, 66, 62, 130);
+					if (!humidSteam && (i & 3) == 0) {
+						const float eAlpha = Clamp(alphaScale * distFade, 0.0f, 1.0f);
+						if (eAlpha >= 0.04f) {
+							const uint8_t er = uint8_t(Clamp(255.0f * eAlpha, 0.0f, 255.0f));
+							const uint8_t eg = uint8_t(Clamp(135.0f * eAlpha, 0.0f, 255.0f));
+							const uint8_t eb = uint8_t(Clamp(38.0f * eAlpha, 0.0f, 255.0f));
+							EmitQuadBillboard(m_emberVerts, pt, vector3f(up), 0.045f, 0.045f, 0.0f,
+								-1.0f, -1.0f, 1.0f, 1.0f, Color(er, eg, eb, 0));
+							m_emberVisible = (m_emberVerts.GetNumVerts() >= 3);
+						}
+						continue;
 					}
+
+					Color cHead = humidSteam ? Color(210, 206, 198, 120) : Color(72, 66, 62, 130);
 					cHead.a = Uint8(Clamp(float(cHead.a) * alphaScale * distFade, 0.0f, 255.0f));
 					if (cHead.a < 4)
 						continue;
@@ -827,7 +1190,7 @@ void WeatherEffects::Update(float timeStep)
 					Color cTail = cHead;
 					cTail.a = Uint8(float(cHead.a) * 0.25f);
 					m_volcanicVerts.Add(pt, cHead);
-					m_volcanicVerts.Add(pt - streakVec * (((i & 3) == 0 && !humidSteam) ? 0.55f : 1.0f), cTail);
+					m_volcanicVerts.Add(pt - streakVec, cTail);
 				}
 
 				m_volcanicVisible = (m_volcanicVerts.GetNumVerts() >= 2);
@@ -839,7 +1202,7 @@ void WeatherEffects::Update(float timeStep)
 void WeatherEffects::Render(Graphics::Renderer *r)
 {
 	PROFILE_SCOPED();
-	if (!r || (!m_precipVisible && !m_lightningVisible && !m_volcanicVisible))
+	if (!r || (!m_precipVisible && !m_flakeVisible && !m_emberVisible && !m_lightningVisible && !m_volcanicVisible))
 		return;
 
 	r->SetTransform(matrix4x4f(m_transform));
@@ -848,8 +1211,16 @@ void WeatherEffects::Render(Graphics::Renderer *r)
 		r->DrawBuffer(&m_precipVerts, m_precipMaterial.Get());
 	}
 
+	if (m_flakeVisible && m_flakeMaterial.Valid() && m_flakeVerts.GetNumVerts() >= 3) {
+		r->DrawBuffer(&m_flakeVerts, m_flakeMaterial.Get());
+	}
+
 	if (m_volcanicVisible && m_precipMaterial.Valid() && m_volcanicVerts.GetNumVerts() >= 2) {
 		r->DrawBuffer(&m_volcanicVerts, m_precipMaterial.Get());
+	}
+
+	if (m_emberVisible && m_lightningBloomMaterial.Valid() && m_emberVerts.GetNumVerts() >= 3) {
+		r->DrawBuffer(&m_emberVerts, m_lightningBloomMaterial.Get());
 	}
 
 	if (m_lightningVisible) {

@@ -35,19 +35,22 @@ public:
 
 private:
 	struct RockInstance {
-		vector3d posRotM;    // World position in planet rotating frame (meters)
-		vector3d surfNormal; // Local terrain surface normal in planet rotating frame
-		matrix3x3d orient;   // Orientation aligned to local terrain normal + yaw/tilt
-		double scale;        // Visual scale in meters
-		double maxDist;      // Tier cull distance in meters
-		Color color;         // Biome-tinted vertex modulation color
-		uint8_t variant;     // Mesh variant index [0..NUM_VARIANTS-1]
+		vector3d groundPosRotM; // Exact terrain surface position in planet rotating frame (meters)
+		vector3d unitDir;       // Normalized radial up direction in planet rotating frame
+		vector3d surfNormal;    // Local terrain surface normal in planet rotating frame
+		matrix3x3d orient;      // Orientation aligned to local terrain normal + yaw/tilt
+		double scale;           // Visual scale in meters
+		double maxDist;         // Tier cull distance in meters
+		double slope;           // Local terrain slope (1 - cos(theta))
+		Color color;            // Biome-tinted vertex modulation color
+		uint8_t variant;        // Mesh variant index [0..NUM_VARIANTS-1]
+		bool isIce;             // True for fractured glacial ice chunks, false for stone
 	};
 
 	struct RockInstanceGPU {
 		matrix4x4f modelView;
 		Color4f diffuse;
-		Color4f emissive; // rgb = skyBounce + spotlight boost, a = primary star terrain visibility
+		Color4f emissive; // rgb = 0 (no post-ACES glow), a = primary star terrain visibility
 	};
 
 	struct CellKey {
@@ -82,7 +85,8 @@ private:
 	static constexpr double CELL_SMALL = 24.0;
 
 	void InitGraphics(Graphics::Renderer *r, int quality, bool enhanced);
-	std::unique_ptr<Graphics::MeshObject> BuildRockMesh(Graphics::Renderer *r, uint32_t seed, int variant, int subdivs, bool withTangents) const;
+	std::unique_ptr<Graphics::MeshObject> BuildRockMesh(Graphics::Renderer *r, uint32_t seed, int variant, int subdivs, bool withTangents, std::vector<vector3f> &outShadowHull) const;
+	std::unique_ptr<Graphics::MeshObject> BuildIceMesh(Graphics::Renderer *r, uint32_t seed, int variant, int subdivs, bool withTangents, std::vector<vector3f> &outShadowHull) const;
 	vector3d CubeMetersToUnit(int face, double uM, double vM) const;
 	CachedCell &GetOrBuildCell(int face, uint8_t tier, int64_t gx, int64_t gz);
 
@@ -94,17 +98,27 @@ private:
 	bool m_hasLava;
 	double m_icyness;
 	double m_volcanicity;
+	double m_iceSupport;
+	double m_iceWorldBias;
+	bool m_hasAtmosphere;
+	double m_atmosDensity;
+	Color m_atmosColor;
 	Color m_dustColor;
 	int m_builtQuality = -1;
 	bool m_builtEnhanced = false;
 
 	std::unique_ptr<Graphics::Material> m_rockMaterial;
+	std::unique_ptr<Graphics::Material> m_iceMaterial;
 	std::unique_ptr<Graphics::Material> m_shadowMaterial;
 	std::array<std::unique_ptr<Graphics::MeshObject>, NUM_VARIANTS> m_rockMeshes;
+	std::array<std::unique_ptr<Graphics::MeshObject>, NUM_VARIANTS> m_iceMeshes;
+	std::array<std::vector<vector3f>, NUM_VARIANTS> m_rockShadowHulls;
+	std::array<std::vector<vector3f>, NUM_VARIANTS> m_iceShadowHulls;
 	Graphics::VertexArray m_shadowVerts;
 	std::list<CellKey> m_lruList;
 	std::unordered_map<CellKey, CachedCell, CellKeyHash> m_cellCache;
-	std::array<std::vector<RockInstanceGPU>, NUM_VARIANTS> m_variantBuckets;
+	std::array<std::vector<RockInstanceGPU>, NUM_VARIANTS> m_rockBuckets;
+	std::array<std::vector<RockInstanceGPU>, NUM_VARIANTS> m_iceBuckets;
 };
 
 #endif /* _SURFACESCATTER_H */

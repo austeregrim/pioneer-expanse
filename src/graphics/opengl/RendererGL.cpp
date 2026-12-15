@@ -93,9 +93,16 @@ namespace Graphics {
 		// See ResolveRenderTarget() for more details
 		SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8);
 
+		// Exclusive fullscreen should minimize on focus loss; windowed and borderless should stay visible
+		SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, (vs.windowMode == WINDOW_MODE_FULLSCREEN) ? "1" : "0");
+
 		winFlags |= (vs.hidden ? SDL_WINDOW_HIDDEN : SDL_WINDOW_SHOWN);
-		if (!vs.hidden && vs.fullscreen) // TODO: support for borderless fullscreen and changing window size
-			winFlags |= SDL_WINDOW_FULLSCREEN;
+		if (!vs.hidden) {
+			if (vs.windowMode == WINDOW_MODE_FULLSCREEN)
+				winFlags |= SDL_WINDOW_FULLSCREEN;
+			else if (vs.windowMode == WINDOW_MODE_BORDERLESS)
+				winFlags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
+		}
 
 		if (vs.canBeResized)
 			winFlags |= SDL_WINDOW_RESIZABLE;
@@ -138,7 +145,16 @@ namespace Graphics {
 
 		SDL_GL_SetSwapInterval((vs.vsync != 0) ? -1 : 0);
 
-		return new RendererOGL(window, vs, glContext);
+		Graphics::Settings actualSettings = vs;
+		int drawableW = vs.width;
+		int drawableH = vs.height;
+		SDL_GL_GetDrawableSize(window, &drawableW, &drawableH);
+		if (drawableW > 0 && drawableH > 0) {
+			actualSettings.width = drawableW;
+			actualSettings.height = drawableH;
+		}
+
+		return new RendererOGL(window, actualSettings, glContext);
 	}
 
 	struct LightData {
@@ -304,10 +320,35 @@ namespace Graphics {
 
 		m_lightUniformBuffer = {};
 		m_spotLightUniformBuffer = {};
+
+		const char *glRen = reinterpret_cast<const char *>(glGetString(GL_RENDERER));
+		const char *glVer = reinterpret_cast<const char *>(glGetString(GL_VERSION));
+		m_gpuPerfSnapshot.glRenderer = glRen ? glRen : "Unknown";
+		m_gpuPerfSnapshot.glVersion = glVer ? glVer : "Unknown";
+		m_gpuPerfSnapshot.msaaSamples = vs.requestedSamples;
+		m_gpuTimersSupported = (glewIsSupported("GL_VERSION_3_3") || glewIsSupported("GL_ARB_timer_query")) &&
+			(glGenQueries != nullptr) && (glDeleteQueries != nullptr) &&
+			(glQueryCounter != nullptr) && (glGetQueryObjectuiv != nullptr) && (glGetQueryObjectui64v != nullptr);
+		m_gpuPerfSnapshot.supported = m_gpuTimersSupported;
 	}
 
 	RendererOGL::~RendererOGL()
 	{
+		if (m_gpuQueriesAllocated && glDeleteQueries) {
+			for (QueryFrame &qf : m_queryFrames) {
+				for (QuerySpan &sp : qf.spans) {
+					if (sp.beginQuery != 0) {
+						glDeleteQueries(1, &sp.beginQuery);
+						sp.beginQuery = 0;
+					}
+					if (sp.endQuery != 0) {
+						glDeleteQueries(1, &sp.endQuery);
+						sp.endQuery = 0;
+					}
+				}
+			}
+			m_gpuQueriesAllocated = false;
+		}
 		for (auto &buffer : m_drawUniformBuffers) {
 			buffer.reset();
 		}
@@ -525,6 +566,23 @@ namespace Graphics {
 		m_renderStateCache->SetProgram(nullptr);
 
 		m_frameNum++;
+
+		HarvestCompletedGpuQueries();
+		m_passStack.clear();
+		m_activeGpuSpanIdx = -1;
+		m_activeCpuStartTicks = 0;
+		m_curFrameCpuTicks.fill(0);
+		m_curFrameDrawCalls.fill(0);
+		m_curFrameTris.fill(0);
+		m_gpuPerfSnapshot.spanOverflow = false;
+
+		m_queryWriteIdx = m_frameNum % NUM_QUERY_FRAMES;
+		m_curQueryFrameActive = m_perfProfilingEnabled && m_gpuTimersSupported && m_gpuQueriesAllocated && !m_queryFrames[m_queryWriteIdx].pending;
+		if (m_curQueryFrameActive) {
+			m_queryFrames[m_queryWriteIdx].spanCount = 0;
+			m_queryFrames[m_queryWriteIdx].lastEndQuery = 0;
+		}
+
 		return true;
 	}
 
@@ -662,12 +720,23 @@ namespace Graphics {
 		ViewportExtents ext = { 0, 0, m_width, m_height };
 		bool isMSAA = m_activeRenderTarget->GetDesc().numSamples > 0;
 
-		m_drawCommandList->AddBlitRenderTargetCmd(m_activeRenderTarget, nullptr, ext, ext, isMSAA);
+		{
+			ScopedPerfPass resolvePass(this, PerfPass::RESOLVE_BLIT);
+			m_drawCommandList->AddBlitRenderTargetCmd(m_activeRenderTarget, nullptr, ext, ext, isMSAA);
+		}
 
 		FlushCommandBuffers();
+		FinalizePerfFrame();
 		CheckRenderErrors(__FUNCTION__, __LINE__);
 
+		const uint64_t swapStart = SDL_GetPerformanceCounter();
 		SDL_GL_SwapWindow(m_window);
+		const uint64_t swapEnd = SDL_GetPerformanceCounter();
+		const uint64_t perfFreq = SDL_GetPerformanceFrequency();
+		m_gpuPerfSnapshot.swapWaitMs = (perfFreq > 0)
+			? float(double(swapEnd - swapStart) * (1000.0 / double(perfFreq)))
+			: 0.0f;
+
 		m_activeRenderTarget = nullptr;
 		m_renderStateCache->ResetFrame();
 		m_stats.NextFrame();
@@ -683,6 +752,7 @@ namespace Graphics {
 	{
 		PROFILE_SCOPED()
 		FlushCommandBuffers();
+		m_renderStateCache->InvalidateTextures();
 
 		m_activeRenderTarget = static_cast<OGL::RenderTarget *>(rt);
 		m_drawCommandList->AddRenderPassCmd(m_activeRenderTarget, m_viewport);
@@ -941,6 +1011,8 @@ namespace Graphics {
 				m_drawCommandList->ExecuteRenderPassCmd(*renderPassCmd);
 			else if (auto *blitRenderTargetCmd = std::get_if<OGL::CommandList::BlitRenderTargetCmd>(&cmd))
 				m_drawCommandList->ExecuteBlitRenderTargetCmd(*blitRenderTargetCmd);
+			else if (auto *tsCmd = std::get_if<OGL::CommandList::TimestampCmd>(&cmd))
+				m_drawCommandList->ExecuteTimestampCmd(*tsCmd);
 		}
 
 		// we don't manually reset the active vertex array after each drawcall for performance,
@@ -978,7 +1050,7 @@ namespace Graphics {
 		}
 	}
 
-	void RendererOGL::RecordDrawStats(PrimitiveType pt, uint32_t numElements, uint32_t numInstances)
+	void RendererOGL::RecordDrawStats(PrimitiveType pt, uint32_t numElements, uint32_t numInstances, PerfPass pass)
 	{
 		stat_primitives(m_stats, pt, numElements * numInstances);
 
@@ -988,6 +1060,165 @@ namespace Graphics {
 		} else {
 			m_stats.AddToStatCount(Stats::STAT_DRAWCALL, 1);
 		}
+
+		if (m_perfProfilingEnabled && pass != PerfPass::COUNT) {
+			const size_t idx = size_t(pass);
+			m_curFrameDrawCalls[idx] += 1;
+			if (pt == TRIANGLES) {
+				m_curFrameTris[idx] += (numElements * numInstances) / 3;
+			} else if ((pt == TRIANGLE_STRIP || pt == TRIANGLE_FAN) && numElements >= 2) {
+				m_curFrameTris[idx] += (numElements - 2) * numInstances;
+			}
+		}
+	}
+
+	void RendererOGL::EnsurePerfQueriesAllocated()
+	{
+		if (m_gpuQueriesAllocated || !m_gpuTimersSupported)
+			return;
+		for (QueryFrame &qf : m_queryFrames) {
+			for (QuerySpan &sp : qf.spans) {
+				GLuint ids[2] = { 0, 0 };
+				glGenQueries(2, ids);
+				sp.beginQuery = ids[0];
+				sp.endQuery = ids[1];
+			}
+		}
+		m_gpuQueriesAllocated = true;
+	}
+
+	void RendererOGL::SetPerfProfilingEnabled(bool enabled)
+	{
+		m_perfProfilingEnabled = enabled;
+		if (enabled && m_gpuTimersSupported) {
+			EnsurePerfQueriesAllocated();
+		} else if (!enabled) {
+			m_passStack.clear();
+			m_activeGpuSpanIdx = -1;
+			m_curQueryFrameActive = false;
+			m_gpuPerfSnapshot.active = false;
+		}
+	}
+
+	void RendererOGL::StartPerfSpan(PerfPass pass)
+	{
+		m_activeCpuStartTicks = SDL_GetPerformanceCounter();
+		if (!m_curQueryFrameActive)
+			return;
+
+		QueryFrame &qf = m_queryFrames[m_queryWriteIdx];
+		if (qf.spanCount < MAX_QUERY_SPANS) {
+			const size_t idx = qf.spanCount++;
+			QuerySpan &sp = qf.spans[idx];
+			sp.pass = pass;
+			m_drawCommandList->AddTimestampCmd(sp.beginQuery);
+			m_activeGpuSpanIdx = int(idx);
+		} else {
+			m_gpuPerfSnapshot.spanOverflow = true;
+			m_activeGpuSpanIdx = -1;
+		}
+	}
+
+	void RendererOGL::StopPerfSpan(PerfPass pass)
+	{
+		const uint64_t now = SDL_GetPerformanceCounter();
+		if (now >= m_activeCpuStartTicks) {
+			m_curFrameCpuTicks[size_t(pass)] += (now - m_activeCpuStartTicks);
+		}
+		if (m_curQueryFrameActive && m_activeGpuSpanIdx >= 0) {
+			QueryFrame &qf = m_queryFrames[m_queryWriteIdx];
+			QuerySpan &sp = qf.spans[size_t(m_activeGpuSpanIdx)];
+			m_drawCommandList->AddTimestampCmd(sp.endQuery);
+			qf.lastEndQuery = sp.endQuery;
+		}
+		m_activeGpuSpanIdx = -1;
+	}
+
+	void RendererOGL::BeginPerfPass(PerfPass pass)
+	{
+		if (!m_perfProfilingEnabled)
+			return;
+		if (!m_passStack.empty()) {
+			StopPerfSpan(m_passStack.back());
+		}
+		m_passStack.push_back(pass);
+		StartPerfSpan(pass);
+	}
+
+	void RendererOGL::EndPerfPass(PerfPass /*pass*/)
+	{
+		if (!m_perfProfilingEnabled || m_passStack.empty())
+			return;
+		StopPerfSpan(m_passStack.back());
+		m_passStack.pop_back();
+		if (!m_passStack.empty()) {
+			StartPerfSpan(m_passStack.back());
+		}
+	}
+
+	void RendererOGL::HarvestCompletedGpuQueries()
+	{
+		if (!m_gpuTimersSupported || !m_gpuQueriesAllocated)
+			return;
+
+		for (QueryFrame &qf : m_queryFrames) {
+			if (!qf.pending || qf.lastEndQuery == 0)
+				continue;
+
+			GLuint avail = GL_FALSE;
+			glGetQueryObjectuiv(qf.lastEndQuery, GL_QUERY_RESULT_AVAILABLE, &avail);
+			if (avail == GL_FALSE)
+				continue;
+
+			std::array<double, size_t(PerfPass::COUNT)> passNs{};
+			for (size_t i = 0; i < qf.spanCount; ++i) {
+				const QuerySpan &sp = qf.spans[i];
+				if (sp.beginQuery == 0 || sp.endQuery == 0)
+					continue;
+				GLuint64 t0 = 0, t1 = 0;
+				glGetQueryObjectui64v(sp.beginQuery, GL_QUERY_RESULT, &t0);
+				glGetQueryObjectui64v(sp.endQuery, GL_QUERY_RESULT, &t1);
+				if (t1 >= t0) {
+					passNs[size_t(sp.pass)] += double(t1 - t0);
+				}
+			}
+
+			double totalMs = 0.0;
+			for (size_t i = 0; i < size_t(PerfPass::COUNT); ++i) {
+				const float ms = float(passNs[i] * 1e-6);
+				m_gpuPerfSnapshot.passes[i].gpuMs = ms;
+				totalMs += double(ms);
+			}
+			m_gpuPerfSnapshot.totalGpuMs = float(totalMs);
+			qf.pending = false;
+			qf.spanCount = 0;
+			qf.lastEndQuery = 0;
+		}
+	}
+
+	void RendererOGL::FinalizePerfFrame()
+	{
+		while (!m_passStack.empty()) {
+			StopPerfSpan(m_passStack.back());
+			m_passStack.pop_back();
+		}
+
+		if (m_curQueryFrameActive) {
+			QueryFrame &qf = m_queryFrames[m_queryWriteIdx];
+			if (qf.spanCount > 0 && qf.lastEndQuery != 0) {
+				qf.pending = true;
+			}
+			m_curQueryFrameActive = false;
+		}
+
+		const uint64_t perfFreq = SDL_GetPerformanceFrequency();
+		const double ticksToMs = (perfFreq > 0) ? (1000.0 / double(perfFreq)) : 0.0;
+		for (size_t i = 0; i < size_t(PerfPass::COUNT); ++i) {
+			m_gpuPerfSnapshot.passes[i].cpuMs = float(double(m_curFrameCpuTicks[i]) * ticksToMs);
+			m_gpuPerfSnapshot.passes[i].drawCalls = m_curFrameDrawCalls[i];
+			m_gpuPerfSnapshot.passes[i].tris = m_curFrameTris[i];
+		}
+		m_gpuPerfSnapshot.active = m_perfProfilingEnabled;
 	}
 
 	Material *RendererOGL::CreateMaterial(const std::string &shader, const MaterialDescriptor &d, const RenderStateDesc &stateDescriptor, const VertexFormatDesc &vfmt)
@@ -1083,12 +1314,15 @@ namespace Graphics {
 	Texture *RendererOGL::CreateTexture(const TextureDescriptor &descriptor)
 	{
 		PROFILE_SCOPED()
-		return new OGL::TextureGL(descriptor, m_useCompressedTextures, m_useAnisotropicFiltering ? m_anisoSamples : 0);
+		OGL::TextureGL *tex = new OGL::TextureGL(descriptor, m_useCompressedTextures, m_useAnisotropicFiltering ? m_anisoSamples : 0);
+		m_renderStateCache->InvalidateTextures();
+		return tex;
 	}
 
 	RenderTarget *RendererOGL::CreateRenderTarget(const RenderTargetDesc &desc)
 	{
 		PROFILE_SCOPED()
+		FlushCommandBuffers();
 		OGL::RenderTarget *rt = new OGL::RenderTarget(this, desc);
 		CheckRenderErrors(__FUNCTION__, __LINE__);
 		m_renderStateCache->SetRenderTarget(rt);
@@ -1138,6 +1372,7 @@ namespace Graphics {
 
 		// Rebind the active render target
 		m_renderStateCache->SetRenderTarget(m_activeRenderTarget);
+		m_renderStateCache->InvalidateTextures();
 
 		return rt;
 	}
