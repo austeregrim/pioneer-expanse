@@ -1,7 +1,7 @@
 # Technical Implementation Plan: Progressive Planetary Discovery, Surface Mapping, POIs & Living Biospheres
 
-**Document Version**: 1.1  
-**Status**: Approved Plan (Ready for Milestone 1)  
+**Document Version**: 1.2  
+**Status**: In Progress (Milestone 1 & Milestone 2 Implemented)  
 **Priority Tier**: Plan O (Code-First M1–M3 & M4A/B/C)  
 **Parent Roadmap**: [`01_EXPANSE_LONG_TERM_ROADMAP.md`](./01_EXPANSE_LONG_TERM_ROADMAP.md)  
 **Complements**: **Plan G** (Universal Cartographics, Discovery Scanner, `ScanManager`, VIP sightseeing & outer-sector aliens), **Plan E** (`GeoSphere`, `SurfaceScatter`, `WeatherSystem`, PBR/oceans/volcanoes), **Plan C** (engineering material salvage), **Plan B** (future SRV ground exploration), and **Plan K/I** (frontier outposts & smuggling caches)  
@@ -97,9 +97,9 @@ flowchart TD
 * **Gridded Orb Placeholder**:
   * When `IsBodyDiscovered(body)` is `true` and `HasOrbitalVisual(body)` is `false` (i.e., discovered by System Scan or Grav-Strain Proximity, but not yet Orbitally Scanned), `RenderAtlasBody()` renders a procedural **3D holographic gridded orb** (latitude/longitude meridian wireframe + subtle Fresnel rim tint in `systemAtlasLine` cyan/amber).
   * In `data/pigui/modules/system-view-ui.lua`, mask detailed planetary composition/atmosphere/biosphere readouts for bodies lacking an Orbital Scan (`"ORBITAL SCAN REQUIRED FOR TELEMETRY"`).
-* **Uniform Scaling in Tree View**:
-  * Replace the logarithmic `get_body_radius(SystemBody *b)` scaling in `SystemView.cpp` (lines 1037–1050) with a **uniform body radius** (e.g., `1.0f` unit across stars, gas giants, terrestrial planets, and moons, with `0.0f` for `TYPE_GRAVPOINT`).
-  * Adjust `AtlasViewPlanetGap()` and `drawAtlasBodyLabel()` offsets in `system-view-ui.lua` to match uniform node sizes so every body in the hierarchy is evenly spaced and cleanly legible.
+* **Logarithmic Scaling in Tree View**:
+  * `get_body_radius(SystemBody *b)` in `SystemView.cpp` uses logarithmic scaling (`Clamp(0.45 + (log10(rKm) - 2.0) * 0.36, 0.45, 2.35)`) so stars, gas giants, terrestrial worlds, and moons maintain clear relative scale without tiny moons vanishing.
+  * `AtlasViewPlanetGap(float)` scales proportionally (`std::max(planetRadius * 0.75f, 1.35f)`) for clean hierarchy spacing.
 
 ---
 
@@ -216,17 +216,17 @@ To avoid the "goofy random part-mashup" pitfall, procedural fauna is driven by *
 ## 6. Sequenced Implementation Milestones & Verification Criteria
 
 ### Milestone 1: Progressive Discovery & Procedural Tree View
-* [ ] Add `BodyDiscoveryFlags` bitmask + save persistence in `StarSystem` / `SystemBody` and sync with `Cartography.lua`.
-* [ ] Implement flight-state-independent gravity-strain proximity discovery (`SupercruiseController.cpp` / `Player.cpp`) + `onBodyProximityDiscovered` Lua event (auto-discovering the arrival primary star on jump-in).
-* [ ] Gate `WorldView::DrawSupercruiseOverlays()` orbital lines and `SystemView.cpp` Orrery/Atlas visibility per body.
-* [ ] Refactor `ObjectViewerView` planet rendering into `PlanetGlobeRenderer` and build `AtlasThumbnailCache` (replacing static `bodyicons` PNGs).
-* [ ] Implement procedural 3D gridded orb placeholder for bodies without an Orbital Scan and uniform scaling in `LayoutSystemBody()`.
+* [x] Add `BodyDiscoveryFlags` bitmask + save persistence in `StarSystem` / `SystemBody` and sync with `Cartography.lua`.
+* [x] Implement flight-state-independent gravity-strain proximity discovery (`SupercruiseController.cpp` / `Player.cpp`) + `onBodyProximityDiscovered` Lua event (auto-discovering the arrival primary star + non-star children on jump-in).
+* [x] Gate `WorldView::DrawSupercruiseOverlays()` orbital lines, Flight View HUD markers (`LuaPiGui.cpp`), and `SystemView.cpp` Orrery/Atlas visibility per body.
+* [x] Implement live seamless 3D planetary rendering (`PlanetGlobeRenderer::RenderAtlasBodyLive3D`) with isolated multi-star front-lit illumination (replacing static `bodyicons` PNGs).
+* [x] Implement procedural 3D gridded orb placeholder for bodies without an Orbital Scan and logarithmic scaling in `get_body_radius()` / `LayoutSystemBody()`.
 * **Verification**: Jump into an unexplored system—confirm only the arrival primary star is discovered (appearing as a gridded orb in Tree View and requiring an Orbital Scan for details/image) while planets/moons remain hidden; fly into a planet's grav-strain range (in Supercruise or sub-light) and confirm it appears as a gridded orb in Tree View and its orbit appears in Orrery/Flight; fire Discovery Scanner to reveal all bodies as gridded orbs; complete an Orbital Scan to replace a gridded orb with a procedural planet render; verify Known Systems start fully populated with uniformly scaled procedural thumbnails.
 
 ### Milestone 2: Rotatable Planetary Surface View
-* [ ] Implement dedicated Planetary Surface View launched from a selected body in Orrery or Tree View ("Inspect Surface" / double-click, with Back/`ESC` return) using `PlanetGlobeRenderer`.
-* [ ] Implement free 3D globe rotation/zoom, Live Sun vs Survey Light toggle, lat/lon graticule, cursor raycast readout, and "Set Surface Nav Target".
-* [ ] Gate full surface render on `HasSurfaceGlobe()` (showing gridded globe + `"SURFACE SCAN REQUIRED"` otherwise).
+* [x] Implement dedicated `PlanetSurfaceView` launched from a selected body in Orrery or Tree View ("SURFACE MAP" / "Inspect Surface" / Tree View double-click, with Back/`ESC` return).
+* [x] Implement free 3D globe rotation/zoom, Live Sun vs Survey Light toggle, lat/lon graticule, cursor terrain raycast readout, starport & bookmark pins, and "Set Surface Nav Target" (`CrossSystemNav`).
+* [x] Gate full surface render on `HasSurfaceGlobe()` (showing rotatable holographic gridded globe + `"SURFACE SCAN REQUIRED"` otherwise).
 * **Verification**: Inspect a Known System planet from Orrery/Tree View and verify full 3D rotation, zoom, lat/lon cursor readout, and Back/`ESC` return; inspect an unexplored planet before and after a Surface Scan to verify the gated transition from gridded orb to full surface globe.
 
 ### Milestone 3: Surface Features & Planetary POIs

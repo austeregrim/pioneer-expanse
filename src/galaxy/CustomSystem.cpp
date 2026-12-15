@@ -236,7 +236,7 @@ static int l_csb_height_map(lua_State *L)
 	CustomSystemBody *csb = l_csb_check(L, 1);
 	const char *fname = luaL_checkstring(L, 2);
 	int fractal = luaL_checkinteger(L, 3);
-	if (fractal >= 2) {
+	if (fractal < 0 || fractal >= 4) {
 		return luaL_error(L, "invalid terrain fractal type");
 	}
 

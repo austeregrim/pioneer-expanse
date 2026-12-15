@@ -592,6 +592,30 @@ static int l_sbody_attr_physics_body(lua_State *l)
 	return 1;
 }
 
+static int l_sbody_attr_is_discovered(lua_State *l)
+{
+	SystemBody *sb = LuaObject<SystemBody>::CheckFromLua(1);
+	const StarSystem *sys = sb->GetStarSystem();
+	LuaPush<bool>(l, !sys || sys->IsBodyDiscovered(sb));
+	return 1;
+}
+
+static int l_sbody_attr_has_orbital_scan(lua_State *l)
+{
+	SystemBody *sb = LuaObject<SystemBody>::CheckFromLua(1);
+	const StarSystem *sys = sb->GetStarSystem();
+	LuaPush<bool>(l, !sys || sys->HasBodyOrbitalVisual(sb));
+	return 1;
+}
+
+static int l_sbody_attr_has_surface_scan(lua_State *l)
+{
+	SystemBody *sb = LuaObject<SystemBody>::CheckFromLua(1);
+	const StarSystem *sys = sb->GetStarSystem();
+	LuaPush<bool>(l, !sys || sys->HasBodySurfaceGlobe(sb));
+	return 1;
+}
+
 template <>
 const char *LuaObject<SystemBody>::s_type = "SystemBody";
 
@@ -648,6 +672,9 @@ void LuaObject<SystemBody>::RegisterClass()
 		{ "isGroundStation", l_sbody_attr_is_ground_station },
 		{ "isSpaceStation", l_sbody_attr_is_space_station },
 		{ "physicsBody", l_sbody_attr_physics_body },
+		{ "isDiscovered", l_sbody_attr_is_discovered },
+		{ "hasOrbitalScan", l_sbody_attr_has_orbital_scan },
+		{ "hasSurfaceScan", l_sbody_attr_has_surface_scan },
 		{ 0, 0 }
 	};
 

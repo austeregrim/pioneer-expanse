@@ -757,6 +757,10 @@ void SectorMap::Draw3D()
 	PROFILE_SCOPED()
 
 	auto &renderer = m_context.renderer;
+	if (!m_renderTarget) {
+		m_size.x = float(renderer->GetWindowWidth());
+		m_size.y = float(renderer->GetWindowHeight());
+	}
 	m_secLineVerts->Clear();
 	m_labels.array.clear();
 

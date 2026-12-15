@@ -232,6 +232,54 @@ static int l_engine_set_video_resolution(lua_State *l)
 	const int height = luaL_checkinteger(l, 2);
 	Pi::config->SetInt("ScrWidth", width);
 	Pi::config->SetInt("ScrHeight", height);
+	if (Pi::GetApp()) {
+		const int rawMode = Clamp(Pi::config->Int("StartFullscreen"), 0, 2);
+		Pi::GetApp()->RequestWindowMode(static_cast<Graphics::WindowMode>(rawMode), width, height);
+	}
+	return 0;
+}
+
+/*
+ * Method: GetWindowMode
+ *
+ * Return the configured window mode:
+ *   0 = Windowed
+ *   1 = Fullscreen
+ *   2 = Fullscreen Window (Borderless)
+ *
+ * > mode = Engine.GetWindowMode()
+ */
+
+static int l_engine_get_window_mode(lua_State *l)
+{
+	const int mode = Clamp(Pi::config->Int("StartFullscreen"), 0, 2);
+	lua_pushinteger(l, mode);
+	return 1;
+}
+
+/*
+ * Method: SetWindowMode
+ *
+ * Set the window display mode (0 = Windowed, 1 = Fullscreen, 2 = Fullscreen Window)
+ * and apply it immediately.
+ *
+ * > Engine.SetWindowMode(2)
+ *
+ * Parameters:
+ *
+ *   mode - integer (0, 1, or 2)
+ */
+
+static int l_engine_set_window_mode(lua_State *l)
+{
+	const int mode = luaL_checkinteger(l, 1);
+	if (mode < 0 || mode > 2)
+		return luaL_error(l, "SetWindowMode expects 0 (Windowed), 1 (Fullscreen), or 2 (Fullscreen Window)");
+	Pi::config->SetInt("StartFullscreen", mode);
+	if (Pi::GetApp()) {
+		Pi::GetApp()->RequestWindowMode(static_cast<Graphics::WindowMode>(mode),
+			Pi::config->Int("ScrWidth"), Pi::config->Int("ScrHeight"));
+	}
 	return 0;
 }
 
@@ -267,6 +315,10 @@ static int l_engine_set_fullscreen(lua_State *l)
 		return luaL_error(l, "SetFullscreen takes one boolean argument");
 	const bool fullscreen = lua_toboolean(l, 1);
 	Pi::config->SetInt("StartFullscreen", (fullscreen ? 1 : 0));
+	if (Pi::GetApp()) {
+		Pi::GetApp()->RequestWindowMode(fullscreen ? Graphics::WINDOW_MODE_FULLSCREEN : Graphics::WINDOW_MODE_WINDOWED,
+			Pi::config->Int("ScrWidth"), Pi::config->Int("ScrHeight"));
+	}
 	return 0;
 }
 
@@ -690,6 +742,43 @@ static int l_engine_set_enhanced_graphics(lua_State *l)
 	Pi::config->SetInt("EnhancedGraphics", enabled ? 1 : 0);
 	if (Pi::renderer)
 		Pi::renderer->SetEnhancedGraphics(enabled);
+	return 0;
+}
+
+static int l_engine_get_hdr_auto_exposure(lua_State *l)
+{
+	lua_pushboolean(l, Pi::config->Int("HdrAutoExposure", 1) != 0);
+	return 1;
+}
+
+static int l_engine_set_hdr_auto_exposure(lua_State *l)
+{
+	if (lua_isnone(l, 1))
+		return luaL_error(l, "SetHdrAutoExposure takes one boolean argument");
+	const bool enabled = lua_toboolean(l, 1);
+	Pi::config->SetInt("HdrAutoExposure", enabled ? 1 : 0);
+	if (Pi::renderer) {
+		Pi::renderer->SetHdrAutoExposure(enabled);
+		if (!enabled)
+			Pi::renderer->SetSceneExposure(1.0f);
+	}
+	return 0;
+}
+
+static int l_engine_get_star_white_balance(lua_State *l)
+{
+	lua_pushboolean(l, Pi::config->Int("StarWhiteBalance", 1) != 0);
+	return 1;
+}
+
+static int l_engine_set_star_white_balance(lua_State *l)
+{
+	if (lua_isnone(l, 1))
+		return luaL_error(l, "SetStarWhiteBalance takes one boolean argument");
+	const bool enabled = lua_toboolean(l, 1);
+	Pi::config->SetInt("StarWhiteBalance", enabled ? 1 : 0);
+	if (Pi::renderer)
+		Pi::renderer->SetStarWhiteBalance(enabled);
 	return 0;
 }
 
@@ -1352,6 +1441,8 @@ void LuaEngine::Register()
 		{ "GetMaximumAASamples", l_engine_get_maximum_aa_samples },
 		{ "GetVideoResolution", l_engine_get_video_resolution },
 		{ "SetVideoResolution", l_engine_set_video_resolution },
+		{ "GetWindowMode", l_engine_get_window_mode },
+		{ "SetWindowMode", l_engine_set_window_mode },
 		{ "GetFullscreen", l_engine_get_fullscreen },
 		{ "SetFullscreen", l_engine_set_fullscreen },
 		{ "GetDisableScreenshotInfo", l_engine_get_disable_screenshot_info },
@@ -1405,6 +1496,10 @@ void LuaEngine::Register()
 		{ "SetWeatherEffectsQuality", l_engine_set_weather_effects_quality },
 		{ "GetEnhancedGraphics", l_engine_get_enhanced_graphics },
 		{ "SetEnhancedGraphics", l_engine_set_enhanced_graphics },
+		{ "GetHdrAutoExposure", l_engine_get_hdr_auto_exposure },
+		{ "SetHdrAutoExposure", l_engine_set_hdr_auto_exposure },
+		{ "GetStarWhiteBalance", l_engine_get_star_white_balance },
+		{ "SetStarWhiteBalance", l_engine_set_star_white_balance },
 
 		{ "GetAnisoFiltering", l_engine_get_aniso_enabled },
 		{ "SetAnisoFiltering", l_engine_set_aniso_enabled },

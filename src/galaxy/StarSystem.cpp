@@ -340,8 +340,112 @@ void StarSystem::ExploreSystem(double time)
 	RefCountedPtr<Sector> sec = m_galaxy->GetMutableSector(m_path);
 	Sector::System &secsys = sec->m_systems[m_path.systemIndex];
 	secsys.SetExplored(m_explored, m_exploredTime);
+	if (m_galaxy)
+		m_galaxy->BumpBodyDiscoveryVersion();
 	MakeShortDescription();
 	LuaEvent::Queue("onSystemExplored", this);
+}
+
+bool StarSystem::IsBodyDiscovered(const SystemBody *sb) const
+{
+	if (!sb)
+		return false;
+	if (m_explored == eEXPLORED_AT_START || m_explored == eEXPLORED_BY_PLAYER)
+		return true;
+	if (m_galaxy && (m_galaxy->GetBodyDiscoveryFlags(sb->GetPath()) & (Galaxy::BODY_DISC_PROXIMITY | Galaxy::BODY_DISC_SYSTEM_SCAN)) != 0)
+		return true;
+	if (sb->GetSuperType() == SystemBody::SUPERTYPE_STARPORT && sb->GetParent())
+		return IsBodyDiscovered(sb->GetParent());
+	return false;
+}
+
+bool StarSystem::HasDiscoveredDescendant(const SystemBody *sb) const
+{
+	if (!sb)
+		return false;
+	if (IsBodyDiscovered(sb))
+		return true;
+	for (const SystemBody *kid : sb->GetChildren()) {
+		if (HasDiscoveredDescendant(kid))
+			return true;
+	}
+	return false;
+}
+
+bool StarSystem::HasBodyOrbitalVisual(const SystemBody *sb) const
+{
+	if (!sb)
+		return false;
+	if (m_explored == eEXPLORED_AT_START)
+		return true;
+	if (sb->GetSuperType() == SystemBody::SUPERTYPE_STARPORT && IsBodyDiscovered(sb))
+		return true;
+	return m_galaxy && (m_galaxy->GetBodyDiscoveryFlags(sb->GetPath()) & Galaxy::BODY_DISC_ORBITAL_SCAN) != 0;
+}
+
+bool StarSystem::HasBodySurfaceGlobe(const SystemBody *sb) const
+{
+	if (!sb)
+		return false;
+	if (m_explored == eEXPLORED_AT_START)
+		return true;
+	return m_galaxy && (m_galaxy->GetBodyDiscoveryFlags(sb->GetPath()) & Galaxy::BODY_DISC_SURFACE_SCAN) != 0;
+}
+
+bool StarSystem::HasAnyDiscoveredBody() const
+{
+	if (m_explored != eUNEXPLORED)
+		return true;
+	return m_galaxy && m_galaxy->HasAnyDiscoveredBodyInSystem(m_path);
+}
+
+bool StarSystem::MarkBodyDiscoveredProximity(const SystemBody *sb)
+{
+	if (!sb || !m_galaxy || m_isInterstellarVoid)
+		return false;
+	if (m_explored != eUNEXPLORED)
+		return false;
+	return m_galaxy->AddBodyDiscoveryFlags(sb->GetPath(), Galaxy::BODY_DISC_PROXIMITY);
+}
+
+int StarSystem::MarkBodyAndChildrenDiscoveredProximity(const SystemBody *parentSb)
+{
+	if (!parentSb || !m_galaxy || m_isInterstellarVoid || m_explored != eUNEXPLORED)
+		return 0;
+
+	int newlyDiscovered = 0;
+	if (m_galaxy->AddBodyDiscoveryFlags(parentSb->GetPath(), Galaxy::BODY_DISC_PROXIMITY))
+		++newlyDiscovered;
+
+	for (const SystemBody *kid : parentSb->GetChildren()) {
+		if (!kid || kid->GetSuperType() == SystemBody::SUPERTYPE_STAR || kid->GetType() == SystemBody::TYPE_GRAVPOINT)
+			continue;
+		if (m_galaxy->AddBodyDiscoveryFlags(kid->GetPath(), Galaxy::BODY_DISC_PROXIMITY))
+			++newlyDiscovered;
+	}
+
+	// For close binary pairs sharing a barycenter (<= 5 AU), also chart circumbinary non-star worlds
+	if (parentSb->GetSuperType() == SystemBody::SUPERTYPE_STAR &&
+		parentSb->GetParent() &&
+		parentSb->GetParent()->GetType() == SystemBody::TYPE_GRAVPOINT &&
+		parentSb->GetOrbit().GetSemiMajorAxis() <= 5.0 * AU) {
+		for (const SystemBody *baryKid : parentSb->GetParent()->GetChildren()) {
+			if (!baryKid || baryKid->GetSuperType() == SystemBody::SUPERTYPE_STAR || baryKid->GetType() == SystemBody::TYPE_GRAVPOINT)
+				continue;
+			if (m_galaxy->AddBodyDiscoveryFlags(baryKid->GetPath(), Galaxy::BODY_DISC_PROXIMITY))
+				++newlyDiscovered;
+		}
+	}
+
+	return newlyDiscovered;
+}
+
+bool StarSystem::MarkBodyScanned(const SystemBody *sb, bool isOrbital)
+{
+	if (!sb || !m_galaxy || m_isInterstellarVoid)
+		return false;
+	const uint8_t flags = static_cast<uint8_t>(Galaxy::BODY_DISC_PROXIMITY | (isOrbital ? Galaxy::BODY_DISC_ORBITAL_SCAN : Galaxy::BODY_DISC_SURFACE_SCAN));
+	return m_galaxy->AddBodyDiscoveryFlags(sb->GetPath(), flags);
 }
 
 StarSystem::~StarSystem()

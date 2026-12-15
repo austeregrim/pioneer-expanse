@@ -33,6 +33,7 @@ class SectorView;
 class SystemView;
 class WorldView;
 class DeathView;
+class PlanetSurfaceView;
 class ObjectViewerView;
 
 class Game {
@@ -122,6 +123,7 @@ public:
 	DeathView *GetDeathView() const { return m_gameViews->m_deathView; }
 	View *GetSpaceStationView() const { return m_gameViews->m_spaceStationView; }
 	View *GetInfoView() const { return m_gameViews->m_infoView; }
+	PlanetSurfaceView *GetPlanetSurfaceView() const { return m_gameViews->m_planetSurfaceView; }
 
 	/* Only use #if WITH_OBJECTVIEWER */
 	ObjectViewerView *GetObjectViewerView() const;
@@ -144,6 +146,7 @@ private:
 		DeathView *m_deathView = nullptr;
 		View *m_spaceStationView = nullptr;
 		View *m_infoView = nullptr;
+		PlanetSurfaceView *m_planetSurfaceView = nullptr;
 
 		/* Only use #if WITH_OBJECTVIEWER */
 		ObjectViewerView *m_objectViewerView = nullptr;

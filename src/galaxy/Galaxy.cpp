@@ -42,6 +42,7 @@ RefCountedPtr<Galaxy> Galaxy::LoadFromJson(const Json &jsonObj)
 	RefCountedPtr<Galaxy> galaxy = GalaxyGenerator::CreateFromJson(galaxyGenObj);
 	galaxy->m_galaxyGenerator->FromJson(galaxyGenObj, galaxy);
 	galaxy->m_factions.FromJson(jsonObj);
+	galaxy->LoadBodyDiscoveryFlagsFromJson(jsonObj);
 	return galaxy;
 }
 
@@ -49,6 +50,7 @@ void Galaxy::ToJson(Json &jsonObj)
 {
 	m_galaxyGenerator->ToJson(jsonObj, RefCountedPtr<Galaxy>(this));
 	m_factions.ToJson(jsonObj);
+	SaveBodyDiscoveryFlagsToJson(jsonObj);
 }
 
 void Galaxy::SetGalaxyGenerator(RefCountedPtr<GalaxyGenerator> galaxyGenerator)
@@ -107,6 +109,80 @@ void Galaxy::FlushCaches()
 	m_sectorCache.OutputCacheStatistics();
 	m_sectorCache.ClearCache();
 	assert(m_sectorCache.IsEmpty());
+}
+
+uint8_t Galaxy::GetBodyDiscoveryFlags(const SystemPath &path) const
+{
+	const auto it = m_bodyDiscoveryFlags.find(path);
+	return (it != m_bodyDiscoveryFlags.end()) ? it->second : BODY_DISC_NONE;
+}
+
+bool Galaxy::AddBodyDiscoveryFlags(const SystemPath &path, uint8_t flags)
+{
+	if (flags == BODY_DISC_NONE)
+		return false;
+	uint8_t &cur = m_bodyDiscoveryFlags[path];
+	const uint8_t next = static_cast<uint8_t>(cur | flags);
+	if (next == cur)
+		return false;
+	cur = next;
+	++m_bodyDiscoveryVersion;
+	return true;
+}
+
+bool Galaxy::HasAnyDiscoveredBodyInSystem(const SystemPath &sysPath) const
+{
+	const SystemPath startKey(sysPath.sectorX, sysPath.sectorY, sysPath.sectorZ, sysPath.systemIndex, 0);
+	for (auto it = m_bodyDiscoveryFlags.lower_bound(startKey); it != m_bodyDiscoveryFlags.end(); ++it) {
+		if (!it->first.IsSameSystem(startKey))
+			break;
+		if ((it->second & (BODY_DISC_PROXIMITY | BODY_DISC_SYSTEM_SCAN)) != 0)
+			return true;
+	}
+	return false;
+}
+
+void Galaxy::ClearBodyDiscoveryFlags()
+{
+	m_bodyDiscoveryFlags.clear();
+	++m_bodyDiscoveryVersion;
+}
+
+void Galaxy::SaveBodyDiscoveryFlagsToJson(Json &jsonObj) const
+{
+	if (m_bodyDiscoveryFlags.empty())
+		return;
+	Json arr = Json::array();
+	for (const auto &kv : m_bodyDiscoveryFlags) {
+		if (kv.second == BODY_DISC_NONE)
+			continue;
+		Json el = Json::object();
+		kv.first.ToJson(el);
+		el["flags"] = kv.second;
+		arr.push_back(el);
+	}
+	if (!arr.empty())
+		jsonObj["body_discovery_flags"] = arr;
+}
+
+void Galaxy::LoadBodyDiscoveryFlagsFromJson(const Json &jsonObj)
+{
+	ClearBodyDiscoveryFlags();
+	if (jsonObj.contains("body_discovery_flags") && jsonObj["body_discovery_flags"].is_array()) {
+		for (const Json &el : jsonObj["body_discovery_flags"]) {
+			if (!el.is_object())
+				continue;
+			try {
+				const SystemPath path = SystemPath::FromJson(el);
+				const uint8_t flags = static_cast<uint8_t>(el.value("flags", 0));
+				if (flags != BODY_DISC_NONE) {
+					m_bodyDiscoveryFlags[path] = flags;
+				}
+			} catch (...) {
+			}
+		}
+		BumpBodyDiscoveryVersion();
+	}
 }
 
 void Galaxy::RefreshSystemFactions()

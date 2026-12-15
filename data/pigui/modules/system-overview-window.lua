@@ -117,10 +117,12 @@ end
 ---@return table @ information about a given SystemBody
 local function calculateEntry(systemBody, parent, selected, filter, sbodyToEntry, sbodyByIndex)
 	local result = nil
-	local isSelected = selected[systemBody] or (systemBody.body and selected[systemBody.body]) or false
+	local isDisc = (systemBody.isDiscovered ~= false)
+	local isSelected = isDisc and (selected[systemBody] or (systemBody.body and selected[systemBody.body])) or false
 
 	result = make_result(systemBody, systemBody.name, isSelected, parent)
-	result.visible = isSelected or filter(systemBody)
+	result.isUndiscoveredContainer = not isDisc
+	result.visible = isDisc and (isSelected or filter(systemBody)) or false
 	if sbodyToEntry then
 		sbodyToEntry[systemBody] = result
 	end
@@ -129,16 +131,21 @@ local function calculateEntry(systemBody, parent, selected, filter, sbodyToEntry
 	end
 
 	-- Set show-flags on the direct parent of this body
-	if systemBody.isSpaceStation then
-		parent.has_space_stations = true
-	elseif systemBody.isGroundStation then
-		parent.has_ground_stations = true
-	elseif systemBody.isMoon then
-		parent.has_moons = true
+	if isDisc and parent then
+		if systemBody.isSpaceStation then
+			parent.has_space_stations = true
+		elseif systemBody.isGroundStation then
+			parent.has_ground_stations = true
+		elseif systemBody.isMoon then
+			parent.has_moons = true
+		end
 	end
 
 	for _, child in pairs(systemBody.children or {}) do
-		table.insert(result.children, calculateEntry(child, result, selected, filter, sbodyToEntry, sbodyByIndex))
+		local childRes = calculateEntry(child, result, selected, filter, sbodyToEntry, sbodyByIndex)
+		if childRes.visible or childRes.children_visible then
+			table.insert(result.children, childRes)
+		end
 	end
 
 	-- propagate children_visible and visible upwards
@@ -274,19 +281,21 @@ function SystemOverviewWidget:renderEntry(entry, indent)
 end
 
 function SystemOverviewWidget:showEntry(entry, indent, sortFunction)
-	if entry.isShip or entry.isAsteroidBelt or entry.isBeltCluster or (entry.systemBody and entry.systemBody.type ~= 'GRAVPOINT') then
+	local skipSelf = entry.isUndiscoveredContainer
+	if not skipSelf and (entry.isShip or entry.isAsteroidBelt or entry.isBeltCluster or (entry.systemBody and entry.systemBody.type ~= 'GRAVPOINT')) then
 		self:renderEntry(entry, indent)
 	end
 
-	local isVisible = entry.children_visible and not self.focusSearchResults
+	local nextIndent = skipSelf and indent or (indent + 1)
+	local isVisible = (entry.children_visible or skipSelf) and not self.focusSearchResults
 	table.sort(entry.children, sortFunction)
 	for _, v in pairs(entry.children) do
 		if v.isShip then
 			if v.visible or (entry.selected and not self.focusSearchResults) then
-				self:showEntry(v, indent + 1, sortFunction)
+				self:showEntry(v, nextIndent, sortFunction)
 			end
 		elseif v.visible or isVisible then
-			self:showEntry(v, indent + 1, sortFunction)
+			self:showEntry(v, nextIndent, sortFunction)
 		end
 	end
 end

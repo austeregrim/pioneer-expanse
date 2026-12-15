@@ -1,0 +1,13 @@
+## Copyright © 2008-2026 Pioneer Developers. See AUTHORS.txt for details
+## Licensed under the terms of the GPL v3. See licenses/GPL-3.txt
+
+# Procedural holographic gridded orb shader for unscanned bodies in Tree View
+
+Shader atlas_grid_orb
+
+PushConstant vec4 orbColor
+PushConstant vec4 orbParams
+Buffer DrawData binding=1
+
+Vertex "atlas_grid_orb.vert"
+Fragment "atlas_grid_orb.frag"

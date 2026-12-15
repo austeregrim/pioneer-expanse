@@ -19,6 +19,7 @@
 #include "SystemView.h" // for the transfer planner
 #include "TerrainBody.h"
 #include "WorldView.h"
+#include "galaxy/StarSystem.h"
 #include "lua/LuaEvent.h"
 #include "lua/LuaObject.h"
 #include "pigui/LuaPiGui.h"
@@ -290,7 +291,9 @@ void Player::OnEnterHyperspace()
 void Player::OnEnterSystem()
 {
 	m_hyperspaceJumpSoundPlayed = false;
+	m_proximityDiscoveryTimer = 0.0f;
 	m_controller->SetFlightControlState(CONTROL_MANUAL);
+	UpdateProximityBodyDiscovery(true);
 }
 
 //temporary targeting stuff
@@ -475,6 +478,67 @@ void Player::StaticUpdate(const float timeStep)
 					con->SetCruiseDirection(PlayerShipController::CRUISE_FWD);
 					con->SetFlightControlState(CONTROL_MANUAL);
 				}
+			}
+		}
+	}
+
+	m_proximityDiscoveryTimer += timeStep;
+	if (m_proximityDiscoveryTimer >= 0.25f) {
+		m_proximityDiscoveryTimer = 0.0f;
+		UpdateProximityBodyDiscovery(false);
+	}
+}
+
+void Player::UpdateProximityBodyDiscovery(bool isInitialArrival)
+{
+	if (!Pi::game || !Pi::game->IsNormalSpace())
+		return;
+	Space *space = Pi::game->GetSpace();
+	if (!space || !space->GetStarSystem())
+		return;
+	StarSystem *sys = space->GetStarSystem().Get();
+	if (!sys || sys->IsInterstellarVoid() || !sys->GetUnexplored())
+		return;
+
+	if (isInitialArrival) {
+		const SystemBody *nearestStar = nullptr;
+		double bestDistSq = std::numeric_limits<double>::max();
+		for (Body *b : space->GetTerrainBodies()) {
+			if (!b)
+				continue;
+			const SystemBody *sb = b->GetSystemBody();
+			if (!sb || sb->GetSuperType() != SystemBody::SUPERTYPE_STAR)
+				continue;
+			const double dSq = GetPositionRelTo(b).LengthSqr();
+			if (dSq < bestDistSq) {
+				bestDistSq = dSq;
+				nearestStar = sb;
+			}
+		}
+		if (!nearestStar) {
+			for (const SystemBody *star : sys->GetStars()) {
+				if (star) {
+					nearestStar = star;
+					break;
+				}
+			}
+		}
+		if (nearestStar)
+			sys->MarkBodyAndChildrenDiscoveredProximity(nearestStar);
+	}
+
+	for (Body *b : space->GetTerrainBodies()) {
+		if (!b)
+			continue;
+		const SystemBody *sb = b->GetSystemBody();
+		if (!sb)
+			continue;
+		const double dist = GetPositionRelTo(b).Length();
+		const double rawStrain = SupercruiseController::ComputeRawBodyGravityStrain(b, dist);
+		if (rawStrain >= SupercruiseController::PROXIMITY_DISCOVERY_STRAIN_THRESHOLD) {
+			const int newlyFound = sys->MarkBodyAndChildrenDiscoveredProximity(sb);
+			if (newlyFound > 0 && !isInitialArrival) {
+				LuaEvent::Queue("onBodyProximityDiscovered", b, newlyFound);
 			}
 		}
 	}

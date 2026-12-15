@@ -140,6 +140,8 @@ public:
 	double GetSpeedCap() const { return m_speedCap; }
 	void SetSpeedCap(double maxSpeed) { m_speedCap = (maxSpeed > 0.0) ? maxSpeed : 0.0; }
 	double GetGravityStrain() const { return m_gravityStrain; }
+	static constexpr double PROXIMITY_DISCOVERY_STRAIN_THRESHOLD = 0.02;
+	static double ComputeRawBodyGravityStrain(const Body *b, double distM);
 	AgilityRates GetCurrentAgilityRates() const;
 
 	// Target telemetry & Safe Disengage
@@ -355,13 +357,15 @@ public:
 	static inline double ComputeStarGravityWellSpeedLimit(double effectiveH_ls)
 	{
 		const double h = std::max(0.0, effectiveH_ls);
-		double v = 100000.0;
+		double v = 0.02 * LIGHT_SPEED;
 		if (h <= 1.0) {
-			v = 100000.0 + 900000.0 * h;
-		} else if (h <= 8.0) {
-			v = 1000000.0 + (LIGHT_SPEED - 1000000.0) * (h - 1.0) / 7.0;
+			// Exclusion edge to 1.0 ls: 0.02c (~6 Mm/s) ramping smoothly to 0.20c (~60 Mm/s)
+			v = (0.02 + 0.18 * h) * LIGHT_SPEED;
+		} else if (h <= 5.0) {
+			// 1.0 ls to 5.0 ls: 0.20c ramping cleanly to 1.0c (~0.40c at 2 ls)
+			v = (0.20 + 0.80 * (h - 1.0) / 4.0) * LIGHT_SPEED;
 		} else if (h <= 50.0) {
-			const double frac = (h - 8.0) / 42.0;
+			const double frac = (h - 5.0) / 45.0;
 			v = LIGHT_SPEED + 24.0 * LIGHT_SPEED * frac;
 		} else {
 			const double outerLs = h - 50.0;

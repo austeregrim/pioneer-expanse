@@ -96,6 +96,17 @@ public:
 	double GetExploredTime() const { return m_exploredTime; }
 	void ExploreSystem(double time);
 
+	// Per-body progressive discovery & scan queries (Plan O)
+	bool IsKnownAtStart() const { return m_explored == eEXPLORED_AT_START; }
+	bool IsBodyDiscovered(const SystemBody *sb) const;
+	bool HasDiscoveredDescendant(const SystemBody *sb) const;
+	bool HasBodyOrbitalVisual(const SystemBody *sb) const;
+	bool HasBodySurfaceGlobe(const SystemBody *sb) const;
+	bool HasAnyDiscoveredBody() const;
+	bool MarkBodyDiscoveredProximity(const SystemBody *sb);
+	int MarkBodyAndChildrenDiscoveredProximity(const SystemBody *parentSb);
+	bool MarkBodyScanned(const SystemBody *sb, bool isOrbital);
+
 	bool HasCustomBodies() const { return m_hasCustomBodies; }
 
 	const std::vector<AsteroidBelt> &GetAsteroidBelts() const { return m_asteroidBelts; }
@@ -130,6 +141,13 @@ protected:
 
 	void MakeShortDescription();
 	void SetShortDesc(const std::string &desc) { m_shortDesc = desc; }
+	static void LinkBodyParent(SystemBody *parent, SystemBody *child)
+	{
+		if (parent && child) {
+			child->m_parent = parent;
+			parent->m_children.push_back(child);
+		}
+	}
 
 private:
 	void SetCache(StarSystemCache *cache)
@@ -219,6 +237,8 @@ public:
 	void SetTradeLevel(GalacticEconomy::CommodityId type, int level) { m_tradeLevel[type] = level; }
 	void AddTradeLevel(GalacticEconomy::CommodityId type, int level) { m_tradeLevel[type] += level; }
 	void SetCommodityLegal(GalacticEconomy::CommodityId type, bool legal) { m_commodityLegal[type] = legal; }
+
+	using StarSystem::LinkBodyParent;
 
 	void AddSpaceStation(SystemBody *station)
 	{
