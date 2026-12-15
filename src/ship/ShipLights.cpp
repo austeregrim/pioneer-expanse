@@ -149,33 +149,21 @@ ShipLights::ShipLights(SceneGraph::Model *model, double fallbackRadius) :
 	std::vector<vector3f> taggedGreenBeacons;
 
 	if (model && model->GetRoot()) {
-		SceneGraph::FindNodeVisitor fwdVisitor(SceneGraph::FindNodeVisitor::MATCH_NAME_STARTSWITH, "headlight");
-		model->GetRoot()->Accept(fwdVisitor);
-		for (SceneGraph::Node *n : fwdVisitor.GetResults()) {
-			if (auto *mt = dynamic_cast<SceneGraph::MatrixTransform *>(n))
-				taggedForward.push_back(ExtractNodePos(mt));
-		}
+		auto collectTags = [&](const char *prefix, std::vector<vector3f> &out) {
+			SceneGraph::FindNodeVisitor visitor(SceneGraph::FindNodeVisitor::MATCH_NAME_STARTSWITH, prefix);
+			model->GetRoot()->Accept(visitor);
+			for (SceneGraph::Node *n : visitor.GetResults()) {
+				if (auto *mt = dynamic_cast<SceneGraph::MatrixTransform *>(n))
+					out.push_back(ExtractNodePos(mt));
+			}
+		};
 
-		SceneGraph::FindNodeVisitor ldgVisitor(SceneGraph::FindNodeVisitor::MATCH_NAME_STARTSWITH, "landinglight");
-		model->GetRoot()->Accept(ldgVisitor);
-		for (SceneGraph::Node *n : ldgVisitor.GetResults()) {
-			if (auto *mt = dynamic_cast<SceneGraph::MatrixTransform *>(n))
-				taggedLanding.push_back(ExtractNodePos(mt));
-		}
-
-		SceneGraph::FindNodeVisitor redVisitor(SceneGraph::FindNodeVisitor::MATCH_NAME_STARTSWITH, "navlight_red");
-		model->GetRoot()->Accept(redVisitor);
-		for (SceneGraph::Node *n : redVisitor.GetResults()) {
-			if (auto *mt = dynamic_cast<SceneGraph::MatrixTransform *>(n))
-				taggedRedBeacons.push_back(ExtractNodePos(mt));
-		}
-
-		SceneGraph::FindNodeVisitor greenVisitor(SceneGraph::FindNodeVisitor::MATCH_NAME_STARTSWITH, "navlight_green");
-		model->GetRoot()->Accept(greenVisitor);
-		for (SceneGraph::Node *n : greenVisitor.GetResults()) {
-			if (auto *mt = dynamic_cast<SceneGraph::MatrixTransform *>(n))
-				taggedGreenBeacons.push_back(ExtractNodePos(mt));
-		}
+		collectTags("tag_headlight", taggedForward);
+		collectTags("headlight", taggedForward);
+		collectTags("tag_landinglight", taggedLanding);
+		collectTags("landinglight", taggedLanding);
+		collectTags("navlight_red", taggedRedBeacons);
+		collectTags("navlight_green", taggedGreenBeacons);
 	}
 
 	// 1. Forward searchlights (-Z is ship forward in Pioneer)
@@ -229,20 +217,20 @@ ShipLights::ShipLights(SceneGraph::Model *model, double fallbackRadius) :
 		}
 	}
 
-	// 2. Landing floodlights (~40 deg forward-downward on forward belly hull skin)
-	const vector3f ldgDir = vector3f(0.0f, -0.64f, -0.77f).Normalized();
+	// 2. Landing floodlights (straight down beneath the ship's landing zone)
+	const vector3f ldgDir(0.0f, -1.0f, 0.0f);
 	auto addLandingFixture = [&](const vector3f &pos) {
 		BeamFixture fx;
 		fx.localPos = pos;
 		fx.localDir = ldgDir;
 		fx.colorRGB = vector3f(1.0f, 0.92f, 0.76f);
-		fx.spotIntensity = 7.0f;
-		fx.rangeM = 950.0f;
-		fx.innerHalfRad = DEG2RAD(22.0f);
-		fx.outerHalfRad = DEG2RAD(42.0f);
-		fx.coneLenM = 115.0f * beamScale;
+		fx.spotIntensity = 9.5f;
+		fx.rangeM = 1200.0f;
+		fx.innerHalfRad = DEG2RAD(26.0f);
+		fx.outerHalfRad = DEG2RAD(48.0f);
+		fx.coneLenM = 125.0f * beamScale;
 		fx.startRadiusM = podR * 1.1f;
-		fx.endRadiusM = 38.0f * beamScale;
+		fx.endRadiusM = 54.0f * beamScale;
 		fx.podRadiusM = podR * 0.95f;
 		m_landingBeams.push_back(fx);
 	};
@@ -251,7 +239,7 @@ ShipLights::ShipLights(SceneGraph::Model *model, double fallbackRadius) :
 		for (size_t i = 0; i < std::min<size_t>(2, taggedLanding.size()); ++i)
 			addLandingFixture(taggedLanding[i]);
 	} else {
-		const float bellyZ = bmin.z + size.z * 0.16f;
+		const float bellyZ = bmin.z + size.z * 0.44f;
 		const float bellyHalfW = std::max(0.35f, (bellyMaxX - bellyMinX) * 0.5f);
 		const float bellyCenterX = 0.5f * (bellyMinX + bellyMaxX);
 		const float rayMaxY = size.y + 8.0f;
@@ -421,10 +409,10 @@ void ShipLights::CollectSpotLights(const matrix4x4d &shipToCam, bool forwardOn, 
 	};
 
 	// Prioritize landing floodlights when both are active if the ship has multiple sources
-	if (forwardOn)
-		pushGroup(m_forwardBeams);
 	if (landingOn)
 		pushGroup(m_landingBeams);
+	if (forwardOn)
+		pushGroup(m_forwardBeams);
 }
 
 void ShipLights::AppendBeamCones(Graphics::VertexArray &va, const BeamFixture &fx, bool innerCore) const
