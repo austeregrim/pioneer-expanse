@@ -578,4 +578,88 @@ TEST_CASE("WeatherSystem")
 		CHECK(WeatherSystem::ComputeTerrainRayVisibility(
 			orbitCam, dir2kmAbovePeak, starDist, R, R + 8500.0, 0.0005, limbRidgeSampler) == 1.0f);
 	}
+
+	SUBCASE("Lightning timing is invariant to activity jitter and world strikes stay anchored")
+	{
+		// 1. At large gameTime (~year 3229), small perturbations in lightningActivity must not scrub slots
+		double activeT = -1.0;
+		LightningFlash baseFlash{};
+		for (int i = 0; i < 4000; ++i) {
+			const double t = 915000000.0 + double(i) * 0.05;
+			const LightningFlash f = WeatherSystem::SampleLightningFlash(77777u, t, 0.78);
+			if (f.triggeredThisWindow && f.strokeIntensity > 0.25f) {
+				activeT = t;
+				baseFlash = f;
+				break;
+			}
+		}
+		REQUIRE(activeT >= 0.0);
+
+		const double epsilons[4] = { -1e-6, 1e-6, -1e-4, 1e-4 };
+		for (double eps : epsilons) {
+			const LightningFlash perturbed = WeatherSystem::SampleLightningFlash(77777u, activeT, 0.78 + eps);
+			CHECK(perturbed.triggeredThisWindow);
+			CHECK(perturbed.boltSeed == baseFlash.boltSeed);
+			CHECK(perturbed.azimuthRad == baseFlash.azimuthRad);
+			CHECK(perturbed.strikeType == baseFlash.strikeType);
+			CHECK(perturbed.leaderProgress == baseFlash.leaderProgress);
+		}
+
+		// 2. World-anchored strikes must keep fixed planet-frame direction and bolt state when camera moves
+		WeatherPlanetParams stormParams = MakeEarthLikeParams(0.0, 2.2, 2.2);
+		stormParams.surfacePressureAtm = 2.2;
+		stormParams.surfaceDensity = 2.2;
+		stormParams.volatileLiquid = 0.95;
+
+		vector3d refDir(0.0, 1.0, 0.0);
+		double worldStrikeT = -1.0;
+		WorldLightningStrike refStrike{};
+		for (int latIdx = -4; latIdx <= 4 && worldStrikeT < 0.0; ++latIdx) {
+			const double lat = double(latIdx) * 0.35;
+			for (int lonIdx = 0; lonIdx < 12 && worldStrikeT < 0.0; ++lonIdx) {
+				const double lon = double(lonIdx) * (M_PI / 6.0);
+				const vector3d dir(std::cos(lat) * std::cos(lon), std::sin(lat), std::cos(lat) * std::sin(lon));
+				const WeatherState ws = WeatherSystem::SampleFromParams(stormParams, dir * stormParams.planetRadius, 915000000.0);
+				if (ws.lightningActivity <= 0.15)
+					continue;
+				for (int s = 0; s < 1200; ++s) {
+					const double t = 915000000.0 + double(s) * 0.05;
+					const auto strikes = WeatherSystem::SampleWorldLightningFromParams(stormParams, dir * stormParams.planetRadius, t);
+					for (const WorldLightningStrike &st : strikes) {
+						if (st.distFade > 0.4f && st.flash.strokeIntensity > 0.25f) {
+							refDir = dir;
+							worldStrikeT = t;
+							refStrike = st;
+							break;
+						}
+					}
+					if (worldStrikeT >= 0.0)
+						break;
+				}
+			}
+		}
+		REQUIRE(worldStrikeT >= 0.0);
+
+		vector3d east, north, up;
+		WeatherSystem::BuildLocalENU(refDir, east, north, up);
+		const double moveDists[3] = { 15.0, 250.0, 1000.0 };
+		for (double moveM : moveDists) {
+			const vector3d movedPos = (refDir * stormParams.planetRadius + east * moveM).Normalized() * stormParams.planetRadius;
+			const vector3d movedDir = movedPos.Normalized();
+			const auto movedStrikes = WeatherSystem::SampleWorldLightningFromParams(stormParams, movedPos, worldStrikeT);
+			bool foundSameBolt = false;
+			for (const WorldLightningStrike &st : movedStrikes) {
+				if (st.flash.boltSeed == refStrike.flash.boltSeed) {
+					foundSameBolt = true;
+					CHECK((st.strikeDir - refStrike.strikeDir).Length() < 1e-12);
+					CHECK(st.flash.leaderProgress == refStrike.flash.leaderProgress);
+					CHECK(st.flash.strokeIntensity == refStrike.flash.strokeIntensity);
+					const double expectedDist = (st.strikeDir - movedDir).Length() * stormParams.planetRadius;
+					CHECK(std::abs(st.distanceFromRefM - expectedDist) < 1e-6);
+					break;
+				}
+			}
+			CHECK(foundSameBolt);
+		}
+	}
 }

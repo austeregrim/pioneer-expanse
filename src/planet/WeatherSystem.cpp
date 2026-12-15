@@ -471,13 +471,15 @@ LightningFlash WeatherSystem::SampleLightningFlash(uint32_t planetSeed, double g
 		return flash;
 
 	const double t = std::max(0.0, gameTime);
-	const double slotPeriod = 26.0 - 16.0 * act; // 25.2 s in moderate storm down to 10.0 s in severe storm
+	constexpr double slotPeriod = 10.0;
 	const uint64_t slotIdx = static_cast<uint64_t>(std::floor(t / slotPeriod));
 	const double slotPhase = t - double(slotIdx) * slotPeriod;
 
 	const uint64_t baseKey = (uint64_t(planetSeed) << 32) ^ (slotIdx * 0x9e3779b97f4a7c15ULL);
 	const double pOccur = HashToUnitDouble(baseKey + 1ULL);
-	if (pOccur > (0.28 + 0.52 * act))
+	const double legacyPeriod = 26.0 - 16.0 * act; // 25.2 s in moderate storm down to 10.0 s in severe storm
+	const double occurProb = Clamp((slotPeriod / legacyPeriod) * (0.28 + 0.52 * act), 0.0, 0.95);
+	if (pOccur > occurProb)
 		return flash;
 
 	const double rOffset = HashToUnitDouble(baseKey + 2ULL);
@@ -603,6 +605,130 @@ LightningFlash WeatherSystem::SampleLightningFlash(uint32_t planetSeed, double g
 	flash.boltSeed = static_cast<uint32_t>(SplitMix64(baseKey + 5ULL)) | 1u;
 	flash.triggeredThisWindow = true;
 	return flash;
+}
+
+std::vector<WorldLightningStrike> WeatherSystem::SampleWorldLightningFromParams(
+	const WeatherPlanetParams &surfaceParams, const vector3d &posRotFrame, double gameTime)
+{
+	std::vector<WorldLightningStrike> strikes;
+	if (!surfaceParams.hasAtmosphere || surfaceParams.planetRadius <= 1000.0 || surfaceParams.atmRadius <= 1.0)
+		return strikes;
+
+	const double planetRadM = surfaceParams.planetRadius;
+	vector3d queryDir = posRotFrame.NormalizedSafe();
+	if (queryDir.LengthSqr() < 1e-12)
+		queryDir = vector3d(0.0, 1.0, 0.0);
+	const vector3d surfPos = queryDir * planetRadM;
+
+	const double cellSize = std::min(9000.0, planetRadM * 0.25);
+	const double maxRangeM = cellSize * (5000.0 / 9000.0);
+	const double maxOffsetM = cellSize * (2500.0 / 9000.0);
+
+	const int64_t bx = static_cast<int64_t>(std::floor(surfPos.x / cellSize - 0.5));
+	const int64_t by = static_cast<int64_t>(std::floor(surfPos.y / cellSize - 0.5));
+	const int64_t bz = static_cast<int64_t>(std::floor(surfPos.z / cellSize - 0.5));
+
+	const double t = std::max(0.0, gameTime);
+	constexpr double slotPeriod = 10.0;
+	const uint64_t slotIdx = static_cast<uint64_t>(std::floor(t / slotPeriod));
+	const double slotPhase = t - double(slotIdx) * slotPeriod;
+
+	WeatherPlanetParams p = surfaceParams;
+	p.pressureAtAlt = p.surfacePressureAtm;
+	p.densityAtAlt = p.surfaceDensity;
+	p.aglM = 0.0;
+
+	for (int dx = 0; dx <= 1; ++dx) {
+		for (int dy = 0; dy <= 1; ++dy) {
+			for (int dz = 0; dz <= 1; ++dz) {
+				const int64_t ix = bx + dx;
+				const int64_t iy = by + dy;
+				const int64_t iz = bz + dz;
+
+				const vector3d vc(
+					(double(ix) + 0.5) * cellSize,
+					(double(iy) + 0.5) * cellSize,
+					(double(iz) + 0.5) * cellSize);
+				const double vcLen = vc.Length();
+				if (vcLen < 1.0 || std::abs(vcLen - planetRadM) > cellSize * 0.55)
+					continue;
+
+				uint64_t cellMix = SplitMix64(uint64_t(surfaceParams.seed) ^ 0x517cc1b727220a95ULL);
+				cellMix = SplitMix64(cellMix ^ uint64_t(ix));
+				cellMix = SplitMix64(cellMix ^ uint64_t(iy));
+				cellMix = SplitMix64(cellMix ^ uint64_t(iz));
+				const uint32_t cellSeed = static_cast<uint32_t>(cellMix) | 1u;
+
+				const uint64_t baseKey = (uint64_t(cellSeed) << 32) ^ (slotIdx * 0x9e3779b97f4a7c15ULL);
+				if (HashToUnitDouble(baseKey + 1ULL) > 0.85)
+					continue;
+
+				const uint32_t boltSeed = static_cast<uint32_t>(SplitMix64(baseKey + 5ULL)) | 1u;
+				uint32_t offRng = boltSeed ^ 0xA53C9E1Du;
+				auto nextUnit = [&]() -> double {
+					offRng = offRng * 1664525u + 1013904223u;
+					return double(offRng >> 8) * (1.0 / 16777216.0);
+				};
+				const double offAng = nextUnit() * 2.0 * M_PI;
+				const double offRad = (0.15 + 0.85 * nextUnit()) * maxOffsetM;
+
+				const vector3d cellDir = vc / vcLen;
+				vector3d cellEast, cellNorth, cellUp;
+				BuildLocalENU(cellDir, cellEast, cellNorth, cellUp);
+				const vector3d offset = (cellEast * std::cos(offAng) + cellNorth * std::sin(offAng)) * offRad;
+				const vector3d strikeDir = (cellDir * planetRadM + offset).NormalizedSafe();
+
+				const double distFromRefM = (strikeDir - queryDir).Length() * planetRadM;
+				if (distFromRefM > maxRangeM)
+					continue;
+
+				const double rOffset = HashToUnitDouble(baseKey + 2ULL);
+				const double minStart = 0.4 + rOffset * std::max(0.1, slotPeriod - 3.0 - 0.6);
+				const double maxEnd = 0.4 + rOffset * std::max(0.1, slotPeriod - 0.58 - 0.6) + 3.0;
+				if (slotPhase < minStart || slotPhase > maxEnd)
+					continue;
+
+				const WeatherState cellWeather = SampleFromParams(p, strikeDir * planetRadM, gameTime);
+				if (!cellWeather.hasAtmosphere || cellWeather.lightningActivity <= 0.05)
+					continue;
+
+				LightningFlash flash = SampleLightningFlash(cellSeed, gameTime, cellWeather.lightningActivity);
+				if (!flash.triggeredThisWindow)
+					continue;
+				if (flash.intensity <= 0.015f && flash.cloudFlashIntensity <= 0.015f &&
+					flash.residualIntensity <= 0.015f && flash.fireballIntensity <= 0.015f)
+					continue;
+
+				const float distFade = float(1.0 - Smoothstep(maxRangeM * 0.76, maxRangeM, distFromRefM));
+				if (distFade <= 0.01f)
+					continue;
+
+				flash.distanceM = float(distFromRefM);
+				WorldLightningStrike strike;
+				strike.flash = flash;
+				strike.strikeDir = strikeDir;
+				strike.distanceFromRefM = distFromRefM;
+				strike.lowerCloudAltM = cellWeather.lowerCloudAltM;
+				strike.upperCloudAltM = cellWeather.upperCloudAltM;
+				strike.lowerCloudCover = cellWeather.lowerCloudCover;
+				strike.precipType = cellWeather.precipType;
+				strike.distFade = distFade;
+				strikes.push_back(strike);
+			}
+		}
+	}
+
+	return strikes;
+}
+
+std::vector<WorldLightningStrike> WeatherSystem::SampleWorldLightning(
+	const SystemBody *sbody, const vector3d &posRotFrame, double gameTime)
+{
+	if (!sbody || !sbody->HasAtmosphere())
+		return {};
+
+	const WeatherPlanetParams params = MakeParamsFromSystemBody(sbody, 0.0, gameTime, 0.0);
+	return SampleWorldLightningFromParams(params, posRotFrame, gameTime);
 }
 
 AtmosChemistry WeatherSystem::ClassifyAtmosChemistry(double atmosOxidizing)

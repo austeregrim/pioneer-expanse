@@ -55,8 +55,8 @@ WeatherEffects::WeatherEffects(Ship *ship) :
 	m_ship(ship),
 	m_precipVerts(Graphics::ATTRIB_POSITION | Graphics::ATTRIB_DIFFUSE, NUM_PARTICLES * 2),
 	m_volcanicVerts(Graphics::ATTRIB_POSITION | Graphics::ATTRIB_DIFFUSE, NUM_VOLCANIC_PARTICLES * 2),
-	m_lightningVerts(Graphics::ATTRIB_POSITION | Graphics::ATTRIB_DIFFUSE, 7600),
-	m_lightningBloomVerts(Graphics::ATTRIB_POSITION | Graphics::ATTRIB_DIFFUSE | Graphics::ATTRIB_UV0, 96),
+	m_lightningVerts(Graphics::ATTRIB_POSITION | Graphics::ATTRIB_DIFFUSE, 12000),
+	m_lightningBloomVerts(Graphics::ATTRIB_POSITION | Graphics::ATTRIB_DIFFUSE | Graphics::ATTRIB_UV0, 192),
 	m_transform(matrix4x4d::Identity),
 	m_precipVisible(false),
 	m_volcanicVisible(false),
@@ -118,34 +118,47 @@ void WeatherEffects::InitMaterials(Graphics::Renderer *r)
 	m_lightningBloomMaterial.Reset(r->CreateMaterial("ship_light_glare", desc, bloomRsd, bloomVfmt));
 }
 
-void WeatherEffects::BuildLightningBolt(
-	const vector3d &east, const vector3d &north, const vector3d &up,
-	double altitudeMeters, double aglMeters, double cloudBaseMeters, double upperCloudMeters,
-	double lowerCloudCover, const LightningFlash &flash, const LightningPalette &palette)
+void WeatherEffects::AppendLightningBolt(
+	const Planet *planet, const vector3d &camPosRotFrame, double viewerAltM,
+	const WorldLightningStrike &strike, const LightningPalette &palette)
 {
-	m_lightningVerts.Clear();
-	m_lightningBloomVerts.Clear();
+	const SystemBody *sbody = planet ? planet->GetSystemBody() : nullptr;
+	if (!sbody)
+		return;
 
-	const float distanceM = flash.distanceM;
+	const LightningFlash &flash = strike.flash;
+	vector3d strikeEast, strikeNorth, strikeUp;
+	WeatherSystem::BuildLocalENU(strike.strikeDir, strikeEast, strikeNorth, strikeUp);
+
 	const float azimuthRad = flash.azimuthRad;
-	const vector3d horizDir = east * std::cos(double(azimuthRad)) + north * std::sin(double(azimuthRad));
-	const vector3d latAxis = up.Cross(horizDir).NormalizedSafe();
+	const vector3d horizDir = strikeEast * std::cos(double(azimuthRad)) + strikeNorth * std::sin(double(azimuthRad));
+	const vector3d latAxis = strikeUp.Cross(horizDir).NormalizedSafe();
 
-	// Ship-relative elevations without clamping aglMeters, keeping cloud-top sprites anchored when flying high
-	const double terrainElevM = std::max(0.0, altitudeMeters - aglMeters);
-	const double actualCloudBaseM = std::max(cloudBaseMeters, terrainElevM + 1400.0);
-	const double groundRelY = -aglMeters;
-	const double cloudBaseRelY = actualCloudBaseM - altitudeMeters;
-	const double cloudTopRelY = cloudBaseRelY + Clamp(cloudBaseMeters * 0.28, 550.0, 1400.0);
+	const double planetRadM = sbody->GetRadius();
+	const double strikeSurfR = planet->GetTerrainHeight(strike.strikeDir);
+	const double strikeTerrainElevM = std::max(0.0, strikeSurfR - planetRadM);
 
-	const double aboveCloud = Clamp((altitudeMeters - (actualCloudBaseM + 400.0)) / 1800.0, 0.0, 1.0);
-	const double belowCloud = Clamp((actualCloudBaseM - altitudeMeters) / 1400.0, 0.0, 1.0);
-	const float cloudCovF = float(Clamp(lowerCloudCover, 0.0, 1.0));
-	const float boltVis = (flash.strikeType == LightningStrikeType::HEAVY_UPWARD_SPRITE)
+	const double lowerCloudAltM = (strike.lowerCloudAltM > 100.0)
+		? strike.lowerCloudAltM
+		: Clamp(planetRadM * 0.0012, 2400.0, 5500.0);
+	const double upperCloudAltM = (strike.upperCloudAltM > 100.0)
+		? strike.upperCloudAltM
+		: Clamp(planetRadM * 0.00142, 7400.0, 12800.0);
+	const double actualCloudBaseM = std::max(lowerCloudAltM, strikeTerrainElevM + 1400.0);
+	const double actualCloudTopM = actualCloudBaseM + Clamp(lowerCloudAltM * 0.28, 550.0, 1400.0);
+
+	const vector3d groundRelCam = strike.strikeDir * strikeSurfR - camPosRotFrame;
+	const vector3d cloudBaseRelCam = strike.strikeDir * (planetRadM + actualCloudBaseM) - camPosRotFrame;
+	const vector3d cloudTopRelCam = strike.strikeDir * (planetRadM + actualCloudTopM) - camPosRotFrame;
+
+	const double aboveCloud = Clamp((viewerAltM - (actualCloudBaseM + 400.0)) / 1800.0, 0.0, 1.0);
+	const double belowCloud = Clamp((actualCloudBaseM - viewerAltM) / 1400.0, 0.0, 1.0);
+	const float cloudCovF = float(Clamp(strike.lowerCloudCover, 0.0, 1.0));
+	const float boltVis = ((flash.strikeType == LightningStrikeType::HEAVY_UPWARD_SPRITE)
 		? float(1.0 - belowCloud * double(cloudCovF) * 0.55)
-		: float(1.0 - aboveCloud * double(cloudCovF) * 0.78);
+		: float(1.0 - aboveCloud * double(cloudCovF) * 0.78)) * strike.distFade;
 
-	const vector3d centerHoriz = horizDir * double(distanceM);
+	const float camDistM = float(std::max(120.0, ((groundRelCam + cloudBaseRelCam) * 0.5).Length()));
 
 	auto scaleAdditiveCol = [](float r, float g, float b, float s) -> Color {
 		return Color(
@@ -156,9 +169,9 @@ void WeatherEffects::BuildLightningBolt(
 	};
 
 	const Color edgeZero(0, 0, 0, 0);
-	const vector3f upF = vector3f(up);
+	const vector3f upF = vector3f(strikeUp);
 	const float peakScale = std::max({ flash.intensity, flash.strokeIntensity, flash.cloudFlashIntensity, 0.15f });
-	const float baseWidth = std::clamp(distanceM * 0.0022f, 2.2f, 11.5f) * (0.45f + 0.65f * peakScale);
+	const float baseWidth = std::clamp(camDistM * 0.0022f, 1.6f, 11.5f) * (0.45f + 0.65f * peakScale);
 
 	auto emitRibbon = [&](const vector3f &p0, const vector3f &p1, float halfWidth, const Color &spineCol) {
 		const vector3f seg = p1 - p0;
@@ -277,14 +290,14 @@ void WeatherEffects::BuildLightningBolt(
 			return;
 
 		const float baseRad = isHeavyBlast
-			? std::clamp(distanceM * 0.14f, 95.0f, 460.0f) * (0.55f + 0.45f * palette.fireballStrength)
-			: std::clamp(distanceM * 0.065f, 42.0f, 185.0f) * palette.fireballStrength;
+			? std::clamp(camDistM * 0.14f, 95.0f, 460.0f) * (0.55f + 0.45f * palette.fireballStrength)
+			: std::clamp(camDistM * 0.065f, 42.0f, 185.0f) * palette.fireballStrength;
 		const float curRadius = baseRad * (0.25f + 0.95f * expand);
 		const vector3f fbCenter = blastOrigin + upF * (curRadius * 0.55f * expand);
 
 		uint32_t fbRng = flash.boltSeed ^ 0xF1EBA11u;
-		const vector3f eastF = vector3f(east);
-		const vector3f northF = vector3f(north);
+		const vector3f eastF = vector3f(strikeEast);
+		const vector3f northF = vector3f(strikeNorth);
 
 		// 1. Outer crimson-ember shock envelope
 		emitBloomDisc(fbCenter, curRadius * 1.45f, scaleAdditiveCol(210.0f, 48.0f, 12.0f, effInt * 0.62f));
@@ -330,7 +343,7 @@ void WeatherEffects::BuildLightningBolt(
 	if (flash.strikeType == LightningStrikeType::STANDARD_DOWNWARD) {
 		// Compact, fast classic atmosphere-tinted cloud-to-ground bolt
 		const int mainSegs = 10;
-		const vector3f topPt = vector3f(centerHoriz + up * cloudBaseRelY);
+		const vector3f topPt = vector3f(cloudBaseRelCam);
 		vector3f prevPt = topPt;
 		vector3f endPt = topPt;
 		const float strokeInt = flash.strokeIntensity * boltVis;
@@ -338,11 +351,11 @@ void WeatherEffects::BuildLightningBolt(
 		if (strokeInt > 0.01f) {
 			for (int i = 1; i <= mainSegs; ++i) {
 				const double frac = double(i) / double(mainSegs);
-				const double curH = cloudBaseRelY + (groundRelY - cloudBaseRelY) * frac;
+				const vector3d basePos = cloudBaseRelCam + (groundRelCam - cloudBaseRelCam) * frac;
 				const double jitterAmp = (i == mainSegs) ? 16.0 : (58.0 + 40.0 * (1.0 - frac));
 				const vector3d offset = latAxis * (double(LcgSigned(rng)) * jitterAmp) +
 					horizDir * (double(LcgSigned(rng)) * jitterAmp * 0.45);
-				const vector3f nextPt = vector3f(centerHoriz + up * curH + offset);
+				const vector3f nextPt = vector3f(basePos + offset);
 
 				emitPaletteSegment(prevPt, nextPt, 0.78f, strokeInt,
 					palette.boltOuterRgb, palette.boltMidRgb, palette.boltCoreRgb);
@@ -353,7 +366,7 @@ void WeatherEffects::BuildLightningBolt(
 					for (int f = 1; f <= 3; ++f) {
 						const vector3f forkNext = forkStart + vector3f(
 							forkSide * (75.0 + 60.0 * double(LcgUnit(rng))) -
-							up * (120.0 + 95.0 * double(LcgUnit(rng))) +
+							strikeUp * (120.0 + 95.0 * double(LcgUnit(rng))) +
 							latAxis * (38.0 * double(LcgSigned(rng))));
 						emitPaletteSegment(forkStart, forkNext, 0.42f, strokeInt * 0.72f,
 							palette.boltOuterRgb, palette.boltMidRgb, palette.boltCoreRgb);
@@ -364,8 +377,8 @@ void WeatherEffects::BuildLightningBolt(
 				endPt = nextPt;
 			}
 
-			const float cloudGlowR = std::clamp(distanceM * 0.22f, 160.0f, 820.0f) * (0.45f + 0.55f * strokeInt);
-			const float groundGlowR = std::clamp(distanceM * 0.085f, 50.0f, 290.0f) * (0.45f + 0.55f * strokeInt);
+			const float cloudGlowR = std::clamp(camDistM * 0.22f, 160.0f, 820.0f) * (0.45f + 0.55f * strokeInt);
+			const float groundGlowR = std::clamp(camDistM * 0.085f, 50.0f, 290.0f) * (0.45f + 0.55f * strokeInt);
 			emitBloomDisc(topPt, cloudGlowR, scaleAdditiveCol(palette.boltMidRgb.x, palette.boltMidRgb.y, palette.boltMidRgb.z, strokeInt * 0.55f));
 			emitBloomDisc(endPt, groundGlowR, scaleAdditiveCol(palette.boltCoreRgb.x, palette.boltCoreRgb.y, palette.boltCoreRgb.z, strokeInt * 0.62f));
 
@@ -373,37 +386,36 @@ void WeatherEffects::BuildLightningBolt(
 			if (glareFade > 0.001f) {
 				Color endGlareCol = scaleAdditiveCol(palette.boltCoreRgb.x, palette.boltCoreRgb.y, palette.boltCoreRgb.z, Clamp(strokeInt * 1.02f, 0.0f, 1.0f));
 				endGlareCol.a = Uint8(Clamp(glareFade * 165.0f, 0.0f, 255.0f));
-				emitGlareQuad(endPt, std::clamp(distanceM * 0.07f, 44.0f, 250.0f) * glareFade, endGlareCol);
+				emitGlareQuad(endPt, std::clamp(camDistM * 0.07f, 44.0f, 250.0f) * glareFade, endGlareCol);
 			}
 		}
 
 		emitFireballExplosion(endPt, flash.fireballIntensity, flash.fireballProgress, false);
-		m_lightningVisible = (m_lightningVerts.GetNumVerts() >= 3 || m_lightningBloomVerts.GetNumVerts() >= 3);
 		return;
 	}
 
 	// Heavy multi-stage strikes: HEAVY_UPWARD_SPRITE & HEAVY_DOWNWARD_SUPERBOLT
 	const bool isUpward = (flash.strikeType == LightningStrikeType::HEAVY_UPWARD_SPRITE);
-	const double startRelY = isUpward ? cloudTopRelY : cloudBaseRelY;
-	const double spriteClimbM = std::max(2800.0, Clamp(upperCloudMeters * 0.48, 3000.0, 5800.0)) * (0.85 + 0.35 * double(LcgUnit(rng)));
-	const double endRelY = isUpward ? (cloudTopRelY + spriteClimbM) : groundRelY;
+	const vector3d startPosRelCam = isUpward ? cloudTopRelCam : cloudBaseRelCam;
+	const double spriteClimbM = std::max(2800.0, Clamp(upperCloudAltM * 0.48, 3000.0, 5800.0)) * (0.85 + 0.35 * double(LcgUnit(rng)));
+	const vector3d endPosRelCam = isUpward ? (cloudTopRelCam + strikeUp * spriteClimbM) : groundRelCam;
 
 	// 1. Internal storm cloud shock glow (Phases 1-5)
 	if (flash.cloudFlashIntensity > 0.015f) {
 		const float vt = Clamp(flash.cloudVioletTint, 0.0f, 1.0f);
-		const float cf = flash.cloudFlashIntensity;
+		const float cf = flash.cloudFlashIntensity * strike.distFade;
 		const vector3f cRgb = (palette.cloudMainRgb * (1.0f - vt) + palette.cloudPreRgb * vt) * 255.0f;
 
-		const vector3f cellCorePt = vector3f(centerHoriz + up * ((cloudBaseRelY + cloudTopRelY) * 0.5));
-		const vector3f cellBreakPt = vector3f(centerHoriz + up * startRelY);
-		const float cellRad = std::clamp(distanceM * 0.34f, 280.0f, 1350.0f) * (0.55f + 0.45f * cf);
+		const vector3f cellCorePt = vector3f((cloudBaseRelCam + cloudTopRelCam) * 0.5);
+		const vector3f cellBreakPt = vector3f(startPosRelCam);
+		const float cellRad = std::clamp(camDistM * 0.34f, 280.0f, 1350.0f) * (0.55f + 0.45f * cf);
 		emitBloomDisc(cellCorePt, cellRad, scaleAdditiveCol(cRgb.x, cRgb.y, cRgb.z, cf * 0.54f));
 		emitBloomDisc(cellBreakPt, cellRad * 0.65f, scaleAdditiveCol(cRgb.x, cRgb.y, cRgb.z, cf * 0.48f));
 
 		if (cf > 0.25f) {
 			Color cloudGlareCol = scaleAdditiveCol(cRgb.x, cRgb.y, cRgb.z, Clamp(cf * 0.90f, 0.0f, 1.0f));
 			cloudGlareCol.a = Uint8(Clamp((cf - 0.20f) * 115.0f, 0.0f, 255.0f));
-			emitGlareQuad(cellCorePt, std::clamp(distanceM * 0.18f, 150.0f, 640.0f) * cf, cloudGlareCol);
+			emitGlareQuad(cellCorePt, std::clamp(camDistM * 0.18f, 150.0f, 640.0f) * cf, cloudGlareCol);
 		}
 	}
 
@@ -411,7 +423,7 @@ void WeatherEffects::BuildLightningBolt(
 	constexpr int MAIN_SEGS = 16;
 	std::vector<vector3f> trunkPts;
 	trunkPts.reserve(MAIN_SEGS + 1);
-	trunkPts.push_back(vector3f(centerHoriz + up * startRelY));
+	trunkPts.push_back(vector3f(startPosRelCam));
 
 	struct BranchSeg {
 		vector3f p0;
@@ -425,16 +437,16 @@ void WeatherEffects::BuildLightningBolt(
 	const double dirSign = isUpward ? 1.0 : -1.0;
 	for (int i = 1; i <= MAIN_SEGS; ++i) {
 		const double frac = double(i) / double(MAIN_SEGS);
-		const double curH = startRelY + (endRelY - startRelY) * frac;
+		const vector3d basePos = startPosRelCam + (endPosRelCam - startPosRelCam) * frac;
 		const double jitterAmp = isUpward
 			? (48.0 + 95.0 * frac)
 			: ((i == MAIN_SEGS) ? 22.0 : (78.0 + 55.0 * (1.0 - frac)));
 		const vector3d offset = latAxis * (double(LcgSigned(rng)) * jitterAmp) +
 			horizDir * (double(LcgSigned(rng)) * jitterAmp * 0.45);
-		const vector3f nextPt = vector3f(centerHoriz + up * curH + offset);
+		const vector3f nextPt = vector3f(basePos + offset);
 		trunkPts.push_back(nextPt);
 
-		// Spawn 6-9 primary branches along growth direction (+up feathery cone for upward sprites)
+		// Spawn 6-9 primary branches along growth direction (+strikeUp feathery cone for upward sprites)
 		const float spawnChance = isUpward ? 0.56f : 0.48f;
 		if (i >= 2 && i <= MAIN_SEGS - 2 && LcgUnit(rng) < spawnChance) {
 			vector3f bStart = nextPt;
@@ -449,7 +461,7 @@ void WeatherEffects::BuildLightningBolt(
 				const double vertStep = (isUpward ? 220.0 : 165.0) + 145.0 * double(LcgUnit(rng));
 				const vector3f bNext = bStart + vector3f(
 					bLat * latStep +
-					up * (dirSign * vertStep) +
+					strikeUp * (dirSign * vertStep) +
 					latAxis * (45.0 * double(LcgSigned(rng))));
 				branches.push_back({ bStart, bNext, f0, f1 });
 
@@ -457,7 +469,7 @@ void WeatherEffects::BuildLightningBolt(
 				if (f == 2 && LcgUnit(rng) < 0.55f) {
 					const vector3f twigNext = bNext + vector3f(
 						bLat * (65.0 * double(LcgUnit(rng))) +
-						up * (dirSign * (110.0 + 75.0 * double(LcgUnit(rng)))) +
+						strikeUp * (dirSign * (110.0 + 75.0 * double(LcgUnit(rng)))) +
 						latAxis * (55.0 * double(LcgSigned(rng))));
 					branches.push_back({ bNext, twigNext, f1, std::min(1.0f, f1 + 0.09f) });
 				}
@@ -522,8 +534,8 @@ void WeatherEffects::BuildLightningBolt(
 		const vector3f &startPt = trunkPts.front();
 		const vector3f &endPt = trunkPts.back();
 		if (isUpward) {
-			const float breakGlowR = std::clamp(distanceM * 0.20f, 150.0f, 760.0f) * (0.45f + 0.55f * sInt);
-			const float topPlumeR = std::clamp(distanceM * 0.28f, 220.0f, 1050.0f) * (0.45f + 0.55f * sInt);
+			const float breakGlowR = std::clamp(camDistM * 0.20f, 150.0f, 760.0f) * (0.45f + 0.55f * sInt);
+			const float topPlumeR = std::clamp(camDistM * 0.28f, 220.0f, 1050.0f) * (0.45f + 0.55f * sInt);
 			emitBloomDisc(startPt, breakGlowR, scaleAdditiveCol(palette.boltMidRgb.x, palette.boltMidRgb.y, palette.boltMidRgb.z, sInt * 0.62f));
 			emitBloomDisc(endPt, topPlumeR, scaleAdditiveCol(palette.leaderMidRgb.x, palette.leaderMidRgb.y, palette.leaderMidRgb.z, sInt * 0.52f));
 
@@ -531,15 +543,15 @@ void WeatherEffects::BuildLightningBolt(
 			if (glareFade > 0.001f) {
 				Color breakGlare = scaleAdditiveCol(palette.boltCoreRgb.x, palette.boltCoreRgb.y, palette.boltCoreRgb.z, Clamp(sInt * 1.05f, 0.0f, 1.0f));
 				breakGlare.a = Uint8(Clamp(glareFade * 175.0f, 0.0f, 255.0f));
-				emitGlareQuad(startPt, std::clamp(distanceM * 0.11f, 80.0f, 380.0f) * glareFade, breakGlare);
+				emitGlareQuad(startPt, std::clamp(camDistM * 0.11f, 80.0f, 380.0f) * glareFade, breakGlare);
 
 				Color topGlare = scaleAdditiveCol(palette.leaderCoreRgb.x, palette.leaderCoreRgb.y, palette.leaderCoreRgb.z, sInt * 0.90f);
 				topGlare.a = Uint8(Clamp(glareFade * 125.0f, 0.0f, 255.0f));
-				emitGlareQuad(endPt, std::clamp(distanceM * 0.14f, 110.0f, 480.0f) * glareFade, topGlare);
+				emitGlareQuad(endPt, std::clamp(camDistM * 0.14f, 110.0f, 480.0f) * glareFade, topGlare);
 			}
 		} else {
-			const float cloudGlowR = std::clamp(distanceM * 0.26f, 200.0f, 980.0f) * (0.45f + 0.55f * sInt);
-			const float groundGlowR = std::clamp(distanceM * 0.11f, 70.0f, 380.0f) * (0.45f + 0.55f * sInt);
+			const float cloudGlowR = std::clamp(camDistM * 0.26f, 200.0f, 980.0f) * (0.45f + 0.55f * sInt);
+			const float groundGlowR = std::clamp(camDistM * 0.11f, 70.0f, 380.0f) * (0.45f + 0.55f * sInt);
 			emitBloomDisc(startPt, cloudGlowR, scaleAdditiveCol(palette.boltMidRgb.x, palette.boltMidRgb.y, palette.boltMidRgb.z, sInt * 0.62f));
 			emitBloomDisc(endPt, groundGlowR, scaleAdditiveCol(palette.boltCoreRgb.x, palette.boltCoreRgb.y, palette.boltCoreRgb.z, sInt * 0.72f));
 
@@ -547,11 +559,11 @@ void WeatherEffects::BuildLightningBolt(
 			if (glareFade > 0.001f) {
 				Color topGlareCol = scaleAdditiveCol(palette.boltMidRgb.x, palette.boltMidRgb.y, palette.boltMidRgb.z, sInt * 0.92f);
 				topGlareCol.a = Uint8(Clamp(glareFade * 115.0f, 0.0f, 255.0f));
-				emitGlareQuad(startPt, std::clamp(distanceM * 0.15f, 120.0f, 540.0f) * glareFade, topGlareCol);
+				emitGlareQuad(startPt, std::clamp(camDistM * 0.15f, 120.0f, 540.0f) * glareFade, topGlareCol);
 
 				Color endGlareCol = scaleAdditiveCol(palette.boltCoreRgb.x, palette.boltCoreRgb.y, palette.boltCoreRgb.z, Clamp(sInt * 1.10f, 0.0f, 1.0f));
 				endGlareCol.a = Uint8(Clamp(glareFade * 210.0f, 0.0f, 255.0f));
-				emitGlareQuad(endPt, std::clamp(distanceM * 0.088f, 58.0f, 320.0f) * glareFade, endGlareCol);
+				emitGlareQuad(endPt, std::clamp(camDistM * 0.088f, 58.0f, 320.0f) * glareFade, endGlareCol);
 			}
 		}
 	}
@@ -559,8 +571,6 @@ void WeatherEffects::BuildLightningBolt(
 	// Layer 4: Localized hydrocarbon fireball explosion in dense methane atmospheres
 	const vector3f blastOrigin = isUpward ? trunkPts.front() : trunkPts.back();
 	emitFireballExplosion(blastOrigin, flash.fireballIntensity, flash.fireballProgress, true);
-
-	m_lightningVisible = (m_lightningVerts.GetNumVerts() >= 3 || m_lightningBloomVerts.GetNumVerts() >= 3);
 }
 
 void WeatherEffects::Update(float timeStep)
@@ -643,20 +653,25 @@ void WeatherEffects::Update(float timeStep)
 	const bool camFarFromShip = m_hasCameraPos && ((samplePos - m_ship->GetPosition()).LengthSqr() > 250.0 * 250.0);
 	const vector3d shipVel = (fs == Ship::DOCKED || fs == Ship::LANDED || camFarFromShip) ? vector3d(0.0) : m_ship->GetVelocity();
 
-	// 1. Forked lightning bolts & upward cloud-top sprites in storms
+	// 1. Forked lightning bolts & upward cloud-top sprites in storms (world-anchored)
 	m_lightningVisible = false;
+	m_lightningVerts.Clear();
+	m_lightningBloomVerts.Clear();
 	const double upperCloudAlt = (weather.upperCloudAltM > 100.0)
 		? weather.upperCloudAltM
 		: Clamp(sbody->GetRadius() * 0.00142, 7400.0, 12800.0);
 	const double lightningCeiling = std::max(upperCloudAlt * 1.8, cloudCeiling * 4.0);
-	if (weather.altitudeM <= lightningCeiling && weather.lightningActivity > 0.05) {
-		const LightningFlash flash = WeatherSystem::SampleLightningFlash(sbody->GetSeed(), gameTime, weather.lightningActivity);
-		if (flash.intensity > 0.015f || flash.cloudFlashIntensity > 0.015f || flash.residualIntensity > 0.015f || flash.fireballIntensity > 0.015f) {
+	if (weather.altitudeM <= lightningCeiling) {
+		const auto strikes = WeatherSystem::SampleWorldLightning(sbody, samplePos, gameTime);
+		for (const WorldLightningStrike &strike : strikes) {
+			if (strike.distFade <= 0.01f)
+				continue;
 			const LightningPalette palette = WeatherSystem::ComputeLightningPalette(
 				sbody->GetAtmosOxidizing(), sbody->GetAtmSurfaceDensity(), sbody->GetAtmSurfacePressure(),
-				double(sbody->GetAverageTemp()), sbody->GetVolcanicity(), weather.precipType);
-			BuildLightningBolt(east, north, up, weather.altitudeM, agl, cloudCeiling, upperCloudAlt, weather.lowerCloudCover, flash, palette);
+				double(sbody->GetAverageTemp()), sbody->GetVolcanicity(), strike.precipType);
+			AppendLightningBolt(planet, samplePos, weather.altitudeM, strike, palette);
 		}
+		m_lightningVisible = (m_lightningVerts.GetNumVerts() >= 3 || m_lightningBloomVerts.GetNumVerts() >= 3);
 	}
 
 	// 2. Precipitation & blowing dust streaks

@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <vector>
 
 class SystemBody;
 
@@ -155,6 +156,17 @@ struct LightningPalette {
 	float fireballStrength = 0.0f; // [0..1] >0 for dense methane atmospheres
 };
 
+struct WorldLightningStrike {
+	LightningFlash flash;
+	vector3d strikeDir = vector3d(0.0, 1.0, 0.0);
+	double distanceFromRefM = 0.0;
+	double lowerCloudAltM = 0.0;
+	double upperCloudAltM = 0.0;
+	double lowerCloudCover = 0.0;
+	PrecipitationType precipType = PrecipitationType::NONE;
+	float distFade = 1.0f;
+};
+
 class WeatherSystem {
 public:
 	static WeatherState Sample(const SystemBody *sbody, const vector3d &posRotFrame, double gameTime);
@@ -163,6 +175,8 @@ public:
 	static WeatherState SampleFromParams(const WeatherPlanetParams &params, const vector3d &posRotFrame, double gameTime);
 
 	static LightningFlash SampleLightningFlash(uint32_t planetSeed, double gameTime, double lightningActivity);
+	static std::vector<WorldLightningStrike> SampleWorldLightning(const SystemBody *sbody, const vector3d &posRotFrame, double gameTime);
+	static std::vector<WorldLightningStrike> SampleWorldLightningFromParams(const WeatherPlanetParams &surfaceParams, const vector3d &posRotFrame, double gameTime);
 	static AtmosChemistry ClassifyAtmosChemistry(double atmosOxidizing);
 	static LightningPalette ComputeLightningPalette(double atmosOxidizing, double surfaceDensityKgM3,
 		double surfacePressureAtm, double averageTempK, double volcanicity, PrecipitationType precipType);

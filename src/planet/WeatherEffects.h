@@ -16,9 +16,11 @@ namespace Graphics {
 	class Renderer;
 } // namespace Graphics
 
+class Planet;
 class Ship;
 struct LightningFlash;
 struct LightningPalette;
+struct WorldLightningStrike;
 
 class WeatherEffects {
 public:
@@ -43,9 +45,8 @@ private:
 	static constexpr float VOLCANIC_BOUNDS = 34.0f;
 
 	void InitMaterials(Graphics::Renderer *r);
-	void BuildLightningBolt(const vector3d &east, const vector3d &north, const vector3d &up,
-		double altitudeMeters, double aglMeters, double cloudBaseMeters, double upperCloudMeters,
-		double lowerCloudCover, const LightningFlash &flash, const LightningPalette &palette);
+	void AppendLightningBolt(const Planet *planet, const vector3d &camPosRotFrame, double viewerAltM,
+		const WorldLightningStrike &strike, const LightningPalette &palette);
 
 	Ship *m_ship;
 	std::vector<vector3f> m_particles;
