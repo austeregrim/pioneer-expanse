@@ -83,8 +83,9 @@ struct PendingThunder {
 	float delaySec = 0.0f;
 	float volL = 0.0f;
 	float volR = 0.0f;
-	uint32_t sampleIdx = 0;
-	bool isExplosion = false;
+	const char *sampleName = "Thunder_1";
+	float pitch = 1.0f;
+	float lowPassHF = 1.0f;
 };
 
 static std::array<uint32_t, 8> s_recentLightningSeeds{};
@@ -259,27 +260,100 @@ static void UpdateWeatherSounds(float v_env, bool isExterior)
 			s_recentLightningSeeds[s_recentLightningCursor % s_recentLightningSeeds.size()] = flash.boltSeed;
 			++s_recentLightningCursor;
 
-			const size_t maxQueued = (Pi::game->GetTimeAccel() > Game::TIMEACCEL_1X) ? 1u : 4u;
+			const size_t maxQueued = (Pi::game->GetTimeAccel() > Game::TIMEACCEL_1X) ? 1u : 12u;
 			if (s_pendingThunders.size() < maxQueued) {
 				const vector3d playerPos = Pi::player->GetPosition();
 				const vector3d playerUp = playerPos.NormalizedSafe();
 				vector3d toStrike = strike.strikeDir - playerUp * strike.strikeDir.Dot(playerUp);
 				const vector3d strikeDirHoriz = (toStrike.LengthSqr() > 1e-10) ? toStrike.Normalized() : Pi::player->GetOrient().VectorZ();
 				const vector3d shipRight = Pi::player->GetOrient().VectorX();
-				const float pan = Clamp(float(strikeDirHoriz.Dot(shipRight)) * 0.55f, -0.55f, 0.55f);
+				const float distM = float(strike.distanceFromRefM);
+				const float delaySec = (distM <= 2000.0f)
+					? Clamp(distM / 340.0f, 0.08f, 5.88f)
+					: Clamp((2000.0f / 340.0f) + (distM - 2000.0f) / 1150.0f, 5.88f, 16.0f);
+				const float seedFrac = float((flash.boltSeed >> 8) & 0xFFu) / 255.0f;
 
-				const float delaySec = Clamp(float(strike.distanceFromRefM) / 340.0f, 0.35f, 8.0f);
-				const float distAtten = Clamp(1.18f - (float(strike.distanceFromRefM) / 5800.0f), 0.25f, 1.0f) * strike.distFade;
-				const float hullScale = isExterior ? 1.0f : 0.74f;
-				const float heavyGain = isHeavy ? 1.12f : 1.0f;
-				// Note: Sound::PlaySfx already scales by Sound::GetSfxVolume() inside the backend
-				const float baseVol = Clamp(0.95f * heavyGain * distAtten * Clamp(densityGain, 0.35f, 1.25f) * altFade * hullScale, 0.12f, 1.0f);
-				const float volL = Clamp(baseVol * (1.0f - pan * 0.45f), 0.06f, 1.0f);
-				const float volR = Clamp(baseVol * (1.0f + pan * 0.45f), 0.06f, 1.0f);
-				s_pendingThunders.push_back({ delaySec, volL, volR, flash.boltSeed % 4u, false });
+				const char *mainSample = "Thunder_1";
+				float mainPitch = 1.0f;
+				float mainLowPassHF = 1.0f;
+				float panScale = 0.45f;
+				float distAtten = 0.8f;
 
-				if (isHeavy && flash.restrikeCount >= 2 && s_pendingThunders.size() < maxQueued) {
-					s_pendingThunders.push_back({ delaySec + 0.42f, Clamp(volL * 0.68f, 0.06f, 1.0f), Clamp(volR * 0.68f, 0.06f, 1.0f), (flash.boltSeed + 1u) % 4u, false });
+				if (distM < 2500.0f) {
+					// Near direct boom / sharp crack
+					mainSample = (distM < 1400.0f || (flash.boltSeed & 1u) != 0u) ? "Thunder_2" : "Thunder_4";
+					mainPitch = ((distM < 1400.0f) ? 1.01f : 0.96f) + 0.09f * seedFrac;
+					mainLowPassHF = 1.0f;
+					panScale = 0.65f;
+					distAtten = Clamp(1.45f - (distM / 3600.0f), 0.90f, 1.45f);
+				} else if (distM < 5500.0f) {
+					// Mid-range heavy boom transitioning into rolling tail
+					mainSample = ((flash.boltSeed & 1u) == 0u) ? "Thunder_4" : "Thunder_3";
+					mainPitch = 0.86f + 0.10f * seedFrac;
+					mainLowPassHF = 0.55f;
+					panScale = 0.45f;
+					distAtten = Clamp(1.18f - ((distM - 2500.0f) / 3000.0f) * 0.26f, 0.90f, 1.18f);
+				} else {
+					// Distant long rolling rumble (deep, low-pass muffled, moderately strong)
+					mainSample = "Thunder_1";
+					mainPitch = 0.70f + 0.10f * seedFrac;
+					mainLowPassHF = (distM >= 9000.0f) ? 0.12f : 0.24f;
+					panScale = 0.25f;
+					distAtten = Clamp(1.05f - ((distM - 5500.0f) / 7500.0f) * 0.38f, 0.65f, 1.05f) * (0.58f + 0.42f * strike.distFade);
+				}
+
+				const float pan = Clamp(float(strikeDirHoriz.Dot(shipRight)) * panScale, -panScale, panScale);
+				const float hullScale = isExterior ? 1.0f : 0.86f;
+				const float strengthGain = Clamp(flash.peakStrength, 0.45f, 1.60f);
+				const float densityFactor = Clamp(densityGain, 0.45f, 1.30f);
+				// Note: Sound::PlaySfxFiltered already scales by Sound::GetSfxVolume() inside the backend
+				const float baseVol = Clamp(distAtten * strengthGain * densityFactor * altFade * hullScale, 0.18f, 2.35f);
+				const float volL = Clamp(baseVol * (1.0f - pan * 0.45f), 0.10f, 2.35f);
+				const float volR = Clamp(baseVol * (1.0f + pan * 0.45f), 0.10f, 2.35f);
+
+				auto queueLayered = [&](float delayOffset, float scale, const char *sample, float pitch, float lowPass) {
+					if (s_pendingThunders.size() < maxQueued) {
+						s_pendingThunders.push_back({
+							delaySec + delayOffset,
+							Clamp(volL * scale, 0.08f, 2.35f),
+							Clamp(volR * scale, 0.08f, 2.35f),
+							sample, pitch, lowPass
+						});
+					}
+				};
+
+				queueLayered(0.0f, 1.0f, mainSample, mainPitch, mainLowPassHF);
+
+				if (distM < 1400.0f) {
+					// Very close shockwave sub-bass boom layer
+					queueLayered(0.03f, isHeavy ? 0.78f : 0.62f, "Thunder_4", 0.86f, 0.55f);
+				} else if (distM >= 2500.0f && distM < 5500.0f) {
+					// Mid-range deep rolling tail
+					queueLayered(0.18f, 0.60f, "Thunder_1", 0.80f + 0.06f * seedFrac, 0.24f);
+				}
+
+				// Match every visual restrike flash with its own corresponding boom/surge
+				if (isHeavy && flash.restrikeCount >= 2) {
+					if (distM < 2500.0f) {
+						const float gap = std::max(0.26f, flash.restrikeGapSec);
+						for (int r = 1; r < int(flash.restrikeCount); ++r) {
+							const char *restrikeSample = (((flash.boltSeed + uint32_t(r)) & 1u) == 0u) ? "Thunder_4" : "Thunder_2";
+							const float decay = (r == 1) ? 0.88f : 0.72f;
+							queueLayered(float(r) * gap, decay, restrikeSample, mainPitch * (1.0f - 0.04f * float(r)), 1.0f);
+						}
+					} else if (distM < 5500.0f) {
+						const float gap = std::max(0.28f, flash.restrikeGapSec);
+						for (int r = 1; r < int(flash.restrikeCount); ++r) {
+							const float decay = (r == 1) ? 0.84f : 0.68f;
+							queueLayered(float(r) * gap, decay, "Thunder_4", 0.85f - 0.04f * float(r), 0.55f);
+						}
+					} else {
+						const float gap = std::max(0.28f, flash.restrikeGapSec);
+						for (int r = 0; r < int(flash.restrikeCount); ++r) {
+							const float decay = (r == 0) ? 0.72f : ((r == 1) ? 0.64f : 0.52f);
+							queueLayered(float(r) * gap, decay, "Thunder_4", 0.68f - 0.03f * float(r), 0.12f);
+						}
+					}
 				}
 
 				if (isHeavy && s_pendingThunders.size() < maxQueued) {
@@ -288,7 +362,9 @@ static void UpdateWeatherSounds(float v_env, bool isExterior)
 						double(sbody->GetAverageTemp()), sbody->GetVolcanicity(), strike.precipType);
 					if (palette.fireballStrength >= 0.35f) {
 						const float expGain = Clamp(0.72f * palette.fireballStrength, 0.25f, 0.85f);
-						s_pendingThunders.push_back({ delaySec, Clamp(volL * expGain, 0.06f, 1.0f), Clamp(volR * expGain, 0.06f, 1.0f), 0u, true });
+						const float expPitch = (distM < 3000.0f) ? 1.0f : 0.80f;
+						const float expLowPass = (distM < 3000.0f) ? 1.0f : 0.24f;
+						queueLayered(0.0f, expGain, "Explosion_1", expPitch, expLowPass);
 					}
 				}
 			}
@@ -296,13 +372,11 @@ static void UpdateWeatherSounds(float v_env, bool isExterior)
 	}
 
 	if (!Pi::game->IsPaused() && !s_pendingThunders.empty()) {
-		static const char *const s_thunderSamples[4] = { "Thunder_1", "Thunder_2", "Thunder_3", "Thunder_4" };
 		const float dt = std::max(0.0f, Pi::GetFrameTime());
 		for (auto it = s_pendingThunders.begin(); it != s_pendingThunders.end();) {
 			it->delaySec -= dt;
 			if (it->delaySec <= 0.0f) {
-				const char *sampleName = it->isExplosion ? "Explosion_1" : s_thunderSamples[it->sampleIdx];
-				Sound::PlaySfx(sampleName, it->volL, it->volR, 0);
+				Sound::PlaySfxFiltered(it->sampleName, it->volL, it->volR, 0, it->pitch, it->lowPassHF);
 				it = s_pendingThunders.erase(it);
 			} else {
 				++it;

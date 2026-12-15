@@ -21,6 +21,8 @@
 
 #include "profiler/Profiler.h"
 
+#include <SDL_timer.h>
+
 using namespace Graphics;
 
 // if a body would render smaller than this many pixels, just ignore it
@@ -53,6 +55,17 @@ CameraContext::~CameraContext()
 void CameraContext::SetFovAng(float newAng)
 {
 	m_fovAng = newAng;
+	const float fovAngRadians = DEG2RAD(m_fovAng);
+	m_frustum = Frustum(m_width, m_height, fovAngRadians, m_zNear, m_zFar);
+	m_projMatrix = matrix4x4f::InfinitePerspectiveMatrix(fovAngRadians, m_width / m_height, m_zNear);
+}
+
+void CameraContext::SetViewportSize(float width, float height)
+{
+	if (width <= 0.0f || height <= 0.0f)
+		return;
+	m_width = width;
+	m_height = height;
 	const float fovAngRadians = DEG2RAD(m_fovAng);
 	m_frustum = Frustum(m_width, m_height, fovAngRadians, m_zNear, m_zFar);
 	m_projMatrix = matrix4x4f::InfinitePerspectiveMatrix(fovAngRadians, m_width / m_height, m_zNear);
@@ -310,6 +323,7 @@ void Camera::Draw(const Body *excludeBody)
 
 	// Fade space background based on planetary atmosphere thickness AND stellar proximity/glare (auto-exposure)
 	float bgIntensity = 1.f;
+	float skyWashout = 0.f;
 	m_inAtmosphere = false;
 	const Body *atmoPlanetBody = nullptr;
 	vector3f atmoLocalUp(0.f, 1.f, 0.f);
@@ -328,7 +342,7 @@ void Camera::Draw(const Body *excludeBody)
 				atmoPlanetBody = camParentBody;
 				const vector3f localUp = (-relpos).Normalized();
 				atmoLocalUp = localUp;
-				float skyWashout = 0.f;
+				skyWashout = 0.f;
 				const Body *pBody = m_scenicMode ? nullptr : Pi::game->GetPlayer();
 				for (Uint32 i = 0; i < m_lightSources.size(); i++) {
 					// Set up data for eclipses. All bodies are assumed to be spheres.
@@ -346,11 +360,12 @@ void Camera::Draw(const Body *excludeBody)
 		}
 	}
 
-	// Stellar glare / camera exposure adaptation:
+	// Stellar glare & HDR auto-exposure adaptation:
 	// Near a star (especially looking toward its photosphere), dim the background stars and skybox
 	// down toward near-black; turning away or moving further out restores the full starry sky.
+	float maxStarGlare = 0.0f;
+	float totalVisibleFlux = 0.0f;
 	if (Pi::game->IsNormalSpace()) {
-		float maxStarGlare = 0.0f;
 		const Body *pBody = m_scenicMode ? nullptr : Pi::game->GetPlayer();
 		for (Uint32 i = 0; i < m_lightSources.size(); ++i) {
 			const Body *starBody = m_lightSources[i].GetBody();
@@ -392,10 +407,34 @@ void Camera::Draw(const Body *excludeBody)
 				shadow = pBody ? float(ShadowedIntensity(i, pBody)) : 1.0f;
 			}
 
+			const double distAU = dist / 149598000000.0;
+			totalVisibleFlux += float(lum / std::max(distAU * distAU, 0.0004)) * shadow;
+
 			const float glare = Clamp(distFade * (0.08f + 0.95f * fovWeight) * shadow, 0.0f, 1.0f);
 			maxStarGlare = std::max(maxStarGlare, glare);
 		}
 		bgIntensity = Clamp(bgIntensity * (1.0f - maxStarGlare), 0.0f, 1.0f);
+	}
+
+	if (m_renderer->IsHdrAutoExposureEnabled()) {
+		const float fluxExp = Clamp(std::pow(1.0f / std::max(totalVisibleFlux, 0.015f), 0.16f), 0.62f, 1.80f);
+		const float glareStop = 1.0f - maxStarGlare * 0.52f;
+		const float atmoTarget = (1.25f + (0.90f - 1.25f) * skyWashout) * glareStop;
+		const float targetExposure = m_inAtmosphere
+			? Clamp(atmoTarget, 0.45f, 1.45f)
+			: Clamp(fluxExp * glareStop, 0.42f, 1.85f);
+
+		const Uint32 nowTick = SDL_GetTicks();
+		const float dtExp = (m_lastExposureTick > 0 && nowTick >= m_lastExposureTick)
+			? Clamp(float(nowTick - m_lastExposureTick) * 0.001f, 0.0f, 0.25f)
+			: 0.016f;
+		m_lastExposureTick = nowTick;
+		m_adaptedExposure += (targetExposure - m_adaptedExposure) * Clamp(dtExp * 2.8f, 0.0f, 1.0f);
+		m_renderer->SetSceneExposure(m_adaptedExposure);
+		bgIntensity = Clamp(bgIntensity * Clamp(m_adaptedExposure, 0.35f, 1.25f), 0.0f, 1.0f);
+	} else {
+		m_adaptedExposure = 1.0f;
+		m_renderer->SetSceneExposure(1.0f);
 	}
 
 	if (Pi::player && Pi::player->IsHyperspaceJumpSurging()) {
@@ -408,7 +447,10 @@ void Camera::Draw(const Body *excludeBody)
 
 	m_bgIntensity = bgIntensity;
 	Pi::game->GetSpace()->GetBackground()->SetIntensity(bgIntensity);
-	Pi::game->GetSpace()->GetBackground()->Draw(trans2bg);
+	{
+		Graphics::ScopedPerfPass pass(m_renderer, Graphics::PerfPass::SKYBOX_BG);
+		Pi::game->GetSpace()->GetBackground()->Draw(trans2bg);
+	}
 
 	{
 		std::vector<Graphics::Light> rendererLights;
@@ -486,12 +528,18 @@ void Camera::Draw(const Body *excludeBody)
 			continue;
 
 		PrepareLighting(attrs->body, attrs->calcAtmosphereLighting, attrs->calcInteriorLighting);
-		attrs->body->Render(m_renderer, this, attrs->viewCoords, attrs->viewTransform);
+		if (!attrs->body->IsType(ObjectType::TERRAINBODY)) {
+			Graphics::ScopedPerfPass pass(m_renderer, Graphics::PerfPass::MODELS_SHIPS);
+			attrs->body->Render(m_renderer, this, attrs->viewCoords, attrs->viewTransform);
+		} else {
+			attrs->body->Render(m_renderer, this, attrs->viewCoords, attrs->viewTransform);
+		}
 	}
 
 	RestoreLighting();
 
 	if (Pi::game && Pi::game->IsNormalSpace() && Pi::game->GetSpace()) {
+		Graphics::ScopedPerfPass pass(m_renderer, Graphics::PerfPass::RINGS_BELTS);
 		Pi::game->GetSpace()->RenderAsteroidBelts(m_renderer, this, camFrameId);
 	}
 
@@ -504,7 +552,12 @@ void Camera::Draw(const Body *excludeBody)
 			continue;
 
 		PrepareLighting(attrs->body, attrs->calcAtmosphereLighting, attrs->calcInteriorLighting);
-		attrs->body->Render(m_renderer, this, attrs->viewCoords, attrs->viewTransform);
+		if (!attrs->body->IsType(ObjectType::TERRAINBODY)) {
+			Graphics::ScopedPerfPass pass(m_renderer, Graphics::PerfPass::MODELS_SHIPS);
+			attrs->body->Render(m_renderer, this, attrs->viewCoords, attrs->viewTransform);
+		} else {
+			attrs->body->Render(m_renderer, this, attrs->viewCoords, attrs->viewTransform);
+		}
 	}
 
 	RestoreLighting();
@@ -517,6 +570,7 @@ void Camera::Draw(const Body *excludeBody)
 			illuminationFactor = Clamp(float(amb + direct), 0.08f, 1.0f);
 			illuminationFactor = std::pow(illuminationFactor, 1.5);
 		}
+		Graphics::ScopedPerfPass pass(m_renderer, Graphics::PerfPass::MODELS_SHIPS);
 		SfxManager::RenderAll(m_renderer, rootFrameId, camFrameId, illuminationFactor);
 	}
 }

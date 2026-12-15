@@ -35,6 +35,7 @@ void CommandList::AddDrawMeshCmd(Graphics::MeshObject *mesh, Graphics::Material 
 	cmd.renderStateHash = mat->m_renderStateHash;
 	cmd.drawData = SetupMaterialData(mat);
 	cmd.vertexState = mat->m_vertexState;
+	cmd.perfPass = m_renderer->GetCurrentPerfPass();
 
 	m_drawCmds.emplace_back(std::move(cmd));
 }
@@ -74,6 +75,7 @@ void CommandList::AddDrawBuffersCmd(Span<const BufferBinding<Graphics::VertexBuf
 	cmd.program = mat->EvaluateVariant();
 	cmd.renderStateHash = mat->m_renderStateHash;
 	cmd.vertexState = mat->m_vertexState;
+	cmd.perfPass = m_renderer->GetCurrentPerfPass();
 
 	m_drawCmds.emplace_back(std::move(cmd));
 }
@@ -173,6 +175,12 @@ void CommandList::AddBlitRenderTargetCmd(
 	cmd.linearFilter = linearFilter;
 
 	m_drawCmds.emplace_back(std::move(cmd));
+}
+
+void CommandList::AddTimestampCmd(GLuint queryId)
+{
+	assert(!m_executing && "Attempt to append to a command list while it's being executed!");
+	m_drawCmds.emplace_back(TimestampCmd{ queryId });
 }
 
 void CommandList::Reset()
@@ -322,7 +330,7 @@ void CommandList::ExecuteDrawMeshCmd(const DrawMeshCmd &cmd)
 	} else
 		glDrawArrays(pt, 0, cmd.elementCount);
 
-	m_renderer->RecordDrawStats(pt, cmd.elementCount, 1);
+	m_renderer->RecordDrawStats(pt, cmd.elementCount, 1, cmd.perfPass);
 	CHECKERRORS();
 }
 
@@ -366,7 +374,7 @@ void CommandList::ExecuteDrawBuffersCmd(const DrawBuffersCmd &cmd)
 			glDrawArrays(pt, 0, cmd.elementCount);
 	}
 
-	m_renderer->RecordDrawStats(pt, cmd.elementCount, cmd.instanceCount);
+	m_renderer->RecordDrawStats(pt, cmd.elementCount, cmd.instanceCount, cmd.perfPass);
 
 	CHECKERRORS();
 }
@@ -419,4 +427,10 @@ void CommandList::ExecuteBlitRenderTargetCmd(const BlitRenderTargetCmd &cmd)
 
 	CHECKERRORS();
 
+}
+
+void CommandList::ExecuteTimestampCmd(const TimestampCmd &cmd)
+{
+	if (cmd.queryId != 0)
+		glQueryCounter(cmd.queryId, GL_TIMESTAMP);
 }

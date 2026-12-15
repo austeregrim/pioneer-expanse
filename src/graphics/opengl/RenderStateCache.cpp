@@ -217,6 +217,11 @@ void RenderStateCache::SetTexture(uint32_t index, TextureGL *texture)
 	m_textureCache[index] = texture;
 }
 
+void RenderStateCache::InvalidateTextures()
+{
+	std::fill(m_textureCache.begin(), m_textureCache.end(), nullptr);
+}
+
 void RenderStateCache::SetBufferBinding(uint32_t index, BufferBinding<UniformBuffer> binding)
 {
 	if (index >= m_bufferCache.size())

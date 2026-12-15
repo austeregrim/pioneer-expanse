@@ -31,6 +31,8 @@ void GuiApplication::BeginFrame()
 {
 	PROFILE_SCOPED()
 
+	ApplyPendingWindowChanges();
+
 	m_renderer->SetRenderTarget(m_renderTarget.get());
 	m_renderer->SetViewport({ 0, 0, m_renderer->GetWindowWidth(), m_renderer->GetWindowHeight() });
 	m_renderer->ClearScreen();
@@ -60,15 +62,85 @@ Graphics::RenderTarget *GuiApplication::CreateRenderTarget(const Graphics::Setti
 	return m_renderer->CreateRenderTarget(rtDesc);
 }
 
+void GuiApplication::RequestWindowMode(Graphics::WindowMode mode, int width, int height)
+{
+	m_pendingWindowMode = mode;
+	m_pendingWidth = width;
+	m_pendingHeight = height;
+	m_pendingWindowChange = true;
+}
+
+void GuiApplication::ApplyPendingWindowChanges()
+{
+	if (!m_pendingWindowChange)
+		return;
+	m_pendingWindowChange = false;
+
+	if (!m_renderer)
+		return;
+	SDL_Window *win = m_renderer->GetSDLWindow();
+	if (!win)
+		return;
+
+	int displayIdx = SDL_GetWindowDisplayIndex(win);
+	if (displayIdx < 0)
+		displayIdx = 0;
+
+	const Uint32 curFlags = SDL_GetWindowFlags(win);
+	const Graphics::WindowMode mode = m_pendingWindowMode;
+	const int w = m_pendingWidth;
+	const int h = m_pendingHeight;
+
+	// Exclusive fullscreen should minimize on focus loss; windowed and borderless should stay visible
+	SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, (mode == Graphics::WINDOW_MODE_FULLSCREEN) ? "1" : "0");
+
+	if (mode == Graphics::WINDOW_MODE_WINDOWED) {
+		SDL_SetWindowFullscreen(win, 0);
+		SDL_SetWindowBordered(win, SDL_TRUE);
+		SDL_RestoreWindow(win);
+		if (w > 0 && h > 0)
+			SDL_SetWindowSize(win, w, h);
+		SDL_SetWindowPosition(win, SDL_WINDOWPOS_CENTERED_DISPLAY(displayIdx), SDL_WINDOWPOS_CENTERED_DISPLAY(displayIdx));
+	} else if (mode == Graphics::WINDOW_MODE_BORDERLESS) {
+		// Exit exclusive fullscreen first so X11 restores desktop video mode cleanly
+		if ((curFlags & SDL_WINDOW_FULLSCREEN_DESKTOP) == SDL_WINDOW_FULLSCREEN)
+			SDL_SetWindowFullscreen(win, 0);
+		SDL_SetWindowFullscreen(win, SDL_WINDOW_FULLSCREEN_DESKTOP);
+	} else if (mode == Graphics::WINDOW_MODE_FULLSCREEN) {
+		if ((curFlags & SDL_WINDOW_FULLSCREEN_DESKTOP) == SDL_WINDOW_FULLSCREEN_DESKTOP)
+			SDL_SetWindowFullscreen(win, 0);
+		if (w > 0 && h > 0) {
+			SDL_DisplayMode desired = {};
+			desired.w = w;
+			desired.h = h;
+			SDL_DisplayMode closest = {};
+			if (SDL_GetClosestDisplayMode(displayIdx, &desired, &closest))
+				SDL_SetWindowDisplayMode(win, &closest);
+		}
+		SDL_SetWindowFullscreen(win, SDL_WINDOW_FULLSCREEN);
+	}
+
+	m_settings.windowMode = mode;
+	OnWindowResized();
+
+	if (m_input)
+		m_input->SyncMouseGrab();
+}
+
 void GuiApplication::OnWindowResized()
 {
 	// Let the renderer determine the new size of the backbuffer
 	m_renderer->OnWindowResized();
 
+	if (!m_renderTarget)
+		return;
+
 	// Check to see if we need to resize the render target (events are flushed after BeginFrame)
 	Graphics::RenderTargetDesc rtDesc = m_renderTarget->GetDesc();
 	int width = m_renderer->GetWindowWidth();
 	int height = m_renderer->GetWindowHeight();
+	if (width <= 0 || height <= 0)
+		return;
 
 	// To avoid a one-frame delay, we need to recreate the render target now, rather than next frame
 	if (width != m_renderTarget->GetDesc().width || height != m_renderTarget->GetDesc().height) {
@@ -85,6 +157,10 @@ void GuiApplication::OnWindowResized()
 		m_renderer->SetRenderTarget(m_renderTarget.get());
 		m_renderer->SetViewport({ 0, 0, width, height });
 		m_renderer->ClearScreen();
+
+		m_settings.width = width;
+		m_settings.height = height;
+		OnWindowSizeChanged(width, height);
 	}
 }
 
@@ -102,6 +178,7 @@ void GuiApplication::PollEvents()
 		if (event.type == SDL_WINDOWEVENT ) {
 			switch (event.window.event) {
 			case SDL_WINDOWEVENT_RESIZED:
+			case SDL_WINDOWEVENT_SIZE_CHANGED:
 				OnWindowResized();
 				break;
 			case SDL_WINDOWEVENT_ENTER:
@@ -124,6 +201,8 @@ void GuiApplication::PollEvents()
 			case SDL_WINDOWEVENT_FOCUS_LOST:
 				// Triggered when the window loses keyboard focus
 				//printf("GuiApplication::PollEvents() - keyboard focus lost\n");
+				if (m_input)
+					m_input->OnWindowFocusLost();
 				OnWindowKeyboardFocusChanged(false);
 				break;
 			default:
@@ -133,12 +212,21 @@ void GuiApplication::PollEvents()
 
 		m_pigui->ProcessEvent(&event);
 
+		// Track raw button state so pointer confinement during drags covers both ImGui and 3D views
+		if (m_input && (event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEBUTTONUP)) {
+			m_input->HandleRawMouseButton(event.button);
+		}
+
 		// Input system takes priority over mouse events when capturing the mouse
 		if (PiGui::WantCaptureMouse() && !m_input->IsCapturingMouse()) {
 			// don't process mouse event any further, imgui already handled it
 			switch (event.type) {
-			case SDL_MOUSEBUTTONDOWN:
 			case SDL_MOUSEBUTTONUP:
+				// Always deliver button-up if Input::Manager currently considers that button held
+				if (m_input && m_input->MouseButtonState(event.button.button))
+					break;
+				continue;
+			case SDL_MOUSEBUTTONDOWN:
 			case SDL_MOUSEWHEEL:
 			case SDL_MOUSEMOTION:
 				continue;
@@ -188,8 +276,17 @@ Graphics::Renderer *GuiApplication::StartupRenderer(IniConfig *config, bool hidd
 {
 	PROFILE_SCOPED()
 
+	const int rawMode = config->Int("StartFullscreen");
+	Graphics::WindowMode windowMode = Graphics::WINDOW_MODE_WINDOWED;
+	if (rawMode == Graphics::WINDOW_MODE_FULLSCREEN)
+		windowMode = Graphics::WINDOW_MODE_FULLSCREEN;
+	else if (rawMode == Graphics::WINDOW_MODE_BORDERLESS)
+		windowMode = Graphics::WINDOW_MODE_BORDERLESS;
+
 	// Initialize SDL
 	PROFILE_START_DESC("SDL_Init")
+	// Exclusive fullscreen should minimize on focus loss; windowed and borderless should stay visible
+	SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, (windowMode == Graphics::WINDOW_MODE_FULLSCREEN) ? "1" : "0");
 	Uint32 sdlInitFlags = SDL_INIT_VIDEO | SDL_INIT_JOYSTICK;
 	if (SDL_Init(sdlInitFlags) < 0) {
 		Error("SDL initialization failed: %s\n", SDL_GetError());
@@ -207,7 +304,7 @@ Graphics::Renderer *GuiApplication::StartupRenderer(IniConfig *config, bool hidd
 	videoSettings.rendererType = rType;
 	videoSettings.width = config->Int("ScrWidth");
 	videoSettings.height = config->Int("ScrHeight");
-	videoSettings.fullscreen = (config->Int("StartFullscreen") != 0);
+	videoSettings.windowMode = windowMode;
 	videoSettings.canBeResized = resizable;
 	videoSettings.hidden = hidden;
 	videoSettings.requestedSamples = config->Int("AntiAliasingMode");
@@ -222,6 +319,8 @@ Graphics::Renderer *GuiApplication::StartupRenderer(IniConfig *config, bool hidd
 	videoSettings.title = m_applicationTitle.c_str();
 
 	m_renderer.reset(Graphics::Init(videoSettings));
+	videoSettings.width = m_renderer->GetWindowWidth();
+	videoSettings.height = m_renderer->GetWindowHeight();
 	m_renderTarget.reset(CreateRenderTarget(videoSettings));
 
 	m_settings = videoSettings;

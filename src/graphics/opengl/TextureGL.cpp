@@ -102,6 +102,7 @@ namespace Graphics {
 			m_target = numSamples ? GL_TEXTURE_2D_MULTISAMPLE : GLTextureType(descriptor.type);
 
 			glGenTextures(1, &m_texture);
+			glActiveTexture(GL_TEXTURE0);
 			glBindTexture(m_target, m_texture);
 			CHECKERRORS();
 
@@ -303,6 +304,7 @@ namespace Graphics {
 				glTexParameterf(m_target, GL_TEXTURE_MAX_ANISOTROPY_EXT, std::min(float(m_anisoSamples), maxAniso));
 			}
 
+			glBindTexture(m_target, 0);
 			CHECKERRORS();
 		}
 

@@ -244,13 +244,16 @@ void WorldView::Draw3D()
 	m_camera->Draw();
 
 	if (m_screenshotMode) {
-		if (m_weatherEffects)
+		if (m_weatherEffects) {
+			Graphics::ScopedPerfPass pass(m_renderer, Graphics::PerfPass::WEATHER_FX);
 			m_weatherEffects->Render(m_renderer);
+		}
 
 		if (Pi::player->GetFlightState() != Ship::HYPERSPACE) {
 			m_renderer->SetProjection(matrix4x4f::OrthoFrustum(0, m_renderer->GetWindowWidth(), m_renderer->GetWindowHeight(), 0, 0, 1));
 			m_renderer->SetTransform(matrix4x4f::Identity);
 
+			Graphics::ScopedPerfPass pass(m_renderer, Graphics::PerfPass::POST_OVERLAYS);
 			BuildFrameOccluders(m_cameraContext->GetTempFrame());
 			DrawStarLensFlare();
 			DrawSupercruiseShips();
@@ -274,8 +277,10 @@ void WorldView::Draw3D()
 	if (Pi::AreSpeedLinesDisplayed())
 		m_speedLines->Render(m_renderer);
 
-	if (m_weatherEffects)
+	if (m_weatherEffects) {
+		Graphics::ScopedPerfPass pass(m_renderer, Graphics::PerfPass::WEATHER_FX);
 		m_weatherEffects->Render(m_renderer);
+	}
 
 	// Cockpit view: render active volumetric forward/landing beam cones ahead of the ship
 	if (Pi::player && !Pi::player->IsDead() && shipView && !shipView->IsExteriorView() &&
@@ -303,15 +308,18 @@ void WorldView::Draw3D()
 	m_renderer->SetProjection(matrix4x4f::OrthoFrustum(0, m_renderer->GetWindowWidth(), m_renderer->GetWindowHeight(), 0, 0, 1));
 	m_renderer->SetTransform(matrix4x4f::Identity);
 
-	// Enhanced Graphics: procedural star glare, diffraction starburst, and optical lens flare
-	BuildFrameOccluders(m_cameraContext->GetTempFrame());
-	DrawStarLensFlare();
+	{
+		Graphics::ScopedPerfPass pass(m_renderer, Graphics::PerfPass::POST_OVERLAYS);
+		// Enhanced Graphics: procedural star glare, diffraction starburst, and optical lens flare
+		BuildFrameOccluders(m_cameraContext->GetTempFrame());
+		DrawStarLensFlare();
 
-	// Supercruise ships appear as radiant points of light across the system
-	DrawSupercruiseShips();
+		// Supercruise ships appear as radiant points of light across the system
+		DrawSupercruiseShips();
 
-	// Screen-space projection unwrap/flatten, exposure blowout, and bloom on the physical scene & dust lines only
-	ApplyHyperspaceWarpPostProcess();
+		// Screen-space projection unwrap/flatten, exposure blowout, and bloom on the physical scene & dust lines only
+		ApplyHyperspaceWarpPostProcess();
+	}
 
 	// Artificial 3D/HUD lines drawn after post-process so they stay crisp until the screen goes fully white
 	if (Pi::AreHudTrailsDisplayed()) {
@@ -328,11 +336,14 @@ void WorldView::Draw3D()
 		m_renderer->SetTransform(matrix4x4f::Identity);
 	}
 
-	// Supercruise 3D HUD overlays (orbital path lines & body exclusion zone rings)
-	DrawSupercruiseOverlays();
+	{
+		Graphics::ScopedPerfPass pass(m_renderer, Graphics::PerfPass::POST_OVERLAYS);
+		// Supercruise 3D HUD overlays (orbital path lines & body exclusion zone rings)
+		DrawSupercruiseOverlays();
 
-	// Active planetary surface scan 3D coverage grid sphere
-	DrawSurfaceScanOverlay();
+		// Active planetary surface scan 3D coverage grid sphere
+		DrawSurfaceScanOverlay();
+	}
 
 	m_cameraContext->EndFrame();
 
@@ -1657,16 +1668,18 @@ void WorldView::DrawSupercruiseOverlays()
 		}
 	};
 
+	const StarSystem *curSys = m_game->GetSpace()->GetStarSystem().Get();
+
 	for (Body *b : m_game->GetSpace()->GetBodies()) {
 		if (!b)
 			continue;
 
-		// 1. Orbital trajectory lines for planets and orbital stations
+		// 1. Orbital trajectory lines for planets and orbital stations (gated by per-body discovery)
 		const bool isTerrain = b->IsType(ObjectType::TERRAINBODY);
 		const bool isOrbStation = b->IsType(ObjectType::SPACESTATION) && !static_cast<SpaceStation *>(b)->IsGroundStation();
 		if (isTerrain || isOrbStation) {
 			const SystemBody *sb = b->GetSystemBody();
-			if (sb && sb->GetOrbit().GetSemiMajorAxis() > 0.0) {
+			if (sb && sb->GetOrbit().GetSemiMajorAxis() > 0.0 && (!curSys || curSys->IsBodyDiscovered(sb))) {
 				Frame *bFrame = Frame::GetFrame(b->GetFrame());
 				Frame *orbFrame = bFrame ? Frame::GetFrame(bFrame->GetNonRotFrame()) : nullptr;
 				Frame *parentFrame = orbFrame ? Frame::GetFrame(orbFrame->GetParent()) : nullptr;
@@ -2072,8 +2085,8 @@ void WorldView::UpdateScreenshotMode()
 				m_ssOrbitYaw -= double(m[0]) * sens;
 				m_ssOrbitPitch = Clamp(m_ssOrbitPitch + double(m[1]) * sens, -1.45, 1.45);
 			} else {
-				m_ssFreeYaw -= double(m[0]) * sens;
-				m_ssFreePitch = Clamp(m_ssFreePitch - double(m[1]) * sens, -1.535, 1.535);
+				m_ssFreeYaw += double(m[0]) * sens;
+				m_ssFreePitch = Clamp(m_ssFreePitch + double(m[1]) * sens, -1.535, 1.535);
 			}
 		}
 

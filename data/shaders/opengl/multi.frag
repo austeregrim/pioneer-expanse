@@ -39,6 +39,8 @@ in vec3 localPos;
 uniform vec4 lightIntensity;
 uniform vec4 heatingNormal;
 uniform float enhancedGraphics;
+uniform float sceneExposure;
+uniform float starWhiteBalance;
 uniform vec4 stationCycle;
 uniform vec4 stationAxis;
 
@@ -271,8 +273,19 @@ void main(void)
 			if (NdotL <= 0.0 || intensity[i] <= 0.0)
 				continue;
 
-			vec3 lightDiff = toLinear(clamp(uLight[i].diffuse.rgb, 0.0, 1.0));
-			vec3 lightSpec = toLinear(clamp(uLight[i].specular.rgb, 0.0, 1.0));
+			vec3 lightDiffSRGB = clamp(uLight[i].diffuse.rgb, 0.0, 1.0);
+			vec3 lightSpecSRGB = clamp(uLight[i].specular.rgb, 0.0, 1.0);
+			if (starWhiteBalance >= 0.5) {
+				float lMax = max(max(lightDiffSRGB.r, lightDiffSRGB.g), lightDiffSRGB.b);
+				float lMin = min(min(lightDiffSRGB.r, lightDiffSRGB.g), lightDiffSRGB.b);
+				float lSat = (lMax > 0.001) ? (lMax - lMin) / lMax : 0.0;
+				float lLum = dot(lightDiffSRGB, vec3(0.2126, 0.7152, 0.0722));
+				float wbStrength = smoothstep(0.20, 0.78, lSat) * 0.50;
+				lightDiffSRGB = mix(lightDiffSRGB, vec3(max(lLum, 0.26)), wbStrength);
+				lightSpecSRGB = mix(lightSpecSRGB, vec3(max(lLum, 0.26)), wbStrength * 0.85);
+			}
+			vec3 lightDiff = toLinear(lightDiffSRGB);
+			vec3 lightSpec = toLinear(lightSpecSRGB);
 			vec3 radiance = lightDiff * intensity[i] * 2.55;
 
 			float NDF = DistributionGGX(N, H, roughness);
@@ -330,7 +343,7 @@ void main(void)
 #endif
 
 		// Tone-map lit hull cleanly, then layer vivid incandescent station/ship emissive lights on top
-		vec3 litSRGB = toSRGB(ACESFilm(ambientTerm + Lo));
+		vec3 litSRGB = toSRGB(ACESFilm((ambientTerm + Lo) * max(sceneExposure, 0.01)));
 		float emLum = dot(surface.emissive, vec3(0.2126, 0.7152, 0.0722));
 		if (emLum > 0.015) {
 			vec3 baseEmDir = surface.emissive / emLum;

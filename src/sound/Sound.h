@@ -58,6 +58,7 @@ namespace Sound {
 	void DestroyAllEventsExceptMusic();
 	void Pause(int on);
 	void PlaySfx(const char *fx, const float volume_left, const float volume_right, const Op op);
+	void PlaySfxFiltered(const char *fx, const float volume_left, const float volume_right, const Op op, float pitch = 1.0f, float lowPassGainHF = 1.0f);
 	inline static void PlaySfx(const char *fx) { PlaySfx(fx, 1.0f, 1.0f, 0); }
 	void CalculateStereo(const Body *b, float vol, float *volLeftOut, float *volRightOut);
 	void BodyMakeNoise(const Body *b, const char *fx, float vol);

@@ -106,6 +106,7 @@ public:
 		void HandleRequests();
 
 		void OnWindowKeyboardFocusChanged(bool newFocus) override;
+		void OnWindowSizeChanged(int width, int height) override;
 
 	private:
 		// msgs/requests that can be posted which the game processes at the end of a game loop in HandleRequests

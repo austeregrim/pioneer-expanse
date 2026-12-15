@@ -37,6 +37,7 @@ namespace Sound {
 		void Pause(int on) override;
 
 		eventid Play(std::string_view key, const float volume_left, const float volume_right, const Op op) override;
+		eventid PlayFiltered(std::string_view key, const float volume_left, const float volume_right, const Op op, float pitch, float lowPassGainHF) override;
 		void BodyMakeNoise(const Body *b, std::string_view key, float vol) override;
 
 		void SetMasterVolume(float vol) override;
@@ -110,6 +111,7 @@ namespace Sound {
 		bool m_paused = false;
 		bool m_efxSupported = false;
 		ALuint m_vacuumFilter = 0;
+		ALuint m_lowPassFilters[3] = { 0, 0, 0 };
 		float m_lastVacuumGain = -1.F;
 		float m_lastVacuumGainHF = -1.F;
 #ifdef AL_EFX_H

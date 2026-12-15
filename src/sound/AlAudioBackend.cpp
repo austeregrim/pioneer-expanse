@@ -79,6 +79,20 @@ Sound::AlAudioBackend::AlAudioBackend()
 				m_alFilterf(m_vacuumFilter, AL_LOWPASS_GAINHF, 1.0f);
 				if (alGetError() == AL_NO_ERROR) {
 					m_efxSupported = true;
+					static constexpr float s_lpGains[3] = { 0.55f, 0.24f, 0.12f };
+					for (int i = 0; i < 3; ++i) {
+						alGetError();
+						m_alGenFilters(1, &m_lowPassFilters[i]);
+						if (alGetError() == AL_NO_ERROR && m_lowPassFilters[i] != 0) {
+							m_alFilteri(m_lowPassFilters[i], AL_FILTER_TYPE, AL_FILTER_LOWPASS);
+							m_alFilterf(m_lowPassFilters[i], AL_LOWPASS_GAIN, 1.0f);
+							m_alFilterf(m_lowPassFilters[i], AL_LOWPASS_GAINHF, s_lpGains[i]);
+							if (alGetError() != AL_NO_ERROR) {
+								m_alDeleteFilters(1, &m_lowPassFilters[i]);
+								m_lowPassFilters[i] = 0;
+							}
+						}
+					}
 				} else {
 					m_alDeleteFilters(1, &m_vacuumFilter);
 					m_vacuumFilter = 0;
@@ -98,6 +112,14 @@ Sound::AlAudioBackend::~AlAudioBackend()
 	if (m_vacuumFilter != 0 && m_alDeleteFilters) {
 		m_alDeleteFilters(1, &m_vacuumFilter);
 		m_vacuumFilter = 0;
+	}
+	if (m_alDeleteFilters) {
+		for (int i = 0; i < 3; ++i) {
+			if (m_lowPassFilters[i] != 0) {
+				m_alDeleteFilters(1, &m_lowPassFilters[i]);
+				m_lowPassFilters[i] = 0;
+			}
+		}
 	}
 #endif
 	alcDestroyContext(m_context);
@@ -198,6 +220,38 @@ Sound::AudioBackend::eventid Sound::AlAudioBackend::Play(std::string_view key, c
 	it->second.SetGain(volume_left * mixVol, volume_right * mixVol);
 	if (!m_paused) {
 		CHECK_OPENAL_ERROR(alSourcePlay, it->second.GetSource());
+	}
+	return it->first;
+}
+
+Sound::AudioBackend::eventid Sound::AlAudioBackend::PlayFiltered(std::string_view key, const float volume_left, const float volume_right, const Op op, float pitch, float lowPassGainHF)
+{
+	const std::string key_str(key);
+	auto sample_it = m_samples.find(key_str);
+	if (sample_it == m_samples.end()) {
+		Output("Could not find %s in samples", key_str.c_str());
+		return 0;
+	}
+	auto it = m_events.emplace(++m_next_event_id, sample_it->second).first;
+	const float mixVol = (op & OP_VOICE) ? 1.0f : m_sfxVolume;
+	it->second.SetOp(op);
+	it->second.SetGain(volume_left * mixVol, volume_right * mixVol);
+	const ALuint src = it->second.GetSource();
+	CHECK_OPENAL_ERROR(alSourcef, src, AL_PITCH, Clamp(pitch, 0.5f, 2.0f));
+#ifdef AL_EFX_H
+	if (m_efxSupported && lowPassGainHF < 0.95f) {
+		const ALuint filter = (lowPassGainHF <= 0.18f)
+			? m_lowPassFilters[2]
+			: ((lowPassGainHF <= 0.38f) ? m_lowPassFilters[1] : m_lowPassFilters[0]);
+		if (filter != 0) {
+			alSourcei(src, AL_DIRECT_FILTER, ALint(filter));
+		}
+	}
+#else
+	(void)lowPassGainHF;
+#endif
+	if (!m_paused) {
+		CHECK_OPENAL_ERROR(alSourcePlay, src);
 	}
 	return it->first;
 }

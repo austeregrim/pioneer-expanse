@@ -29,6 +29,9 @@ in vec3 normal;
 uniform vec4 lightIntensity;
 uniform vec4 rockLightScale;
 uniform float enhancedGraphics;
+uniform float sceneExposure;
+uniform float starWhiteBalance;
+uniform vec4 surfaceEnv; // rgb = linear planetary sky+ground bounce, w > 0.5 = planetary surface mode
 
 out vec4 frag_color;
 
@@ -147,10 +150,13 @@ void main(void)
 		vec3 ambientLinear = toLinear(clamp(scene.ambient.xyz, 0.0, 1.0));
 		float specLum = dot(surface.specular, vec3(0.2126, 0.7152, 0.0722));
 
+		float isSurface = step(0.5, surfaceEnv.w);
 		float shininessNorm = clamp(log2(max(surface.shininess, 2.0)) / 7.5, 0.0, 1.0);
 		float metallic = smoothstep(0.26, 0.78, specLum) * 0.78;
+		metallic = mix(metallic, 0.0, isSurface * (1.0 - iceFactor));
 		metallic = mix(metallic, 0.06 * crystalGloss, iceFactor);
 		float baseRoughness = clamp(1.0 - mix(shininessNorm * 0.58, clamp(specLum * 1.05, 0.0, 1.0), 0.55), 0.16, 0.86);
+		baseRoughness = mix(baseRoughness, clamp(0.86 - shininessNorm * 0.12, 0.80, 0.92), isSurface * (1.0 - iceFactor));
 		float iceRough = mix(0.64, 0.08, crystalGloss);
 		baseRoughness = mix(baseRoughness, iceRough, iceFactor);
 
@@ -159,13 +165,14 @@ void main(void)
 		mat3 invViewRot = mat3(uViewMatrixInverse);
 		vec3 worldN = normalize(invViewRot * N);
 		float microGrain = fract(sin(dot(floor(worldN * 48.0), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
-		float roughness = clamp(baseRoughness + (microGrain - 0.5) * 0.05 * (0.35 + metallic), mix(0.14, 0.06, iceFactor), 0.90);
+		float roughness = clamp(baseRoughness + (microGrain - 0.5) * 0.05 * (0.35 + metallic), mix(0.14, 0.06, iceFactor), 0.92);
 
 		float NdotV = max(dot(N, V), 0.001);
 		vec3 F0 = mix(vec3(0.045), mix(albedo, specLinear, 0.45), metallic);
+		F0 = mix(F0, vec3(0.035), isSurface * (1.0 - iceFactor));
 		vec3 iceF0 = mix(vec3(0.045), vec3(0.14, 0.17, 0.21), crystalGloss);
 		F0 = mix(F0, iceF0, iceFactor);
-		float specBoost = mix(2.35, mix(1.15, 4.6, crystalGloss), iceFactor);
+		float specBoost = mix(mix(2.35, 0.95, isSurface), mix(1.15, mix(4.6, 3.8, isSurface), crystalGloss), iceFactor);
 		vec3 Lo = vec3(0.0);
 
 		for (int i = 0; i < NUM_LIGHTS; ++i) {
@@ -175,7 +182,16 @@ void main(void)
 			if (NdotL <= 0.0 || intensity[i] <= 0.0)
 				continue;
 
-			vec3 lightDiff = toLinear(clamp(uLight[i].diffuse.rgb, 0.0, 1.0));
+			vec3 lightDiffSRGB = clamp(uLight[i].diffuse.rgb, 0.0, 1.0);
+			if (isSurface > 0.5) {
+				float lMax = max(max(lightDiffSRGB.r, lightDiffSRGB.g), lightDiffSRGB.b);
+				float lMin = min(min(lightDiffSRGB.r, lightDiffSRGB.g), lightDiffSRGB.b);
+				float lSat = (lMax > 0.001) ? (lMax - lMin) / lMax : 0.0;
+				float lLum = dot(lightDiffSRGB, vec3(0.2126, 0.7152, 0.0722));
+				float wbStrength = smoothstep(0.20, 0.78, lSat) * 0.55 * clamp(starWhiteBalance, 0.0, 1.0);
+				lightDiffSRGB = mix(lightDiffSRGB, vec3(max(lLum, 0.26)), wbStrength);
+			}
+			vec3 lightDiff = toLinear(lightDiffSRGB);
 			vec3 lightSpec = toLinear(clamp(uLight[i].specular.rgb, 0.0, 1.0));
 			vec3 radiance = lightDiff * intensity[i] * 2.55;
 
@@ -188,6 +204,10 @@ void main(void)
 
 			Lo += (kD * albedo / PBR_PI) * radiance * NdotL;
 			Lo += specBRDF * lightSpec * intensity[i] * specBoost * NdotL;
+			if (isSurface > 0.5 && iceFactor > 0.05) {
+				float faceGlint = pow(max(dot(N, H), 0.0), 96.0) * 1.45 * crystalGloss * iceFactor * isSurface;
+				Lo += lightSpec * intensity[i] * faceGlint * NdotL;
+			}
 		}
 
 		vec3 R = reflect(-V, N);
@@ -195,24 +215,37 @@ void main(void)
 
 		vec3 primaryL = normalize(uLight[0].position.xyz);
 		vec3 primaryCol = toLinear(clamp(uLight[0].specular.rgb, 0.0, 1.0));
-		vec3 envColor = SampleSpaceEnvironment(worldR, R, primaryL, primaryCol, intensity[0], ambientLinear, roughness);
+		vec3 envColor = (isSurface > 0.5)
+			? max(surfaceEnv.rgb, vec3(0.0))
+			: SampleSpaceEnvironment(worldR, R, primaryL, primaryCol, intensity[0], ambientLinear, roughness);
 
 		vec3 F_ibl = FresnelSchlickRoughness(NdotV, F0, roughness);
 		vec3 kD_ibl = (vec3(1.0) - F_ibl) * (1.0 - metallic * 0.75);
 
-		vec3 iblDiffuse = kD_ibl * albedo * (ambientLinear * 1.45 + vec3(0.018, 0.022, 0.032));
-		float iblSpecBoost = mix(mix(1.25, 0.28, roughness), mix(2.8, 0.32, roughness), iceFactor);
+		vec3 surfBounce = max(surfaceEnv.rgb, vec3(0.0));
+		vec3 iblDiffuse = (isSurface > 0.5)
+			? (kD_ibl * albedo * (ambientLinear * 0.45 + surfBounce))
+			: (kD_ibl * albedo * (ambientLinear * 1.45 + vec3(0.018, 0.022, 0.032)));
+		float iblSpecBoost = (isSurface > 0.5)
+			? mix(0.24, mix(1.45, 0.28, roughness), iceFactor)
+			: mix(mix(1.25, 0.28, roughness), mix(2.8, 0.32, roughness), iceFactor);
 		vec3 iblSpecular = envColor * F_ibl * iblSpecBoost;
-		vec3 iceRim = vec3(0.14, 0.24, 0.36) * pow(1.0 - NdotV, 3.2) * crystalGloss * iceFactor * clamp(intensity[0], 0.15, 1.5);
+		vec3 iceRimCol = (isSurface > 0.5)
+			? ((surfBounce * 1.4 + primaryCol * intensity[0] * 0.22) * vec3(0.88, 0.96, 1.05))
+			: (vec3(0.14, 0.24, 0.36) * clamp(intensity[0], 0.15, 1.5));
+		vec3 iceRim = iceRimCol * pow(1.0 - NdotV, 3.2) * crystalGloss * iceFactor;
 		vec3 ambientTerm = (iblDiffuse + iblSpecular + iceRim) * surface.ambientOcclusion;
 
 		Lo += EvalShipSpotLights(eyePos, N, V, albedo, roughness, 0.0);
 
-		vec3 litSRGB = toSRGB(ACESFilm(ambientTerm + Lo));
+		vec3 litSRGB = toSRGB(ACESFilm((ambientTerm + Lo) * max(sceneExposure, 0.01)));
 		final_color = clamp(litSRGB + surface.emissive * 0.85, 0.0, 1.0);
 	} else {
 		surface.specular *= mix(1.0, crystalGloss, iceFactor);
-		vec3 diffuse = scene.ambient.xyz * surface.color.xyz;
+		vec3 ambColor = (surfaceEnv.w > 0.5)
+			? max(scene.ambient.xyz, toSRGB(max(surfaceEnv.rgb, vec3(0.0))) * 0.65)
+			: scene.ambient.xyz;
+		vec3 diffuse = ambColor * surface.color.xyz;
 		vec3 specular = vec3(0.0);
 
 		for (int i = 0; i < NUM_LIGHTS; ++i) {

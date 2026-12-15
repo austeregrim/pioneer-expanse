@@ -37,6 +37,9 @@ public:
 
 	const Graphics::Settings &GetGraphicsSettings() { return m_settings; }
 
+	// Schedule a window mode / resolution change to be applied at the start of the next frame
+	void RequestWindowMode(Graphics::WindowMode mode, int width, int height);
+
 protected:
 
 	// Call this from your OnStartup() method
@@ -82,9 +85,13 @@ protected:
 	// newFocus: true - window has keyboard focus, false - window does not have keyboard focus
 	virtual void OnWindowKeyboardFocusChanged(bool newFocus) {}
 
+	// Override to handle the drawable window dimensions changing
+	virtual void OnWindowSizeChanged(int width, int height) {}
+
 private:
 	Graphics::RenderTarget *CreateRenderTarget(const Graphics::Settings &settings);
 	void OnWindowResized();
+	void ApplyPendingWindowChanges();
 
 	RefCountedPtr<PiGui::Instance> m_pigui;
 	std::unique_ptr<Input::Manager> m_input;
@@ -94,4 +101,9 @@ private:
 	std::unique_ptr<Graphics::Renderer> m_renderer;
 	std::unique_ptr<Graphics::RenderTarget> m_renderTarget;
 	Graphics::Settings m_settings;
+
+	bool m_pendingWindowChange = false;
+	Graphics::WindowMode m_pendingWindowMode = Graphics::WINDOW_MODE_WINDOWED;
+	int m_pendingWidth = 0;
+	int m_pendingHeight = 0;
 };

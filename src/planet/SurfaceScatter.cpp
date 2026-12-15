@@ -10,7 +10,6 @@
 #include "MathUtil.h"
 #include "Pi.h"
 #include "Planet.h"
-#include "Player.h"
 #include "Random.h"
 #include "Space.h"
 #include "SpaceStation.h"
@@ -29,8 +28,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace {
+
+constexpr double EMBED_FRAC = 0.20;
+constexpr int MAX_HULL_VERTS = 48;
 
 inline uint64_t SplitMix64(uint64_t x)
 {
@@ -65,6 +68,17 @@ inline double Smoothstep(double edge0, double edge1, double x)
 	return t * t * (3.0 - 2.0 * t);
 }
 
+inline double SmoothMin(double a, double b, double k)
+{
+	const double h = Clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+	return MathUtil::mix(b, a, h) - k * h * (1.0 - h);
+}
+
+inline float SrgbToLinear(float c)
+{
+	return (c <= 0.04045f) ? (c / 12.92f) : std::pow((c + 0.055f) / 1.055f, 2.4f);
+}
+
 struct CellOffset {
 	int64_t dx;
 	int64_t dz;
@@ -92,9 +106,258 @@ const std::vector<CellOffset> &GetSortedCellOffsets(int range)
 	return s_cache.emplace(range, std::move(offsets)).first->second;
 }
 
-struct IcoTri {
-	int a, b, c;
+struct PolyFace {
+	std::vector<vector3d> pts;
+	vector3d normal;
 };
+
+std::vector<PolyFace> BuildCubePolyhedron(double halfExtent)
+{
+	const double h = halfExtent;
+	return {
+		{ { { h, -h, h }, { h, -h, -h }, { h, h, -h }, { h, h, h } }, { 1, 0, 0 } },
+		{ { { -h, -h, -h }, { -h, -h, h }, { -h, h, h }, { -h, h, -h } }, { -1, 0, 0 } },
+		{ { { -h, h, h }, { h, h, h }, { h, h, -h }, { -h, h, -h } }, { 0, 1, 0 } },
+		{ { { -h, -h, -h }, { h, -h, -h }, { h, -h, h }, { -h, -h, h } }, { 0, -1, 0 } },
+		{ { { -h, -h, h }, { h, -h, h }, { h, h, h }, { -h, h, h } }, { 0, 0, 1 } },
+		{ { { h, -h, -h }, { -h, -h, -h }, { -h, h, -h }, { h, h, -h } }, { 0, 0, -1 } },
+	};
+}
+
+void ClipPolyhedronByPlane(std::vector<PolyFace> &faces, const vector3d &planeN, double planeD)
+{
+	constexpr double kEps = 1e-6;
+	std::vector<vector3d> capPts;
+	std::vector<PolyFace> nextFaces;
+	nextFaces.reserve(faces.size() + 1);
+
+	auto addCapPt = [&](const vector3d &pt) {
+		for (const vector3d &q : capPts) {
+			if ((pt - q).LengthSqr() < 1e-10)
+				return;
+		}
+		capPts.push_back(pt);
+	};
+
+	for (const PolyFace &f : faces) {
+		const size_t n = f.pts.size();
+		if (n < 3)
+			continue;
+
+		std::vector<double> dist(n);
+		for (size_t i = 0; i < n; ++i)
+			dist[i] = f.pts[i].Dot(planeN) - planeD;
+
+		std::vector<vector3d> out;
+		out.reserve(n + 2);
+		for (size_t i = 0; i < n; ++i) {
+			const size_t j = (i + 1 < n) ? (i + 1) : 0;
+			const vector3d &a = f.pts[i];
+			const vector3d &b = f.pts[j];
+			const double da = dist[i];
+			const double db = dist[j];
+			const bool aIn = (da <= kEps);
+			const bool bIn = (db <= kEps);
+
+			if (aIn) {
+				out.push_back(a);
+				if (std::abs(da) <= kEps)
+					addCapPt(a);
+			}
+			if (aIn != bIn) {
+				const double denom = da - db;
+				const double t = (std::abs(denom) > 1e-12) ? Clamp(da / denom, 0.0, 1.0) : 0.5;
+				const vector3d inter = a + (b - a) * t;
+				out.push_back(inter);
+				addCapPt(inter);
+			}
+		}
+
+		// Deduplicate adjacent tiny edges
+		std::vector<vector3d> cleaned;
+		cleaned.reserve(out.size());
+		for (const vector3d &pt : out) {
+			if (cleaned.empty() || (pt - cleaned.back()).LengthSqr() >= 1e-10)
+				cleaned.push_back(pt);
+		}
+		if (cleaned.size() >= 2 && (cleaned.front() - cleaned.back()).LengthSqr() < 1e-10)
+			cleaned.pop_back();
+
+		if (cleaned.size() >= 3)
+			nextFaces.push_back({ std::move(cleaned), f.normal });
+	}
+
+	if (capPts.size() >= 3) {
+		vector3d centroid(0.0);
+		for (const vector3d &pt : capPts)
+			centroid += pt;
+		centroid *= (1.0 / double(capPts.size()));
+
+		const vector3d ref = (std::abs(planeN.y) < 0.90) ? vector3d(0.0, 1.0, 0.0) : vector3d(1.0, 0.0, 0.0);
+		const vector3d uAxis = ref.Cross(planeN).Normalized();
+		const vector3d vAxis = planeN.Cross(uAxis).Normalized();
+
+		std::sort(capPts.begin(), capPts.end(), [&](const vector3d &a, const vector3d &b) {
+			const vector3d da = a - centroid;
+			const vector3d db = b - centroid;
+			const double angA = std::atan2(da.Dot(vAxis), da.Dot(uAxis));
+			const double angB = std::atan2(db.Dot(vAxis), db.Dot(uAxis));
+			return angA < angB;
+		});
+
+		nextFaces.push_back({ std::move(capPts), planeN });
+	}
+
+	faces.swap(nextFaces);
+}
+
+template <typename ColorFn>
+std::unique_ptr<Graphics::MeshObject> EmitClippedPolyhedronMesh(
+	Graphics::Renderer *r,
+	std::vector<PolyFace> &faces,
+	const vector3f &axisScale,
+	const vector3d &noiseOff,
+	double centerWarpAmp,
+	float uvScale,
+	bool withTangents,
+	ColorFn &&colorFn,
+	std::vector<vector3f> &outShadowHull)
+{
+	outShadowHull.clear();
+
+	for (PolyFace &f : faces) {
+		for (vector3d &pt : f.pts) {
+			pt.x *= double(axisScale.x);
+			pt.y *= double(axisScale.y);
+			pt.z *= double(axisScale.z);
+			if (outShadowHull.size() < size_t(MAX_HULL_VERTS)) {
+				const vector3f pf(float(pt.x), float(pt.y), float(pt.z));
+				bool dup = false;
+				for (const vector3f &q : outShadowHull) {
+					if ((pf - q).LengthSqr() < 1e-4f) {
+						dup = true;
+						break;
+					}
+				}
+				if (!dup)
+					outShadowHull.push_back(pf);
+			}
+		}
+		if (f.pts.size() >= 3) {
+			f.normal = (f.pts[1] - f.pts[0]).Cross(f.pts[2] - f.pts[0]).NormalizedSafe();
+		}
+	}
+
+	const Graphics::AttributeSet attribs = withTangents
+		? (Graphics::ATTRIB_POSITION | Graphics::ATTRIB_NORMAL | Graphics::ATTRIB_DIFFUSE | Graphics::ATTRIB_UV0 | Graphics::ATTRIB_TANGENT)
+		: (Graphics::ATTRIB_POSITION | Graphics::ATTRIB_NORMAL | Graphics::ATTRIB_DIFFUSE);
+	Graphics::VertexArray va(attribs);
+
+	auto projectTriUV = [uvScale](const vector3f &v, int domAxis) -> vector2f {
+		if (domAxis == 0)
+			return vector2f(v.z, v.y) * uvScale;
+		if (domAxis == 1)
+			return vector2f(v.x, v.z) * uvScale;
+		return vector2f(v.x, v.y) * uvScale;
+	};
+
+	std::vector<uint16_t> indices;
+	indices.reserve(faces.size() * 18);
+
+	for (const PolyFace &f : faces) {
+		const size_t n = f.pts.size();
+		if (n < 3)
+			continue;
+
+		const vector3f faceN(float(f.normal.x), float(f.normal.y), float(f.normal.z));
+		const float ax = std::abs(faceN.x), ay = std::abs(faceN.y), az = std::abs(faceN.z);
+		int domAxis = 2;
+		vector3f tAxis(1.0f, 0.0f, 0.0f);
+		if (ax >= ay && ax >= az) {
+			domAxis = 0;
+			tAxis = vector3f(0.0f, 0.0f, 1.0f);
+		} else if (ay >= ax && ay >= az) {
+			domAxis = 1;
+			tAxis = vector3f(1.0f, 0.0f, 0.0f);
+		}
+
+		vector3d center(0.0);
+		for (const vector3d &pt : f.pts)
+			center += pt;
+		center *= (1.0 / double(n));
+		if (centerWarpAmp > 0.0) {
+			center += f.normal * (centerWarpAmp * noise(center * 3.5 + noiseOff));
+		}
+		const vector3f cPos(float(center.x), float(center.y), float(center.z));
+
+		for (size_t i = 0; i < n; ++i) {
+			const size_t j = (i + 1 < n) ? (i + 1) : 0;
+			const vector3f p0(float(f.pts[i].x), float(f.pts[i].y), float(f.pts[i].z));
+			const vector3f p1(float(f.pts[j].x), float(f.pts[j].y), float(f.pts[j].z));
+			vector3f triN = (p0 - cPos).Cross(p1 - cPos).NormalizedSafe();
+			if (triN.LengthSqr() < 0.01f)
+				triN = faceN;
+
+			const vector3f triVerts[3] = { cPos, p0, p1 };
+			for (int k = 0; k < 3; ++k) {
+				const vector3f &vp = triVerts[k];
+				const Color vc = colorFn(vp, triN);
+				const uint16_t mapped = uint16_t(va.GetNumVerts());
+				if (withTangents) {
+					vector3f tang = (tAxis - triN * triN.Dot(tAxis)).NormalizedSafe();
+					if (tang.LengthSqr() < 0.01f)
+						tang = vector3f(0.0f, 1.0f, 0.0f);
+					va.Add(vp, vc, triN, projectTriUV(vp, domAxis), tang);
+				} else {
+					va.Add(vp, vc, triN);
+				}
+				indices.push_back(mapped);
+			}
+		}
+	}
+
+	Graphics::IndexBuffer *idxBuf = r->CreateIndexBuffer(Uint32(indices.size()), Graphics::BUFFER_USAGE_STATIC, Graphics::INDEX_BUFFER_16BIT);
+	Uint16 *idxPtr = idxBuf->Map16(Graphics::BUFFER_MAP_WRITE);
+	std::copy(indices.begin(), indices.end(), idxPtr);
+	idxBuf->Unmap();
+
+	return std::unique_ptr<Graphics::MeshObject>(r->CreateMeshObjectFromArray(&va, idxBuf));
+}
+
+inline float Cross2D(const vector2f &o, const vector2f &a, const vector2f &b)
+{
+	return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+}
+
+// Andrew's monotone chain 2D convex hull on stack-allocated arrays (zero heap allocations)
+int BuildConvexHull2D(vector2f *pts, int n, vector2f *outHull)
+{
+	if (n <= 0)
+		return 0;
+	if (n <= 2) {
+		for (int i = 0; i < n; ++i)
+			outHull[i] = pts[i];
+		return n;
+	}
+
+	std::sort(pts, pts + n, [](const vector2f &a, const vector2f &b) {
+		return (a.x < b.x) || (a.x == b.x && a.y < b.y);
+	});
+
+	int k = 0;
+	for (int i = 0; i < n; ++i) {
+		while (k >= 2 && Cross2D(outHull[k - 2], outHull[k - 1], pts[i]) <= 1e-6f)
+			--k;
+		outHull[k++] = pts[i];
+	}
+	const int t = k + 1;
+	for (int i = n - 2; i >= 0; --i) {
+		while (k >= t && Cross2D(outHull[k - 2], outHull[k - 1], pts[i]) <= 1e-6f)
+			--k;
+		outHull[k++] = pts[i];
+	}
+	return k - 1;
+}
 
 } // namespace
 
@@ -115,6 +378,11 @@ SurfaceScatter::SurfaceScatter(Planet *planet) :
 	m_hasLava(false),
 	m_icyness(0.0),
 	m_volcanicity(0.0),
+	m_iceSupport(0.0),
+	m_iceWorldBias(0.0),
+	m_hasAtmosphere(false),
+	m_atmosDensity(0.0),
+	m_atmosColor(160, 185, 220, 255),
 	m_dustColor(168, 152, 136, 255),
 	m_shadowVerts(Graphics::ATTRIB_POSITION | Graphics::ATTRIB_DIFFUSE)
 {
@@ -128,6 +396,25 @@ SurfaceScatter::SurfaceScatter(Planet *planet) :
 		m_volcanicity = Clamp(sbody->GetVolcanicity(), 0.0, 1.0);
 		m_hasLava = (m_volcanicity > 0.70);
 		m_dustColor = sbody->CalcSurfaceDustColor();
+
+		// Match GeoSphere.cpp:659-672 iceSupport & iceWorldBias logic
+		const double avgTemp = double(sbody->GetAverageTemp());
+		const char *colorName = m_planet->GetColorFractalName();
+		const char *safeColorName = colorName ? colorName : "";
+		const bool isStarOrBH = sbody->IsBlackHole() ||
+			sbody->GetSuperType() == SystemBody::SUPERTYPE_STAR ||
+			sbody->GetType() == SystemBody::TYPE_BROWN_DWARF;
+		const bool isIceFractal = !isStarOrBH && (std::strcmp(safeColorName, "Ice") == 0);
+		const bool isIcyDwarf = !isStarOrBH && (std::strcmp(safeColorName, "DwarfPlanet") == 0) && (m_icyness > 0.45);
+		m_iceSupport = (isIceFractal || isIcyDwarf)
+			? 1.0
+			: (isStarOrBH ? 0.0 : Clamp(m_icyness / 0.03, 0.0, 1.0) * Clamp((350.0 - avgTemp) / 40.0, 0.0, 1.0));
+		m_iceWorldBias = (isIceFractal || isIcyDwarf)
+			? Clamp(0.65 + 0.35 * m_icyness, 0.65, 1.0)
+			: Clamp((m_icyness - 0.45) / 0.50, 0.0, 1.0) * Clamp((265.0 - avgTemp) / 45.0, 0.0, 1.0);
+
+		sbody->GetAtmosphereFlavor(&m_atmosColor, &m_atmosDensity);
+		m_hasAtmosphere = (m_atmosDensity > 0.005);
 	}
 }
 
@@ -135,7 +422,7 @@ SurfaceScatter::~SurfaceScatter() = default;
 
 void SurfaceScatter::InitGraphics(Graphics::Renderer *r, int quality, bool enhanced)
 {
-	const int subdivs = (quality <= 1) ? 0 : (quality >= 4 ? 2 : 1);
+	const int subdivs = (quality <= 1) ? 1 : 2;
 	const bool useNormalMap = (quality >= 2) && enhanced;
 
 	Graphics::MaterialDescriptor rockDesc;
@@ -148,8 +435,10 @@ void SurfaceScatter::InitGraphics(Graphics::Renderer *r, int quality, bool enhan
 
 	Graphics::RenderStateDesc rockRsd;
 	for (int i = 0; i < NUM_VARIANTS; ++i) {
-		m_rockMeshes[i] = BuildRockMesh(r, m_baseSeed + uint32_t(i) * 4999U + 271U, i, subdivs, useNormalMap);
+		m_rockMeshes[i] = BuildRockMesh(r, m_baseSeed + uint32_t(i) * 4999U + 271U, i, subdivs, useNormalMap, m_rockShadowHulls[i]);
+		m_iceMeshes[i] = BuildIceMesh(r, m_baseSeed + uint32_t(i) * 7919U + 613U, i, subdivs, useNormalMap, m_iceShadowHulls[i]);
 	}
+
 	Graphics::VertexFormatDesc vtxFormat = m_rockMeshes[0]->GetFormat();
 	size_t ai = vtxFormat.GetNumAttribs();
 	vtxFormat.attribs[ai++] = { Graphics::ATTRIB_FORMAT_MAT4x4, 6, 1, uint16_t(offsetof(RockInstanceGPU, modelView)) };
@@ -162,12 +451,27 @@ void SurfaceScatter::InitGraphics(Graphics::Renderer *r, int quality, bool enhan
 	m_rockMaterial->specular = Color(18, 17, 16, 255);
 	m_rockMaterial->shininess = 5.0f;
 	m_rockMaterial->SetPushConstant("rockLightScale"_hash, Color4f(1.0f, 1.0f, 1.0f, 1.0f));
+	m_rockMaterial->SetPushConstant("surfaceEnv"_hash, Color4f(0.0f, 0.0f, 0.0f, 1.0f));
 	if (useNormalMap) {
 		m_rockMaterial->SetTexture("diffuse"_hash,
-			Graphics::TextureBuilder::Model("textures/rock_diffuse.png").GetOrCreateTexture(r, "model"));
+			Graphics::TextureBuilder::Model("textures/surface_rock_diffuse.png").GetOrCreateTexture(r, "model"));
 		m_rockMaterial->SetTexture("normal"_hash,
-			Graphics::TextureBuilder::Normal("textures/rock_normal.png").GetOrCreateTexture(r, "model"));
+			Graphics::TextureBuilder::Normal("textures/surface_rock_normal.png").GetOrCreateTexture(r, "model"));
 	}
+
+	m_iceMaterial.reset(r->CreateMaterial("rock_instanced", rockDesc, rockRsd, vtxFormat));
+	m_iceMaterial->diffuse = Color::WHITE;
+	m_iceMaterial->specular = Color(215, 236, 255, 255);
+	m_iceMaterial->shininess = 112.0f;
+	m_iceMaterial->SetPushConstant("rockLightScale"_hash, Color4f(1.0f, 1.0f, 1.0f, 1.0f));
+	m_iceMaterial->SetPushConstant("surfaceEnv"_hash, Color4f(0.0f, 0.0f, 0.0f, 1.0f));
+	if (useNormalMap) {
+		m_iceMaterial->SetTexture("diffuse"_hash,
+			Graphics::TextureBuilder::Model("textures/ice_diffuse.png").GetOrCreateTexture(r, "model"));
+		m_iceMaterial->SetTexture("normal"_hash,
+			Graphics::TextureBuilder::Normal("textures/ice_normal.png").GetOrCreateTexture(r, "model"));
+	}
+
 	if (!m_shadowMaterial) {
 		Graphics::MaterialDescriptor shadowDesc;
 		Graphics::RenderStateDesc shadowRsd;
@@ -183,160 +487,143 @@ void SurfaceScatter::InitGraphics(Graphics::Renderer *r, int quality, bool enhan
 	m_builtEnhanced = enhanced;
 }
 
-std::unique_ptr<Graphics::MeshObject> SurfaceScatter::BuildRockMesh(Graphics::Renderer *r, uint32_t seed, int variant, int subdivs, bool withTangents) const
+std::unique_ptr<Graphics::MeshObject> SurfaceScatter::BuildRockMesh(Graphics::Renderer *r, uint32_t seed, int variant, int subdivs, bool withTangents, std::vector<vector3f> &outShadowHull) const
 {
+	(void)subdivs;
 	Random rng(seed);
-	const float phi = (1.0f + std::sqrt(5.0f)) * 0.5f;
-
-	std::vector<vector3f> verts = {
-		vector3f(-1, phi, 0).Normalized(), vector3f(1, phi, 0).Normalized(),
-		vector3f(-1, -phi, 0).Normalized(), vector3f(1, -phi, 0).Normalized(),
-		vector3f(0, -1, phi).Normalized(), vector3f(0, 1, phi).Normalized(),
-		vector3f(0, -1, -phi).Normalized(), vector3f(0, 1, -phi).Normalized(),
-		vector3f(phi, 0, -1).Normalized(), vector3f(phi, 0, 1).Normalized(),
-		vector3f(-phi, 0, -1).Normalized(), vector3f(-phi, 0, 1).Normalized()
-	};
-
-	std::vector<IcoTri> tris = {
-		{ 0, 11, 5 }, { 0, 5, 1 }, { 0, 1, 7 }, { 0, 7, 10 }, { 0, 10, 11 },
-		{ 1, 5, 9 }, { 5, 11, 4 }, { 11, 10, 2 }, { 10, 7, 6 }, { 7, 1, 8 },
-		{ 3, 9, 4 }, { 3, 4, 2 }, { 3, 2, 6 }, { 3, 6, 8 }, { 3, 8, 9 },
-		{ 4, 9, 5 }, { 2, 4, 11 }, { 6, 2, 10 }, { 8, 6, 7 }, { 9, 8, 1 }
-	};
-
-	auto midpoint = [&](int i1, int i2, std::unordered_map<uint64_t, int> &cache) -> int {
-		const uint32_t lo = std::min(i1, i2);
-		const uint32_t hi = std::max(i1, i2);
-		const uint64_t key = (uint64_t(lo) << 32) | hi;
-		auto it = cache.find(key);
-		if (it != cache.end())
-			return it->second;
-		vector3f mid = (verts[i1] + verts[i2]).Normalized();
-		int idx = int(verts.size());
-		verts.push_back(mid);
-		cache.emplace(key, idx);
-		return idx;
-	};
-
-	// Subdivide according to quality tier (0=20 faces, 1=80 faces, 2=320 faces)
-	for (int s = 0; s < subdivs; ++s) {
-		std::unordered_map<uint64_t, int> cache;
-		std::vector<IcoTri> nextTris;
-		nextTris.reserve(tris.size() * 4);
-		for (const IcoTri &t : tris) {
-			int ab = midpoint(t.a, t.b, cache);
-			int bc = midpoint(t.b, t.c, cache);
-			int ca = midpoint(t.c, t.a, cache);
-			nextTris.push_back({ t.a, ab, ca });
-			nextTris.push_back({ t.b, bc, ab });
-			nextTris.push_back({ t.c, ca, bc });
-			nextTris.push_back({ ab, bc, ca });
-		}
-		tris.swap(nextTris);
-	}
-
 	const vector3d noiseOff(rng.Double(0.0, 256.0), rng.Double(0.0, 256.0), rng.Double(0.0, 256.0));
-	const bool isFlatSlab = (variant == 2 || variant == 3);
-	const vector3f axisScale(
-		float(rng.Double(0.85, 1.32)),
-		isFlatSlab ? float(rng.Double(0.45, 0.65)) : float(rng.Double(0.68, 1.08)),
-		float(rng.Double(0.85, 1.32)));
 
-	std::vector<uint8_t> vertShade(verts.size());
-	for (size_t i = 0; i < verts.size(); ++i) {
-		const vector3d p = vector3d(verts[i]) * 2.2 + noiseOff;
-		const double disp = 1.0 + 0.28 * noise(p) + 0.14 * noise(p * 2.5);
-		vector3f sculpted(
-			verts[i].x * axisScale.x * float(disp),
-			verts[i].y * axisScale.y * float(disp),
-			verts[i].z * axisScale.z * float(disp));
-		verts[i] = sculpted;
-
-		// Subtle base ambient occlusion near bottom of rock so it blends firmly into ground regolith
-		const float heightWeight = Clamp((verts[i].y + 1.0f) * 0.5f, 0.0f, 1.0f);
-		const int ao = Clamp(int((148.0 + 92.0 * heightWeight) + 28.0 * noise(p * 1.8)), 120, 255);
-		vertShade[i] = uint8_t(ao);
+	// 6 distinct grounded geological proportions (Image 3 angular fractured blocks & cobbles)
+	vector3f axisScale;
+	switch (variant % 6) {
+	case 0: // Chunky angular trapezoidal boulder
+		axisScale = vector3f(float(rng.Double(1.05, 1.24)), float(rng.Double(0.70, 0.86)), float(rng.Double(0.88, 1.06)));
+		break;
+	case 1: // Asymmetric fractured wedge
+		axisScale = vector3f(float(rng.Double(1.18, 1.44)), float(rng.Double(0.72, 0.88)), float(rng.Double(0.78, 0.96)));
+		break;
+	case 2: // Broad angular outcrop block with flat broken top
+		axisScale = vector3f(float(rng.Double(1.22, 1.46)), float(rng.Double(0.56, 0.70)), float(rng.Double(0.96, 1.18)));
+		break;
+	case 3: // Tall jagged angular crag
+		axisScale = vector3f(float(rng.Double(0.86, 1.04)), float(rng.Double(0.96, 1.20)), float(rng.Double(0.80, 0.98)));
+		break;
+	case 4: // Fractured cobble clast
+		axisScale = vector3f(float(rng.Double(1.04, 1.24)), float(rng.Double(0.62, 0.76)), float(rng.Double(0.84, 1.02)));
+		break;
+	default: // Elongated angular stone fragment
+		axisScale = vector3f(float(rng.Double(1.20, 1.46)), float(rng.Double(0.54, 0.68)), float(rng.Double(0.72, 0.88)));
+		break;
 	}
 
-	std::vector<vector3f> smoothNorms(verts.size(), vector3f(0.0f));
-	for (const IcoTri &t : tris) {
-		const vector3f faceN = (verts[t.b] - verts[t.a]).Cross(verts[t.c] - verts[t.a]);
-		smoothNorms[t.a] += faceN;
-		smoothNorms[t.b] += faceN;
-		smoothNorms[t.c] += faceN;
+	std::vector<PolyFace> faces = BuildCubePolyhedron(1.8);
+
+	// Broad flat bottom cleavage plane so every boulder seats firmly into the ground
+	ClipPolyhedronByPlane(faces, vector3d(rng.Double(-0.10, 0.10), -1.0, rng.Double(-0.10, 0.10)).Normalized(), rng.Double(0.36, 0.46));
+
+	// 1-2 broad tilted top cleavage faces
+	const int topCount = 1 + int(rng.Int32(0, 1));
+	for (int k = 0; k < topCount; ++k) {
+		const double ang = rng.Double(0.0, 2.0 * M_PI);
+		const double tilt = (k == 0) ? rng.Double(0.08, 0.34) : rng.Double(0.36, 0.68);
+		const vector3d n(std::cos(ang) * tilt, rng.Double(0.68, 0.96), std::sin(ang) * tilt);
+		ClipPolyhedronByPlane(faces, n.Normalized(), rng.Double(0.44, 0.68));
 	}
-	for (vector3f &n : smoothNorms)
-		n = n.NormalizedSafe();
 
-	const Graphics::AttributeSet attribs = withTangents
-		? (Graphics::ATTRIB_POSITION | Graphics::ATTRIB_NORMAL | Graphics::ATTRIB_DIFFUSE | Graphics::ATTRIB_UV0 | Graphics::ATTRIB_TANGENT)
-		: (Graphics::ATTRIB_POSITION | Graphics::ATTRIB_NORMAL | Graphics::ATTRIB_DIFFUSE);
-	Graphics::VertexArray va(attribs);
+	// 5-6 steep angular side cleavage faces
+	const int sideCount = 5 + int(rng.Int32(0, 1));
+	const double baseAng = rng.Double(0.0, 2.0 * M_PI);
+	for (int k = 0; k < sideCount; ++k) {
+		const double ang = baseAng + (double(k) / double(sideCount)) * 2.0 * M_PI + rng.Double(-0.28, 0.28);
+		const vector3d n(std::cos(ang), rng.Double(-0.15, 0.38), std::sin(ang));
+		ClipPolyhedronByPlane(faces, n.Normalized(), rng.Double(0.54, 0.86));
+	}
 
-	auto projectTriUV = [](const vector3f &v, int domAxis) -> vector2f {
-		constexpr float UV_SCALE = 0.55f;
-		if (domAxis == 0)
-			return vector2f(v.z, v.y) * UV_SCALE;
-		if (domAxis == 1)
-			return vector2f(v.x, v.z) * UV_SCALE;
-		return vector2f(v.x, v.y) * UV_SCALE;
+	// 1-2 corner-chip bevel planes
+	const int bevelCount = 1 + int(rng.Int32(0, 1));
+	for (int k = 0; k < bevelCount; ++k) {
+		const double ang = rng.Double(0.0, 2.0 * M_PI);
+		const vector3d n(std::cos(ang), rng.Double(0.25, 0.65), std::sin(ang));
+		ClipPolyhedronByPlane(faces, n.Normalized(), rng.Double(0.68, 0.84));
+	}
+
+	if (faces.size() < 4)
+		faces = BuildCubePolyhedron(0.65);
+
+	auto rockColorFn = [&](const vector3f &vp, const vector3f &) -> Color {
+		const float hWeight = Clamp((vp.y / std::max(0.1f, axisScale.y) + 0.42f) / 1.05f, 0.0f, 1.0f);
+		const int ao = Clamp(int((145.0 + 97.0 * hWeight) + 12.0 * noise(vector3d(vp) * 2.8 + noiseOff)), 135, 248);
+		return Color(uint8_t(ao), uint8_t(ao), uint8_t(ao), 255);
 	};
 
-	std::vector<uint16_t> indices;
-	indices.reserve(tris.size() * 3);
+	return EmitClippedPolyhedronMesh(r, faces, axisScale, noiseOff, 0.018, 0.95f, withTangents, rockColorFn, outShadowHull);
+}
 
-	if (withTangents) {
-		std::vector<int> vertMap(verts.size() * 3, -1);
-		for (const IcoTri &t : tris) {
-			const vector3f &v0 = verts[t.a];
-			const vector3f &v1 = verts[t.b];
-			const vector3f &v2 = verts[t.c];
-			const vector3f faceNormal = (v1 - v0).Cross(v2 - v0).NormalizedSafe();
+std::unique_ptr<Graphics::MeshObject> SurfaceScatter::BuildIceMesh(Graphics::Renderer *r, uint32_t seed, int variant, int subdivs, bool withTangents, std::vector<vector3f> &outShadowHull) const
+{
+	(void)subdivs;
+	Random rng(seed);
+	const vector3d dustOff(rng.Double(0.0, 256.0), rng.Double(0.0, 256.0), rng.Double(0.0, 256.0));
 
-			const float ax = std::abs(faceNormal.x), ay = std::abs(faceNormal.y), az = std::abs(faceNormal.z);
-			int domAxis = 2;
-			vector3f tAxis(1.0f, 0.0f, 0.0f);
-			if (ax >= ay && ax >= az) {
-				domAxis = 0;
-				tAxis = vector3f(0.0f, 0.0f, 1.0f);
-			} else if (ay >= ax && ay >= az) {
-				domAxis = 1;
-				tAxis = vector3f(1.0f, 0.0f, 0.0f);
-			}
-
-			const int triVerts[3] = { t.a, t.b, t.c };
-			for (int k = 0; k < 3; ++k) {
-				const int vIdx = triVerts[k];
-				int &mapped = vertMap[size_t(vIdx) * 3 + size_t(domAxis)];
-				if (mapped < 0) {
-					vector3f tang = (tAxis - smoothNorms[vIdx] * smoothNorms[vIdx].Dot(tAxis)).NormalizedSafe();
-					if (tang.LengthSqr() < 0.01f)
-						tang = vector3f(0.0f, 1.0f, 0.0f);
-					mapped = int(va.GetNumVerts());
-					const Color c(vertShade[vIdx], vertShade[vIdx], vertShade[vIdx], 255);
-					va.Add(verts[vIdx], c, smoothNorms[vIdx], projectTriUV(verts[vIdx], domAxis), tang);
-				}
-				indices.push_back(uint16_t(mapped));
-			}
-		}
-	} else {
-		for (size_t i = 0; i < verts.size(); ++i) {
-			const Color c(vertShade[i], vertShade[i], vertShade[i], 255);
-			va.Add(verts[i], c, smoothNorms[i]);
-		}
-		for (const IcoTri &t : tris) {
-			indices.push_back(uint16_t(t.a));
-			indices.push_back(uint16_t(t.b));
-			indices.push_back(uint16_t(t.c));
-		}
+	// 6 grounded ice-block & pressure-ridge serac silhouettes
+	vector3f axisScale;
+	switch (variant % 6) {
+	case 0: // Stepped glacial ice block
+		axisScale = vector3f(float(rng.Double(0.96, 1.18)), float(rng.Double(0.74, 0.92)), float(rng.Double(0.92, 1.12)));
+		break;
+	case 1: // Tilted glacial slab
+		axisScale = vector3f(float(rng.Double(1.12, 1.36)), float(rng.Double(0.66, 0.82)), float(rng.Double(0.88, 1.08)));
+		break;
+	case 2: // Wedged pressure-ridge block
+		axisScale = vector3f(float(rng.Double(1.06, 1.30)), float(rng.Double(0.82, 1.02)), float(rng.Double(0.82, 1.00)));
+		break;
+	case 3: // Jagged ice serac
+		axisScale = vector3f(float(rng.Double(0.84, 1.02)), float(rng.Double(0.96, 1.24)), float(rng.Double(0.80, 1.00)));
+		break;
+	case 4: // Fractured ice cobble
+		axisScale = vector3f(float(rng.Double(0.92, 1.12)), float(rng.Double(0.70, 0.86)), float(rng.Double(0.88, 1.06)));
+		break;
+	default: // Sharp ice shard
+		axisScale = vector3f(float(rng.Double(1.14, 1.38)), float(rng.Double(0.70, 0.88)), float(rng.Double(0.74, 0.92)));
+		break;
 	}
 
-	Graphics::IndexBuffer *idxBuf = r->CreateIndexBuffer(Uint32(indices.size()), Graphics::BUFFER_USAGE_STATIC, Graphics::INDEX_BUFFER_16BIT);
-	Uint16 *idxPtr = idxBuf->Map16(Graphics::BUFFER_MAP_WRITE);
-	std::copy(indices.begin(), indices.end(), idxPtr);
-	idxBuf->Unmap();
+	std::vector<PolyFace> faces = BuildCubePolyhedron(1.8);
 
-	return std::unique_ptr<Graphics::MeshObject>(r->CreateMeshObjectFromArray(&va, idxBuf));
+	// Seated bottom + crisp upper/side cleavage facets
+	ClipPolyhedronByPlane(faces, vector3d(rng.Double(-0.10, 0.10), -1.0, rng.Double(-0.10, 0.10)).Normalized(), rng.Double(0.38, 0.48));
+
+	const int upperCount = 2 + int(rng.Int32(0, 1));
+	for (int k = 0; k < upperCount; ++k) {
+		const double ang = rng.Double(0.0, 2.0 * M_PI);
+		const double tilt = rng.Double(0.16, 0.62);
+		const vector3d n(std::cos(ang) * tilt, rng.Double(0.68, 0.98), std::sin(ang) * tilt);
+		ClipPolyhedronByPlane(faces, n.Normalized(), rng.Double(0.48, 0.72));
+	}
+
+	const int sideCount = 5 + int(rng.Int32(0, 1));
+	const double baseAng = rng.Double(0.0, 2.0 * M_PI);
+	for (int k = 0; k < sideCount; ++k) {
+		const double ang = baseAng + (double(k) / double(sideCount)) * 2.0 * M_PI + rng.Double(-0.30, 0.30);
+		const vector3d n(std::cos(ang), rng.Double(-0.18, 0.36), std::sin(ang));
+		ClipPolyhedronByPlane(faces, n.Normalized(), rng.Double(0.56, 0.88));
+	}
+
+	if (faces.size() < 4)
+		faces = BuildCubePolyhedron(0.65);
+
+	auto iceColorFn = [&](const vector3f &vp, const vector3f &fn) -> Color {
+		const double dustMask = Clamp(
+			Smoothstep(0.32, 0.78, double(fn.y)) * 0.65 + Smoothstep(-0.10, 0.38, noise(vector3d(vp) * 1.4 + dustOff)) * 0.65,
+			0.0, 1.0);
+		const uint8_t cr = uint8_t(Clamp(int(218.0 + 18.0 * dustMask), 185, 248));
+		const uint8_t cg = uint8_t(Clamp(int(234.0 + 6.0 * dustMask), 198, 252));
+		const uint8_t cb = uint8_t(Clamp(int(250.0 - 12.0 * dustMask), 210, 255));
+		const uint8_t glossA = uint8_t(Clamp(int(std::round((1.0 - dustMask) * 255.0)), 20, 255));
+		return Color(cr, cg, cb, glossA);
+	};
+
+	return EmitClippedPolyhedronMesh(r, faces, axisScale, dustOff, 0.0, 1.35f, withTangents, iceColorFn, outShadowHull);
 }
 
 vector3d SurfaceScatter::CubeMetersToUnit(int face, double uM, double vM) const
@@ -394,19 +681,23 @@ SurfaceScatter::CachedCell &SurfaceScatter::GetOrBuildCell(int face, uint8_t tie
 		if (m_hasLava && h0 <= m_planetRadius + 18.0)
 			continue;
 
-		// Build orthonormal local tangent frame for terrain slope & normal alignment
+		// Unbiased 4-point central-difference local tangent frame for terrain slope & normal alignment
 		const vector3d refAxis = (std::abs(unitDir.y) < 0.92) ? vector3d(0.0, 1.0, 0.0) : vector3d(1.0, 0.0, 0.0);
 		const vector3d east = refAxis.Cross(unitDir).Normalized();
 		const vector3d north = unitDir.Cross(east).Normalized();
 
 		const double epsRad = 1.5 * m_invPlanetRadius;
-		const double hE = m_planet->GetTerrainHeight((unitDir + east * epsRad).Normalized());
-		const double hN = m_planet->GetTerrainHeight((unitDir + north * epsRad).Normalized());
+		const vector3d uE = (unitDir + east * epsRad).Normalized();
+		const vector3d uW = (unitDir - east * epsRad).Normalized();
+		const vector3d uN = (unitDir + north * epsRad).Normalized();
+		const vector3d uS = (unitDir - north * epsRad).Normalized();
 
-		const vector3d p0 = unitDir * h0;
-		const vector3d pE = (unitDir + east * epsRad).Normalized() * hE;
-		const vector3d pN = (unitDir + north * epsRad).Normalized() * hN;
-		vector3d surfNormal = (pE - p0).Cross(pN - p0).NormalizedSafe();
+		const vector3d pE = uE * m_planet->GetTerrainHeight(uE);
+		const vector3d pW = uW * m_planet->GetTerrainHeight(uW);
+		const vector3d pN = uN * m_planet->GetTerrainHeight(uN);
+		const vector3d pS = uS * m_planet->GetTerrainHeight(uS);
+
+		vector3d surfNormal = (pE - pW).Cross(pN - pS).NormalizedSafe();
 		if (surfNormal.Dot(unitDir) < 0.0)
 			surfNormal = -surfNormal;
 
@@ -414,14 +705,39 @@ SurfaceScatter::CachedCell &SurfaceScatter::GetOrBuildCell(int face, uint8_t tie
 		const double slope = 1.0 - cosSlope;
 
 		// Skip vertical cliffs so boulders don't jut sideways
-		if (slope > 0.68)
+		if (slope > 0.65)
 			continue;
 
-		// Regional clumping + scree/talus affinity on moderate slopes
+		// Sample local terrain biome color and evaluate exact GPU iceMask
+		const double heightNorm = std::max(0.0, (h0 - m_planetRadius) * m_invPlanetRadius);
+		const vector3d groundCol = m_planet->GetTerrainColor(unitDir, heightNorm, surfNormal);
+		const double cMax = std::max({ groundCol.x, groundCol.y, groundCol.z });
+		const double cMin = std::min({ groundCol.x, groundCol.y, groundCol.z });
+		const double sat = (cMax > 0.001) ? (cMax - cMin) / cMax : 0.0;
+		const double lum = groundCol.x * 0.2126 + groundCol.y * 0.7152 + groundCol.z * 0.0722;
+		const double coolBias = Clamp((groundCol.z - groundCol.x) * 2.5 + 0.5, 0.0, 1.0);
+		const double lumLo = MathUtil::mix(0.46, 0.28, m_iceWorldBias);
+		const double lumHi = MathUtil::mix(0.76, 0.62, m_iceWorldBias);
+		const double satHi = MathUtil::mix(0.36, 0.48, m_iceWorldBias);
+		const double iceMask = Smoothstep(lumLo, lumHi, lum) * (1.0 - Smoothstep(0.16, satHi, sat)) * (0.80 + 0.20 * coolBias) * m_iceSupport;
+
+		// Regional clumping + scree/talus affinity
 		const double clump = noise(unitDir * 2200.0);
-		double spawnProb = (tier == 0)
-			? Clamp(0.32 + 0.35 * clump + (slope > 0.08 && slope < 0.45 ? 0.25 : 0.0), 0.12, 0.88)
-			: Clamp(0.45 + 0.30 * clump + (slope > 0.06 ? 0.20 : 0.0), 0.20, 0.92);
+		bool isIceChunk = false;
+		double spawnProb = 0.0;
+
+		if (iceMask >= 0.06) {
+			// Flat/gently rolling ice sheets stay completely clean; only steep broken ice ridges get clustered glacial ice blocks
+			if (slope < 0.12 || slope > 0.54 || clump <= 0.14)
+				continue;
+			isIceChunk = true;
+			spawnProb = Clamp(0.16 + 0.34 * clump + (slope - 0.12) * 0.65, 0.08, 0.52);
+		} else {
+			// Rocky outcrops, dark highlands on icy worlds, barren/desert/volcanic/Earth-like terrain
+			spawnProb = (tier == 0)
+				? Clamp(0.28 + 0.38 * clump + (slope > 0.08 && slope < 0.45 ? 0.24 : 0.0), 0.10, 0.86)
+				: Clamp(0.40 + 0.34 * clump + (slope > 0.06 ? 0.20 : 0.0), 0.18, 0.90);
+		}
 
 		if (NextRand01(state) > spawnProb)
 			continue;
@@ -429,64 +745,72 @@ SurfaceScatter::CachedCell &SurfaceScatter::GetOrBuildCell(int face, uint8_t tie
 		RockInstance inst;
 		const double uScale = NextRand01(state);
 		if (tier == 0) {
-			const bool megaOutcrop = (NextRand01(state) < 0.18);
-			inst.scale = megaOutcrop ? (3.6 + 2.8 * std::pow(uScale, 1.4)) : (1.1 + 3.2 * std::pow(uScale, 1.6));
-			inst.maxDist = megaOutcrop ? 680.0 : 360.0;
+			const bool megaOutcrop = !isIceChunk && (NextRand01(state) < 0.16);
+			inst.scale = megaOutcrop ? (3.2 + 2.5 * std::pow(uScale, 1.4)) : (1.0 + 2.8 * std::pow(uScale, 1.6));
+			inst.maxDist = megaOutcrop ? 650.0 : 360.0;
 			inst.variant = uint8_t(NextRand01(state) * 4.0) % 4;
 		} else {
-			inst.scale = 0.22 + 0.62 * std::pow(uScale, 1.5);
+			inst.scale = 0.22 + 0.58 * std::pow(uScale, 1.5);
 			inst.maxDist = 115.0;
 			inst.variant = uint8_t(4 + int(NextRand01(state) * 2.0) % 2);
 		}
 
-		// Embed boulder bottom ~28% into the regolith so nothing appears to hover
-		inst.posRotM = unitDir * (h0 - inst.scale * 0.28);
+		inst.groundPosRotM = unitDir * h0;
+		inst.unitDir = unitDir;
 		inst.surfNormal = surfNormal;
+		inst.slope = slope;
+		inst.isIce = isIceChunk;
 
-		// Align +Y to local terrain normal with slight slope bias & random yaw/tilt
-		const vector3d upDir = (surfNormal * 0.65 + unitDir * 0.35).Normalized();
+		// Align +Y to local terrain normal with slight radial blend & random yaw/tilt
+		const vector3d upDir = (surfNormal * 0.72 + unitDir * 0.28).Normalized();
 		const vector3d yawRef = (std::abs(upDir.y) < 0.92) ? vector3d(0.0, 1.0, 0.0) : vector3d(1.0, 0.0, 0.0);
 		const vector3d bX0 = yawRef.Cross(upDir).Normalized();
 		const vector3d bZ0 = bX0.Cross(upDir).Normalized();
 		const double yaw = NextRand01(state) * 2.0 * M_PI;
-		const double tilt = (NextRand01(state) - 0.5) * 0.22;
+		const double tilt = (NextRand01(state) - 0.5) * 0.18;
 		const matrix3x3d localRot = matrix3x3d::RotateY(yaw) * matrix3x3d::RotateX(tilt);
 		const matrix3x3d basis = matrix3x3d::FromVectors(bX0, upDir, bZ0);
 		inst.orient = basis * localRot;
 
-		// Biome mineral tinting (sample local terrain biome color + neutral stone grey-tan)
-		const double toneShift = 0.84 + 0.32 * NextRand01(state);
-		const double heightNorm = std::max(0.0, (h0 - m_planetRadius) * m_invPlanetRadius);
-		const vector3d groundCol = m_planet->GetTerrainColor(unitDir, heightNorm, surfNormal);
-		const double gR = Clamp(groundCol.x, 0.05, 1.0) * 255.0;
-		const double gG = Clamp(groundCol.y, 0.05, 1.0) * 255.0;
-		const double gB = Clamp(groundCol.z, 0.05, 1.0) * 255.0;
+		// Biome mineral tinting (no forced icy blue wash on stone!)
+		const double toneShift = 0.78 + 0.38 * NextRand01(state);
+		if (isIceChunk) {
+			const double iceLumMod = Clamp(lum * 1.15, 0.72, 1.05);
+			const double rI = (220.0 + 24.0 * NextRand01(state)) * iceLumMod;
+			const double gI = (230.0 + 18.0 * NextRand01(state)) * iceLumMod;
+			const double bI = (238.0 + 17.0 * NextRand01(state)) * iceLumMod;
+			inst.color = Color(
+				uint8_t(Clamp(rI, 160.0, 250.0)),
+				uint8_t(Clamp(gI, 170.0, 252.0)),
+				uint8_t(Clamp(bI, 180.0, 255.0)),
+				255);
+		} else {
+			const double gR = Clamp(groundCol.x, 0.04, 1.0) * 255.0;
+			const double gG = Clamp(groundCol.y, 0.04, 1.0) * 255.0;
+			const double gB = Clamp(groundCol.z, 0.04, 1.0) * 255.0;
 
-		const double stoneR = 158.0;
-		const double stoneG = 153.0;
-		const double stoneB = 145.0;
+			const double stoneR = 162.0;
+			const double stoneG = 158.0;
+			const double stoneB = 152.0;
+			const double mineralVar = 1.0 + (NextRand01(state) - 0.5) * 0.16;
 
-		double rC = MathUtil::mix(stoneR, gR, 0.45) * toneShift;
-		double gC = MathUtil::mix(stoneG, gG, 0.45) * toneShift;
-		double bC = MathUtil::mix(stoneB, gB, 0.45) * toneShift;
+			double rC = MathUtil::mix(stoneR, gR, 0.58) * toneShift * mineralVar;
+			double gC = MathUtil::mix(stoneG, gG, 0.58) * toneShift;
+			double bC = MathUtil::mix(stoneB, gB, 0.58) * toneShift * (2.0 - mineralVar);
 
-		if (m_icyness > 0.35) {
-			const double iceMix = (m_icyness - 0.35) / 0.65;
-			rC = MathUtil::mix(rC, 185.0 * toneShift, iceMix * 0.45);
-			gC = MathUtil::mix(gC, 200.0 * toneShift, iceMix * 0.45);
-			bC = MathUtil::mix(bC, 218.0 * toneShift, iceMix * 0.45);
-		} else if (m_volcanicity > 0.65) {
-			const double basaltMix = (m_volcanicity - 0.65) / 0.35;
-			rC = MathUtil::mix(rC, 82.0 * toneShift, basaltMix * 0.55);
-			gC = MathUtil::mix(gC, 76.0 * toneShift, basaltMix * 0.55);
-			bC = MathUtil::mix(bC, 74.0 * toneShift, basaltMix * 0.55);
+			if (m_volcanicity > 0.65) {
+				const double basaltMix = (m_volcanicity - 0.65) / 0.35;
+				rC = MathUtil::mix(rC, 78.0 * toneShift, basaltMix * 0.55);
+				gC = MathUtil::mix(gC, 72.0 * toneShift, basaltMix * 0.55);
+				bC = MathUtil::mix(bC, 70.0 * toneShift, basaltMix * 0.55);
+			}
+
+			inst.color = Color(
+				uint8_t(Clamp(rC, 42.0, 232.0)),
+				uint8_t(Clamp(gC, 42.0, 232.0)),
+				uint8_t(Clamp(bC, 42.0, 232.0)),
+				255);
 		}
-
-		inst.color = Color(
-			uint8_t(Clamp(rC, 55.0, 235.0)),
-			uint8_t(Clamp(gC, 55.0, 235.0)),
-			uint8_t(Clamp(bC, 55.0, 235.0)),
-			255);
 
 		rocks.push_back(inst);
 	}
@@ -535,7 +859,7 @@ void SurfaceScatter::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, c
 	if (agl > 1150.0 * distMult)
 		return;
 
-	if (!m_rockMaterial || m_builtQuality != quality || m_builtEnhanced != enhanced)
+	if (!m_rockMaterial || !m_iceMaterial || m_builtQuality != quality || m_builtEnhanced != enhanced)
 		InitGraphics(r, quality, enhanced);
 
 	// Collect ground starport positions once per frame to exclude landing pads from rocks
@@ -553,19 +877,22 @@ void SurfaceScatter::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, c
 
 	const matrix3x3d viewRotInvR = viewTran.GetOrient() * matrix3x3d::Scale(m_invPlanetRadius);
 
-	// Day/night solar elevation, planet horizon occlusion, overcast darkening, and active ship spotlights
+	// Day/night solar elevation, planet horizon occlusion, and overcast darkening
 	float lightScale[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
 	vector3d starDirRot(0.0, 1.0, 0.0);
 	double sunElev = 1.0;
+	Color4f primaryLightCol(1.0f, 1.0f, 1.0f, 1.0f);
 	const uint32_t numLights = std::min<uint32_t>(r->GetNumLights(), 4);
 	for (uint32_t li = 0; li < numLights; ++li) {
-		const vector3d lDirView = vector3d(r->GetLight(li).GetPosition()).NormalizedSafe();
+		const Graphics::Light &lt = r->GetLight(li);
+		const vector3d lDirView = vector3d(lt.GetPosition()).NormalizedSafe();
 		const vector3d lDirRot = (viewRotInvR.Transpose() * lDirView).NormalizedSafe();
 		const double lElev = camUnit.Dot(lDirRot);
 		lightScale[li] = float(Smoothstep(-0.025, 0.02, lElev));
 		if (li == 0) {
 			starDirRot = lDirRot;
 			sunElev = lElev;
+			primaryLightCol = lt.GetDiffuse().ToColor4f();
 		}
 	}
 	const double dayFactor = (numLights > 0) ? Smoothstep(-0.08, 0.18, sunElev) : 1.0;
@@ -577,26 +904,43 @@ void SurfaceScatter::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, c
 	const double cloudDiffuse = weather.hasAtmosphere
 		? Clamp(1.0 - weather.lowerCloudCover * 0.18 - weather.stormIntensity * 0.10, 0.72, 1.0)
 		: 1.0;
+	for (uint32_t li = 0; li < numLights; ++li)
+		lightScale[li] *= float(cloudAtten);
 
-	bool hasShipSpot = false;
-	bool fwdLightOn = false;
-	bool ldgLightOn = false;
-	vector3d shipPosRot(0.0), shipFwdRot(0.0, 0.0, -1.0), shipLdgRot(0.0, -0.64, -0.77);
-	if (Pi::player && !Pi::player->IsDead() && Pi::player->GetFlightState() != Ship::HYPERSPACE &&
-		Pi::player->GetFrame() == planetFrameId &&
-		(Pi::player->GetForwardLightsEnabled() || Pi::player->GetLandingLightsEnabled())) {
-		hasShipSpot = true;
-		fwdLightOn = Pi::player->GetForwardLightsEnabled();
-		ldgLightOn = Pi::player->GetLandingLightsEnabled();
-		shipPosRot = Pi::player->GetInterpPosition();
-		const matrix3x3d shipRot = Pi::player->GetInterpOrient();
-		shipFwdRot = (shipRot * vector3d(0.0, -0.055, -1.0)).NormalizedSafe();
-		shipLdgRot = (shipRot * vector3d(0.0, -0.64, -0.77)).NormalizedSafe();
+	// Planetary sky + ground hemisphere linear bounce (replaces space-environment purple band)
+	float starR = SrgbToLinear(Clamp(primaryLightCol.r, 0.0f, 1.0f));
+	float starG = SrgbToLinear(Clamp(primaryLightCol.g, 0.0f, 1.0f));
+	float starB = SrgbToLinear(Clamp(primaryLightCol.b, 0.0f, 1.0f));
+	const float lMax = std::max({ starR, starG, starB });
+	const float lMin = std::min({ starR, starG, starB });
+	const float lSat = (lMax > 0.001f) ? (lMax - lMin) / lMax : 0.0f;
+	const float lLum = starR * 0.2126f + starG * 0.7152f + starB * 0.0722f;
+	const float wb = float(Smoothstep(0.45, 0.88, double(lSat))) * 0.24f;
+	starR = MathUtil::mix(starR, std::max(lLum, 0.12f), wb);
+	starG = MathUtil::mix(starG, std::max(lLum, 0.12f), wb);
+	starB = MathUtil::mix(starB, std::max(lLum, 0.12f), wb);
+
+	Color4f surfaceEnv(0.0f, 0.0f, 0.0f, 1.0f);
+	if (m_hasAtmosphere || weather.hasAtmosphere) {
+		const Color4f atmC = m_atmosColor.ToColor4f();
+		const Color4f dustC = m_dustColor.ToColor4f();
+		const float skyR = MathUtil::mix(SrgbToLinear(dustC.r), SrgbToLinear(atmC.r), 0.55f);
+		const float skyG = MathUtil::mix(SrgbToLinear(dustC.g), SrgbToLinear(atmC.g), 0.55f);
+		const float skyB = MathUtil::mix(SrgbToLinear(dustC.b), SrgbToLinear(atmC.b), 0.55f);
+		const float fill = float(0.075 * dayFactor * (0.45 + 0.55 * cloudAtten) + 0.006 * Smoothstep(-0.18, 0.02, sunElev));
+		surfaceEnv.r = skyR * starR * fill;
+		surfaceEnv.g = skyG * starG * fill;
+		surfaceEnv.b = skyB * starB * fill;
+	} else {
+		const Color4f dustC = m_dustColor.ToColor4f();
+		const float regR = MathUtil::mix(0.45f, SrgbToLinear(dustC.r), 0.55f);
+		const float regG = MathUtil::mix(0.45f, SrgbToLinear(dustC.g), 0.55f);
+		const float regB = MathUtil::mix(0.45f, SrgbToLinear(dustC.b), 0.55f);
+		const float fill = float(0.024 * dayFactor) + 0.002f;
+		surfaceEnv.r = regR * starR * fill;
+		surfaceEnv.g = regG * starG * fill;
+		surfaceEnv.b = regB * starB * fill;
 	}
-	const double fwdInnerCos = std::cos(DEG2RAD(14.0));
-	const double fwdOuterCos = std::cos(DEG2RAD(28.0));
-	const double ldgInnerCos = std::cos(DEG2RAD(22.0));
-	const double ldgOuterCos = std::cos(DEG2RAD(42.0));
 
 	// Dominant cube-sphere face for camera
 	const double ax = std::abs(camUnit.x), ay = std::abs(camUnit.y), az = std::abs(camUnit.z);
@@ -654,21 +998,60 @@ void SurfaceScatter::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, c
 	const double maxFeatureRadiusM = std::max(m_planetRadius + 1.0, m_planet->GetMaxFeatureRadius());
 
 	m_shadowVerts.Clear();
-	for (auto &b : m_variantBuckets)
+	for (auto &b : m_rockBuckets)
+		b.clear();
+	for (auto &b : m_iceBuckets)
 		b.clear();
 
-	static constexpr int SHADOW_SEGMENTS = 8;
-	static std::array<float, SHADOW_SEGMENTS + 1> s_cosTable;
-	static std::array<float, SHADOW_SEGMENTS + 1> s_sinTable;
-	static bool s_trigInit = false;
-	if (!s_trigInit) {
-		for (int k = 0; k <= SHADOW_SEGMENTS; ++k) {
-			const double a = (double(k) / double(SHADOW_SEGMENTS)) * 2.0 * M_PI;
-			s_cosTable[k] = float(std::cos(a));
-			s_sinTable[k] = float(std::sin(a));
+	const uint8_t shR = weather.hasAtmosphere ? 5 : 0;
+	const uint8_t shG = weather.hasAtmosphere ? 8 : 0;
+	const uint8_t shB = weather.hasAtmosphere ? 14 : 0;
+
+	auto emitHullPolygon = [&](
+		const vector3f &originView,
+		const vector3f &dirView,
+		const vector3f &sideView,
+		const vector2f *hull,
+		int hullCount,
+		float umbraFrac,
+		float penumbraScale,
+		const Color &cUmbra,
+		const Color &cEdge) {
+		if (hullCount < 3)
+			return;
+		vector2f centroid(0.0f, 0.0f);
+		for (int k = 0; k < hullCount; ++k)
+			centroid += hull[k];
+		centroid *= (1.0f / float(hullCount));
+
+		const vector3f cView = originView + dirView * centroid.x + sideView * centroid.y;
+		for (int k = 0; k < hullCount; ++k) {
+			const int kn = (k + 1 < hullCount) ? (k + 1) : 0;
+			const vector2f d0 = hull[k] - centroid;
+			const vector2f d1 = hull[kn] - centroid;
+			const vector2f u0p = centroid + d0 * umbraFrac;
+			const vector2f u1p = centroid + d1 * umbraFrac;
+			const vector2f p0p = centroid + d0 * penumbraScale;
+			const vector2f p1p = centroid + d1 * penumbraScale;
+
+			const vector3f u0 = originView + dirView * u0p.x + sideView * u0p.y;
+			const vector3f u1 = originView + dirView * u1p.x + sideView * u1p.y;
+			const vector3f p0 = originView + dirView * p0p.x + sideView * p0p.y;
+			const vector3f p1 = originView + dirView * p1p.x + sideView * p1p.y;
+
+			m_shadowVerts.Add(cView, cUmbra);
+			m_shadowVerts.Add(u0, cUmbra);
+			m_shadowVerts.Add(u1, cUmbra);
+
+			m_shadowVerts.Add(u0, cUmbra);
+			m_shadowVerts.Add(p0, cEdge);
+			m_shadowVerts.Add(p1, cEdge);
+
+			m_shadowVerts.Add(u0, cUmbra);
+			m_shadowVerts.Add(p1, cEdge);
+			m_shadowVerts.Add(u1, cUmbra);
 		}
-		s_trigInit = true;
-	}
+	};
 
 	auto renderTier = [&](uint8_t tier, double cellSize, int range, double tierFade, int budget, double keepProb) {
 		if (tierFade <= 0.01 || rendered >= maxTotalRocks || budget <= 0 || keepProb <= 0.0)
@@ -718,7 +1101,7 @@ void SurfaceScatter::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, c
 				// Exclude rocks within 650m of ground starport centers
 				bool nearPort = false;
 				for (const vector3d &pPos : portPositions) {
-					if ((inst.posRotM - pPos).LengthSqr() < (650.0 * 650.0)) {
+					if ((inst.groundPosRotM - pPos).LengthSqr() < (650.0 * 650.0)) {
 						nearPort = true;
 						break;
 					}
@@ -726,19 +1109,10 @@ void SurfaceScatter::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, c
 				if (nearPort)
 					continue;
 
-				const vector3d relM = inst.posRotM - camRotM;
-				const double distSq = relM.LengthSqr();
+				const vector3d centerRelM = inst.groundPosRotM - camRotM;
+				const double distSq = centerRelM.LengthSqr();
 				const double effMaxDist = inst.maxDist * distMult;
 				if (distSq > effMaxDist * effMaxDist)
-					continue;
-
-				const vector3d posView = viewRotInvR * relM;
-				if (posView.z > inst.scale * 2.0)
-					continue;
-
-				const double forwardDist = std::max(1.0, -posView.z);
-				const double frustumThresh = forwardDist * 1.65 + inst.scale * 3.0;
-				if (posView.x * posView.x + posView.y * posView.y > frustumThresh * frustumThresh)
 					continue;
 
 				const double dist = std::sqrt(distSq);
@@ -747,29 +1121,18 @@ void SurfaceScatter::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, c
 				if (s <= 0.04)
 					continue;
 
-				const matrix3x3d m3 = viewRotInvR * inst.orient * matrix3x3d::Scale(s);
+				// Anchor embedded base to live scale so distance fade shrinks into the ground without detaching
+				const vector3d posRotM = inst.groundPosRotM - inst.unitDir * (s * EMBED_FRAC);
+				const vector3d posView = viewRotInvR * (posRotM - camRotM);
+				if (posView.z > s * 2.0)
+					continue;
 
-				double spotBoost = 0.0;
-				if (hasShipSpot) {
-					const vector3d fromShip = inst.posRotM - shipPosRot;
-					const double dShipSq = fromShip.LengthSqr();
-					if (dShipSq > 0.25 && dShipSq < (240.0 * 240.0)) {
-						const double dShip = std::sqrt(dShipSq);
-						const vector3d dirFromShip = fromShip / dShip;
-						const double dFade = Clamp(1.0 - dShip / 240.0, 0.0, 1.0);
-						const double att = dFade * dFade;
-						if (fwdLightOn) {
-							const double c = dirFromShip.Dot(shipFwdRot);
-							spotBoost = std::max(spotBoost, Smoothstep(fwdOuterCos, fwdInnerCos, c) * att * 0.95);
-						}
-						if (ldgLightOn) {
-							const double c = dirFromShip.Dot(shipLdgRot);
-							spotBoost = std::max(spotBoost, Smoothstep(ldgOuterCos, ldgInnerCos, c) * att * 0.90);
-						}
-					}
-				}
-				const double diffScale = Clamp(cloudDiffuse + spotBoost * 0.55, 0.72, 1.0);
-				const double skyBounce = 0.12 * effDay * cloudAtten + spotBoost * 0.45;
+				const double forwardDist = std::max(1.0, -posView.z);
+				const double frustumThresh = forwardDist * 1.65 + s * 3.0;
+				if (posView.x * posView.x + posView.y * posView.y > frustumThresh * frustumThresh)
+					continue;
+
+				const matrix3x3d m3 = viewRotInvR * inst.orient * matrix3x3d::Scale(s);
 				const Color4f baseCol = inst.color.ToColor4f();
 
 				RockInstanceGPU gpu;
@@ -787,59 +1150,90 @@ void SurfaceScatter::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, c
 				gpu.modelView[13] = float(posView.y);
 				gpu.modelView[14] = float(posView.z);
 				gpu.diffuse = Color4f(
-					Clamp(baseCol.r * float(diffScale), 0.0f, 1.0f),
-					Clamp(baseCol.g * float(diffScale), 0.0f, 1.0f),
-					Clamp(baseCol.b * float(diffScale), 0.0f, 1.0f),
+					Clamp(baseCol.r * float(cloudDiffuse), 0.0f, 1.0f),
+					Clamp(baseCol.g * float(cloudDiffuse), 0.0f, 1.0f),
+					Clamp(baseCol.b * float(cloudDiffuse), 0.0f, 1.0f),
 					1.0f);
-				gpu.emissive = Color4f(
-					Clamp(baseCol.r * float(skyBounce), 0.0f, 1.0f),
-					Clamp(baseCol.g * float(skyBounce), 0.0f, 1.0f),
-					Clamp(baseCol.b * float(skyBounce), 0.0f, 1.0f),
-					cellSunVis);
+				gpu.emissive = Color4f(0.0f, 0.0f, 0.0f, cellSunVis);
 
-				m_variantBuckets[inst.variant].push_back(gpu);
+				if (inst.isIce)
+					m_iceBuckets[inst.variant].push_back(gpu);
+				else
+					m_rockBuckets[inst.variant].push_back(gpu);
 
-				// Batched directional ground shadow decal away from the primary star
-				if (numLights > 0 && cellSunVis > 0.05f && sunElev > 0.02 && distSq < shadowMaxDistSq) {
+				// Projected angular convex-hull shadow + tight contact AO skirt
+				if (distSq < shadowMaxDistSq) {
 					const double shFade = (1.0 - Smoothstep(shadowMaxDist * 0.65, shadowMaxDist, dist)) * fadeOut * tierFade;
-					const uint8_t centerAlpha = uint8_t(Clamp(165.0 * double(cellSunVis) * cloudAtten * shFade, 0.0, 185.0));
-					if (centerAlpha > 3) {
+					if (shFade > 0.02) {
 						vector3d shDir = (inst.surfNormal * inst.surfNormal.Dot(starDirRot) - starDirRot).NormalizedSafe();
 						if (shDir.LengthSqr() < 0.01)
 							shDir = inst.orient.VectorX();
 						const vector3d shSide = inst.surfNormal.Cross(shDir).NormalizedSafe();
-						const double stretch = Clamp(1.0 / std::max(sunElev, 0.22), 1.0, 3.8);
-						const double halfLen = s * (1.20 + 0.65 * stretch);
-						const double halfWid = s * 1.48;
-						// inst.posRotM is embedded at h0 - 0.28*scale; offset +0.32*scale clears the ground cleanly
-						const vector3d shCenterRotM = inst.posRotM + inst.surfNormal * (inst.scale * 0.32) + shDir * (s * 0.48 * stretch);
-						const vector3f cView(viewRotInvR * (shCenterRotM - camRotM));
-						const vector3f dView(viewRotInvR * (shDir * halfLen));
-						const vector3f wView(viewRotInvR * (shSide * halfWid));
 
-						// Two-ring umbra + soft penumbra so shadow matches the boulder's full sculpted footprint
-						constexpr float kUmbraFrac = 0.62f;
-						const Color cCenter(0, 0, 0, centerAlpha);
-						const Color cEdge(0, 0, 0, 0);
-						for (int k = 0; k < SHADOW_SEGMENTS; ++k) {
-							const vector3f dir0 = dView * s_cosTable[k] + wView * s_sinTable[k];
-							const vector3f dir1 = dView * s_cosTable[k + 1] + wView * s_sinTable[k + 1];
-							const vector3f u0 = cView + dir0 * kUmbraFrac;
-							const vector3f u1 = cView + dir1 * kUmbraFrac;
-							const vector3f p0 = cView + dir0;
-							const vector3f p1 = cView + dir1;
+						const double zBias = Clamp(0.035 + inst.slope * 0.10 + dist * 0.0014, 0.035, 0.22);
+						const vector3f shOriginView(viewRotInvR * (inst.groundPosRotM + inst.surfNormal * zBias - camRotM));
+						const vector3f dirView(viewRotInvR * shDir);
+						const vector3f sideView(viewRotInvR * shSide);
 
-							m_shadowVerts.Add(cView, cCenter);
-							m_shadowVerts.Add(u0, cCenter);
-							m_shadowVerts.Add(u1, cCenter);
+						const std::vector<vector3f> &hullProxy = inst.isIce
+							? m_iceShadowHulls[inst.variant]
+							: m_rockShadowHulls[inst.variant];
+						const int nPts = std::min<int>(int(hullProxy.size()), MAX_HULL_VERTS);
 
-							m_shadowVerts.Add(u0, cCenter);
-							m_shadowVerts.Add(p0, cEdge);
-							m_shadowVerts.Add(p1, cEdge);
+						vector2f basePts[MAX_HULL_VERTS];
+						vector2f castPts[MAX_HULL_VERTS];
+						vector2f hullOut[MAX_HULL_VERTS];
 
-							m_shadowVerts.Add(u0, cCenter);
-							m_shadowVerts.Add(p1, cEdge);
-							m_shadowVerts.Add(u1, cCenter);
+						const matrix3x3d scaledOrient = inst.orient * matrix3x3d::Scale(s);
+						const vector3d embedVec = inst.unitDir * (s * EMBED_FRAC);
+						const double localSunElev = inst.surfNormal.Dot(starDirRot);
+						const bool emitCast = (numLights > 0 && cellSunVis > 0.04f && localSunElev > 0.025 && sunElev > 0.02);
+						const double cotElev = emitCast
+							? Clamp(std::sqrt(std::max(0.0, 1.0 - localSunElev * localSunElev)) / std::max(localSunElev, 0.24), 0.0, 2.5)
+							: 0.0;
+
+						for (int k = 0; k < nPts; ++k) {
+							const vector3d pRel = scaledOrient * vector3d(hullProxy[k]) - embedVec;
+							const double u = pRel.Dot(shDir);
+							const double v = pRel.Dot(shSide);
+							const double h = pRel.Dot(inst.surfNormal);
+							basePts[k] = vector2f(float(u), float(v));
+							if (emitCast) {
+								const double uProj = (h > 0.0) ? (u + h * cotElev) : u;
+								castPts[k] = vector2f(float(uProj), float(v));
+							}
+						}
+
+						// Tight contact AO skirt directly beneath the rock footprint
+						if (dayFactor > 0.03) {
+							const uint8_t aoAlpha = uint8_t(Clamp(88.0 * effDay * shFade, 0.0, 100.0));
+							if (aoAlpha > 2) {
+								const int aoCount = BuildConvexHull2D(basePts, nPts, hullOut);
+								emitHullPolygon(
+									shOriginView, dirView, sideView,
+									hullOut, aoCount, 0.88f, 1.12f,
+									Color(shR, shG, shB, aoAlpha), Color(shR, shG, shB, 0));
+							}
+						}
+
+						// Directional cast shadow projected strictly away from the primary star
+						if (emitCast) {
+							const double sunElevFade = Smoothstep(0.008, 0.07, localSunElev) * Smoothstep(0.0, 0.05, sunElev);
+							const double overcastShadowAtten = Clamp(0.32 + 0.68 * cloudAtten, 0.32, 1.0);
+							const double maxAlpha = weather.hasAtmosphere ? 138.0 : 172.0;
+							const uint8_t castAlpha = uint8_t(Clamp(
+								maxAlpha * sunElevFade * double(cellSunVis) * overcastShadowAtten * shFade,
+								0.0, 175.0));
+							if (castAlpha > 3) {
+								const float umbraFrac = weather.hasAtmosphere
+									? float(Clamp(0.88 - weather.lowerCloudCover * 0.20, 0.68, 0.88))
+									: 0.90f;
+								const int castCount = BuildConvexHull2D(castPts, nPts, hullOut);
+								emitHullPolygon(
+									shOriginView, dirView, sideView,
+									hullOut, castCount, umbraFrac, 1.0f,
+									Color(shR, shG, shB, castAlpha), Color(shR, shG, shB, 0));
+							}
 						}
 					}
 				}
@@ -863,36 +1257,64 @@ void SurfaceScatter::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, c
 	if (rendered > 0) {
 		Graphics::BufferBinding<Graphics::VertexBuffer> ib = r->CreateTempVertexBuffer(uint32_t(rendered), sizeof(RockInstanceGPU));
 		RockInstanceGPU *dst = ib.buffer->MapRange<RockInstanceGPU>(ib, Graphics::BUFFER_MAP_WRITE);
-		uint32_t offsets[NUM_VARIANTS] = {};
-		uint32_t counts[NUM_VARIANTS] = {};
+		uint32_t rockOffsets[NUM_VARIANTS] = {};
+		uint32_t rockCounts[NUM_VARIANTS] = {};
+		uint32_t iceOffsets[NUM_VARIANTS] = {};
+		uint32_t iceCounts[NUM_VARIANTS] = {};
 		uint32_t cursor = 0;
 
 		if (dst) {
 			for (int v = 0; v < NUM_VARIANTS; ++v) {
-				const auto &bucket = m_variantBuckets[v];
+				const auto &bucket = m_rockBuckets[v];
 				if (bucket.empty())
 					continue;
-				offsets[v] = cursor;
-				counts[v] = uint32_t(bucket.size());
+				rockOffsets[v] = cursor;
+				rockCounts[v] = uint32_t(bucket.size());
 				std::copy(bucket.begin(), bucket.end(), dst + cursor);
-				cursor += counts[v];
+				cursor += rockCounts[v];
+			}
+			for (int v = 0; v < NUM_VARIANTS; ++v) {
+				const auto &bucket = m_iceBuckets[v];
+				if (bucket.empty())
+					continue;
+				iceOffsets[v] = cursor;
+				iceCounts[v] = uint32_t(bucket.size());
+				std::copy(bucket.begin(), bucket.end(), dst + cursor);
+				cursor += iceCounts[v];
 			}
 			ib.buffer->UnmapRange(false);
 		}
 
 		if (cursor > 0) {
 			r->SetTransform(matrix4x4f::Identity);
-			m_rockMaterial->SetPushConstant("rockLightScale"_hash, Color4f(lightScale[0], lightScale[1], lightScale[2], lightScale[3]));
+			const Color4f lScale(lightScale[0], lightScale[1], lightScale[2], lightScale[3]);
+
+			m_rockMaterial->SetPushConstant("rockLightScale"_hash, lScale);
+			m_rockMaterial->SetPushConstant("surfaceEnv"_hash, surfaceEnv);
 			for (int v = 0; v < NUM_VARIANTS; ++v) {
-				if (counts[v] == 0)
+				if (rockCounts[v] == 0)
 					continue;
-				Graphics::BufferBinding<Graphics::VertexBuffer> slice{ ib.buffer, ib.offset + offsets[v], counts[v] };
+				Graphics::BufferBinding<Graphics::VertexBuffer> slice{ ib.buffer, ib.offset + rockOffsets[v], rockCounts[v] };
 				const Graphics::BufferBinding<Graphics::VertexBuffer> vtxBindings[2] = {
 					{ m_rockMeshes[v]->GetVertexBuffer() },
 					slice
 				};
 				Graphics::IndexBuffer *idxBuf = m_rockMeshes[v]->GetIndexBuffer();
-				r->Draw({ vtxBindings, 2 }, idxBuf, m_rockMaterial.get(), idxBuf->GetIndexCount(), counts[v]);
+				r->Draw({ vtxBindings, 2 }, idxBuf, m_rockMaterial.get(), idxBuf->GetIndexCount(), rockCounts[v]);
+			}
+
+			m_iceMaterial->SetPushConstant("rockLightScale"_hash, lScale);
+			m_iceMaterial->SetPushConstant("surfaceEnv"_hash, surfaceEnv);
+			for (int v = 0; v < NUM_VARIANTS; ++v) {
+				if (iceCounts[v] == 0)
+					continue;
+				Graphics::BufferBinding<Graphics::VertexBuffer> slice{ ib.buffer, ib.offset + iceOffsets[v], iceCounts[v] };
+				const Graphics::BufferBinding<Graphics::VertexBuffer> vtxBindings[2] = {
+					{ m_iceMeshes[v]->GetVertexBuffer() },
+					slice
+				};
+				Graphics::IndexBuffer *idxBuf = m_iceMeshes[v]->GetIndexBuffer();
+				r->Draw({ vtxBindings, 2 }, idxBuf, m_iceMaterial.get(), idxBuf->GetIndexCount(), iceCounts[v]);
 			}
 		}
 	}

@@ -45,6 +45,7 @@ private:
 	static constexpr float VOLCANIC_BOUNDS = 34.0f;
 
 	void InitMaterials(Graphics::Renderer *r);
+	void InitSpriteAtlas(Graphics::Renderer *r);
 	void AppendLightningBolt(const Planet *planet, const vector3d &camPosRotFrame, double viewerAltM,
 		const WorldLightningStrike &strike, const LightningPalette &palette);
 
@@ -52,10 +53,14 @@ private:
 	std::vector<vector3f> m_particles;
 	std::vector<vector3f> m_volcanicParticles;
 
+	RefCountedPtr<Graphics::Texture> m_spriteAtlasTex;
 	RefCountedPtr<Graphics::Material> m_precipMaterial;
+	RefCountedPtr<Graphics::Material> m_flakeMaterial;
 	RefCountedPtr<Graphics::Material> m_lightningMaterial;
 	RefCountedPtr<Graphics::Material> m_lightningBloomMaterial;
 	Graphics::VertexArray m_precipVerts;
+	Graphics::VertexArray m_flakeVerts;
+	Graphics::VertexArray m_emberVerts;
 	Graphics::VertexArray m_volcanicVerts;
 	Graphics::VertexArray m_lightningVerts;
 	Graphics::VertexArray m_lightningBloomVerts;
@@ -64,6 +69,8 @@ private:
 	vector3d m_cameraPos = vector3d(0.0);
 	bool m_hasCameraPos = false;
 	bool m_precipVisible;
+	bool m_flakeVisible = false;
+	bool m_emberVisible = false;
 	bool m_volcanicVisible;
 	bool m_lightningVisible;
 };

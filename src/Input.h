@@ -219,6 +219,9 @@ public:
 	// To avoid contention between different classes, please only call this when the state
 	// has actually changed.
 	void SetCapturingMouse(bool enabled);
+	void HandleRawMouseButton(const SDL_MouseButtonEvent &ev);
+	void SyncMouseGrab();
+	void OnWindowFocusLost();
 	void ClearMouse();
 	void ClearAllInput();
 
@@ -234,6 +237,7 @@ public:
 
 private:
 	void RebuildInputFrames();
+	void UpdateMouseGrab();
 	bool GetModifierState(InputBindings::KeyChord *key);
 	bool GetBindingState(InputBindings::KeyBinding &key);
 	float GetAxisState(InputBindings::JoyAxis &axis);
@@ -247,6 +251,8 @@ private:
 	std::array<int, 2> mouseMotion;
 	int mouseWheel;
 	bool m_capturingMouse;
+	uint32_t m_heldMouseButtons;
+	bool m_mouseGrabbed;
 
 	bool joystickEnabled;
 	bool mouseYInvert;

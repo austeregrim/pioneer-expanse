@@ -5,6 +5,7 @@
 
 #include "Color.h"
 #include "graphics/Graphics.h"
+#include "graphics/Renderer.h"
 #include "graphics/Span.h"
 #include "graphics/Types.h"
 #include "graphics/VertexBuffer.h"
@@ -37,6 +38,7 @@ namespace Graphics {
 			struct DrawMeshCmd {
 				MeshObject *mesh;
 				uint32_t elementCount = 0;
+				PerfPass perfPass = PerfPass::COUNT;
 				Program *program = nullptr;
 				size_t renderStateHash = 0;
 				GLuint vertexState = 0;
@@ -49,6 +51,7 @@ namespace Graphics {
 				uint32_t instanceCount : 29;
 				uint32_t elementCount = 0;
 				GLuint vertexState = 0;
+				PerfPass perfPass = PerfPass::COUNT;
 				size_t renderStateHash = 0;
 				Program *program = nullptr;
 				char *drawData;
@@ -79,12 +82,17 @@ namespace Graphics {
 				bool linearFilter;
 			};
 
+			struct TimestampCmd {
+				GLuint queryId = 0;
+			};
+
 			// development asserts to ensure sizes are kept reasonable.
 			// if you need to go beyond these sizes, add a new command instead.
 			static_assert(sizeof(DrawMeshCmd) <= 64);
 			static_assert(sizeof(DrawBuffersCmd) <= 64);
 			static_assert(sizeof(RenderPassCmd) <= 64);
 			static_assert(sizeof(BlitRenderTargetCmd) <= 64);
+			static_assert(sizeof(TimestampCmd) <= 64);
 
 			void AddDrawMeshCmd(Graphics::MeshObject *mesh, Graphics::Material *mat);
 			void AddDrawBuffersCmd(const Span<const BufferBinding<Graphics::VertexBuffer>> vtxBuffer, BufferBinding<Graphics::IndexBuffer> idxBuffer, Graphics::Material *mat, uint32_t numElements, uint32_t numInstances);
@@ -100,9 +108,10 @@ namespace Graphics {
 				const ViewportExtents &srcExtents,
 				const ViewportExtents &dstExtents,
 				bool resolveMSAA = false, bool blitDepthBuffer = false, bool linearFilter = true);
+			void AddTimestampCmd(GLuint queryId);
 
 		protected:
-			using Cmd = std::variant<DrawMeshCmd, DrawBuffersCmd, RenderPassCmd, BlitRenderTargetCmd>;
+			using Cmd = std::variant<DrawMeshCmd, DrawBuffersCmd, RenderPassCmd, BlitRenderTargetCmd, TimestampCmd>;
 			const std::vector<Cmd> &GetDrawCmds() const { return m_drawCmds; }
 
 			bool IsEmpty() const { return m_drawCmds.empty(); }
@@ -128,6 +137,7 @@ namespace Graphics {
 			void ExecuteDrawBuffersCmd(const DrawBuffersCmd &);
 			void ExecuteRenderPassCmd(const RenderPassCmd &);
 			void ExecuteBlitRenderTargetCmd(const BlitRenderTargetCmd &);
+			void ExecuteTimestampCmd(const TimestampCmd &);
 
 			static BufferBinding<UniformBuffer> *getBufferBindings(const Shader *shader, char *data);
 			static TextureGL **getTextureBindings(const Shader *shader, char *data);

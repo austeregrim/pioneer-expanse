@@ -21,6 +21,7 @@ public:
 	virtual void Update() override;
 	virtual void Draw3D() override;
 	virtual void DrawPiGui() override;
+	void OnWindowResized(int width, int height);
 
 	float GetDeathTimer() const { return m_deathTimer; }
 

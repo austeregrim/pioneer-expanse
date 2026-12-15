@@ -57,7 +57,7 @@ void View::DrawPiGui()
 
 	// Map-style views are driven by keyboard bindings (WASD/RF pan, numpad rotate); don't let a
 	// stray active ImGui widget swallow those keys unless the user is actually typing or a popup is open.
-	const bool keyboardDrivenView = (m_handlerName == "WorldView" || m_handlerName == "SectorView" || m_handlerName == "SystemView");
+	const bool keyboardDrivenView = (m_handlerName == "WorldView" || m_handlerName == "SectorView" || m_handlerName == "SystemView" || m_handlerName == "PlanetSurfaceView");
 	if (keyboardDrivenView && !ImGui::GetIO().WantTextInput && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)) {
 		ImGui::SetNextFrameWantCaptureKeyboard(false);
 	}

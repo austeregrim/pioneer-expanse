@@ -41,6 +41,7 @@
 #include "Star.h"
 #include "StringF.h"
 #include "SystemView.h"
+#include "PlanetSurfaceView.h"
 #include "Tombstone.h"
 #include "TransferPlanner.h"
 #include "WorldView.h"
@@ -225,7 +226,11 @@ protected:
 
 	float frame_time_real; // higher resolution than SDL's 1ms, for detailed frame info
 	float phys_time;
+	float update_time = 0.f;
+	float draw3d_time = 0.f;
+	float flush_time = 0.f;
 	float pigui_time;
+	float audio_time = 0.f;
 
 	int frame_stat;
 	int phys_stat;
@@ -368,8 +373,11 @@ void Pi::App::OnStartup()
 
 	Graphics::RendererOGL::RegisterRenderer();
 	Pi::renderer = StartupRenderer(Pi::config, false, config->Int("DebugWindowResize"));
-	if (Pi::renderer)
+	if (Pi::renderer) {
 		Pi::renderer->SetEnhancedGraphics(config->Int("EnhancedGraphics", 1) != 0);
+		Pi::renderer->SetHdrAutoExposure(config->Int("HdrAutoExposure", 1) != 0);
+		Pi::renderer->SetStarWhiteBalance(config->Int("StarWhiteBalance", 1) != 0);
+	}
 
 	Pi::rng.IncRefCount(); // so nothing tries to free it
 	Pi::rng.seed(time(0));
@@ -892,6 +900,19 @@ void Pi::App::OnWindowKeyboardFocusChanged(bool newFocus)
     LuaEvent::Queue(PiGui::GetEventQueue(), newFocus ? "onFocusGained" : "onFocusLost");
 }
 
+void Pi::App::OnWindowSizeChanged(int width, int height)
+{
+	if (!Pi::game)
+		return;
+	if (WorldView *wv = Pi::game->GetWorldView()) {
+		if (wv->GetCameraContext())
+			wv->GetCameraContext()->SetViewportSize(float(width), float(height));
+	}
+	if (DeathView *dv = Pi::game->GetDeathView()) {
+		dv->OnWindowResized(width, height);
+	}
+}
+
 /*
 ===============================================================================
 	GAME LOOP
@@ -984,6 +1005,7 @@ void GameLoop::Start()
 void GameLoop::Update(float deltaTime)
 {
 	PROFILE_SCOPED()
+	Pi::renderer->SetPerfProfilingEnabled(Pi::showDebugInfo && perfInfoDisplay->IsGpuProfilingEnabled());
 	perfTimer.SoftReset();			   // Reset() + Start()
 	frame_time_real = deltaTime * 1e3; // convert to ms
 	frame_stat++;
@@ -1069,18 +1091,28 @@ void GameLoop::Update(float deltaTime)
 
 	/* Calculate position for this rendered frame (interpolated between two physics ticks */
 	// XXX should this be here? what is this anyway?
+	perfTimer.SoftReset();
 	for (Body *b : Pi::game->GetSpace()->GetBodies()) {
 		b->UpdateInterpTransform(Pi::GetGameTickAlpha());
 	}
 	Frame::GetFrame(Pi::game->GetSpace()->GetRootFrame())->UpdateInterpTransform(Pi::GetGameTickAlpha());
 
 	Pi::GetView()->Update();
+	perfTimer.SoftStop();
+	update_time = perfTimer.milliseconds();
+
+	perfTimer.SoftReset();
 	Pi::GetView()->Draw3D();
+	perfTimer.SoftStop();
+	draw3d_time = perfTimer.milliseconds();
 
 	// Kick rendering in the background to avoid write->delete->read issues with UI command processing
 	// This may cause future issues if graphic resources are deleted while in-flight, but OpenGL is
 	// capable of handling that eventuality and it prevents application-scope crashes
+	perfTimer.SoftReset();
 	Pi::renderer->FlushCommandBuffers();
+	perfTimer.SoftStop();
+	flush_time = perfTimer.milliseconds();
 
 #ifdef REMOTE_LUA_REPL
 	Pi::luaConsole->HandleTCPDebugConnections();
@@ -1122,7 +1154,10 @@ void GameLoop::Update(float deltaTime)
 
 	// Reset the depth buffer so our UI can get drawn right overtop
 	Pi::renderer->ClearDepthBuffer();
-	Pi::pigui->Render();
+	{
+		Graphics::ScopedPerfPass piguiPass(Pi::renderer, Graphics::PerfPass::PIGUI);
+		Pi::pigui->Render();
+	}
 
 	perfTimer.SoftStop();
 	pigui_time = perfTimer.milliseconds();
@@ -1130,6 +1165,7 @@ void GameLoop::Update(float deltaTime)
 	if (Pi::game->UpdateTimeAccel())
 		accumulator = 0; // fix for huge pauses 10000x -> 1x
 
+	perfTimer.SoftReset();
 	if (!Pi::player->IsDead()) {
 		// XXX should this really be limited to while the player is alive?
 		// this is something we need not do every turn...
@@ -1138,10 +1174,19 @@ void GameLoop::Update(float deltaTime)
 
 	Pi::GetMusicPlayer().Update();
 	Sound::Update(deltaTime);
+	perfTimer.SoftStop();
+	audio_time = perfTimer.milliseconds();
 
+	const Graphics::GpuPerfSnapshot &gpuSnap = Pi::renderer->GetGpuPerfSnapshot();
 	perfInfoDisplay->Update(deltaTime);
 	perfInfoDisplay->UpdateCounter(PiGui::PerfInfo::COUNTER_PHYS, phys_time);
+	perfInfoDisplay->UpdateCounter(PiGui::PerfInfo::COUNTER_UPDATE, update_time);
+	perfInfoDisplay->UpdateCounter(PiGui::PerfInfo::COUNTER_DRAW3D, draw3d_time);
+	perfInfoDisplay->UpdateCounter(PiGui::PerfInfo::COUNTER_FLUSH, flush_time);
 	perfInfoDisplay->UpdateCounter(PiGui::PerfInfo::COUNTER_PIGUI, pigui_time);
+	perfInfoDisplay->UpdateCounter(PiGui::PerfInfo::COUNTER_AUDIO, audio_time);
+	perfInfoDisplay->UpdateCounter(PiGui::PerfInfo::COUNTER_SWAP, gpuSnap.swapWaitMs);
+	perfInfoDisplay->UpdateCounter(PiGui::PerfInfo::COUNTER_GPU, gpuSnap.totalGpuMs);
 
 	// XXX: profile game startup
 	if (GetProfilerAccumulate() && (SDL_GetTicks() - startup_ticks) >= profile_startup_ms) {
@@ -1320,6 +1365,8 @@ bool Pi::SetView(const std::string& target)
 		Pi::SetView(Pi::game->GetSectorView());
 	} else if (!target.compare("SystemView")) {
 		Pi::SetView(Pi::game->GetSystemView());
+	} else if (!target.compare("PlanetSurfaceView")) {
+		Pi::SetView(Pi::game->GetPlanetSurfaceView());
 	} else {
 		return false;
 	}

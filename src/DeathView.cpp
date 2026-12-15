@@ -37,6 +37,12 @@ DeathView::DeathView(Game *game) :
 
 DeathView::~DeathView() {}
 
+void DeathView::OnWindowResized(int width, int height)
+{
+	if (m_cameraContext)
+		m_cameraContext->SetViewportSize(float(width), float(height));
+}
+
 void DeathView::Init()
 {
 	m_cameraDist = Pi::player->GetClipRadius() * 5.0;

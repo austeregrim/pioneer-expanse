@@ -255,6 +255,8 @@ TEST_CASE("WeatherSystem")
 				CHECK(f.durationSec < 0.85f);
 				CHECK(f.leaderIntensity == 0.0f);
 				CHECK(f.restrikeCount == 1);
+				CHECK(f.restrikeGapSec == 0.0f);
+				CHECK(f.peakStrength > 0.35f);
 			}
 		}
 		CHECK(lightCount > 0);
@@ -276,6 +278,8 @@ TEST_CASE("WeatherSystem")
 					CHECK(f.durationSec <= 2.8f);
 					CHECK(f.restrikeCount >= 2);
 					CHECK(f.restrikeCount <= 3);
+					CHECK(f.restrikeGapSec >= 0.25f);
+					CHECK(f.peakStrength >= 0.80f);
 					if (heavyStartT < 0.0) {
 						heavyStartT = t;
 						heavyDur = double(f.durationSec);
@@ -287,6 +291,8 @@ TEST_CASE("WeatherSystem")
 					CHECK(f.durationSec <= 2.8f);
 					CHECK(f.restrikeCount >= 2);
 					CHECK(f.restrikeCount <= 3);
+					CHECK(f.restrikeGapSec >= 0.25f);
+					CHECK(f.peakStrength >= 0.80f);
 					if (heavyStartT < 0.0) {
 						heavyStartT = t;
 						heavyDur = double(f.durationSec);
@@ -463,8 +469,8 @@ TEST_CASE("WeatherSystem")
 			const vector3d dir = vector3d(std::cos(ang), std::sin(ang * 0.5) * 0.6, std::sin(ang)).Normalized();
 			wetWorld.seed = 3000u + uint32_t(i) * 6151u;
 			const WeatherState w = WeatherSystem::SampleFromParams(wetWorld, dir * (wetWorld.planetRadius + 800.0), 400.0);
-			CHECK(w.lowerCloudAltM > 1000.0);
-			CHECK(w.upperCloudAltM > w.lowerCloudAltM + 2000.0);
+			CHECK(w.lowerCloudAltM >= 120.0);
+			CHECK(w.upperCloudAltM >= w.lowerCloudAltM + 2000.0);
 			CHECK(w.lowerCloudCover >= 0.0);
 			CHECK(w.lowerCloudCover <= 1.0);
 			CHECK(w.upperCloudCover >= 0.0);
@@ -626,7 +632,7 @@ TEST_CASE("WeatherSystem")
 					const double t = 915000000.0 + double(s) * 0.05;
 					const auto strikes = WeatherSystem::SampleWorldLightningFromParams(stormParams, dir * stormParams.planetRadius, t);
 					for (const WorldLightningStrike &st : strikes) {
-						if (st.distFade > 0.4f && st.flash.strokeIntensity > 0.25f) {
+						if (st.distanceFromRefM <= 7000.0 && st.distFade == 1.0f && st.flash.strokeIntensity > 0.25f) {
 							refDir = dir;
 							worldStrikeT = t;
 							refStrike = st;
@@ -642,7 +648,7 @@ TEST_CASE("WeatherSystem")
 
 		vector3d east, north, up;
 		WeatherSystem::BuildLocalENU(refDir, east, north, up);
-		const double moveDists[3] = { 15.0, 250.0, 1000.0 };
+		const double moveDists[4] = { 15.0, 250.0, 1000.0, 2500.0 };
 		for (double moveM : moveDists) {
 			const vector3d movedPos = (refDir * stormParams.planetRadius + east * moveM).Normalized() * stormParams.planetRadius;
 			const vector3d movedDir = movedPos.Normalized();
@@ -652,6 +658,9 @@ TEST_CASE("WeatherSystem")
 				if (st.flash.boltSeed == refStrike.flash.boltSeed) {
 					foundSameBolt = true;
 					CHECK((st.strikeDir - refStrike.strikeDir).Length() < 1e-12);
+					CHECK(st.distFade == 1.0f);
+					CHECK(st.flash.intensity == refStrike.flash.intensity);
+					CHECK(st.flash.cloudFlashIntensity == refStrike.flash.cloudFlashIntensity);
 					CHECK(st.flash.leaderProgress == refStrike.flash.leaderProgress);
 					CHECK(st.flash.strokeIntensity == refStrike.flash.strokeIntensity);
 					const double expectedDist = (st.strikeDir - movedDir).Length() * stormParams.planetRadius;
@@ -661,5 +670,107 @@ TEST_CASE("WeatherSystem")
 			}
 			CHECK(foundSameBolt);
 		}
+	}
+
+	SUBCASE("Debug weather override forces atmospheric conditions and leaves airless worlds untouched")
+	{
+		WeatherDebugOverride ov;
+		ov.enabled = true;
+		ov.condition = WeatherCondition::SEVERE_STORM;
+		WeatherSystem::SetDebugOverride(ov);
+
+		const WeatherPlanetParams earthLike = MakeEarthLikeParams(200.0, 1.0, 1.225);
+		const WeatherState forced = WeatherSystem::SampleFromParams(earthLike, vector3d(earthLike.planetRadius + 200.0, 0.0, 0.0), 120.0);
+		CHECK(forced.hasAtmosphere);
+		CHECK(forced.condition == WeatherCondition::SEVERE_STORM);
+		CHECK(forced.stormIntensity >= 0.85);
+		CHECK(forced.lightningActivity >= 0.85);
+		CHECK(forced.precipType == PrecipitationType::RAIN);
+
+		WeatherPlanetParams airless;
+		airless.hasAtmosphere = false;
+		airless.planetRadius = 1737400.0;
+		airless.atmRadius = 0.0;
+		const WeatherState airlessState = WeatherSystem::SampleFromParams(airless, vector3d(airless.planetRadius + 100.0, 0.0, 0.0), 120.0);
+		CHECK_FALSE(airlessState.hasAtmosphere);
+		CHECK(airlessState.stormIntensity == 0.0);
+		CHECK(airlessState.precipType == PrecipitationType::NONE);
+		CHECK(airlessState.lightningActivity == 0.0);
+		CHECK(WeatherSystem::SampleWorldLightningFromParams(airless, vector3d(airless.planetRadius + 100.0, 0.0, 0.0), 120.0).empty());
+
+		WeatherSystem::ClearDebugOverride();
+		CHECK_FALSE(WeatherSystem::GetDebugOverride().enabled);
+
+		// Natural jetstream wind exceeds lower cloud drift speed
+		const WeatherState natural = WeatherSystem::SampleFromParams(earthLike, vector3d(earthLike.planetRadius + 200.0, 0.0, 0.0), 120.0);
+		CHECK(natural.lowerCloudWindSpeed > 0.0);
+		CHECK(natural.jetstreamWindSpeed > natural.lowerCloudWindSpeed);
+
+		// Cloud altitude, jetstream, and precipitation intensity overrides
+		WeatherDebugOverride cloudOv;
+		cloudOv.enabled = true;
+		cloudOv.condition = WeatherCondition::SNOW_STORM;
+		cloudOv.overridePrecip = true;
+		cloudOv.precipType = PrecipitationType::SNOW;
+		cloudOv.overridePrecipIntensity = true;
+		cloudOv.precipIntensity = 0.22f;
+		cloudOv.overrideLowerCloudAlt = true;
+		cloudOv.lowerCloudAltM = 90.0f;
+		cloudOv.overrideUpperCloudAlt = true;
+		cloudOv.upperCloudAltM = 11000.0f;
+		cloudOv.overrideLowerCloudWind = true;
+		cloudOv.lowerCloudWindSpeed = 4.0f;
+		cloudOv.overrideJetstreamWind = true;
+		cloudOv.jetstreamWindSpeed = 140.0f;
+		WeatherSystem::SetDebugOverride(cloudOv);
+
+		const WeatherState fogSnow = WeatherSystem::SampleFromParams(earthLike, vector3d(earthLike.planetRadius + 50.0, 0.0, 0.0), 120.0);
+		CHECK(fogSnow.lowerCloudAltM == doctest::Approx(90.0));
+		CHECK(fogSnow.upperCloudAltM == doctest::Approx(11000.0));
+		CHECK(fogSnow.lowerCloudWindSpeed == doctest::Approx(4.0));
+		CHECK(fogSnow.jetstreamWindSpeed == doctest::Approx(140.0));
+		CHECK(fogSnow.precipType == PrecipitationType::SNOW);
+		CHECK(fogSnow.precipIntensity == doctest::Approx(0.22));
+
+		const WeatherState airlessIgnored = WeatherSystem::SampleFromParams(airless, vector3d(airless.planetRadius + 50.0, 0.0, 0.0), 120.0);
+		CHECK_FALSE(airlessIgnored.hasAtmosphere);
+		CHECK(airlessIgnored.lowerCloudAltM == 0.0);
+		CHECK(airlessIgnored.jetstreamWindSpeed == 0.0);
+		CHECK(airlessIgnored.precipType == PrecipitationType::NONE);
+
+		WeatherSystem::ClearDebugOverride();
+	}
+
+	SUBCASE("Tenuous cryogenic atmospheres suppress natural cloud decks and storms")
+	{
+		WeatherPlanetParams europa;
+		europa.hasAtmosphere = true;
+		europa.planetRadius = 1560800.0;
+		europa.atmRadius = 25000.0;
+		europa.surfacePressureAtm = 0.025;
+		europa.surfaceDensity = 0.086;
+		europa.pressureAtAlt = 0.025;
+		europa.densityAtAlt = 0.086;
+		europa.averageTempK = 102.0;
+		europa.volatileGas = 0.086;
+		europa.volatileLiquid = 0.90;
+		europa.volatileIces = 1.0;
+		europa.rotationPeriodSec = 306822.0;
+		europa.seed = 2102431459u;
+
+		const WeatherState ew = WeatherSystem::SampleFromParams(europa, vector3d(europa.planetRadius + 200.0, 0.0, 0.0), 1000.0);
+		CHECK(ew.hasAtmosphere);
+		CHECK(ew.cloudCover == 0.0);
+		CHECK(ew.lowerCloudCover == 0.0);
+		CHECK(ew.upperCloudCover == 0.0);
+		CHECK(ew.stormIntensity == 0.0);
+
+		WeatherPlanetParams thinAtmo = MakeEarthLikeParams(200.0, 0.15, 0.22);
+		thinAtmo.surfacePressureAtm = 0.15;
+		thinAtmo.surfaceDensity = 0.22;
+		const WeatherState tw = WeatherSystem::SampleFromParams(thinAtmo, vector3d(thinAtmo.planetRadius + 200.0, 0.0, 0.0), 1000.0);
+		CHECK(tw.hasAtmosphere);
+		CHECK(tw.upperCloudCover > 0.0);
+		CHECK(tw.lowerCloudCover < tw.upperCloudCover);
 	}
 }

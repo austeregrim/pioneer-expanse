@@ -162,7 +162,34 @@ namespace {
 		return params;
 	}
 
+	static WeatherDebugOverride s_debugOverride{};
+	static uint32_t s_debugOverrideGen = 0;
+
 } // namespace
+
+void WeatherSystem::SetDebugOverride(const WeatherDebugOverride &ov)
+{
+	s_debugOverride = ov;
+	++s_debugOverrideGen;
+	s_debugOverride.generation = s_debugOverrideGen;
+}
+
+const WeatherDebugOverride &WeatherSystem::GetDebugOverride()
+{
+	return s_debugOverride;
+}
+
+void WeatherSystem::ClearDebugOverride()
+{
+	s_debugOverride = WeatherDebugOverride{};
+	++s_debugOverrideGen;
+	s_debugOverride.generation = s_debugOverrideGen;
+}
+
+uint32_t WeatherSystem::GetDebugOverrideGeneration()
+{
+	return s_debugOverrideGen;
+}
 
 void WeatherSystem::BuildLocalENU(const vector3d &posRotFrame, vector3d &outEast, vector3d &outNorth, vector3d &outUp)
 {
@@ -296,14 +323,20 @@ WeatherState WeatherSystem::SampleFromParams(const WeatherPlanetParams &params, 
 	const double climateCloudBias = isWet ? (0.10 * itczBelt + 0.07 * midLatBelt * winterBoost - 0.06 * subtropDry) : 0.0;
 	const double climateStormBias = 0.07 * itczBelt + 0.06 * midLatBelt * winterBoost;
 
+	// Tenuous atmospheres (< 0.04 atm) cannot sustain opaque clouds or convective storms;
+	// deep-frozen subsurface oceans (< 210 K, e.g. Europa) do not drive surface evaporation.
+	const double pressCloudScale = Smoothstep(0.04, 0.30, params.surfacePressureAtm);
+	const double evapFactor = Smoothstep(210.0, 265.0, params.averageTempK);
+	const double surfaceHydro = params.volatileLiquid * evapFactor;
+
 	// Baseline planetary cloud coverage consistent with terrestrial cloud layer heuristic
 	double baseCloud = 0.0;
-	if (params.volatileLiquid > 0.01) {
-		baseCloud = Clamp(0.34 + 0.34 * std::min(params.volatileLiquid, 1.0) + 0.12 * std::min(params.surfaceDensity, 1.5), 0.25, 0.78);
-	} else {
-		baseCloud = Clamp(0.14 + 0.22 * std::min(params.surfaceDensity, 2.0), 0.12, 0.56);
+	if (surfaceHydro > 0.01) {
+		baseCloud = Clamp(0.34 + 0.34 * std::min(surfaceHydro, 1.0) + 0.12 * std::min(params.surfaceDensity, 1.5), 0.25, 0.78) * pressCloudScale;
+	} else if (params.surfacePressureAtm > 0.08 && params.surfaceDensity > 0.12) {
+		baseCloud = Clamp(0.14 + 0.22 * std::min(params.surfaceDensity, 2.0), 0.12, 0.56) * pressCloudScale;
 	}
-	const double macroCloud = Clamp(baseCloud * 0.72 + (macroField - 0.45) * 0.65 + (frontField - 0.50) * 0.35 + climateCloudBias, 0.0, 1.0);
+	const double macroCloud = Clamp((baseCloud * 0.72 + (macroField - 0.45) * 0.65 * pressCloudScale + (frontField - 0.50) * 0.35 * pressCloudScale + climateCloudBias * pressCloudScale), 0.0, 1.0);
 
 	// Planetary atmospheric forcing (pressure, Coriolis rotation rate, thermal energy)
 	const double pressFactor = Clamp(std::pow(std::max(params.surfacePressureAtm, 0.05), 0.26), 0.32, 1.65);
@@ -313,20 +346,23 @@ WeatherState WeatherSystem::SampleFromParams(const WeatherPlanetParams &params, 
 
 	const double rawStorm = macroField * 0.58 + frontField * 0.42 + climateStormBias;
 	const double stormDrive = Clamp(0.68 + 0.32 * pressFactor * thermalFactor, 0.60, 1.35);
-	out.stormIntensity = Clamp((rawStorm - 0.56) * 2.80 * stormDrive, 0.0, 1.0);
+	out.stormIntensity = Clamp((rawStorm - 0.56) * 2.80 * stormDrive, 0.0, 1.0) * pressCloudScale;
 
-	// Dynamic multi-altitude cloud decks (lower cumulus/storm base lowers in storm fronts, upper cirrus rises slightly)
+	// Dynamic multi-altitude cloud decks (lower cumulus/storm base lowers in storm fronts & humid fog pockets, upper cirrus rises)
 	const double baseLowAlt = Clamp(params.planetRadius * 0.00052, 2200.0, 5000.0);
 	const double baseHighAlt = Clamp(params.planetRadius * 0.00142, 7400.0, 12800.0);
 	const double altWave = Fbm3(pUnit * 3.1 + seedOff * 1.3 + vector3d(0.0, t * 0.00030, -t * 0.00022), 2);
 	const double dryLift = (out.climateZone == ClimateZone::ARID || !isWet) ? 0.22 : 0.0;
 	const double stormDrop = 0.36 * out.stormIntensity + 0.16 * std::max(0.0, macroCloud - 0.45);
-	out.lowerCloudAltM = Clamp(baseLowAlt * (1.0 + dryLift - stormDrop + 0.16 * altWave), 1400.0, baseHighAlt - 2400.0);
-	out.upperCloudAltM = Clamp(baseHighAlt * (1.0 + 0.10 * out.stormIntensity + 0.10 * altWave), out.lowerCloudAltM + 2400.0, std::max(8500.0, params.atmRadius * 0.52));
+	const double fogDip = (isWet && out.localTempK < 292.0 && macroCloud > 0.55)
+		? Clamp((-altWave - 0.10) * 0.65, 0.0, 0.58)
+		: 0.0;
+	out.lowerCloudAltM = Clamp(baseLowAlt * (1.0 + dryLift - stormDrop - fogDip + 0.16 * altWave), 120.0, baseHighAlt - 2000.0);
+	out.upperCloudAltM = Clamp(baseHighAlt * (1.0 + 0.10 * out.stormIntensity + 0.10 * altWave), out.lowerCloudAltM + 2000.0, std::max(9500.0, params.atmRadius * 0.58));
 
-	out.lowerCloudCover = Clamp(macroCloud * 0.85 + out.stormIntensity * 0.42 + (frontField - 0.5) * 0.22, 0.0, 0.99);
+	out.lowerCloudCover = Clamp(macroCloud * 0.85 + out.stormIntensity * 0.42 + (frontField - 0.5) * 0.22 * pressCloudScale, 0.0, 0.99) * Smoothstep(0.08, 0.22, params.surfacePressureAtm);
 	const double cirrusNoise = Clamp(0.5 + 0.65 * Fbm3(pUnit * 3.6 + seedOff * 2.7 + vector3d(t * 0.00038, 0.0, 0.0), 2), 0.0, 1.0);
-	out.upperCloudCover = Clamp(0.18 + 0.36 * cirrusNoise + 0.38 * out.stormIntensity + 0.18 * macroCloud, 0.05, 0.92);
+	out.upperCloudCover = Clamp((0.18 + 0.36 * cirrusNoise + 0.38 * out.stormIntensity + 0.18 * macroCloud) * pressCloudScale, 0.0, 0.92);
 	out.cloudCover = Clamp(std::max(macroCloud, out.lowerCloudCover * 0.88 + out.upperCloudCover * 0.18), 0.0, 1.0);
 
 	// Altitude profile (surface boundary layer uses true AGL when available)
@@ -356,6 +392,12 @@ WeatherState WeatherSystem::SampleFromParams(const WeatherPlanetParams &params, 
 	steadySpeed *= boundaryFactor * (1.0 + 0.35 * jetPeak) * upperFade;
 	out.windSpeed = Clamp(steadySpeed, 0.0, 62.0);
 	out.steadyWindVec = flowDir * out.windSpeed;
+
+	// Distinct lower-tropospheric cloud drift vs fast high-altitude jetstream speed
+	const double lowFogCalm = Smoothstep(120.0, 700.0, out.lowerCloudAltM) * 0.55 + 0.45;
+	out.lowerCloudWindSpeed = Clamp((4.5 + 9.5 * macroField + 16.0 * out.stormIntensity) * pressFactor * coriolisFactor * lowFogCalm, 2.0, 55.0);
+	const double rawJet = (28.0 + 38.0 * midLatBelt + 24.0 * out.stormIntensity + 14.0 * macroField) * pressFactor * coriolisFactor * thermalFactor;
+	out.jetstreamWindSpeed = Clamp(std::max(rawJet, std::max(out.lowerCloudWindSpeed * 2.2, 24.0)), 24.0, 185.0);
 
 	// Meteorological "blowing FROM" azimuth [0, 360)
 	if (out.windSpeed > 0.05) {
@@ -460,151 +502,294 @@ WeatherState WeatherSystem::SampleFromParams(const WeatherPlanetParams &params, 
 		out.condition = WeatherCondition::CLEAR;
 	}
 
+	if (out.hasAtmosphere && s_debugOverride.enabled) {
+		double storm = 0.0;
+		double lowerCloud = 0.1;
+		double upperCloud = 0.15;
+		double cloudCover = 0.12;
+		double wind = 3.0;
+		double gust = 1.0;
+		double turb = 0.08;
+		double precip = 0.0;
+		PrecipitationType precipType = PrecipitationType::NONE;
+		double lightning = 0.0;
+
+		switch (s_debugOverride.condition) {
+		case WeatherCondition::CLEAR:
+			storm = 0.0; lowerCloud = 0.08; upperCloud = 0.14; cloudCover = 0.12;
+			wind = 3.0; gust = 1.0; turb = 0.08;
+			precip = 0.0; precipType = PrecipitationType::NONE; lightning = 0.0;
+			break;
+		case WeatherCondition::BREEZY:
+			storm = 0.05; lowerCloud = 0.22; upperCloud = 0.28; cloudCover = 0.26;
+			wind = 10.5; gust = 3.5; turb = 0.22;
+			precip = 0.0; precipType = PrecipitationType::NONE; lightning = 0.0;
+			break;
+		case WeatherCondition::WINDY:
+			storm = 0.18; lowerCloud = 0.38; upperCloud = 0.45; cloudCover = 0.42;
+			wind = 22.0; gust = 8.5; turb = 0.45;
+			precip = 0.0; precipType = PrecipitationType::NONE; lightning = 0.0;
+			break;
+		case WeatherCondition::OVERCAST:
+			storm = 0.15; lowerCloud = 0.84; upperCloud = 0.72; cloudCover = 0.88;
+			wind = 8.5; gust = 2.5; turb = 0.20;
+			precip = 0.0; precipType = PrecipitationType::NONE; lightning = 0.0;
+			break;
+		case WeatherCondition::RAIN:
+			storm = 0.32; lowerCloud = 0.82; upperCloud = 0.68; cloudCover = 0.86;
+			wind = 13.0; gust = 5.0; turb = 0.36;
+			precip = 0.62; precipType = PrecipitationType::RAIN; lightning = 0.08;
+			break;
+		case WeatherCondition::STORM:
+			storm = 0.62; lowerCloud = 0.92; upperCloud = 0.82; cloudCover = 0.95;
+			wind = 22.0; gust = 11.0; turb = 0.68;
+			precip = 0.80; precipType = (isVolcanic && !isWet) ? PrecipitationType::ASH : PrecipitationType::RAIN;
+			lightning = 0.60;
+			break;
+		case WeatherCondition::SEVERE_STORM:
+			storm = 0.94; lowerCloud = 0.98; upperCloud = 0.90; cloudCover = 0.99;
+			wind = 32.0; gust = 18.0; turb = 0.92;
+			precip = 0.96; precipType = (isVolcanic && !isWet) ? PrecipitationType::ASH : PrecipitationType::RAIN;
+			lightning = 0.95;
+			break;
+		case WeatherCondition::DUST_STORM:
+			storm = 0.74; lowerCloud = 0.68; upperCloud = 0.55; cloudCover = 0.74;
+			wind = 28.0; gust = 15.0; turb = 0.78;
+			precip = 0.88; precipType = PrecipitationType::DUST; lightning = 0.45;
+			break;
+		case WeatherCondition::SNOW_STORM:
+			storm = 0.72; lowerCloud = 0.92; upperCloud = 0.80; cloudCover = 0.94;
+			wind = 24.0; gust = 12.0; turb = 0.72;
+			precip = 0.90; precipType = PrecipitationType::SNOW; lightning = 0.30;
+			break;
+		}
+
+		if (s_debugOverride.overrideClouds) {
+			cloudCover = Clamp(double(s_debugOverride.cloudCover), 0.0, 1.0);
+			lowerCloud = cloudCover;
+			upperCloud = Clamp(cloudCover * 0.85, 0.05, 0.95);
+		}
+		if (s_debugOverride.overrideWind) {
+			wind = Clamp(double(s_debugOverride.windSpeed), 0.0, 62.0);
+			gust = Clamp(wind * 0.45, 0.0, 28.0);
+			turb = Clamp(0.10 + wind / 45.0, 0.0, 1.0);
+		}
+		if (s_debugOverride.overridePrecip) {
+			precipType = s_debugOverride.precipType;
+			if (precipType == PrecipitationType::NONE)
+				precip = 0.0;
+			else if (s_debugOverride.overridePrecipIntensity)
+				precip = Clamp(double(s_debugOverride.precipIntensity), 0.05, 1.0);
+			else
+				precip = std::max(precip, 0.78);
+		}
+		if (s_debugOverride.overrideLightning) {
+			lightning = Clamp(double(s_debugOverride.lightningActivity), 0.0, 1.0);
+		}
+
+		out.stormIntensity = storm;
+		out.lowerCloudCover = lowerCloud;
+		out.upperCloudCover = upperCloud;
+		out.cloudCover = cloudCover;
+
+		const double ovStormDrop = 0.36 * out.stormIntensity + 0.16 * std::max(0.0, cloudCover - 0.45);
+		out.lowerCloudAltM = Clamp(baseLowAlt * (1.0 + dryLift - ovStormDrop + 0.16 * altWave), 120.0, baseHighAlt - 2000.0);
+		out.upperCloudAltM = Clamp(baseHighAlt * (1.0 + 0.10 * out.stormIntensity + 0.10 * altWave), out.lowerCloudAltM + 2000.0, std::max(9500.0, params.atmRadius * 0.58));
+
+		if (s_debugOverride.overrideLowerCloudAlt) {
+			out.lowerCloudAltM = Clamp(double(s_debugOverride.lowerCloudAltM), 30.0, 8000.0);
+		}
+		if (s_debugOverride.overrideUpperCloudAlt) {
+			out.upperCloudAltM = Clamp(double(s_debugOverride.upperCloudAltM), out.lowerCloudAltM + 600.0, std::max(20000.0, params.atmRadius * 0.80));
+		} else {
+			out.upperCloudAltM = std::max(out.upperCloudAltM, out.lowerCloudAltM + 600.0);
+		}
+
+		const double defLowCloudWind = Clamp(wind * 1.15, 2.0, 65.0);
+		out.lowerCloudWindSpeed = s_debugOverride.overrideLowerCloudWind
+			? Clamp(double(s_debugOverride.lowerCloudWindSpeed), 0.0, 150.0)
+			: defLowCloudWind;
+		const double defJetWind = Clamp(std::max(out.lowerCloudWindSpeed * 2.8, 55.0 + 45.0 * storm), 24.0, 185.0);
+		out.jetstreamWindSpeed = s_debugOverride.overrideJetstreamWind
+			? Clamp(double(s_debugOverride.jetstreamWindSpeed), 0.0, 260.0)
+			: defJetWind;
+
+		out.windSpeed = Clamp(wind * boundaryFactor * upperFade, 0.0, 62.0);
+		out.steadyWindVec = flowDir * out.windSpeed;
+		out.gustSpeed = Clamp(gust * upperFade, 0.0, 28.0);
+		out.turbulence = Clamp(turb * upperFade, 0.0, 1.0);
+		out.verticalDraft = Clamp(draftNoise * (1.5 + 7.5 * out.stormIntensity) * out.turbulence * groundTaper * tropoFactor * upperFade, -9.0, 9.0);
+		const vector3d ovGustDir = (gustVec.LengthSqr() > 1e-8) ? gustVec.Normalized() : flowDir;
+		out.windVec = out.steadyWindVec + ovGustDir * out.gustSpeed + up * out.verticalDraft;
+		out.totalWindSpeed = out.windVec.Length();
+		out.windShear = Clamp((out.windSpeed / 36.0) * 0.45 + (out.stormIntensity * 0.45 + out.gustSpeed / 26.0) * 0.65, 0.0, 1.0) * upperFade;
+
+		out.precipIntensity = Clamp(precip * tropoFactor * upperFade, 0.0, 1.0);
+		out.precipType = (out.precipIntensity > 0.05) ? precipType : PrecipitationType::NONE;
+		out.lightningActivity = Clamp(lightning * upperFade, 0.0, 1.0);
+		out.condition = s_debugOverride.condition;
+	}
+
 	return out;
 }
 
-LightningFlash WeatherSystem::SampleLightningFlash(uint32_t planetSeed, double gameTime, double lightningActivity)
-{
-	LightningFlash flash;
-	const double act = Clamp(lightningActivity, 0.0, 1.0);
-	if (act <= 0.05)
-		return flash;
+namespace {
 
-	const double t = std::max(0.0, gameTime);
-	constexpr double slotPeriod = 10.0;
-	const uint64_t slotIdx = static_cast<uint64_t>(std::floor(t / slotPeriod));
-	const double slotPhase = t - double(slotIdx) * slotPeriod;
-
-	const uint64_t baseKey = (uint64_t(planetSeed) << 32) ^ (slotIdx * 0x9e3779b97f4a7c15ULL);
-	const double pOccur = HashToUnitDouble(baseKey + 1ULL);
-	const double legacyPeriod = 26.0 - 16.0 * act; // 25.2 s in moderate storm down to 10.0 s in severe storm
-	const double occurProb = Clamp((slotPeriod / legacyPeriod) * (0.28 + 0.52 * act), 0.0, 0.95);
-	if (pOccur > occurProb)
-		return flash;
-
-	const double rOffset = HashToUnitDouble(baseKey + 2ULL);
-	const double heavyProb = Clamp((act - 0.40) / 0.45, 0.0, 1.0) * 0.82;
-	const bool isHeavy = HashToUnitDouble(baseKey + 6ULL) < heavyProb;
-
-	if (!isHeavy) {
-		flash.strikeType = LightningStrikeType::STANDARD_DOWNWARD;
-		const double duration = 0.58;
-		const double triggerOffset = 0.4 + rOffset * std::max(0.1, slotPeriod - duration - 0.6);
-		const double localT = slotPhase - triggerOffset;
-		if (localT < 0.0 || localT >= duration)
+	LightningFlash SampleLightningFlashScaled(uint32_t planetSeed, double gameTime, double lightningActivity, double occurRateScale)
+	{
+		LightningFlash flash;
+		const double act = Clamp(lightningActivity, 0.0, 1.0);
+		if (act <= 0.05)
 			return flash;
 
-		const double smoothAttack = Smoothstep(0.0, 0.045, localT);
-		const double pulse1 = std::exp(-std::pow((localT - 0.075) / 0.055, 2.0));
-		const double pulse2 = 0.55 * std::exp(-std::pow((localT - 0.19) / 0.065, 2.0));
-		const double tailDecay = 1.0 - Smoothstep(duration - 0.20, duration, localT);
-		const double afterglow = 0.36 * std::exp(-std::max(0.0, localT - 0.08) * 5.2) * tailDecay;
-		const double envelope = smoothAttack * tailDecay * std::max(std::min(1.0, pulse1 + pulse2 * 0.85), afterglow);
+		const double t = std::max(0.0, gameTime);
+		constexpr double slotPeriod = 10.0;
+		const uint64_t slotIdx = static_cast<uint64_t>(std::floor(t / slotPeriod));
+		const double slotPhase = t - double(slotIdx) * slotPeriod;
 
-		flash.leaderProgress = 1.0f;
-		flash.leaderIntensity = 0.0f;
-		flash.restrikeCount = 1;
-		flash.cloudVioletTint = 0.12f;
-		flash.strokeIntensity = float(Clamp(envelope * (0.55 + 0.38 * act), 0.0, 1.0));
-		flash.cloudFlashIntensity = float(Clamp(envelope * (0.48 + 0.38 * act), 0.0, 1.0));
-		flash.residualIntensity = float(Clamp(0.18 * afterglow * smoothAttack, 0.0, 1.0));
-		if (localT >= 0.04) {
-			const double fbT = localT - 0.04;
-			const double fbProg = Clamp(fbT / (duration - 0.04), 0.0, 1.0);
-			const double fbInt = Smoothstep(0.0, 0.04, fbT) * std::exp(-fbT * 4.2) * tailDecay * 0.62;
-			flash.fireballProgress = float(fbProg);
-			flash.fireballIntensity = float(Clamp(fbInt, 0.0, 1.0));
-		}
-		flash.intensity = float(Clamp(std::max(double(flash.strokeIntensity), double(flash.cloudFlashIntensity) * 0.85), 0.0, 1.0));
-		flash.durationSec = float(duration);
-	} else {
-		flash.strikeType = (HashToUnitDouble(baseKey + 7ULL) < 0.48)
-			? LightningStrikeType::HEAVY_UPWARD_SPRITE
-			: LightningStrikeType::HEAVY_DOWNWARD_SUPERBOLT;
-
-		const int numFlashes = (HashToUnitDouble(baseKey + 8ULL) < 0.50) ? 2 : 3;
-		const double preShockDur = 0.42 + 0.14 * HashToUnitDouble(baseKey + 9ULL);
-		const double leaderDur = 0.38 + 0.14 * HashToUnitDouble(baseKey + 10ULL);
-		const double mainStart = preShockDur + leaderDur;
-		const double restrikeGap = 0.28 + 0.07 * HashToUnitDouble(baseKey + 11ULL);
-		const double lastFlashT = mainStart + double(numFlashes - 1) * restrikeGap;
-		const double fadeDur = 0.56 + 0.14 * HashToUnitDouble(baseKey + 12ULL);
-		const double duration = lastFlashT + fadeDur;
-
-		const double triggerOffset = 0.4 + rOffset * std::max(0.1, slotPeriod - duration - 0.6);
-		const double localT = slotPhase - triggerOffset;
-		if (localT < 0.0 || localT >= duration)
+		const uint64_t baseKey = (uint64_t(planetSeed) << 32) ^ (slotIdx * 0x9e3779b97f4a7c15ULL);
+		const double pOccur = HashToUnitDouble(baseKey + 1ULL);
+		const double legacyPeriod = 26.0 - 16.0 * act; // 25.2 s in moderate storm down to 10.0 s in severe storm
+		const double occurProb = Clamp((slotPeriod / legacyPeriod) * (0.28 + 0.52 * act) * occurRateScale, 0.0, 0.95);
+		if (pOccur > occurProb)
 			return flash;
 
-		const double globalAttack = Smoothstep(0.0, 0.065, localT);
-		const double globalTail = 1.0 - Smoothstep(duration - 0.24, duration, localT);
+		const double rOffset = HashToUnitDouble(baseKey + 2ULL);
+		const double boltVar = 0.85 + 0.32 * HashToUnitDouble(baseKey + 13ULL);
+		const double heavyProb = Clamp((act - 0.40) / 0.45, 0.0, 1.0) * 0.82;
+		const bool isHeavy = HashToUnitDouble(baseKey + 6ULL) < heavyProb;
 
-		// Phase 1: Internal cloud pre-shocks (violet shock -> bright white-blue shock)
-		const double pre1 = 0.65 * std::exp(-std::pow((localT - preShockDur * 0.26) / (preShockDur * 0.15), 2.0));
-		const double pre2 = 0.94 * std::exp(-std::pow((localT - preShockDur * 0.68) / (preShockDur * 0.18), 2.0));
+		if (!isHeavy) {
+			flash.strikeType = LightningStrikeType::STANDARD_DOWNWARD;
+			const double duration = 0.58;
+			const double triggerOffset = 0.4 + rOffset * std::max(0.1, slotPeriod - duration - 0.6);
+			const double localT = slotPhase - triggerOffset;
+			if (localT < 0.0 || localT >= duration)
+				return flash;
 
-		// Phase 2: Progressive branching violet leader / sprite growth
-		const double u = Clamp((localT - preShockDur) / leaderDur, 0.0, 1.0);
-		const double leaderProg = (localT < preShockDur) ? 0.0 : (localT >= mainStart ? 1.0 : std::pow(u, 1.25));
-		double leaderInt = 0.0;
-		if (localT >= preShockDur && localT < mainStart) {
-			leaderInt = Smoothstep(0.0, 0.12, u) * (0.55 + 0.45 * u);
-		} else if (localT >= mainStart) {
-			leaderInt = std::exp(-(localT - mainStart) / 0.10) * globalTail;
+			const double smoothAttack = Smoothstep(0.0, 0.045, localT);
+			const double pulse1 = std::exp(-std::pow((localT - 0.075) / 0.055, 2.0));
+			const double pulse2 = 0.55 * std::exp(-std::pow((localT - 0.19) / 0.065, 2.0));
+			const double tailDecay = 1.0 - Smoothstep(duration - 0.20, duration, localT);
+			const double afterglow = 0.36 * std::exp(-std::max(0.0, localT - 0.08) * 5.2) * tailDecay;
+			const double envelope = smoothAttack * tailDecay * std::max(std::min(1.0, pulse1 + pulse2 * 0.85), afterglow);
+
+			flash.leaderProgress = 1.0f;
+			flash.leaderIntensity = 0.0f;
+			flash.restrikeCount = 1;
+			flash.cloudVioletTint = 0.12f;
+			flash.strokeIntensity = float(Clamp(envelope * (0.55 + 0.38 * act), 0.0, 1.0));
+			flash.cloudFlashIntensity = float(Clamp(envelope * (0.48 + 0.38 * act), 0.0, 1.0));
+			flash.residualIntensity = float(Clamp(0.18 * afterglow * smoothAttack, 0.0, 1.0));
+			if (localT >= 0.04) {
+				const double fbT = localT - 0.04;
+				const double fbProg = Clamp(fbT / (duration - 0.04), 0.0, 1.0);
+				const double fbInt = Smoothstep(0.0, 0.04, fbT) * std::exp(-fbT * 4.2) * tailDecay * 0.62;
+				flash.fireballProgress = float(fbProg);
+				flash.fireballIntensity = float(Clamp(fbInt, 0.0, 1.0));
+			}
+			flash.intensity = float(Clamp(std::max(double(flash.strokeIntensity), double(flash.cloudFlashIntensity) * 0.85), 0.0, 1.0));
+			flash.durationSec = float(duration);
+			flash.restrikeGapSec = 0.0f;
+			flash.peakStrength = float(Clamp((0.55 + 0.38 * act) * boltVar, 0.40, 1.05));
+		} else {
+			flash.strikeType = (HashToUnitDouble(baseKey + 7ULL) < 0.48)
+				? LightningStrikeType::HEAVY_UPWARD_SPRITE
+				: LightningStrikeType::HEAVY_DOWNWARD_SUPERBOLT;
+
+			const int numFlashes = (HashToUnitDouble(baseKey + 8ULL) < 0.50) ? 2 : 3;
+			const double preShockDur = 0.42 + 0.14 * HashToUnitDouble(baseKey + 9ULL);
+			const double leaderDur = 0.38 + 0.14 * HashToUnitDouble(baseKey + 10ULL);
+			const double mainStart = preShockDur + leaderDur;
+			const double restrikeGap = 0.28 + 0.07 * HashToUnitDouble(baseKey + 11ULL);
+			const double lastFlashT = mainStart + double(numFlashes - 1) * restrikeGap;
+			const double fadeDur = 0.56 + 0.14 * HashToUnitDouble(baseKey + 12ULL);
+			const double duration = lastFlashT + fadeDur;
+
+			const double triggerOffset = 0.4 + rOffset * std::max(0.1, slotPeriod - duration - 0.6);
+			const double localT = slotPhase - triggerOffset;
+			if (localT < 0.0 || localT >= duration)
+				return flash;
+
+			const double globalAttack = Smoothstep(0.0, 0.065, localT);
+			const double globalTail = 1.0 - Smoothstep(duration - 0.24, duration, localT);
+
+			// Phase 1: Internal cloud pre-shocks (violet shock -> bright white-blue shock)
+			const double pre1 = 0.65 * std::exp(-std::pow((localT - preShockDur * 0.26) / (preShockDur * 0.15), 2.0));
+			const double pre2 = 0.94 * std::exp(-std::pow((localT - preShockDur * 0.68) / (preShockDur * 0.18), 2.0));
+
+			// Phase 2: Progressive branching violet leader / sprite growth
+			const double u = Clamp((localT - preShockDur) / leaderDur, 0.0, 1.0);
+			const double leaderProg = (localT < preShockDur) ? 0.0 : (localT >= mainStart ? 1.0 : std::pow(u, 1.25));
+			double leaderInt = 0.0;
+			if (localT >= preShockDur && localT < mainStart) {
+				leaderInt = Smoothstep(0.0, 0.12, u) * (0.55 + 0.45 * u);
+			} else if (localT >= mainStart) {
+				leaderInt = std::exp(-(localT - mainStart) / 0.10) * globalTail;
+			}
+			const double cloudLeader = Smoothstep(preShockDur - 0.05, preShockDur + 0.08, localT) *
+				(1.0 - Smoothstep(mainStart, mainStart + 0.18, localT)) * (0.60 + 0.28 * leaderProg);
+
+			// Phase 3 & 4: Major return stroke + 2 or 3 restrikes
+			const double s0 = 1.00 * std::exp(-std::pow((localT - (mainStart + 0.035)) / 0.082, 2.0));
+			const double s1 = 0.88 * std::exp(-std::pow((localT - (mainStart + restrikeGap)) / 0.058, 2.0));
+			const double s2 = (numFlashes >= 3)
+				? (0.74 * std::exp(-std::pow((localT - (mainStart + 2.0 * restrikeGap)) / 0.052, 2.0)))
+				: 0.0;
+			const double strokeGate = Smoothstep(mainStart - 0.025, mainStart + 0.012, localT) * globalTail;
+			const double strokeInt = Clamp(std::max({ s0, s1, s2 }) * strokeGate, 0.0, 1.0);
+
+			// Residual superheated plasma filament (between restrikes & cooling fadeout)
+			const double postMain = Smoothstep(mainStart, mainStart + 0.04, localT);
+			const double residualInt = Clamp(0.46 * std::exp(-std::max(0.0, localT - lastFlashT) * 3.6) * postMain * globalTail, 0.0, 0.55);
+
+			// Combined cloud glow & violet tint
+			const double cloudBase = std::max({ pre1, pre2, cloudLeader, 0.16 * (1.0 - Smoothstep(mainStart, mainStart + 0.25, localT)) });
+			const double cloudStroke = Clamp(strokeInt * 1.05 + residualInt * 0.42, 0.0, 1.0);
+			const double cloudInt = Clamp(std::max(cloudBase, cloudStroke) * globalAttack * globalTail, 0.0, 1.0);
+
+			const double violetPre = (pre1 > 0.01) ? (pre1 / (pre1 + pre2 + 0.05)) * 0.90 : 0.0;
+			const double violetLead = 0.78 * Smoothstep(preShockDur - 0.05, preShockDur + 0.05, localT) *
+				(1.0 - Smoothstep(mainStart - 0.02, mainStart + 0.14, localT));
+			const double violetStroke = ((flash.strikeType == LightningStrikeType::HEAVY_UPWARD_SPRITE) ? 0.35 : 0.18) * strokeInt;
+			const double violetTint = Clamp(std::max({ violetPre, violetLead, violetStroke }), 0.0, 1.0);
+
+			const double rawInt = std::max({ cloudInt * 0.92, strokeInt, leaderInt * 0.35, residualInt * 0.28 });
+
+			flash.leaderProgress = float(leaderProg);
+			flash.leaderIntensity = float(Clamp(leaderInt, 0.0, 1.0));
+			flash.strokeIntensity = float(strokeInt);
+			flash.residualIntensity = float(residualInt);
+			if (localT >= mainStart) {
+				const double fbT = localT - mainStart;
+				const double fbDur = std::max(0.45, std::min(duration - mainStart, 1.05));
+				const double fbProg = Clamp(fbT / fbDur, 0.0, 1.0);
+				const double fbInt = Smoothstep(0.0, 0.055, fbT) * (std::exp(-fbT * 2.15) + 0.28 * strokeInt) * globalTail;
+				flash.fireballProgress = float(fbProg);
+				flash.fireballIntensity = float(Clamp(fbInt, 0.0, 1.0));
+			}
+			flash.cloudFlashIntensity = float(cloudInt);
+			flash.cloudVioletTint = float(violetTint);
+			flash.intensity = float(Clamp(rawInt * (0.72 + 0.28 * act), 0.0, 1.0));
+			flash.durationSec = float(duration);
+			flash.restrikeCount = uint8_t(numFlashes);
+			flash.restrikeGapSec = float(restrikeGap);
+			const double typeBoost = (flash.strikeType == LightningStrikeType::HEAVY_DOWNWARD_SUPERBOLT) ? 1.25 : 1.05;
+			flash.peakStrength = float(Clamp((0.82 + 0.28 * act) * typeBoost * boltVar, 0.85, 1.60));
 		}
-		const double cloudLeader = Smoothstep(preShockDur - 0.05, preShockDur + 0.08, localT) *
-			(1.0 - Smoothstep(mainStart, mainStart + 0.18, localT)) * (0.60 + 0.28 * leaderProg);
 
-		// Phase 3 & 4: Major return stroke + 2 or 3 restrikes
-		const double s0 = 1.00 * std::exp(-std::pow((localT - (mainStart + 0.035)) / 0.082, 2.0));
-		const double s1 = 0.88 * std::exp(-std::pow((localT - (mainStart + restrikeGap)) / 0.058, 2.0));
-		const double s2 = (numFlashes >= 3)
-			? (0.74 * std::exp(-std::pow((localT - (mainStart + 2.0 * restrikeGap)) / 0.052, 2.0)))
-			: 0.0;
-		const double strokeGate = Smoothstep(mainStart - 0.025, mainStart + 0.012, localT) * globalTail;
-		const double strokeInt = Clamp(std::max({ s0, s1, s2 }) * strokeGate, 0.0, 1.0);
-
-		// Residual superheated plasma filament (between restrikes & cooling fadeout)
-		const double postMain = Smoothstep(mainStart, mainStart + 0.04, localT);
-		const double residualInt = Clamp(0.46 * std::exp(-std::max(0.0, localT - lastFlashT) * 3.6) * postMain * globalTail, 0.0, 0.55);
-
-		// Combined cloud glow & violet tint
-		const double cloudBase = std::max({ pre1, pre2, cloudLeader, 0.16 * (1.0 - Smoothstep(mainStart, mainStart + 0.25, localT)) });
-		const double cloudStroke = Clamp(strokeInt * 1.05 + residualInt * 0.42, 0.0, 1.0);
-		const double cloudInt = Clamp(std::max(cloudBase, cloudStroke) * globalAttack * globalTail, 0.0, 1.0);
-
-		const double violetPre = (pre1 > 0.01) ? (pre1 / (pre1 + pre2 + 0.05)) * 0.90 : 0.0;
-		const double violetLead = 0.78 * Smoothstep(preShockDur - 0.05, preShockDur + 0.05, localT) *
-			(1.0 - Smoothstep(mainStart - 0.02, mainStart + 0.14, localT));
-		const double violetStroke = ((flash.strikeType == LightningStrikeType::HEAVY_UPWARD_SPRITE) ? 0.35 : 0.18) * strokeInt;
-		const double violetTint = Clamp(std::max({ violetPre, violetLead, violetStroke }), 0.0, 1.0);
-
-		const double rawInt = std::max({ cloudInt * 0.92, strokeInt, leaderInt * 0.35, residualInt * 0.28 });
-
-		flash.leaderProgress = float(leaderProg);
-		flash.leaderIntensity = float(Clamp(leaderInt, 0.0, 1.0));
-		flash.strokeIntensity = float(strokeInt);
-		flash.residualIntensity = float(residualInt);
-		if (localT >= mainStart) {
-			const double fbT = localT - mainStart;
-			const double fbDur = std::max(0.45, std::min(duration - mainStart, 1.05));
-			const double fbProg = Clamp(fbT / fbDur, 0.0, 1.0);
-			const double fbInt = Smoothstep(0.0, 0.055, fbT) * (std::exp(-fbT * 2.15) + 0.28 * strokeInt) * globalTail;
-			flash.fireballProgress = float(fbProg);
-			flash.fireballIntensity = float(Clamp(fbInt, 0.0, 1.0));
-		}
-		flash.cloudFlashIntensity = float(cloudInt);
-		flash.cloudVioletTint = float(violetTint);
-		flash.intensity = float(Clamp(rawInt * (0.72 + 0.28 * act), 0.0, 1.0));
-		flash.durationSec = float(duration);
-		flash.restrikeCount = uint8_t(numFlashes);
+		flash.distanceM = float(950.0 + 3550.0 * HashToUnitDouble(baseKey + 3ULL));
+		flash.azimuthRad = float(HashToUnitDouble(baseKey + 4ULL) * 2.0 * M_PI);
+		flash.boltSeed = static_cast<uint32_t>(SplitMix64(baseKey + 5ULL)) | 1u;
+		flash.triggeredThisWindow = true;
+		return flash;
 	}
 
-	flash.distanceM = float(950.0 + 3550.0 * HashToUnitDouble(baseKey + 3ULL));
-	flash.azimuthRad = float(HashToUnitDouble(baseKey + 4ULL) * 2.0 * M_PI);
-	flash.boltSeed = static_cast<uint32_t>(SplitMix64(baseKey + 5ULL)) | 1u;
-	flash.triggeredThisWindow = true;
-	return flash;
+} // namespace
+
+LightningFlash WeatherSystem::SampleLightningFlash(uint32_t planetSeed, double gameTime, double lightningActivity)
+{
+	return SampleLightningFlashScaled(planetSeed, gameTime, lightningActivity, 1.0);
 }
 
 std::vector<WorldLightningStrike> WeatherSystem::SampleWorldLightningFromParams(
@@ -620,16 +805,18 @@ std::vector<WorldLightningStrike> WeatherSystem::SampleWorldLightningFromParams(
 		queryDir = vector3d(0.0, 1.0, 0.0);
 	const vector3d surfPos = queryDir * planetRadM;
 
-	const double cellSize = std::min(9000.0, planetRadM * 0.25);
-	const double maxRangeM = cellSize * (5000.0 / 9000.0);
-	const double maxOffsetM = cellSize * (2500.0 / 9000.0);
+	const double cellSize = std::min(12000.0, planetRadM * 0.25);
+	const double maxRangeM = cellSize * (13000.0 / 12000.0);
+	const double fadeStartM = cellSize * (10500.0 / 12000.0);
+	const double maxOffsetM = cellSize * (3500.0 / 12000.0);
 
-	const int64_t bx = static_cast<int64_t>(std::floor(surfPos.x / cellSize - 0.5));
-	const int64_t by = static_cast<int64_t>(std::floor(surfPos.y / cellSize - 0.5));
-	const int64_t bz = static_cast<int64_t>(std::floor(surfPos.z / cellSize - 0.5));
+	const int64_t bx = static_cast<int64_t>(std::floor(surfPos.x / cellSize));
+	const int64_t by = static_cast<int64_t>(std::floor(surfPos.y / cellSize));
+	const int64_t bz = static_cast<int64_t>(std::floor(surfPos.z / cellSize));
 
 	const double t = std::max(0.0, gameTime);
 	constexpr double slotPeriod = 10.0;
+	constexpr double kWorldCellRateScale = 0.30;
 	const uint64_t slotIdx = static_cast<uint64_t>(std::floor(t / slotPeriod));
 	const double slotPhase = t - double(slotIdx) * slotPeriod;
 
@@ -638,9 +825,9 @@ std::vector<WorldLightningStrike> WeatherSystem::SampleWorldLightningFromParams(
 	p.densityAtAlt = p.surfaceDensity;
 	p.aglM = 0.0;
 
-	for (int dx = 0; dx <= 1; ++dx) {
-		for (int dy = 0; dy <= 1; ++dy) {
-			for (int dz = 0; dz <= 1; ++dz) {
+	for (int dx = -1; dx <= 1; ++dx) {
+		for (int dy = -1; dy <= 1; ++dy) {
+			for (int dz = -1; dz <= 1; ++dz) {
 				const int64_t ix = bx + dx;
 				const int64_t iy = by + dy;
 				const int64_t iz = bz + dz;
@@ -660,7 +847,7 @@ std::vector<WorldLightningStrike> WeatherSystem::SampleWorldLightningFromParams(
 				const uint32_t cellSeed = static_cast<uint32_t>(cellMix) | 1u;
 
 				const uint64_t baseKey = (uint64_t(cellSeed) << 32) ^ (slotIdx * 0x9e3779b97f4a7c15ULL);
-				if (HashToUnitDouble(baseKey + 1ULL) > 0.85)
+				if (HashToUnitDouble(baseKey + 1ULL) > 0.30)
 					continue;
 
 				const uint32_t boltSeed = static_cast<uint32_t>(SplitMix64(baseKey + 5ULL)) | 1u;
@@ -692,14 +879,14 @@ std::vector<WorldLightningStrike> WeatherSystem::SampleWorldLightningFromParams(
 				if (!cellWeather.hasAtmosphere || cellWeather.lightningActivity <= 0.05)
 					continue;
 
-				LightningFlash flash = SampleLightningFlash(cellSeed, gameTime, cellWeather.lightningActivity);
+				LightningFlash flash = SampleLightningFlashScaled(cellSeed, gameTime, cellWeather.lightningActivity, kWorldCellRateScale);
 				if (!flash.triggeredThisWindow)
 					continue;
 				if (flash.intensity <= 0.015f && flash.cloudFlashIntensity <= 0.015f &&
 					flash.residualIntensity <= 0.015f && flash.fireballIntensity <= 0.015f)
 					continue;
 
-				const float distFade = float(1.0 - Smoothstep(maxRangeM * 0.76, maxRangeM, distFromRefM));
+				const float distFade = float(1.0 - Smoothstep(fadeStartM, maxRangeM, distFromRefM));
 				if (distFade <= 0.01f)
 					continue;
 
