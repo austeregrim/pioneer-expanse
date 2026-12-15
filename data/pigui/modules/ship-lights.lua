@@ -1,6 +1,7 @@
 -- Copyright © 2008-2026 Pioneer Developers. See AUTHORS.txt for details
 -- Licensed under the terms of the GPL v3. See licenses/GPL-3.txt
 
+local Engine = require 'Engine'
 local Event = require 'Event'
 local Game = require 'Game'
 local Vector2 = _G.Vector2
@@ -91,7 +92,7 @@ local function displayShipLights()
 	local spacing = ui.getItemSpacing()
 	local winPad = ui.getWindowPadding()
 
-	local numButtons = inSupercruise and 1 or 4
+	local numButtons = inSupercruise and 2 or 5
 	local totalW = buttonSize.x * numButtons + spacing.x * (numButtons - 1) + winPad.x * 2
 	local totalH = buttonSize.y + winPad.y * 2
 	local bottomOffset = (ui.planetaryInfoHeight or 0) + ui.rescaleUI(2)
@@ -125,6 +126,19 @@ local function displayShipLights()
 			end
 			ui.sameLine()
 		end
+
+		local wbOn = true
+		if Engine.GetStarWhiteBalance then wbOn = Engine.GetStarWhiteBalance() end
+		local wbTip = wbOn
+			and "Viewscreen White Balance: ON (Compensating starlight tint — click for raw starlight)"
+			or "Viewscreen White Balance: OFF — RAW STARLIGHT (Click to enable viewscreen filter)"
+		if ui.iconButton("##ship_white_balance", icons.sun, wbTip, wbOn and forwardOnVariant or offVariant, buttonSize) then
+			if Engine.SetStarWhiteBalance then
+				Engine.SetStarWhiteBalance(not wbOn)
+				ui.playSfx("OK")
+			end
+		end
+		ui.sameLine()
 
 		local xpVariant = xpActive and transponderOnVariant
 			or (xpWarming and landingOnVariant or (transponderWarnActive and beaconOnVariant or offVariant))

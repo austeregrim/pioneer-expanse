@@ -791,6 +791,14 @@
     "description": "For player reputation",
     "message": "Expert"
   },
+  "EXPOSURE_HDR_AUTO": {
+    "description": "Option label for HDR Auto-Exposure lighting mode",
+    "message": "HDR Auto-Exposure"
+  },
+  "EXPOSURE_STANDARD_LDR": {
+    "description": "Option label for standard LDR lighting mode",
+    "message": "Standard (LDR)"
+  },
   "EXTREME": {
     "description": "",
     "message": "Extreme"
@@ -1706,6 +1714,14 @@
   "LEGAL_STATUS": {
     "description": "",
     "message": "Legal status"
+  },
+  "LIGHTING_EXPOSURE_MODE": {
+    "description": "Label of the lighting / exposure mode combo box in video settings",
+    "message": "Lighting / Exposure Mode"
+  },
+  "LIGHTING_EXPOSURE_MODE_DESC": {
+    "description": "Tooltip of the lighting / exposure mode combo box in video settings",
+    "message": "HDR Auto-Exposure adapts camera iris exposure to star brightness, distance, and photosphere glare (applies immediately)."
   },
   "LIGHT_CARGO_SHUTTLE": {
     "description": "",
@@ -3111,6 +3127,14 @@
     "description": "Tooltip indicating the button will change the current view to the destination of a route.",
     "message": "View Destination"
   },
+  "VIEWSCREEN_WHITE_BALANCE": {
+    "description": "Label of the viewscreen star white balance checkbox in video settings",
+    "message": "Viewscreen Star White Balance"
+  },
+  "VIEWSCREEN_WHITE_BALANCE_DESC": {
+    "description": "Tooltip of the viewscreen star white balance checkbox in video settings",
+    "message": "Compensates extreme starlight tint (such as red dwarfs) through the ship viewscreen filter. Also toggleable on the HUD."
+  },
   "VISIT_PAINTSHOP": {
     "description": "Ship Repair tab button.",
     "message": "Visit Paintshop"
@@ -3174,6 +3198,26 @@
   "WE_HAVE_NO_BUSINESS_WITH_YOU": {
     "description": "Said by the police to law abiding player",
     "message": "We have no business with you at the moment."
+  },
+  "WINDOW_MODE": {
+    "description": "Display mode setting label",
+    "message": "Window mode"
+  },
+  "WINDOW_MODE_BORDERLESS": {
+    "description": "Borderless fullscreen window display mode",
+    "message": "Fullscreen Window"
+  },
+  "WINDOW_MODE_DESC": {
+    "description": "Tooltip for the Window mode setting",
+    "message": "Choose between Windowed, borderless Fullscreen Window (native desktop resolution, stays visible when clicking another monitor), or exclusive Fullscreen. Applies immediately."
+  },
+  "WINDOW_MODE_FULLSCREEN": {
+    "description": "Exclusive fullscreen display mode",
+    "message": "Fullscreen"
+  },
+  "WINDOW_MODE_WINDOWED": {
+    "description": "Windowed display mode",
+    "message": "Windowed"
   },
   "X_CANNOT_BE_TOLERATED_HERE": {
     "description": "Message to be sent over comms by police when crime is committed by player",

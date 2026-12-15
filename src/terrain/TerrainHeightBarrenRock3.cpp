@@ -92,7 +92,7 @@ void TerrainHeightFractal<TerrainHeightBarrenRock3>::GetHeights(const vector3d *
 		h += ridges;
 
 		// Multi-scale impact craters (weathered down on ocean worlds)
-		h += multi_scale_craters(p, 4.0, 3, 0.095, 0.50, 0.20, m_seed ^ 0xB403u) * craterScale * (hasSea ? coastMask : 1.0);
+		h += multi_scale_craters(p, 4.0, hasSea ? 3 : 4, 0.095, 0.50, 0.20, m_seed ^ 0xB403u) * craterScale * (hasSea ? coastMask : 1.0);
 
 		// Gentle drivable micro-relief
 		h += (octavenoise(m_fracdef[3], 0.46, p) - 0.5) * (hasSea ? 0.035 * coastMask : 0.042);

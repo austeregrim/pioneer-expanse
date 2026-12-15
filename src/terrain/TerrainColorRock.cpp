@@ -3,6 +3,7 @@
 
 #include "Terrain.h"
 #include "TerrainNoise.h"
+#include "galaxy/SystemBody.h"
 
 using namespace TerrainNoise;
 
@@ -13,13 +14,24 @@ template <>
 TerrainColorFractal<TerrainColorRock>::TerrainColorFractal(const SystemBody *body) :
 	Terrain(body)
 {
+	if (body->GetVolatileLiquidAsFixed() >= fixed(1, 10) && body->GetVolatileGasAsFixed() > fixed(1, 10) && body->GetAverageTemp() >= 250) {
+		m_surfaceEffects |= Terrain::EFFECT_WATER;
+	}
 }
 
 template <>
 vector3d TerrainColorFractal<TerrainColorRock>::GetColor(const vector3d &p, double height, const vector3d &norm) const
 {
 	double n = m_invMaxHeight * height / 2;
-	if (n <= 0) return m_darkrockColor[0];
+	if (n <= 0) {
+		if ((m_surfaceEffects & Terrain::EFFECT_WATER) != 0) {
+			const double shelf = Clamp(octavenoise(6, 0.55, 2.0, p * 4.0) - m_sealevel * 0.45, 0.0, 1.0);
+			const double t = Clamp(shelf / 0.55, 0.0, 1.0);
+			const double st = t * t * (3.0 - 2.0 * t) * 0.65;
+			return interpolate_color(st, vector3d(0.0, 0.025, 0.14), vector3d(0.0, 0.36, 0.42));
+		}
+		return m_darkrockColor[0];
+	}
 	const double flatness = pow(p.Dot(norm), 20.0);
 	const vector3d color_cliffs = m_rockColor[0];
 	const double equatorial_desert = (2.0 - m_icyness) *

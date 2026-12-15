@@ -38,8 +38,9 @@ void TerrainHeightFractal<TerrainHeightMapped>::GetHeights(const vector3d *vP, d
 		double h = v;
 
 		//Here's where we add some noise over the heightmap so it doesnt look so boring, we scale by height so values are greater high up
-		//large mountainous shapes
-		double mountains = h * h * 0.001 * octavenoise(m_fracdef[3], 0.5 * octavenoise(m_fracdef[5], 0.45, p), p) * ridged_octavenoise(m_fracdef[4], 0.475 * octavenoise(m_fracdef[6], 0.4, p), p);
+		//large mountainous shapes (cap base elevation so 23km Olympus Mons doesn't blow up quadratically)
+		const double hCap = std::min(h, 4000.0);
+		double mountains = hCap * hCap * 0.00025 * octavenoise(m_fracdef[3], 0.5 * octavenoise(m_fracdef[5], 0.45, p), p) * ridged_octavenoise(m_fracdef[4], 0.475 * octavenoise(m_fracdef[6], 0.4, p), p);
 		v += mountains;
 		//smaller ridged mountains
 		if (v < 50.0) {

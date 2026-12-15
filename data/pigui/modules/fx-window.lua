@@ -36,7 +36,7 @@ end
 
 local current_map_view = "SectorView"
 local function buttons_map(current_view)
-	local onmap = current_view == "SectorView" or current_view == "SystemView"
+	local onmap = current_view == "SectorView" or current_view == "SystemView" or current_view == "PlanetSurfaceView"
 
 	ui.sameLine()
 	local active = current_view == "SectorView"

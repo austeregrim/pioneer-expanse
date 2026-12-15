@@ -54,6 +54,18 @@ void BaseSphere::Init(Graphics::Renderer *renderer)
 	ResetAtmosphereGeometry(renderer);
 }
 
+static bool s_suppressAtmosphere = false;
+
+void BaseSphere::SetSuppressAtmosphere(bool suppress)
+{
+	s_suppressAtmosphere = suppress;
+}
+
+bool BaseSphere::IsAtmosphereSuppressed()
+{
+	return s_suppressAtmosphere;
+}
+
 //static
 void BaseSphere::Uninit()
 {
@@ -105,26 +117,37 @@ void BaseSphere::SetMaterialParameters(const matrix4x4d &trans, const float radi
 	matData.geosphereRadius = ap.planetRadius;
 	matData.geosphereInvRadius = 1.0f / radius;
 	matData.geosphereAtmosTopRad = ap.atmosRadius;
-	matData.geosphereAtmosFogDensity = ap.atmosDensity;
+	matData.geosphereAtmosFogDensity = s_suppressAtmosphere ? 0.0f : ap.atmosDensity;
 	matData.geosphereAtmosInvScaleHeight = ap.atmosInvScaleHeight;
-	matData.atmosColor = ap.atmosCol.ToColor4f();
+	matData.atmosColor = s_suppressAtmosphere ? Color4f(0.0f, 0.0f, 0.0f, 0.0f) : ap.atmosCol.ToColor4f();
 
 	const bool enhanced = Pi::renderer && Pi::renderer->IsEnhancedGraphicsEnabled();
-	matData.atmosRayleighBeta[0] = ap.rayleighBeta.x;
-	matData.atmosRayleighBeta[1] = ap.rayleighBeta.y;
-	matData.atmosRayleighBeta[2] = ap.rayleighBeta.z;
-	matData.atmosRayleighBeta[3] = ap.ozoneStrength;
+	if (s_suppressAtmosphere) {
+		for (int k = 0; k < 4; ++k) {
+			matData.atmosRayleighBeta[k] = 0.0f;
+			matData.atmosMieParams[k] = 0.0f;
+		}
+		matData.atmosWeatherParams[0] = 0.0f;
+		matData.atmosWeatherParams[1] = 0.0f;
+		matData.atmosWeatherParams[2] = enhanced ? 1.0f : 0.0f;
+		matData.atmosWeatherParams[3] = 0.0f;
+	} else {
+		matData.atmosRayleighBeta[0] = ap.rayleighBeta.x;
+		matData.atmosRayleighBeta[1] = ap.rayleighBeta.y;
+		matData.atmosRayleighBeta[2] = ap.rayleighBeta.z;
+		matData.atmosRayleighBeta[3] = ap.ozoneStrength;
 
-	const vector3f effMie = ap.mieBeta * ap.weatherMieTint;
-	matData.atmosMieParams[0] = effMie.x;
-	matData.atmosMieParams[1] = effMie.y;
-	matData.atmosMieParams[2] = effMie.z;
-	matData.atmosMieParams[3] = ap.mieG;
+		const vector3f effMie = ap.mieBeta * ap.weatherMieTint;
+		matData.atmosMieParams[0] = effMie.x;
+		matData.atmosMieParams[1] = effMie.y;
+		matData.atmosMieParams[2] = effMie.z;
+		matData.atmosMieParams[3] = ap.mieG;
 
-	matData.atmosWeatherParams[0] = ap.weatherMieMult;
-	matData.atmosWeatherParams[1] = ap.weatherOvercast;
-	matData.atmosWeatherParams[2] = enhanced ? 1.0f : 0.0f;
-	matData.atmosWeatherParams[3] = 0.0f;
+		matData.atmosWeatherParams[0] = ap.weatherMieMult;
+		matData.atmosWeatherParams[1] = ap.weatherOvercast;
+		matData.atmosWeatherParams[2] = enhanced ? 1.0f : 0.0f;
+		matData.atmosWeatherParams[3] = 0.0f;
+	}
 
 	// we handle up to three shadows at a time
 	auto it = shadows.cbegin(), itEnd = shadows.cend();
@@ -140,38 +163,43 @@ void BaseSphere::SetMaterialParameters(const matrix4x4d &trans, const float radi
 		++j;
 	}
 
-	std::unique_ptr<vector2f, FreeDeleter> densityBuffer(static_cast<vector2f *>(malloc((DENSITY_STEPS + 1) * sizeof(vector2f))));
-	std::unique_ptr<vector2f, FreeDeleter> scatterBuffer(static_cast<vector2f *>(malloc((DENSITY_STEPS + 1) * (DENSITY_STEPS + 1) * sizeof(vector2f))));
-
-	for (int i = 0; i <= DENSITY_STEPS; ++i) {
-		vector2f *row = densityBuffer.get() + i;
-
-		row->x = ap.logDensityMap[i].x;
-		row->y = ap.logDensityMap[i].y;
+	if (!m_densityTexture.Valid() || !m_scatterTexture.Valid()) {
+		const vector3f texSize(1, DENSITY_STEPS + 1, 0.f);
+		const vector3f texSizeR(DENSITY_STEPS + 1, DENSITY_STEPS + 1, 0.f);
+		const Graphics::TextureDescriptor texDesc(Graphics::TEXTURE_RG32F, texSize, Graphics::LINEAR_CLAMP, false, false, false, 0, Graphics::TEXTURE_2D);
+		const Graphics::TextureDescriptor texDescR(Graphics::TEXTURE_RG32F, texSizeR, Graphics::LINEAR_CLAMP, false, false, false, 0, Graphics::TEXTURE_2D);
+		m_densityTexture.Reset(Pi::renderer->CreateTexture(texDesc));
+		m_scatterTexture.Reset(Pi::renderer->CreateTexture(texDescR));
+		m_lutReady = false;
 	}
 
-	for (int i = 0; i <= DENSITY_STEPS; ++i) {
-		for (int j = 0; j <= DENSITY_STEPS; ++j) {
-			int index = i * (DENSITY_STEPS + 1) + j;
+	if (!m_lutReady || (m_lutSuppressed != s_suppressAtmosphere)) {
+		std::unique_ptr<vector2f, FreeDeleter> densityBuffer(static_cast<vector2f *>(malloc((DENSITY_STEPS + 1) * sizeof(vector2f))));
+		std::unique_ptr<vector2f, FreeDeleter> scatterBuffer(static_cast<vector2f *>(malloc((DENSITY_STEPS + 1) * (DENSITY_STEPS + 1) * sizeof(vector2f))));
 
-			scatterBuffer.get()[index].x = ap.logDensityMapR[index];
-			scatterBuffer.get()[index].y = ap.logDensityMapM[index];
+		for (int i = 0; i <= DENSITY_STEPS; ++i) {
+			vector2f *row = densityBuffer.get() + i;
+
+			row->x = s_suppressAtmosphere ? 0.0f : ap.logDensityMap[i].x;
+			row->y = s_suppressAtmosphere ? 0.0f : ap.logDensityMap[i].y;
 		}
+
+		for (int i = 0; i <= DENSITY_STEPS; ++i) {
+			for (int j = 0; j <= DENSITY_STEPS; ++j) {
+				int index = i * (DENSITY_STEPS + 1) + j;
+
+				scatterBuffer.get()[index].x = s_suppressAtmosphere ? 0.0f : ap.logDensityMapR[index];
+				scatterBuffer.get()[index].y = s_suppressAtmosphere ? 0.0f : ap.logDensityMapM[index];
+			}
+		}
+
+		const vector3f texSize(1, DENSITY_STEPS + 1, 0.f);
+		const vector3f texSizeR(DENSITY_STEPS + 1, DENSITY_STEPS + 1, 0.f);
+		m_densityTexture->Update(static_cast<void *>(densityBuffer.get()), texSize, Graphics::TEXTURE_RG32F);
+		m_scatterTexture->Update(static_cast<void *>(scatterBuffer.get()), texSizeR, Graphics::TEXTURE_RG32F);
+		m_lutReady = true;
+		m_lutSuppressed = s_suppressAtmosphere;
 	}
-
-	const vector3f texSize(1, DENSITY_STEPS + 1, 0.f);
-	const vector3f texSizeR(DENSITY_STEPS + 1, DENSITY_STEPS + 1, 0.f);
-	const vector3f texSizeM(DENSITY_STEPS + 1, DENSITY_STEPS + 1, 0.f);
-
-	const Graphics::TextureDescriptor texDesc(Graphics::TEXTURE_RG32F, texSize, Graphics::LINEAR_CLAMP, false, false, false, 0, Graphics::TEXTURE_2D);
-	const Graphics::TextureDescriptor texDescR(Graphics::TEXTURE_RG32F, texSizeR, Graphics::LINEAR_CLAMP, false, false, false, 0, Graphics::TEXTURE_2D);
-	const Graphics::TextureDescriptor texDescM(Graphics::TEXTURE_RG32F, texSizeM, Graphics::LINEAR_CLAMP, false, false, false, 0, Graphics::TEXTURE_2D);
-
-	m_densityTexture.Reset(Pi::renderer->CreateTexture(texDesc));
-	m_scatterTexture.Reset(Pi::renderer->CreateTexture(texDescR));
-
-	m_densityTexture->Update(static_cast<void *>(densityBuffer.get()), texSize, Graphics::TEXTURE_RG32F);
-	m_scatterTexture->Update(static_cast<void *>(scatterBuffer.get()), texSizeR, Graphics::TEXTURE_RG32F);
 
 	// FIXME: these two should share the same buffer data instead of making two separate allocs
 	m_surfaceMaterial->SetBufferDynamic(s_baseSphereData, &matData);

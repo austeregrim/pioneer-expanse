@@ -28,78 +28,99 @@ uniform vec4 flashCell;
 uniform vec3 flashColor;
 // camDirObj: camera unit radial direction in planet object space
 uniform vec3 camDirObj;
+// cloudMotion: x = driftAngleRad, y = morphPhase, z = halfThickKm, w = fogBlend [0..1]
+uniform vec4 cloudMotion;
 uniform float uTime;
 uniform float cloudQuality;
+uniform float sceneExposure;
+uniform float starWhiteBalance;
+uniform sampler2D cloudNoiseTex;
 
 out vec4 frag_color;
-
-float clHash31(vec3 p)
-{
-	p = fract(p * 0.1031);
-	p += dot(p, p.yzx + 33.33);
-	return fract((p.x + p.y) * p.z);
-}
-
-float clNoise3D(vec3 p)
-{
-	vec3 i = floor(p);
-	vec3 f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-
-	float n000 = clHash31(i + vec3(0.0, 0.0, 0.0));
-	float n100 = clHash31(i + vec3(1.0, 0.0, 0.0));
-	float n010 = clHash31(i + vec3(0.0, 1.0, 0.0));
-	float n110 = clHash31(i + vec3(1.0, 1.0, 0.0));
-	float n001 = clHash31(i + vec3(0.0, 0.0, 1.0));
-	float n101 = clHash31(i + vec3(1.0, 0.0, 1.0));
-	float n011 = clHash31(i + vec3(0.0, 1.0, 1.0));
-	float n111 = clHash31(i + vec3(1.0, 1.0, 1.0));
-
-	float nx00 = mix(n000, n100, f.x);
-	float nx10 = mix(n010, n110, f.x);
-	float nx01 = mix(n001, n101, f.x);
-	float nx11 = mix(n011, n111, f.x);
-
-	return mix(mix(nx00, nx10, f.y), mix(nx01, nx11, f.y), f.z);
-}
-
-float clFbm3D(vec3 p)
-{
-	float sum = 0.0;
-	float amp = 0.5;
-	for (int i = 0; i < 5; ++i) {
-		sum += amp * clNoise3D(p);
-		p = p * 2.08 + vec3(11.7, 5.3, 9.1);
-		amp *= 0.5;
-	}
-	return sum * (1.0 / 0.96875);
-}
-
-float clFbm3D_3(vec3 p)
-{
-	float sum = 0.0;
-	float amp = 0.5;
-	for (int i = 0; i < 3; ++i) {
-		sum += amp * clNoise3D(p);
-		p = p * 2.08 + vec3(11.7, 5.3, 9.1);
-		amp *= 0.5;
-	}
-	return sum * (1.0 / 0.875);
-}
-
-float clFbm3D_2(vec3 p)
-{
-	float sum = 0.5 * clNoise3D(p);
-	p = p * 2.08 + vec3(11.7, 5.3, 9.1);
-	sum += 0.25 * clNoise3D(p);
-	return sum * (1.0 / 0.75);
-}
 
 vec3 clRotateY(vec3 v, float ang)
 {
 	float c = cos(ang);
 	float s = sin(ang);
 	return vec3(c * v.x + s * v.z, v.y, -s * v.x + c * v.z);
+}
+
+// Seam-free 3-axis tri-planar gradient sampling of the seamless 256x256 Perlin-Worley/Cirrus atlas
+vec4 sampleCloudAtlasGrad(vec3 d, float scale, vec2 uvOff, vec3 dDdx, vec3 dDdy)
+{
+	vec3 a = d * d;
+	vec3 tw = a * a * a; // smooth power-6 tri-planar weights (1 tap at face centers, 2 at edges, 3 only at corners)
+	tw /= max(tw.x + tw.y + tw.z, 1e-5);
+	vec3 gX = dDdx * scale;
+	vec3 gY = dDdy * scale;
+	vec4 smp = vec4(0.0);
+	float wSum = 0.0;
+	if (tw.x > 0.001) {
+		smp += textureGrad(cloudNoiseTex, d.yz * scale + uvOff, gX.yz, gY.yz) * tw.x;
+		wSum += tw.x;
+	}
+	if (tw.y > 0.001) {
+		smp += textureGrad(cloudNoiseTex, d.xz * scale + uvOff, gX.xz, gY.xz) * tw.y;
+		wSum += tw.y;
+	}
+	if (tw.z > 0.001) {
+		smp += textureGrad(cloudNoiseTex, d.xy * scale + uvOff, gX.xy, gY.xy) * tw.z;
+		wSum += tw.z;
+	}
+	return smp / max(wSum, 1e-5);
+}
+
+float evalCloudDensity(
+	vec3 wDir, vec3 dWdx, vec3 dWdy, float scaleMacro, float scaleLocal, float surfBlend,
+	float isUpper, float effCov, float locStorm, float fogBlend, float q,
+	vec2 driftA, vec2 driftB, out float billowOut)
+{
+	vec4 mac = sampleCloudAtlasGrad(wDir, scaleMacro, driftA, dWdx, dWdy);
+	float macroShape = clamp(mac.r * 0.72 + mac.g * 0.28, 0.0, 1.0);
+	float combinedShape = macroShape;
+	float billow = mac.g;
+	float erosion = mac.b;
+
+	if (isUpper < 0.5) {
+		if (surfBlend > 0.005 && q >= 1.5) {
+			vec4 loc = sampleCloudAtlasGrad(wDir, scaleLocal, driftB, dWdx, dWdy);
+			float locShape = clamp(loc.r * 0.66 + loc.g * 0.34, 0.0, 1.0);
+			combinedShape = mix(macroShape, locShape * 0.76 + macroShape * 0.24, surfBlend);
+			billow = mix(mac.g, loc.g, surfBlend);
+			if (q >= 2.5) {
+				vec4 fine = sampleCloudAtlasGrad(wDir, scaleLocal * 2.7, driftB * 1.6, dWdx, dWdy);
+				erosion = mix(mac.b, fine.b * 0.70 + loc.b * 0.30, surfBlend);
+			} else {
+				erosion = mix(mac.b, loc.b, surfBlend);
+			}
+		}
+
+		// Nubis-style threshold + high-frequency edge carving for fluffy cumulus domes (softer & mistier in low fog)
+		float covLow = mix(0.68, 0.16, effCov) - fogBlend * 0.08;
+		float covHigh = covLow + mix(0.24, 0.14, locStorm) + fogBlend * 0.12;
+		float baseDens = smoothstep(covLow, covHigh, combinedShape);
+		float edgeErode = (1.0 - erosion) * (1.0 - smoothstep(0.18, 0.85, baseDens)) * 0.42 * (1.0 - fogBlend * 0.72);
+		float dens = clamp((baseDens - edgeErode) / max(1.0 - edgeErode, 0.25), 0.0, 1.0);
+		billowOut = clamp(billow * 0.72 + dens * 0.28, 0.0, 1.0);
+		return dens;
+	} else {
+		// Upper deck: anisotropic fibrous cirrus streaks & stretched storm anvils
+		float cirrusMacro = clamp(mac.a * 0.72 + mac.b * 0.28, 0.0, 1.0);
+		float cirrusShape = cirrusMacro;
+		if (surfBlend > 0.005 && q >= 1.5) {
+			vec4 loc = sampleCloudAtlasGrad(wDir, scaleLocal * 1.15, driftB, dWdx, dWdy);
+			float cirrusLoc = clamp(loc.a * 0.74 + loc.b * 0.26, 0.0, 1.0);
+			cirrusShape = mix(cirrusMacro, cirrusLoc * 0.72 + cirrusMacro * 0.28, surfBlend);
+			billow = mix(mac.a, loc.a, surfBlend);
+		} else {
+			billow = mac.a;
+		}
+		float covLow = mix(0.66, 0.26, effCov);
+		float covHigh = covLow + 0.26;
+		float dens = smoothstep(covLow, covHigh, cirrusShape);
+		billowOut = clamp(billow * 0.65 + dens * 0.35, 0.0, 1.0);
+		return dens;
+	}
 }
 
 void main(void)
@@ -116,12 +137,12 @@ void main(void)
 
 	// Analytical finite-thickness spherical-shell cloud slab [rBot, rTop] (zero raymarching loops)
 	float planetRadKm = max(cloudScale.x, 100.0);
-	float cloudAltKm = max(cloudScale.y, 0.5);
+	float cloudAltKm = max(cloudScale.y, 0.02);
 	float camAltKm = cloudScale.z;
 	float atmoDense = clamp(cloudScale.w, 0.0, 1.0);
 
-	float halfThickKm = mix(mix(0.55, 1.15, stormIntensity), mix(0.35, 0.65, stormIntensity), isUpperLayer);
-	halfThickKm = min(halfThickKm, cloudAltKm * 0.45);
+	float halfThickKm = max(cloudMotion.z, 0.04);
+	float fogBlend = clamp(cloudMotion.w, 0.0, 1.0) * (1.0 - isUpperLayer);
 	float altBotKm = cloudAltKm - halfThickKm;
 	float altTopKm = cloudAltKm + halfThickKm;
 	float halfThickRad = halfThickKm / planetRadKm;
@@ -154,7 +175,7 @@ void main(void)
 	float pathKm = 0.0;
 	if (camAltKm < altBotKm) {
 		// Below slab: discard rays plunging into the solid planet body
-		if (b > 0.0 && perpSq < 0.9992)
+		if (b > 0.0 && perpSq < 0.99985)
 			discard;
 		tEnter = (b >= 0.0)
 			? (b + sBot)
@@ -190,7 +211,7 @@ void main(void)
 	if (tExit <= tEnter)
 		discard;
 
-	float slabThickKm = max(halfThickKm * 2.0, 0.2);
+	float slabThickKm = max(halfThickKm * 2.0, 0.08);
 	float slabOptical = clamp(pathKm / slabThickKm, 0.0, 3.0);
 	float isInsideSlab = step(tEnter, 0.000001);
 	float maxStepKm = mix(slabThickKm * 1.35, slabThickKm * 3.2, isInsideSlab);
@@ -225,84 +246,101 @@ void main(void)
 		discard;
 
 	float seed = cloudParams.y;
-	// Zero-shear rigid-body drift + bounded time-independent Coriolis bend (never multiply lat * uTime!)
-	float driftAngle = uTime * 0.0000075 * windDriftScale;
+	// Zero-shear CPU-integrated planetary circulation: 3-cell belts, ITCZ convergence, N/S storm tracks & jetstream swirling
+	float driftAngle = cloudMotion.x;
 	float lat = clamp(dir.y, -1.0, 1.0);
-	float coriolisBend = mix(0.16, 0.26, isUpperLayer) * sin(lat * 3.14159);
-	vec3 windDir = clRotateY(dir, driftAngle + coriolisBend + seed);
-	float tMorph = uTime * 0.000045 * max(windDriftScale, 0.15);
+	float cosLat = sqrt(max(1.0 - lat * lat, 0.0));
+	float lon = atan(dir.x, dir.z);
+	float rossby = (0.085 * sin(lon * 3.0 + seed * 1.7 + driftAngle * 0.5)
+		+ 0.055 * cos(lon * 5.0 - seed * 2.3 - driftAngle * 0.35)) * cosLat;
+	float wLat = clamp(lat + rossby, -1.0, 1.0);
+	float absWLat = abs(wLat);
+	float hemi = (lat >= 0.0) ? 1.0 : -1.0;
 
-	// Domain-warped swirling weather fronts & wispy cumulus/cirrus formations
+	// 3-cell planetary circulation zones:
+	// 1) Equatorial Intertropical Convergence Zone (ITCZ)
+	float itcz = exp(-pow(wLat / 0.145, 2.0));
+	// 2) Subtropical dry/clear descending belts (Horse Latitudes ~20-35 deg)
+	float subtropDry = exp(-pow((absWLat - 0.42) / 0.14, 2.0));
+	// 3) Northern & Southern mid-latitude frontal storm tracks (~42-68 deg)
+	float northStorm = exp(-pow((wLat - 0.75) / 0.17, 2.0));
+	float southStorm = exp(-pow((wLat + 0.77) / 0.18, 2.0));
+	float stormBelts = max(northStorm, southStorm);
+	// 4) Polar dry clearing near very poles
+	float polarDry = smoothstep(0.92, 0.995, abs(lat)) * 0.26;
+	// 5) High-altitude Northern & Southern jetstream cores (~35-55 deg)
+	float jetBand = exp(-pow((absWLat - 0.68) / 0.16, 2.0));
+
+	float globalEnv = (1.0 - localZone * 0.72) * smoothstep(0.05, 0.22, effCoverage) * (1.0 - smoothstep(0.86, 0.98, effCoverage));
+	float beltBias = (isUpperLayer < 0.5)
+		? ((0.16 * itcz + 0.20 * stormBelts - 0.24 * subtropDry - polarDry) * globalEnv)
+		: ((0.22 * jetBand + 0.10 * itcz - 0.18 * subtropDry - polarDry) * globalEnv);
+	effCoverage = clamp(effCoverage + beltBias, 0.0, 0.98);
+	if (effCoverage <= 0.01)
+		discard;
+
+	// 3-cell opposing zonal wind shear (equatorial easterlies vs mid-latitude westerlies/jetstreams)
+	float zonalShear = -cos(lat * 4.712389);
+	float zonalBend = zonalShear * mix(0.24, 0.46, isUpperLayer) + rossby * mix(0.65, 1.35, isUpperLayer);
+	vec3 windDir = clRotateY(dir, driftAngle + zonalBend + seed);
+	vec3 dWindX = dFdx(windDir);
+	vec3 dWindY = dFdy(windDir);
+	float tMorph = cloudMotion.y;
+
+	// High-altitude jetstream turbulent swirling & mid-latitude cyclonic eddies (opposing N/S Coriolis spin)
+	vec3 swirlDir = windDir;
+	float poleMask = smoothstep(0.02, 0.18, cosLat);
+	if (poleMask > 0.001) {
+		vec3 eastT = normalize(vec3(windDir.z, 0.0, -windDir.x));
+		vec3 northT = cross(windDir, eastT);
+		vec4 sw = sampleCloudAtlasGrad(windDir, mix(2.2, 2.9, isUpperLayer),
+			vec2(seed * 0.31, -seed * 0.27) + vec2(tMorph * 0.24, tMorph * 0.08), dWindX, dWindY);
+		vec2 curl = sw.rg * 2.0 - 1.0;
+		float swirlAng = hemi * (0.65 + 0.95 * jetBand + 0.55 * stormBelts) * (sw.b * 2.0 - 1.0);
+		float sc = cos(swirlAng);
+		float ss = sin(swirlAng);
+		vec2 rotCurl = vec2(curl.x * sc - curl.y * ss, curl.x * ss + curl.y * sc);
+		float swirlAmp = mix(
+			0.042 + 0.062 * stormBelts + 0.032 * itcz,
+			0.065 + 0.135 * jetBand + 0.045 * localStorm,
+			isUpperLayer) * poleMask;
+		swirlDir = normalize(windDir + (eastT * (rotCurl.x * 1.45) + northT * rotCurl.y) * swirlAmp);
+	}
+
+	// Perlin-Worley cumulus billows & anisotropic cirrus via seamless 256x256 texture atlas
 	float q = clamp(cloudQuality, 1.0, 4.0);
-	vec3 pScale = mix(vec3(4.2, 5.4, 4.2), vec3(2.8, 7.6, 2.8), isUpperLayer);
-	vec3 p = windDir * pScale + vec3(seed * 3.1, seed * 1.7, -seed * 2.3);
-	vec3 warp = vec3(0.0);
-	float fronts = 0.0;
-	float wisps = 0.0;
-	float detail = 0.0;
+	float scaleMacro = mix(1.65, 1.25, isUpperLayer);
+	float scaleLocal = clamp(planetRadKm / mix(165.0, 125.0, isUpperLayer), 7.5, 85.0);
+	vec2 driftA = vec2(seed * 0.137, -seed * 0.091) + vec2(tMorph * 0.18, -tMorph * 0.09);
+	vec2 driftB = vec2(-seed * 0.211, seed * 0.173) + vec2(tMorph * 0.42, tMorph * 0.15);
 
-	if (q < 1.5) {
-		// Low quality: zero domain warp, 2-octave FBM
-		fronts = clFbm3D_2(p);
-		wisps = clFbm3D_2(p * mix(2.4, 3.0, isUpperLayer) + vec3(tMorph * 0.8, 0.0, 0.0));
-	} else if (q < 2.5) {
-		// Medium quality: single-sample lightweight warp + 3-octave FBM
-		float w = clFbm3D_2(p * 0.75 + vec3(tMorph * 0.4, 0.0, -tMorph * 0.3));
-		warp = vec3(w, w * 0.85, w * 0.7);
-		fronts = clFbm3D_3(p + warp * 1.65);
-		wisps = clFbm3D_3(p * mix(2.6, 3.2, isUpperLayer) - warp + vec3(tMorph * 0.8, 0.0, 0.0));
-	} else if (q < 3.5) {
-		// High quality: full 3-axis 3-octave warp + rich fronts/wisps
-		warp = vec3(
-			clFbm3D_3(p * 0.75 + vec3(tMorph * 0.4, 0.0, -tMorph * 0.3)),
-			clFbm3D_3(p * 0.75 + vec3(4.2, tMorph * 0.25, 1.9)),
-			clFbm3D_3(p * 0.75 + vec3(-2.7, 3.1, tMorph * 0.35))
-		);
-		fronts = clFbm3D(p + warp * 1.85);
-		wisps = clFbm3D_3(p * mix(2.8, 3.4, isUpperLayer) - warp * 1.1 + vec3(tMorph * 0.8, 0.0, 0.0));
-		detail = clNoise3D(windDir * 28.0 + warp * 2.2);
-	} else {
-		// Extreme quality: full 5-octave 3-axis warp + full fronts/wisps/detail
-		warp = vec3(
-			clFbm3D(p * 0.75 + vec3(tMorph * 0.4, 0.0, -tMorph * 0.3)),
-			clFbm3D(p * 0.75 + vec3(4.2, tMorph * 0.25, 1.9)),
-			clFbm3D(p * 0.75 + vec3(-2.7, 3.1, tMorph * 0.35))
-		);
-		fronts = clFbm3D(p + warp * 1.85);
-		wisps = clFbm3D(p * mix(2.8, 3.4, isUpperLayer) - warp * 1.1 + vec3(tMorph * 0.8, 0.0, 0.0));
-		detail = clNoise3D(windDir * 28.0 + warp * 2.2);
-	}
-
-	float rawCloud = mix(fronts * 0.64 + wisps * 0.26 + detail * 0.10, fronts * 0.35 + wisps * 0.52 + detail * 0.13, isUpperLayer);
-
-	float combinedRaw = rawCloud;
-	float localRelief = wisps;
-	if (surfaceBlend > 0.005 && q >= 1.5) {
-		float localScale1 = clamp(planetRadKm / mix(55.0, 42.0, isUpperLayer), 22.0, 260.0);
-		float localScale2 = localScale1 * mix(2.8, 3.3, isUpperLayer);
-		vec3 localDrift = vec3(tMorph * 1.1, tMorph * 0.2, -tMorph * 0.8);
-		vec3 vertOff = vec3(0.0, (camAltKm - cloudAltKm) * 0.25 * inCloud, 0.0);
-		float localDecks = (q < 2.5)
-			? clFbm3D_2(windDir * localScale1 + localDrift + vertOff + vec3(seed * 7.3, -seed * 3.1, seed * 5.1))
-			: clFbm3D_3(windDir * localScale1 + localDrift + vertOff + vec3(seed * 7.3, -seed * 3.1, seed * 5.1));
-		float localPuffs = (q < 3.5)
-			? clFbm3D_2(windDir * localScale2 + localDrift * 1.4 + vertOff * 1.5 + vec3(-seed * 4.1, seed * 2.9, 1.7))
-			: clFbm3D_3(windDir * localScale2 + localDrift * 1.4 + vertOff * 1.5 + vec3(-seed * 4.1, seed * 2.9, 1.7));
-		float localClouds = mix(localDecks * 0.62 + localPuffs * 0.38, localDecks * 0.44 + localPuffs * 0.56, isUpperLayer);
-		float rawSurface = localClouds * 0.68 + rawCloud * 0.32;
-		combinedRaw = mix(rawCloud, rawSurface, surfaceBlend);
-		localRelief = mix(wisps, localPuffs, surfaceBlend);
-	}
-
-	// Expand contrast around 0.5 so scattered arid/low-coverage clouds remain crisp from high altitude
-	combinedRaw = clamp((combinedRaw - 0.5) * 1.45 + 0.5, 0.0, 1.0);
-
-	// Threshold according to layer coverage: thick heavy overcast in storms, translucent lacy wisps in high cirrus
-	float lowCut = mix(mix(0.64, 0.24, effCoverage), mix(0.66, 0.34, effCoverage), isUpperLayer);
-	float highCut = lowCut + mix(mix(0.24, 0.16, localStorm), 0.30, isUpperLayer);
-	float density = smoothstep(lowCut, highCut, combinedRaw);
+	float localRelief = 0.5;
+	float density = evalCloudDensity(
+		swirlDir, dWindX, dWindY, scaleMacro, scaleLocal, surfaceBlend,
+		isUpperLayer, effCoverage, localStorm, fogBlend, q,
+		driftA, driftB, localRelief);
 	if (density <= 0.005)
 		discard;
+
+	// Directional Beer-Lambert volumetric self-shadowing (1 fast offset tap toward primary star)
+	float beerLight = 1.0;
+	float powder = mix(0.70, 1.0, 1.0 - exp(-density * 2.8));
+#if (NUM_LIGHTS > 0)
+	if (q >= 2.0) {
+		vec3 L0 = normalize(uLight[0].position.xyz);
+		vec3 L0_obj = normalize(vec3(dot(L0, objAxisX), dot(L0, objAxisY), dot(L0, objAxisZ)));
+		vec3 tangL = L0_obj - dir * dot(L0_obj, dir);
+		float tangLen = length(tangL);
+		if (tangLen > 1e-4) {
+			float stepAngle = mix(0.016, 0.0045, surfaceBlend);
+			vec3 sunStepDir = normalize(swirlDir + (tangL / tangLen) * stepAngle);
+			vec4 sMac = sampleCloudAtlasGrad(sunStepDir, mix(scaleMacro, scaleLocal, surfaceBlend), mix(driftA, driftB, surfaceBlend), dWindX, dWindY);
+			float sunShape = mix(clamp(sMac.r * 0.72 + sMac.g * 0.28, 0.0, 1.0), clamp(sMac.a * 0.72 + sMac.b * 0.28, 0.0, 1.0), isUpperLayer);
+			float sunDens = smoothstep(mix(0.66, 0.18, effCoverage), 0.90, sunShape);
+			beerLight = exp(-sunDens * mix(1.35, 2.25, localStorm) * (1.0 - 0.55 * isUpperLayer));
+		}
+	}
+#endif
 
 	// Lighting: sunlit crests with dark brooding storm-core valleys from above, self-shadowed slate undersides from below, night side dark
 	vec3 litColor = vec3(0.0);
@@ -312,7 +350,7 @@ void main(void)
 	float heightInSlab = clamp((camAltKm - altBotKm) / slabThickKm, 0.0, 1.0);
 	float thickness = smoothstep(0.15, 0.85, density);
 	float overcastCore = smoothstep(0.50, 0.90, effCoverage) * thickness;
-	float stormTopFactor = clamp(localStorm * 0.85 + overcastCore * 0.58, 0.0, 1.0) * (1.0 - 0.65 * isUpperLayer);
+	float stormTopFactor = clamp(localStorm * 0.85 + overcastCore * 0.16, 0.0, 1.0) * (1.0 - 0.65 * isUpperLayer);
 #if (NUM_LIGHTS > 0)
 	float darkCore = mix(0.46, 0.22, clamp(localStorm * 0.72 + atmoDense * 0.28, 0.0, 1.0));
 	darkCore = mix(darkCore, 0.76, isUpperLayer * 0.65);
@@ -323,6 +361,11 @@ void main(void)
 	float rimProfile = clamp(edgeRim * (0.72 + 0.55 * localRelief) + thinWisp * 0.35, 0.0, 1.25);
 
 	for (int i = 0; i < NUM_LIGHTS; ++i) {
+		if (i > 0) {
+			vec3 lPosAU = uLight[i].position.xyz / 149598000000.0;
+			if (dot(lPosAU, lPosAU) > 2000.0)
+				continue;
+		}
 		vec3 L = normalize(uLight[i].position.xyz);
 		float ndotl = dot(N, L);
 		float effNdotl = ndotl + 0.032 * isUpperLayer;
@@ -345,11 +388,11 @@ void main(void)
 		float lMin = min(min(sunCol.r, sunCol.g), sunCol.b);
 		float lSat = (lMax > 0.001) ? (lMax - lMin) / lMax : 0.0;
 		float lLum = dot(sunCol, vec3(0.2126, 0.7152, 0.0722));
-		float wbStrength = smoothstep(0.45, 0.88, lSat) * 0.38;
+		float wbStrength = smoothstep(0.20, 0.78, lSat) * 0.55 * clamp(starWhiteBalance, 0.0, 1.0);
 		sunCol = mix(sunCol, vec3(max(lLum, 0.26)), wbStrength);
 		float sunPeak = max(max(sunCol.r, sunCol.g), sunCol.b);
 
-		vec3 cloudBase = mix(vec3(0.95, 0.97, 1.0), cloudTint.rgb, mix(0.22, 0.14, isUpperLayer));
+		vec3 cloudBase = mix(vec3(0.97, 0.985, 1.0), cloudTint.rgb, mix(0.18, 0.12, isUpperLayer));
 		cloudBase = mix(cloudBase, cloudBase * underTint, underCloud);
 		float duskShadowMask = clamp(sunsetBand * 0.7 + alpenBand, 0.0, 1.0) * thickness * (1.0 - localRelief * 0.65);
 		cloudBase = mix(cloudBase, cloudBase * vec3(0.58, 0.50, 0.74), duskShadowMask * 0.65);
@@ -377,9 +420,9 @@ void main(void)
 		vec3 silverCol = mix(daySilverCol, sunsetSilverCol, lowSunWarm);
 		float rimHighlight = (mieTight * 1.45 + mieBroad * 0.52) * rimProfile + mieBroad * 0.14 * (1.0 - thickness * 0.75);
 
-		// Self-shadowing thickness contrast (sculpted storm tops from above, shaded slate-grey undersides from below, luminous mist inside)
+		// Self-shadowing thickness contrast + Beer-Lambert volumetric shadow & sunlit crest bounce
 		float stormTopDark = mix(1.0, mix(0.28, 0.68, localRelief), stormTopFactor);
-		float topRelief = (0.86 + 0.24 * localRelief) * stormTopDark;
+		float topRelief = mix(0.62, 1.24, clamp(beerLight * 0.72 + localRelief * 0.38, 0.0, 1.15)) * stormTopDark * powder;
 		float inCloudScatter = mix(0.68, 0.96, heightInSlab) * mix(1.0, 0.78, localStorm);
 		float litWeight = mix(topRelief, topRelief * 0.36 + underBase * 0.72, underCloud);
 		litWeight = mix(litWeight, inCloudScatter, inCloud * 0.82);
@@ -409,12 +452,13 @@ void main(void)
 #if (NUM_LIGHTS > 0)
 	litColor += sunsetGlowAccum * (1.0 - stormCoreShade * thickness * 0.45 * (1.0 - rimProfile * 0.65));
 	litColor += silverAccum * (1.0 - inCloud * 0.65);
+	litColor *= max(sceneExposure, 0.01);
 	litColor = litColor / (1.0 + max(litColor - vec3(0.85), vec3(0.0)) * 0.55);
 #endif
 
 	float slabGain = mix(0.96, 1.12, smoothstep(0.8, 2.6, slabOptical));
-	float inCloudVeil = clamp(1.0 - exp(-density * slabOptical * 1.85), 0.0, 0.96);
-	float effDensity = mix(clamp(density * slabGain, 0.0, 1.0), max(density, inCloudVeil), inCloud);
+	float inCloudVeil = clamp(1.0 - exp(-density * slabOptical * mix(1.85, 1.35, fogBlend)), 0.0, mix(0.95, 0.88, fogBlend));
+	float effDensity = mix(clamp(density * slabGain, 0.0, 1.0), inCloudVeil, inCloud);
 
 	// Localized storm-cell lightning glow inside thick clouds (with violet pre-shock & internal billow contrast)
 	float strikeIntensity = clamp(flashCell.w, 0.0, 1.0);
@@ -432,7 +476,7 @@ void main(void)
 		litColor += strikeCol * strikeIntensity * cellGlow * thickMask * billowContrast * 1.25;
 	}
 
-	float layerOpacity = clamp(layerParams.w, 0.05, 1.0);
+	float layerOpacity = clamp(layerParams.w, 0.0, 1.0);
 	float maxAlpha = mix(0.94, 0.996, smoothstep(0.55, 0.90, effDensity) * smoothstep(0.45, 0.85, effCoverage) * (1.0 - isUpperLayer));
 	float alpha = clamp(effDensity * cloudTint.a * layerOpacity * horizonFade, 0.0, maxAlpha);
 	frag_color = vec4(clamp(litColor, 0.0, 1.0), alpha);

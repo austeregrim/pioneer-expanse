@@ -22,7 +22,9 @@ Terrain *Terrain::InstanceTerrain(const SystemBody *body)
 	if (!body->GetHeightMapFilename().empty()) {
 		const GeneratorInstancer choices[] = {
 			InstanceGenerator<TerrainHeightMapped, TerrainColorEarthLikeHeightmapped>,
-			InstanceGenerator<TerrainHeightMapped2, TerrainColorRock2>
+			InstanceGenerator<TerrainHeightMapped2, TerrainColorRock2>,
+			InstanceGenerator<TerrainHeightMappedDry, TerrainColorDwarfPlanet>,
+			InstanceGenerator<TerrainHeightMappedDry, TerrainColorVolcanic>
 		};
 		assert(body->GetHeightMapFractal() < COUNTOF(choices));
 		return choices[body->GetHeightMapFractal()](body);
@@ -433,24 +435,14 @@ Terrain::Terrain(const SystemBody *body) :
 			m_heightMapSizeY = v;
 			const Uint32 heightmapPixelArea = (m_heightMapSizeX * m_heightMapSizeY);
 
-			std::unique_ptr<Sint16[]> heightMap(new Sint16[heightmapPixelArea]);
-			bufread_or_die(heightMap.get(), sizeof(Sint16), heightmapPixelArea, databuf);
-			m_heightMap.reset(new double[heightmapPixelArea]);
-			double *pHeightMap = m_heightMap.get();
-			for (Uint32 i = 0; i < heightmapPixelArea; i++) {
-				const Sint16 val = heightMap.get()[i];
-				minHMap = std::min(minHMap, val);
-				maxHMap = std::max(maxHMap, val);
-				// store then increment pointer
-				(*pHeightMap) = val;
-				++pHeightMap;
-			}
-			assert(pHeightMap == &m_heightMap[heightmapPixelArea]);
-			//Output("minHMap = (%hd), maxHMap = (%hd)\n", minHMap, maxHMap);
+			m_heightMapI16.reset(new Sint16[heightmapPixelArea]);
+			bufread_or_die(m_heightMapI16.get(), sizeof(Sint16), heightmapPixelArea, databuf);
 			break;
 		}
 
-		case 1: {
+		case 1:
+		case 2:
+		case 3: {
 			Uint16 v;
 			// XXX x and y reversed from above *sigh*
 			bufread_or_die(&v, 2, 1, databuf);
@@ -466,27 +458,18 @@ Terrain::Terrain(const SystemBody *body) :
 			bufread_or_die(&te, 8, 1, databuf);
 			m_minh = te;
 
-			std::unique_ptr<Uint16[]> heightMapScaled(new Uint16[heightmapPixelArea]);
-			bufread_or_die(heightMapScaled.get(), sizeof(Uint16), heightmapPixelArea, databuf);
-			m_heightMap.reset(new double[heightmapPixelArea]);
-			double *pHeightMap = m_heightMap.get();
-			for (Uint32 i = 0; i < heightmapPixelArea; i++) {
-				const Uint16 val = heightMapScaled[i];
-				minHMapScld = std::min(minHMapScld, val);
-				maxHMapScld = std::max(maxHMapScld, val);
-				// store then increment pointer
-				// pre-multiply and offset the height value
-				(*pHeightMap) = double(val) * m_heightScaling + m_minh;
-				++pHeightMap;
-			}
-			assert(pHeightMap == &m_heightMap[heightmapPixelArea]);
-			//Output("minHMapScld = (%hu), maxHMapScld = (%hu)\n", minHMapScld, maxHMapScld);
+			m_heightMapU16.reset(new Uint16[heightmapPixelArea]);
+			bufread_or_die(m_heightMapU16.get(), sizeof(Uint16), heightmapPixelArea, databuf);
 			break;
 		}
 
 		default:
 			assert(0);
 		}
+		(void)minHMap;
+		(void)maxHMap;
+		(void)minHMapScld;
+		(void)maxHMapScld;
 	}
 
 	m_sealevel = Clamp(body->GetVolatileLiquid(), 0.0, 1.0);
@@ -497,8 +480,8 @@ Terrain::Terrain(const SystemBody *body) :
 	const double rad = m_minBody.m_radius;
 
 	// calculate max height
-	if (!body->GetHeightMapFilename().empty() && body->GetHeightMapFractal() > 1) { // if scaled heightmap
-		m_maxHeightInMeters = 1.1 * pow(2.0, 16.0) * m_heightScaling; // no min height required as it's added to radius in lua
+	if (!body->GetHeightMapFilename().empty() && body->GetHeightMapFractal() >= 1) { // if scaled heightmap
+		m_maxHeightInMeters = std::max(100.0, 1.05 * 65535.0 * m_heightScaling);
 	} else {
 		// max mountain height for earth-like planet (same mass, radius)
 		m_maxHeightInMeters = std::max(100.0, (9000.0 * rad * rad * (m_volcanic + 0.5)) / (body->GetMass() * 6.64e-12));
@@ -671,32 +654,33 @@ double Terrain::BiCubicInterpolation(const vector3d &p) const
 	// p0,1 p1,1 p2,1 p3,1
 	// p0,0 p1,0 p2,0 p3,0
 	double map[4][4];
-	const double *pHMap = m_heightMap.get();
 	for (int x = -1; x < 3; x++) {
 		for (int y = -1; y < 3; y++) {
-			map[x + 1][y + 1] = pHMap[Clamp(iy + y, 0, m_heightMapSizeY - 1) * m_heightMapSizeX + Clamp(ix + x, 0, m_heightMapSizeX - 1)];
+			map[x + 1][y + 1] = SampleHeightMapPixel(ix + x, iy + y);
 		}
 	}
 
 	double c[4];
 	for (int j = 0; j < 4; j++) {
-		const double d0 = map[0][j] - map[1][j];
-		const double d2 = map[2][j] - map[1][j];
-		const double d3 = map[3][j] - map[1][j];
-		const double a0 = map[1][j];
-		const double a1 = -(1 / 3.0) * d0 + d2 - (1 / 6.0) * d3;
-		const double a2 = 0.5 * d0 + 0.5 * d2;
-		const double a3 = -(1 / 6.0) * d0 - 0.5 * d2 + (1 / 6.0) * d3;
+		const double p0 = map[0][j];
+		const double p1 = map[1][j];
+		const double p2 = map[2][j];
+		const double p3 = map[3][j];
+		const double a0 = p1;
+		const double a1 = 0.5 * (p2 - p0);
+		const double a2 = p0 - 2.5 * p1 + 2.0 * p2 - 0.5 * p3;
+		const double a3 = -0.5 * p0 + 1.5 * p1 - 1.5 * p2 + 0.5 * p3;
 		c[j] = a0 + a1 * dx + a2 * dx * dx + a3 * dx * dx * dx;
 	}
 
-	const double d0 = c[0] - c[1];
-	const double d2 = c[2] - c[1];
-	const double d3 = c[3] - c[1];
-	const double a0 = c[1];
-	const double a1 = -(1 / 3.0) * d0 + d2 - (1 / 6.0) * d3;
-	const double a2 = 0.5 * d0 + 0.5 * d2;
-	const double a3 = -(1 / 6.0) * d0 - 0.5 * d2 + (1 / 6.0) * d3;
+	const double p0 = c[0];
+	const double p1 = c[1];
+	const double p2 = c[2];
+	const double p3 = c[3];
+	const double a0 = p1;
+	const double a1 = 0.5 * (p2 - p0);
+	const double a2 = p0 - 2.5 * p1 + 2.0 * p2 - 0.5 * p3;
+	const double a3 = -0.5 * p0 + 1.5 * p1 - 1.5 * p2 + 0.5 * p3;
 	return (0.1 + a0 + a1 * dy + a2 * dy * dy + a3 * dy * dy * dy);
 }
 

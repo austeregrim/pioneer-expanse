@@ -142,6 +142,15 @@ vec3 directLight2dLUTPrecomputed(const in vec3 a, const in vec3 b, const in samp
 	return calcTransmittancePrecomputed(density, betaR, betaM, betaOzone);
 }
 
+vec3 directLight2dLUTDir(const in vec3 a, const in vec3 dir, const in sampler2D scatterLUT, const in vec3 betaR, const in vec3 betaM, const in vec3 betaOzone) {
+	float height = length(a) - geosphereRadius;
+	float maxHeight = max((geosphereAtmosTopRad - 1.0) * geosphereRadius, 1.0);
+	float height_scaled = clamp(height / maxHeight, 0.0, 1.0);
+	float cos_phi = clamp(dot(dir, normalize(a)), -1.0, 1.0);
+	vec2 density = exp(texture(scatterLUT, vec2(acos(cos_phi) / PI, height_scaled)).xy);
+	return calcTransmittancePrecomputed(density, betaR, betaM, betaOzone);
+}
+
 vec3 directLight2dLUT(const in vec3 a, const in vec3 b, const in sampler2D scatterLUT) {
 	return directLight2dLUTPrecomputed(a, b, scatterLUT, getAtmosBetaR(), getAtmosBetaM(), getAtmosBetaOzone());
 }
@@ -172,6 +181,19 @@ vec3 calculateDirectLight(const in vec3 a, const in vec3 b, const in sampler2D d
     return directLight2dLUT(a, b, scatterLUT);
 }
 
+void processShadowDensity(const in vec3 a, const in vec3 b, inout vec2 iDensity, const in sampler2D densityLUT) {
+	if (a == b)
+		return;
+	int iSamples = _iSamples;
+	float iSegmentLength = length(b - a) / iSamples;
+	if (iSegmentLength == 0.0)
+		return;
+	for (int i = 0; i < iSamples; ++i) {
+		vec3 c = mix(a, b, vec3(i + 0.5f) / iSamples);
+		iDensity += iSegmentLength * getDensityAtPoint(c, densityLUT);
+	}
+}
+
 void processLight(const in vec3 a, const in vec3 b, inout vec2 iDensity, inout vec3 color, const in vec3 sunDirection, const in vec3 rayDirection, const in vec4 diffuse, const in float uneclipsed, const in sampler2D densityLUT, const in sampler2D scatterLUT) {
 	if (a == b)
 		return;
@@ -184,7 +206,6 @@ void processLight(const in vec3 a, const in vec3 b, inout vec2 iDensity, inout v
 	vec3 betaOzone = getAtmosBetaOzone();
 
 	int iSamples = _iSamples;
-	int oSamples = _oSamples;
 	float iSegmentLength = length(b - a) / iSamples;
 	if (iSegmentLength == 0.0) {
 		return;
@@ -194,25 +215,22 @@ void processLight(const in vec3 a, const in vec3 b, inout vec2 iDensity, inout v
 		vec3 c = mix(a, b, vec3(i + 0.5f) / iSamples);
 
 		vec2 deltaDensity = iSegmentLength * getDensityAtPoint(c, densityLUT);
-
 		vec2 intersect = raySphereIntersect(-c, sunDirection, geosphereRadius);
 
-		float d_scal = raySphereIntersect(-c, sunDirection, geosphereRadius * geosphereAtmosTopRad).y;
-		vec3 d = c + sunDirection * d_scal;
+		if (intersect.y <= 0.f) {
+			// before scattering
+			vec3 color0 = diffuse.xyz * directLight2dLUTDir(c, sunDirection, scatterLUT, betaR, betaM, betaOzone);
 
-		// before scattering
-		vec3 color0 = diffuse.xyz * directLight2dLUTPrecomputed(c, d, scatterLUT, betaR, betaM, betaOzone);
+			// during scattering
+			vec3 color1R = color0 * betaR * phaseR * deltaDensity.x;
+			vec3 color1M = color0 * betaM * phaseM * deltaDensity.y;
+			vec3 color1 = color1R + color1M;
 
-		// during scattering
-		vec3 color1R = color0 * betaR * phaseR * deltaDensity.x;
-		vec3 color1M = color0 * betaM * phaseM * deltaDensity.y;
-		vec3 color1 = color1R + color1M;
-
-		// after scattering
-		vec3 color2 = color1 * calcTransmittancePrecomputed(iDensity, betaR, betaM, betaOzone);
+			// after scattering
+			color += color1 * calcTransmittancePrecomputed(iDensity, betaR, betaM, betaOzone);
+		}
 
 		iDensity += deltaDensity;
-		color += (intersect.y > 0.f) ? vec3(0.f) : color2;
 	}
 }
 
@@ -240,7 +258,7 @@ vec3 calculateIncidentLightAB(const in vec3 sunDirection, const in vec3 rayStart
 	vec3 color = vec3(0.f);
 
 	processLight(a, b, density, color, sunDirection, rayDirection, diffuse, uneclipsed, densityLUT, scatterLUT);
-	processLight(b, c, density, color, sunDirection, rayDirection, diffuse, uneclipsed, densityLUT, scatterLUT);
+	processShadowDensity(b, c, density, densityLUT);
 	processLight(c, d, density, color, sunDirection, rayDirection, diffuse, uneclipsed, densityLUT, scatterLUT);
 
 	return color;
@@ -267,7 +285,7 @@ vec3 calculateIncidentLight(const in vec3 sunDirection, const in vec3 rayDirecti
 	vec3 color = vec3(0.f);
 
 	processLight(a, b, density, color, sunDirection, rayDirection, diffuse, uneclipsed, densityLUT, scatterLUT);
-	processLight(b, c, density, color, sunDirection, rayDirection, diffuse, uneclipsed, densityLUT, scatterLUT);
+	processShadowDensity(b, c, density, densityLUT);
 	processLight(c, d, density, color, sunDirection, rayDirection, diffuse, uneclipsed, densityLUT, scatterLUT);
 
 	return color;

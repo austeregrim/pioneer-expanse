@@ -88,7 +88,7 @@ void TerrainHeightFractal<TerrainHeightHillsCraters2>::GetHeights(const vector3d
 		n = smooth_basin_floor(n, 0.12, 0.05);
 
 		// True multi-scale cellular impact craters (bowls, rims, ejecta aprons)
-		n += multi_scale_craters(p, 4.5, 4, 0.12, 0.56, 0.20, m_seed ^ 0xC2A7u);
+		n += multi_scale_craters(p, 4.5, 5, 0.12, 0.56, 0.20, m_seed ^ 0xC2A7u);
 
 		n *= m_maxHeight;
 		heightsOut[i] = Clamp(n, 0.0, m_maxHeight);

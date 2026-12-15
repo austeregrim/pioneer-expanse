@@ -41,6 +41,7 @@ public:
 	virtual double GetMaxFeatureHeight() const = 0;
 
 	virtual void Reset() = 0;
+	virtual void EnsureInitialized() {}
 
 	const SystemBody *GetSystemBody() const { return m_sbody; }
 	Terrain *GetTerrain() const { return m_terrain.Get(); }
@@ -49,6 +50,11 @@ public:
 	virtual void RenderDeferredClouds(Graphics::Renderer *renderer) {}
 
 	RefCountedPtr<Graphics::Material> GetSurfaceMaterial() const { return m_surfaceMaterial; }
+	virtual bool IsReadyToRender() const { return true; }
+	virtual bool HasFallbackVisual() const { return IsReadyToRender(); }
+
+	static void SetSuppressAtmosphere(bool suppress);
+	static bool IsAtmosphereSuppressed();
 
 protected:
 	virtual void SetUpMaterials() = 0;
@@ -71,6 +77,8 @@ protected:
 
 	RefCountedPtr<Graphics::Texture> m_densityTexture;
 	RefCountedPtr<Graphics::Texture> m_scatterTexture;
+	bool m_lutReady = false;
+	bool m_lutSuppressed = false;
 
 private:
 	static void ResetAtmosphereGeometry(Graphics::Renderer *renderer);

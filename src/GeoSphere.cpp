@@ -33,6 +33,7 @@
 #include "utils.h"
 #include "vcacheopt/vcacheopt.h"
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <deque>
 
@@ -50,6 +51,7 @@ static const int detail_edgeLen[5] = {
 
 static const double detail_targetTriLength[5] = { 80.0, 50.0, 32.0, 22.0, 14.0 };
 static std::vector<GeoSphere *> s_allGeospheres;
+static std::atomic<uint64_t> s_nextGeoSphereId{ 1 };
 static Uint32 s_debugFlags = GeoSphere::DebugFlags::DEBUG_NONE;
 
 void GeoSphere::InitGeoSphere()
@@ -57,8 +59,385 @@ void GeoSphere::InitGeoSphere()
 	s_patchContext.Reset(new GeoPatchContext(detail_edgeLen[Pi::detail.planets > 4 ? 4 : Pi::detail.planets]));
 }
 
+static RefCountedPtr<Graphics::Texture> s_cloudNoiseTex;
+static RefCountedPtr<Graphics::Texture> s_dummyDemTex;
+
+static Graphics::Texture *GetOrCreateDummyDemTexture(Graphics::Renderer *r)
+{
+	if (s_dummyDemTex.Valid() || !r)
+		return s_dummyDemTex.Get();
+	const uint8_t px[4] = { 128, 128, 128, 128 };
+	const vector3f sz(1.0f, 1.0f, 0.0f);
+	const Graphics::TextureDescriptor desc(
+		Graphics::TEXTURE_RGBA_8888, sz, Graphics::LINEAR_REPEAT,
+		false, false, false, 0, Graphics::TEXTURE_2D);
+	s_dummyDemTex.Reset(r->CreateTexture(desc));
+	if (s_dummyDemTex.Valid())
+		s_dummyDemTex->Update(px, sz, Graphics::TEXTURE_RGBA_8888);
+	return s_dummyDemTex.Get();
+}
+
+static void PackDemHeightGridToRGBA8(
+	const double *heightsM,
+	int outW,
+	int outH,
+	double planetRadM,
+	bool clampSeaToZero,
+	std::vector<uint8_t> &outPixels)
+{
+	// 2nd-98th percentile elevation bounds & 95th percentile gradient for adaptive slope gain
+	std::vector<double> samples;
+	samples.reserve(4096);
+	std::vector<double> grads;
+	grads.reserve(4096);
+
+	const int sStepX = std::max(1, outW / 64);
+	const int sStepY = std::max(1, outH / 64);
+	const double dLatM = (M_PI * planetRadM) / double(outH);
+
+	auto idxAt = [outW, outH](int x, int y) -> size_t {
+		const int wx = ((x % outW) + outW) % outW;
+		const int cy = std::clamp(y, 0, outH - 1);
+		return size_t(cy) * size_t(outW) + size_t(wx);
+	};
+
+	for (int sy = 0; sy < outH; sy += sStepY) {
+		const double lat = (double(sy) + 0.5) / double(outH) * M_PI - 0.5 * M_PI;
+		const double dLonM = std::max(dLatM * 0.20, (2.0 * M_PI * planetRadM * std::cos(lat)) / double(outW));
+		for (int sx = 0; sx < outW; sx += sStepX) {
+			const double hC = heightsM[idxAt(sx, sy)];
+			if (clampSeaToZero && hC <= 1e-4)
+				continue;
+			samples.push_back(hC);
+			const double hL = heightsM[idxAt(sx - 1, sy)];
+			const double hR = heightsM[idxAt(sx + 1, sy)];
+			const double hU = heightsM[idxAt(sx, sy - 1)];
+			const double hD = heightsM[idxAt(sx, sy + 1)];
+			const double sE = (hR - hL) / (2.0 * dLonM);
+			const double sN = (hU - hD) / (2.0 * dLatM);
+			grads.push_back(std::hypot(sE, sN));
+		}
+	}
+
+	if (samples.empty()) {
+		for (int sy = 0; sy < outH; sy += sStepY) {
+			for (int sx = 0; sx < outW; sx += sStepX) {
+				samples.push_back(heightsM[idxAt(sx, sy)]);
+			}
+		}
+	}
+
+	std::sort(samples.begin(), samples.end());
+	const double hMin = samples.empty() ? 0.0 : samples[samples.size() * 2 / 100];
+	const double hMax = samples.empty() ? 1000.0 : samples[std::min(samples.size() - 1, samples.size() * 98 / 100)];
+	const double hSpan = std::max(hMax - hMin, 1.0);
+
+	std::sort(grads.begin(), grads.end());
+	const double gradP95 = grads.empty() ? 0.20 : grads[std::min(grads.size() - 1, grads.size() * 95 / 100)];
+	const double slopeGain = Clamp(0.82 / std::max(gradP95, 0.015), 2.2, 11.0);
+
+	outPixels.resize(size_t(outW * outH * 4));
+	for (int y = 0; y < outH; ++y) {
+		const double lat = (double(y) + 0.5) / double(outH) * M_PI - 0.5 * M_PI;
+		const double dLonM = std::max(dLatM * 0.20, (2.0 * M_PI * planetRadM * std::cos(lat)) / double(outW));
+
+		for (int x = 0; x < outW; ++x) {
+			const size_t idx = size_t(y * outW + x) * 4;
+			const double hC = heightsM[idxAt(x, y)];
+			if (clampSeaToZero && hC <= 1e-4) {
+				outPixels[idx + 0] = 128;
+				outPixels[idx + 1] = 128;
+				outPixels[idx + 2] = 128;
+				outPixels[idx + 3] = 128;
+				continue;
+			}
+
+			const double hL = heightsM[idxAt(x - 1, y)];
+			const double hR = heightsM[idxAt(x + 1, y)];
+			const double hU = heightsM[idxAt(x, y - 1)]; // North (-y in equirectangular)
+			const double hD = heightsM[idxAt(x, y + 1)]; // South (+y)
+
+			const double slopeE = (hR - hL) / (2.0 * dLonM);
+			const double slopeN = (hU - hD) / (2.0 * dLatM);
+			const double elevN = Clamp((hC - hMin) / hSpan, 0.0, 1.0);
+			const double rim = Clamp(0.5 + (hC - 0.25 * (hL + hR + hU + hD)) / std::max(hSpan * 0.055, 1.0), 0.0, 1.0);
+
+			outPixels[idx + 0] = uint8_t(Clamp((Clamp(slopeE * slopeGain, -1.0, 1.0) * 0.5 + 0.5) * 255.0 + 0.5, 0.0, 255.0));
+			outPixels[idx + 1] = uint8_t(Clamp((Clamp(slopeN * slopeGain, -1.0, 1.0) * 0.5 + 0.5) * 255.0 + 0.5, 0.0, 255.0));
+			outPixels[idx + 2] = uint8_t(Clamp(elevN * 255.0 + 0.5, 0.0, 255.0));
+			outPixels[idx + 3] = uint8_t(Clamp(rim * 255.0 + 0.5, 0.0, 255.0));
+		}
+	}
+}
+
+static RefCountedPtr<Graphics::Texture> BuildHeightMapDemTexture(Graphics::Renderer *r, const Terrain *terrain, float &outTexelRad)
+{
+	if (!r || !terrain || !terrain->HasHeightMap())
+		return RefCountedPtr<Graphics::Texture>();
+
+	const int srcW = terrain->GetHeightMapWidth();
+	const int srcH = terrain->GetHeightMapHeight();
+	const int outW = std::min(2048, srcW);
+	const int outH = std::min(1024, srcH);
+	const double planetRadM = std::max(terrain->GetPlanetRadius(), 1000.0);
+	const bool hasWater = (terrain->GetSurfaceEffects() & Terrain::EFFECT_WATER) != 0;
+
+	std::vector<double> heightsM(size_t(outW * outH));
+	for (int y = 0; y < outH; ++y) {
+		const int srcY = (y * srcH) / outH;
+		for (int x = 0; x < outW; ++x) {
+			const int srcX = (x * srcW) / outW;
+			double h = terrain->GetHeightMapPixelMeters(srcX, srcY);
+			if (hasWater && h < 0.0)
+				h = 0.0;
+			heightsM[size_t(y * outW + x)] = h;
+		}
+	}
+
+	std::vector<uint8_t> pixels;
+	PackDemHeightGridToRGBA8(heightsM.data(), outW, outH, planetRadM, hasWater, pixels);
+
+	const vector3f texSize(float(outW), float(outH), 0.0f);
+	const Graphics::TextureDescriptor desc(
+		Graphics::TEXTURE_RGBA_8888, texSize, Graphics::LINEAR_REPEAT,
+		true, false, false, 0, Graphics::TEXTURE_2D);
+	RefCountedPtr<Graphics::Texture> tex(r->CreateTexture(desc));
+	if (tex.Valid()) {
+		tex->Update(pixels.data(), texSize, Graphics::TEXTURE_RGBA_8888);
+		outTexelRad = float(M_PI / double(outH));
+	}
+	return tex;
+}
+
+namespace {
+	std::atomic<int> s_activeDemJobs{ 0 };
+
+	class OrbitalDemJob : public Job {
+	public:
+		OrbitalDemJob(uint64_t instanceId, Terrain *terrain, int width, int height, double planetRadius, bool hasWater) :
+			m_instanceId(instanceId),
+			m_terrain(terrain),
+			m_width(width),
+			m_height(height),
+			m_planetRadius(std::max(planetRadius, 1000.0)),
+			m_hasWater(hasWater)
+		{
+			s_activeDemJobs.fetch_add(1, std::memory_order_relaxed);
+		}
+
+		~OrbitalDemJob() override
+		{
+			s_activeDemJobs.fetch_sub(1, std::memory_order_relaxed);
+		}
+
+		void OnRun() override
+		{
+			if (m_cancel.load(std::memory_order_relaxed) || !m_terrain)
+				return;
+
+			std::vector<double> heightsM(size_t(m_width * m_height));
+			std::vector<vector3d> rowDirs(static_cast<size_t>(m_width));
+			std::vector<double> rowHeights(static_cast<size_t>(m_width));
+
+			for (int y = 0; y < m_height; ++y) {
+				if (m_cancel.load(std::memory_order_relaxed))
+					return;
+
+				const double v = (double(y) + 0.5) / double(m_height);
+				const double lat = v * M_PI - 0.5 * M_PI;
+				const double cosLat = std::cos(lat);
+				const double sinLat = std::sin(lat);
+
+				for (int x = 0; x < m_width; ++x) {
+					const double u = (double(x) + 0.5) / double(m_width);
+					const double lon = u * 2.0 * M_PI - M_PI;
+					rowDirs[size_t(x)] = vector3d(cosLat * std::sin(lon), -sinLat, cosLat * std::cos(lon));
+				}
+
+				m_terrain->GetHeights(rowDirs.data(), rowHeights.data(), size_t(m_width));
+				for (int x = 0; x < m_width; ++x) {
+					double hM = rowHeights[size_t(x)] * m_planetRadius;
+					if (m_hasWater && hM < 0.0)
+						hM = 0.0;
+					heightsM[size_t(y * m_width + x)] = hM;
+				}
+			}
+
+			if (m_cancel.load(std::memory_order_relaxed))
+				return;
+
+			PackDemHeightGridToRGBA8(heightsM.data(), m_width, m_height, m_planetRadius, m_hasWater, m_pixels);
+		}
+
+		void OnFinish() override
+		{
+			if (!m_cancel.load(std::memory_order_relaxed) && !m_pixels.empty()) {
+				GeoSphere::OnAddOrbitalDemResult(m_instanceId, std::move(m_pixels), m_width, m_height);
+			}
+		}
+
+		void OnCancel() override
+		{
+			m_cancel.store(true, std::memory_order_relaxed);
+		}
+
+	private:
+		uint64_t m_instanceId;
+		RefCountedPtr<Terrain> m_terrain;
+		int m_width;
+		int m_height;
+		double m_planetRadius;
+		bool m_hasWater;
+		std::atomic<bool> m_cancel{ false };
+		std::vector<uint8_t> m_pixels;
+	};
+} // namespace
+
+static uint32_t CloudHash2D(int ix, int iy, int period, uint32_t seed)
+{
+	int wx = ix % period;
+	if (wx < 0)
+		wx += period;
+	int wy = iy % period;
+	if (wy < 0)
+		wy += period;
+	uint32_t h = uint32_t(wx) * 0x9E3779B1u ^ uint32_t(wy) * 0x85EBCA77u ^ seed;
+	h ^= h >> 16;
+	h *= 0x7FEB352Du;
+	h ^= h >> 15;
+	h *= 0x846CA68Bu;
+	h ^= h >> 16;
+	return h;
+}
+
+static double CloudHashUnit2D(int ix, int iy, int period, uint32_t seed)
+{
+	return double(CloudHash2D(ix, iy, period, seed) >> 8) * (1.0 / 16777216.0);
+}
+
+static double CloudPeriodicValue2D(double u, double v, int period, uint32_t seed)
+{
+	const double x = u * double(period);
+	const double y = v * double(period);
+	const int ix = int(std::floor(x));
+	const int iy = int(std::floor(y));
+	const double fx = x - double(ix);
+	const double fy = y - double(iy);
+	const double sx = fx * fx * fx * (fx * (fx * 6.0 - 15.0) + 10.0);
+	const double sy = fy * fy * fy * (fy * (fy * 6.0 - 15.0) + 10.0);
+
+	const double n00 = CloudHashUnit2D(ix, iy, period, seed);
+	const double n10 = CloudHashUnit2D(ix + 1, iy, period, seed);
+	const double n01 = CloudHashUnit2D(ix, iy + 1, period, seed);
+	const double n11 = CloudHashUnit2D(ix + 1, iy + 1, period, seed);
+
+	const double nx0 = n00 + (n10 - n00) * sx;
+	const double nx1 = n01 + (n11 - n01) * sx;
+	return nx0 + (nx1 - nx0) * sy;
+}
+
+static double CloudPeriodicWorleyInv2D(double u, double v, int period, uint32_t seed)
+{
+	const double x = u * double(period);
+	const double y = v * double(period);
+	const int ix = int(std::floor(x));
+	const int iy = int(std::floor(y));
+	const double fx = x - double(ix);
+	const double fy = y - double(iy);
+
+	double minDistSq = 2.0;
+	for (int dy = -1; dy <= 1; ++dy) {
+		for (int dx = -1; dx <= 1; ++dx) {
+			const uint32_t h1 = CloudHash2D(ix + dx, iy + dy, period, seed);
+			const uint32_t h2 = CloudHash2D(ix + dx, iy + dy, period, seed ^ 0xA511E9B3u);
+			const double jx = double(h1 >> 8) * (1.0 / 16777216.0);
+			const double jy = double(h2 >> 8) * (1.0 / 16777216.0);
+			const double rx = double(dx) + jx - fx;
+			const double ry = double(dy) + jy - fy;
+			const double d2 = rx * rx + ry * ry;
+			if (d2 < minDistSq)
+				minDistSq = d2;
+		}
+	}
+	const double d = std::sqrt(minDistSq);
+	return Clamp(1.0 - d * 1.15, 0.0, 1.0);
+}
+
+static Graphics::Texture *GetOrCreateCloudNoiseTexture(Graphics::Renderer *r)
+{
+	if (s_cloudNoiseTex.Valid() || !r)
+		return s_cloudNoiseTex.Get();
+
+	constexpr int TEX_SIZE = 256;
+	std::vector<uint8_t> pixels(size_t(TEX_SIZE * TEX_SIZE * 4));
+
+	for (int py = 0; py < TEX_SIZE; ++py) {
+		const double v = double(py) / double(TEX_SIZE);
+		for (int px = 0; px < TEX_SIZE; ++px) {
+			const double u = double(px) / double(TEX_SIZE);
+
+			// 4-octave periodic Perlin/value FBM
+			const double p4 = CloudPeriodicValue2D(u, v, 4, 0x11A3B1u);
+			const double p8 = CloudPeriodicValue2D(u, v, 8, 0x22C5D3u);
+			const double p16 = CloudPeriodicValue2D(u, v, 16, 0x33E7F5u);
+			const double p32 = CloudPeriodicValue2D(u, v, 32, 0x440917u);
+			const double perlinFbm = (0.50 * p4 + 0.26 * p8 + 0.15 * p16 + 0.09 * p32);
+
+			// 4-octave periodic inverted Worley cauliflower FBM
+			const double w4 = CloudPeriodicWorleyInv2D(u, v, 4, 0x551234u);
+			const double w8 = CloudPeriodicWorleyInv2D(u, v, 8, 0x665678u);
+			const double w16 = CloudPeriodicWorleyInv2D(u, v, 16, 0x779ABCu);
+			const double w32 = CloudPeriodicWorleyInv2D(u, v, 32, 0x88DEF0u);
+
+			const double worley3 = (0.54 * w4 + 0.30 * w8 + 0.16 * w16);
+			const double worley4 = (0.50 * w4 + 0.27 * w8 + 0.15 * w16 + 0.08 * w32);
+
+			// R: Nubis-style Perlin-Worley cumulus base shape
+			const double lo = -(1.0 - worley3);
+			const double pw = Clamp((perlinFbm - lo) / std::max(1.0 - lo, 1e-4), 0.0, 1.0);
+			const double rChan = Clamp(pw * 0.85 + worley3 * 0.15, 0.0, 1.0);
+
+			// G: Inverted Worley cauliflower domes
+			const double gChan = worley4;
+
+			// B: High-frequency wispy erosion
+			const double wHi = 0.56 * w8 + 0.29 * w16 + 0.15 * w32;
+			const double pHi = 0.60 * p16 + 0.40 * p32;
+			const double bChan = Clamp(wHi * 0.65 + pHi * 0.35, 0.0, 1.0);
+
+			// A: Anisotropic fibrous cirrus streaks (4x16 periodic domain + gentle shear)
+			const double shear = (CloudPeriodicValue2D(u, v, 4, 0x993377u) - 0.5) * 0.14;
+			const double uShear = u + shear;
+			const double c0 = CloudPeriodicValue2D(uShear, v, 4, 0xAA4411u);
+			const double c1 = CloudPeriodicValue2D(uShear * 2.0, v * 4.0, 8, 0xBB5522u);
+			const double c2 = CloudPeriodicValue2D(uShear * 4.0, v * 8.0, 16, 0xCC6633u);
+			const double cFibers = 0.48 * c0 + 0.34 * c1 + 0.18 * c2;
+			const double ridge = 1.0 - std::abs(cFibers * 2.0 - 1.0);
+			const double aChan = Clamp(cFibers * 0.58 + ridge * ridge * 0.42, 0.0, 1.0);
+
+			const size_t idx = size_t(py * TEX_SIZE + px) * 4;
+			pixels[idx + 0] = uint8_t(Clamp(rChan * 255.0 + 0.5, 0.0, 255.0));
+			pixels[idx + 1] = uint8_t(Clamp(gChan * 255.0 + 0.5, 0.0, 255.0));
+			pixels[idx + 2] = uint8_t(Clamp(bChan * 255.0 + 0.5, 0.0, 255.0));
+			pixels[idx + 3] = uint8_t(Clamp(aChan * 255.0 + 0.5, 0.0, 255.0));
+		}
+	}
+
+	const vector3f texSize(float(TEX_SIZE), float(TEX_SIZE), 0.0f);
+	const Graphics::TextureDescriptor desc(
+		Graphics::TEXTURE_RGBA_8888, texSize, Graphics::LINEAR_REPEAT,
+		true, false, false, 0, Graphics::TEXTURE_2D);
+	s_cloudNoiseTex.Reset(r->CreateTexture(desc));
+	if (s_cloudNoiseTex.Valid()) {
+		s_cloudNoiseTex->Update(pixels.data(), texSize, Graphics::TEXTURE_RGBA_8888);
+	}
+	return s_cloudNoiseTex.Get();
+}
+
 void GeoSphere::UninitGeoSphere()
 {
+	s_cloudNoiseTex.Reset();
+	s_dummyDemTex.Reset();
 	assert(s_patchContext.Unique());
 	s_patchContext.Reset();
 }
@@ -71,6 +450,35 @@ static void print_info(const SystemBody *sbody, const Terrain *terrain)
 		"\tcolour fractal: {}\n" \
 		"\tseed: {}\n",
 		sbody->GetName(), terrain->GetHeightFractalName(), terrain->GetColorFractalName(), sbody->GetSeed());
+}
+
+static bool s_suppressLODCapture = false;
+static double s_lodBias = 1.0;
+static int s_forceMaxDepth = -1;
+
+void GeoSphere::SetSuppressLODCapture(bool suppress)
+{
+	s_suppressLODCapture = suppress;
+}
+
+void GeoSphere::SetLODBias(double bias)
+{
+	s_lodBias = Clamp(bias, 0.25, 4.0);
+}
+
+double GeoSphere::GetLODBias()
+{
+	return s_lodBias;
+}
+
+void GeoSphere::SetForceMaxDepth(int maxDepth)
+{
+	s_forceMaxDepth = maxDepth;
+}
+
+int GeoSphere::GetForceMaxDepth()
+{
+	return s_forceMaxDepth;
 }
 
 // static
@@ -104,12 +512,12 @@ void GeoSphere::OnChangeGeoSphereDetailLevel()
 }
 
 //static
-bool GeoSphere::OnAddQuadSplitResult(const SystemPath &path, SQuadSplitResult *res)
+bool GeoSphere::OnAddQuadSplitResult(uint64_t instanceId, SQuadSplitResult *res)
 {
-	// Find the correct GeoSphere via it's system path, and give it the split result
-	for (std::vector<GeoSphere *>::iterator i = s_allGeospheres.begin(), iEnd = s_allGeospheres.end(); i != iEnd; ++i) {
-		if (path == (*i)->GetSystemBody()->GetPath()) {
-			(*i)->AddQuadSplitResult(res);
+	// Find the exact GeoSphere instance that requested this split result
+	for (GeoSphere *gs : s_allGeospheres) {
+		if (gs && gs->GetInstanceId() == instanceId) {
+			gs->AddQuadSplitResult(res);
 			return true;
 		}
 	}
@@ -122,12 +530,12 @@ bool GeoSphere::OnAddQuadSplitResult(const SystemPath &path, SQuadSplitResult *r
 }
 
 //static
-bool GeoSphere::OnAddSingleSplitResult(const SystemPath &path, SSingleSplitResult *res)
+bool GeoSphere::OnAddSingleSplitResult(uint64_t instanceId, SSingleSplitResult *res)
 {
-	// Find the correct GeoSphere via it's system path, and give it the split result
-	for (std::vector<GeoSphere *>::iterator i = s_allGeospheres.begin(), iEnd = s_allGeospheres.end(); i != iEnd; ++i) {
-		if (path == (*i)->GetSystemBody()->GetPath()) {
-			(*i)->AddSingleSplitResult(res);
+	// Find the exact GeoSphere instance that requested this split result
+	for (GeoSphere *gs : s_allGeospheres) {
+		if (gs && gs->GetInstanceId() == instanceId) {
+			gs->AddSingleSplitResult(res);
 			return true;
 		}
 	}
@@ -137,6 +545,20 @@ bool GeoSphere::OnAddSingleSplitResult(const SystemPath &path, SSingleSplitResul
 		delete res;
 	}
 	return false;
+}
+
+//static
+void GeoSphere::OnAddOrbitalDemResult(uint64_t instanceId, std::vector<uint8_t> &&pixels, int width, int height)
+{
+	for (GeoSphere *gs : s_allGeospheres) {
+		if (gs && gs->GetInstanceId() == instanceId) {
+			gs->m_pendingDemPixels = std::move(pixels);
+			gs->m_pendingDemW = width;
+			gs->m_pendingDemH = height;
+			gs->m_demJobPending = false;
+			return;
+		}
+	}
 }
 
 //static
@@ -202,6 +624,19 @@ void GeoSphere::Reset()
 
 	m_preloadActive = false;
 	m_initStage = eBuildFirstPatches;
+
+	if (!m_terrain || !m_terrain->HasHeightMap()) {
+		m_demJob = Job::Handle();
+		m_demJobPending = false;
+		m_pendingDemPixels.clear();
+		m_pendingDemW = 0;
+		m_pendingDemH = 0;
+		m_texDemDetail.Reset();
+		m_hasDemDetail = false;
+		if (m_surfaceMaterial.Valid()) {
+			m_surfaceMaterial->SetTexture("demDetailTex"_hash, GetOrCreateDummyDemTexture(Pi::renderer));
+		}
+	}
 }
 
 GeoSphere::GeoSphere(const SystemBody *body) :
@@ -213,7 +648,8 @@ GeoSphere::GeoSphere(const SystemBody *body) :
 	m_preloadCampos(0.0),
 	m_preloadDir(0.0),
 	m_initStage(eBuildFirstPatches),
-	m_maxDepth(0)
+	m_maxDepth(0),
+	m_instanceId(s_nextGeoSphereId.fetch_add(1, std::memory_order_relaxed))
 {
 	print_info(body, m_terrain.Get());
 
@@ -481,9 +917,11 @@ void GeoSphere::Render(Graphics::Renderer *renderer, const matrix4x4d &modelView
 {
 	PROFILE_SCOPED()
 	m_deferredCloudState.valid = false;
-	// store this for later usage in the update method.
-	m_tempCampos = campos;
-	m_hasTempCampos = true;
+	if (!s_suppressLODCapture) {
+		// store this for later usage in the update method.
+		m_tempCampos = campos;
+		m_hasTempCampos = true;
+	}
 
 	if (m_initStage < eDefaultUpdateState)
 		return;
@@ -494,7 +932,9 @@ void GeoSphere::Render(Graphics::Renderer *renderer, const matrix4x4d &modelView
 	matrix4x4d modv = matrix4x4d(renderer->GetTransform());
 	matrix4x4d proj = matrix4x4d(renderer->GetProjection());
 	Graphics::Frustum frustum(modv, proj);
-	m_tempFrustum = frustum;
+	if (!s_suppressLODCapture) {
+		m_tempFrustum = frustum;
+	}
 
 	// no frustum test of entire geosphere, since Space::Render does this
 	// for each body using its GetBoundingRadius() value
@@ -506,6 +946,8 @@ void GeoSphere::Render(Graphics::Renderer *renderer, const matrix4x4d &modelView
 	const SystemBody *sbody = GetSystemBody();
 	const double hydro = sbody ? sbody->GetVolatileLiquid() : 0.0;
 	const double atmo = sbody ? std::max(0.0, sbody->GetAtmSurfaceDensity()) : 0.0;
+	const double pressAtm = sbody ? std::max(0.0, sbody->GetAtmSurfacePressure()) : 0.0;
+	const double avgTemp = sbody ? double(sbody->GetAverageTemp()) : 288.0;
 	const bool hasWeatherAtmo = sbody && sbody->HasAtmosphere() &&
 		atmo > 0.08 &&
 		sbody->GetSuperType() != SystemBody::SUPERTYPE_STAR &&
@@ -518,11 +960,12 @@ void GeoSphere::Render(Graphics::Renderer *renderer, const matrix4x4d &modelView
 	const double gameTime = ObjectViewerView::HasPreviewTime()
 		? ObjectViewerView::GetPreviewTime()
 		: (Pi::game ? Pi::game->GetTime() : 0.0);
+	const bool isThumbMode = (s_forceMaxDepth >= 0);
 	WeatherState weather{};
 	LightningFlash flash{};
 	LightningPalette lightningPalette{};
 	vector3d flashStrikeDir = camDir;
-	if (hasWeatherAtmo) {
+	if (hasWeatherAtmo && !isThumbMode) {
 		const double sampleAltM = std::clamp(camAltM, 0.0, std::min(3000.0, std::max(1000.0, atmTopM * 0.25)));
 		weather = WeatherSystem::Sample(sbody, camDir, sampleAltM, gameTime);
 		if (weather.hasAtmosphere) {
@@ -551,10 +994,24 @@ void GeoSphere::Render(Graphics::Renderer *renderer, const matrix4x4d &modelView
 
 	float coverage = 0.0f;
 	if (hasWeatherAtmo) {
-		if (hydro > 0.01) {
-			coverage = float(Clamp(0.36 + 0.34 * std::min(hydro, 1.0) + 0.12 * std::min(atmo, 1.5), 0.32, 0.76));
-		} else if (atmo > 0.35) {
-			coverage = float(Clamp(0.18 + 0.24 * std::min(atmo, 2.0), 0.18, 0.56));
+		// Tenuous atmospheres (< ~0.04 atm) cannot sustain visible cloud decks; ramp smoothly through thin atmospheres (0.04..0.30 atm).
+		const double pressT = Clamp((pressAtm - 0.04) / 0.26, 0.0, 1.0);
+		const double pressCloudScale = pressT * pressT * (3.0 - 2.0 * pressT);
+		// Subsurface oceans on deep-frozen ice moons (< 210 K, e.g. Europa) do not evaporate into surface cumulus decks.
+		const double evapT = Clamp((avgTemp - 210.0) / 55.0, 0.0, 1.0);
+		const double surfaceHydro = hydro * evapT * evapT * (3.0 - 2.0 * evapT);
+
+		if (surfaceHydro > 0.01) {
+			coverage = float(Clamp(0.25 + 0.11 * std::min(surfaceHydro, 1.0) + 0.07 * std::min(atmo, 1.5), 0.22, 0.62) * pressCloudScale);
+		} else if (pressAtm > 0.08 && atmo > 0.12) {
+			coverage = float(Clamp(0.18 + 0.24 * std::min(atmo, 2.0), 0.18, 0.56) * pressCloudScale);
+		}
+		const WeatherDebugOverride &ov = WeatherSystem::GetDebugOverride();
+		if (weather.hasAtmosphere && ov.enabled) {
+			if (ov.overrideClouds)
+				coverage = float(weather.cloudCover);
+			else if (weather.cloudCover > 0.05)
+				coverage = std::max(coverage, float(weather.cloudCover));
 		}
 	}
 
@@ -619,15 +1076,6 @@ void GeoSphere::Render(Graphics::Renderer *renderer, const matrix4x4d &modelView
 	//Update material parameters
 	SetMaterialParameters(trans, radius, shadows, m_atmosphereParameters);
 
-	if (m_atmosphereMaterial.Valid() && m_atmosphereParameters.atmosDensity > 0.0) {
-		// make atmosphere sphere slightly bigger than required so
-		// that the edges of the pixel shader atmosphere jizz doesn't
-		// show ugly polygonal angles
-		DrawAtmosphereSurface(renderer, trans, campos,
-			m_atmosphereParameters.atmosRadius * 1.02,
-			m_atmosphereMaterial);
-	}
-
 	Color ambient;
 	Color &emission = m_surfaceMaterial->emissive;
 
@@ -664,7 +1112,7 @@ void GeoSphere::Render(Graphics::Renderer *renderer, const matrix4x4d &modelView
 		const float turbulence = float(Clamp(pow(std::max(atm, 0.08), 0.55) / pow(gNorm, 0.45) + 0.35 * double(stormBoost), 0.25, 2.35));
 		const float waveSpeed = float(Clamp(sqrt(gNorm) * (0.75 + 0.35 * std::min(atm, 2.5)) + 0.22 * double(stormBoost), 0.45, 2.35));
 		const float whitecapFactor = float(Clamp((atm * 0.90) / pow(gNorm, 0.55) - 0.12 + 0.60 * double(stormBoost), 0.0, 2.10));
-		const float waterQuality = float(Clamp(Pi::config->Int("WaterQuality", 2), 0, 3));
+		const float waterQuality = isThumbMode ? 0.0f : float(Clamp(Pi::config->Int("WaterQuality", 2), 0, 3));
 		static const size_t s_waterParamsHash = "WaterParams"_hash;
 		m_surfaceMaterial->SetPushConstant(s_waterParamsHash, vector3f(turbulence, waveSpeed, whitecapFactor), waterQuality);
 
@@ -681,9 +1129,12 @@ void GeoSphere::Render(Graphics::Renderer *renderer, const matrix4x4d &modelView
 			sbody->GetType() == SystemBody::TYPE_BROWN_DWARF;
 		const bool isIceFractal = !isStarOrBH && (std::strcmp(colorName, "Ice") == 0);
 		const bool isIcyDwarf = !isStarOrBH && (std::strcmp(colorName, "DwarfPlanet") == 0) && (icyness > 0.45);
+		const bool isDryRockyDwarf = !isStarOrBH && (std::strcmp(colorName, "DwarfPlanet") == 0) && (icyness <= 0.15);
 		const float iceSupport = (isIceFractal || isIcyDwarf)
 			? 1.0f
-			: (isStarOrBH ? 0.0f : float(Clamp(icyness / 0.03, 0.0, 1.0) * Clamp((350.0 - avgTemp) / 40.0, 0.0, 1.0)));
+			: ((isStarOrBH || isDryRockyDwarf || icyness < 0.05)
+				? 0.0f
+				: float(Clamp((icyness - 0.04) / 0.06, 0.0, 1.0) * Clamp((325.0 - avgTemp) / 30.0, 0.0, 1.0)));
 		const float iceWorldBias = (isIceFractal || isIcyDwarf)
 			? float(Clamp(0.65 + 0.35 * icyness, 0.65, 1.0))
 			: float(Clamp((icyness - 0.45) / 0.50, 0.0, 1.0) * Clamp((265.0 - avgTemp) / 45.0, 0.0, 1.0));
@@ -691,9 +1142,28 @@ void GeoSphere::Render(Graphics::Renderer *renderer, const matrix4x4d &modelView
 		const float snowBias = Clamp(
 			0.26f + 0.24f * coldFactor + 0.12f * float(Clamp(atmo / 0.85, 0.0, 1.0)) + 0.06f * (1.0f - iceWorldBias),
 			0.24f, 0.68f);
-		const float iceQuality = float(Clamp(Pi::config->Int("IceQuality", 3), 0, 4));
+		const int rawIceQual = Clamp(Pi::config->Int("IceQuality", 3), 0, 4);
+		const float iceQuality = float(isThumbMode ? std::min(rawIceQual, 1) : rawIceQual);
 		static const size_t s_iceParamsHash = "IceParams"_hash;
 		m_surfaceMaterial->SetPushConstant(s_iceParamsHash, vector3f(iceSupport, iceWorldBias, snowBias), iceQuality);
+
+		const float terrainQuality = isThumbMode ? 1.0f : float(Clamp(Pi::detail.planets, 0, 4));
+		static const size_t s_terrainQualityHash = "TerrainQuality"_hash;
+		m_surfaceMaterial->SetPushConstant(s_terrainQualityHash, terrainQuality);
+
+		UploadPendingDem(renderer);
+		if (!m_hasDemDetail && !m_demJobPending && !isThumbMode && camLenD < 45.0) {
+			RequestProceduralDem();
+		}
+		if (m_hasDemDetail && m_demFadeIn < 1.0f) {
+			m_demFadeIn = std::min(1.0f, m_demFadeIn + 0.08f);
+		}
+
+		static const size_t s_demParamsHash = "DemParams"_hash;
+		m_surfaceMaterial->SetPushConstant(
+			s_demParamsHash,
+			vector3f(m_hasDemDetail ? 1.0f : 0.0f, 0.78f * m_demFadeIn, 0.26f * m_demFadeIn),
+			m_demTexelRad);
 	}
 
 	renderer->SetTransform(matrix4x4f(modelView));
@@ -701,39 +1171,53 @@ void GeoSphere::Render(Graphics::Renderer *renderer, const matrix4x4d &modelView
 	if (s_debugFlags & GeoSphere::DebugFlags::DEBUG_WIREFRAME)
 		renderer->SetWireFrameMode(true);
 
-	if (s_debugFlags & GeoSphere::DebugFlags::DEBUG_SORTGEOPATCHES) {
-		// Gather the patches that could be rendered
-		for (int i = 0; i < NUM_PATCHES; i++) {
-			m_patches[i]->GatherRenderablePatches(m_visiblePatches, renderer, campos, frustum);
-		}
+	{
+		Graphics::ScopedPerfPass pass(renderer, Graphics::PerfPass::TERRAIN);
+		if (s_debugFlags & GeoSphere::DebugFlags::DEBUG_SORTGEOPATCHES) {
+			// Gather the patches that could be rendered
+			for (int i = 0; i < NUM_PATCHES; i++) {
+				m_patches[i]->GatherRenderablePatches(m_visiblePatches, renderer, campos, frustum);
+			}
 
-		// distance sort the patches
-		std::sort(m_visiblePatches.begin(), m_visiblePatches.end(), [&, campos](const std::pair<double, GeoPatch *> &a, const std::pair<double, GeoPatch *> &b) {
-			return (a.first) < (b.first);
-		});
+			// distance sort the patches
+			std::sort(m_visiblePatches.begin(), m_visiblePatches.end(), [&, campos](const std::pair<double, GeoPatch *> &a, const std::pair<double, GeoPatch *> &b) {
+				return (a.first) < (b.first);
+			});
 
-		// cull occluded patches somehow?
-		// create frustum from corner points, something vertical, and the campos??? Cull anything within that frustum?
+			// cull occluded patches somehow?
+			// create frustum from corner points, something vertical, and the campos??? Cull anything within that frustum?
 
-		// render the sorted patches
-		for (std::pair<double, GeoPatch *> &pPatch : m_visiblePatches) {
-			pPatch.second->RenderImmediate(renderer, campos, modelView);
-		}
+			// render the sorted patches
+			for (std::pair<double, GeoPatch *> &pPatch : m_visiblePatches) {
+				pPatch.second->RenderImmediate(renderer, campos, modelView);
+			}
 
-		// must clear this after each render otherwise it just accumulates every patch ever drawn!
-		m_visiblePatches.clear();
-	} else {
-		for (int i = 0; i < NUM_PATCHES; i++) {
-			m_patches[i]->Render(renderer, campos, modelView, frustum);
+			// must clear this after each render otherwise it just accumulates every patch ever drawn!
+			m_visiblePatches.clear();
+		} else {
+			for (int i = 0; i < NUM_PATCHES; i++) {
+				m_patches[i]->Render(renderer, campos, modelView, frustum);
+			}
 		}
 	}
 
 	if (s_debugFlags & GeoSphere::DebugFlags::DEBUG_WIREFRAME)
 		renderer->SetWireFrameMode(false);
 
+	renderer->SetAmbientColor(oldAmbient);
+
+	// Draw atmosphere after opaque terrain patches so hardware Early-Z rejects occluded ground pixels
+	if (!BaseSphere::IsAtmosphereSuppressed() && m_atmosphereMaterial.Valid() && m_atmosphereParameters.atmosDensity > 0.0) {
+		Graphics::ScopedPerfPass pass(renderer, Graphics::PerfPass::ATMOSPHERE);
+		DrawAtmosphereSurface(renderer, trans, campos,
+			m_atmosphereParameters.atmosRadius * 1.02,
+			m_atmosphereMaterial);
+	}
+
 	// Enhanced Graphics: analytical ray-sphere dual-deck dynamic cloud layers (zero sagitta, visible from ground & orbit)
-	const int atmoQuality = Pi::config ? Clamp(Pi::config->Int("AtmosphereQuality", 3), 0, 4) : 3;
-	if (renderer->IsEnhancedGraphicsEnabled() && atmoQuality > 0 && m_cloudMaterial.Valid() && m_cloudInsideMaterial.Valid() && m_cloudAboveMaterial.Valid() && m_cloudAboveInsideMaterial.Valid() && hasWeatherAtmo) {
+	const int rawAtmoQual = Pi::config ? Clamp(Pi::config->Int("AtmosphereQuality", 3), 0, 4) : 3;
+	const int atmoQuality = (s_forceMaxDepth >= 0) ? std::min(rawAtmoQual, 1) : rawAtmoQual;
+	if (!BaseSphere::IsAtmosphereSuppressed() && renderer->IsEnhancedGraphicsEnabled() && atmoQuality > 0 && m_cloudMaterial.Valid() && m_cloudInsideMaterial.Valid() && m_cloudAboveMaterial.Valid() && m_cloudAboveInsideMaterial.Valid() && hasWeatherAtmo) {
 		if (coverage > 0.05f && m_atmos) {
 			DeferredCloudState st;
 			st.valid = true;
@@ -743,6 +1227,8 @@ void GeoSphere::Render(Graphics::Renderer *renderer, const matrix4x4d &modelView
 			st.camLenD = camLenD;
 			st.camDir = camDir;
 			st.camAltM = camAltM;
+			st.localTerrainM = (nearSurfaceWeight > 0.001f && m_terrain) ? std::max(0.0, GetTerrainHeight(camDir) * planetRadM) : 0.0;
+			st.gameTime = gameTime;
 			st.atmo = atmo;
 			st.coverage = coverage;
 			st.nearSurfaceWeight = nearSurfaceWeight;
@@ -760,8 +1246,6 @@ void GeoSphere::Render(Graphics::Renderer *renderer, const matrix4x4d &modelView
 		}
 	}
 
-	renderer->SetAmbientColor(oldAmbient);
-
 	renderer->GetStats().AddToStatCount(Graphics::Stats::STAT_PLANETS, 1);
 }
 
@@ -775,8 +1259,10 @@ void GeoSphere::RenderDeferredClouds(Graphics::Renderer *renderer)
 
 void GeoSphere::RenderClouds(Graphics::Renderer *renderer, const DeferredCloudState &st)
 {
+	Graphics::ScopedPerfPass pass(renderer, Graphics::PerfPass::CLOUDS);
 	const SystemBody *sbody = GetSystemBody();
-	const int atmoQuality = Pi::config ? Clamp(Pi::config->Int("AtmosphereQuality", 3), 0, 4) : 3;
+	const int rawAtmoQual = Pi::config ? Clamp(Pi::config->Int("AtmosphereQuality", 3), 0, 4) : 3;
+	const int atmoQuality = (s_forceMaxDepth >= 0) ? std::min(rawAtmoQual, 1) : rawAtmoQual;
 	if (!renderer->IsEnhancedGraphicsEnabled() || atmoQuality <= 0 || !m_cloudMaterial.Valid() || !m_cloudInsideMaterial.Valid() || !m_cloudAboveMaterial.Valid() || !m_cloudAboveInsideMaterial.Valid() || !m_atmos || st.coverage <= 0.05f)
 		return;
 
@@ -795,19 +1281,29 @@ void GeoSphere::RenderClouds(Graphics::Renderer *renderer, const DeferredCloudSt
 	const LightningFlash &flash = st.flash;
 
 	const double maxTerrainM = m_terrain ? (m_terrain->GetMaxHeight() * planetRadM) : 0.0;
+	const WeatherDebugOverride &ov = WeatherSystem::GetDebugOverride();
+	const bool hasLowAltOv = weather.hasAtmosphere && ov.enabled && ov.overrideLowerCloudAlt;
+	const bool hasHighAltOv = weather.hasAtmosphere && ov.enabled && ov.overrideUpperCloudAlt;
+	const double lowAltBlend = hasLowAltOv
+		? std::max(double(nearSurfaceWeight), 1.0 - Clamp((camAltM - 35000.0) / 80000.0, 0.0, 1.0))
+		: double(nearSurfaceWeight);
+	const double highAltBlend = hasHighAltOv
+		? std::max(double(nearSurfaceWeight), 1.0 - Clamp((camAltM - 35000.0) / 80000.0, 0.0, 1.0))
+		: double(nearSurfaceWeight);
 
-	const double terrainClearLow = maxTerrainM * 1.10 + 1800.0;
+	const double terrainClearLow = maxTerrainM * 1.08 + 1400.0;
 	const double globalLowM = std::max(std::clamp(planetRadM * 0.00052, 2200.0, 5000.0), terrainClearLow);
-	const double weatherLowM = (weather.hasAtmosphere && weather.lowerCloudAltM > 100.0)
-		? std::max(std::clamp(weather.lowerCloudAltM, 1600.0, std::max(5500.0, atmTopM * 0.50)), terrainClearLow)
+	const double weatherLowAglM = (weather.hasAtmosphere && weather.lowerCloudAltM >= 25.0)
+		? std::clamp(weather.lowerCloudAltM, 30.0, std::max(8000.0, atmTopM * 0.55))
 		: globalLowM;
-	const double lowerAltM = globalLowM * (1.0 - double(nearSurfaceWeight)) + weatherLowM * double(nearSurfaceWeight);
+	const double weatherLowM = st.localTerrainM + weatherLowAglM;
+	const double lowerAltM = globalLowM * (1.0 - lowAltBlend) + weatherLowM * lowAltBlend;
 
-	const double globalHighM = std::max(std::clamp(planetRadM * 0.00142, 7400.0, 12800.0), lowerAltM + 3200.0);
+	const double globalHighM = std::max(std::clamp(planetRadM * 0.00142, 7400.0, 12800.0), lowerAltM + 2000.0);
 	const double weatherHighM = (weather.hasAtmosphere && weather.upperCloudAltM > 100.0)
-		? std::max(std::clamp(weather.upperCloudAltM, lowerAltM + 3200.0, std::max(9500.0, atmTopM * 0.72)), lowerAltM + 3200.0)
+		? std::max(std::clamp(st.localTerrainM + weather.upperCloudAltM, lowerAltM + 600.0, std::max(20000.0, atmTopM * 0.80)), lowerAltM + 600.0)
 		: globalHighM;
-	const double upperAltM = globalHighM * (1.0 - double(nearSurfaceWeight)) + weatherHighM * double(nearSurfaceWeight);
+	const double upperAltM = globalHighM * (1.0 - highAltBlend) + weatherHighM * highAltBlend;
 
 	const vector3f strikeDirObj = vector3f(st.flashStrikeDir.NormalizedSafe());
 
@@ -830,6 +1326,7 @@ void GeoSphere::RenderClouds(Graphics::Renderer *renderer, const DeferredCloudSt
 	static const size_t s_flashCellName = "flashCell"_hash;
 	static const size_t s_flashColorName = "flashColor"_hash;
 	static const size_t s_camDirObjName = "camDirObj"_hash;
+	static const size_t s_cloudMotionName = "cloudMotion"_hash;
 	static const size_t s_cloudQualityName = "cloudQuality"_hash;
 
 	const float stormIntensity = (weather.hasAtmosphere ? float(weather.stormIntensity) : 0.0f) * nearSurfaceWeight;
@@ -843,11 +1340,36 @@ void GeoSphere::RenderClouds(Graphics::Renderer *renderer, const DeferredCloudSt
 	const float camLocalWeight = weather.hasAtmosphere ? nearSurfaceWeight : 0.0f;
 	const float lowerLocalCover = weather.hasAtmosphere ? float(weather.lowerCloudCover) : coverage;
 	const float upperLocalCover = weather.hasAtmosphere ? float(weather.upperCloudCover) : (coverage * 0.55f);
-	const float upperGlobalCover = Clamp(coverage * 0.58f + 0.14f, 0.18f, 0.68f);
+	const float upperGlobalCover = Clamp(coverage * 0.46f + 0.09f, 0.14f, 0.54f);
 	const vector3f camDirF = vector3f(camDir.NormalizedSafe());
 	float znear = 0.0f, zfar = 0.0f;
 	renderer->GetNearFarRange(znear, zfar);
 	const double safeNearMargin = std::max(0.015, (double(znear) / planetRadM) * 4.0);
+
+	// CPU-integrated differential angular drift: slow lower-deck tropospheric wind vs fast upper-deck jetstream
+	double dtCloud = (m_lastCloudTime >= 0.0) ? (st.gameTime - m_lastCloudTime) : 0.0;
+	if (dtCloud < 0.0 || dtCloud > 120.0)
+		dtCloud = 0.0;
+	m_lastCloudTime = st.gameTime;
+
+	const double baseLowSpeedMS = 18.0 * double(windDriftScale) * (planetRadM / 6371000.0);
+	const double baseJetSpeedMS = baseLowSpeedMS * 2.8;
+	const double wxLowSpeedMS = weather.hasAtmosphere ? weather.lowerCloudWindSpeed : baseLowSpeedMS;
+	const double wxJetSpeedMS = weather.hasAtmosphere ? weather.jetstreamWindSpeed : baseJetSpeedMS;
+	const double lowSpeedMS = (weather.hasAtmosphere && ov.enabled && ov.overrideLowerCloudWind)
+		? wxLowSpeedMS
+		: (baseLowSpeedMS * (1.0 - double(nearSurfaceWeight)) + wxLowSpeedMS * double(nearSurfaceWeight));
+	const double jetSpeedMS = (weather.hasAtmosphere && ov.enabled && ov.overrideJetstreamWind)
+		? wxJetSpeedMS
+		: (baseJetSpeedMS * (1.0 - double(nearSurfaceWeight)) + wxJetSpeedMS * double(nearSurfaceWeight));
+	const double surfVisualGain = 1.0 + 2.5 * double(nearSurfaceWeight);
+
+	if (dtCloud > 0.0) {
+		m_lowerCloudDriftRad = std::fmod(m_lowerCloudDriftRad + (lowSpeedMS / planetRadM) * surfVisualGain * dtCloud, 2.0 * M_PI);
+		m_upperCloudDriftRad = std::fmod(m_upperCloudDriftRad + (jetSpeedMS / planetRadM) * surfVisualGain * dtCloud, 2.0 * M_PI);
+		m_lowerCloudMorph = std::fmod(m_lowerCloudMorph + (lowSpeedMS / 45.0) * 0.00028 * surfVisualGain * dtCloud, 1000.0);
+		m_upperCloudMorph = std::fmod(m_upperCloudMorph + (jetSpeedMS / 45.0) * 0.00028 * surfVisualGain * dtCloud, 1000.0);
+	}
 
 	auto drawCloudLayer = [&](double layerAltM, float layerType, float globalCov, float localCov, float windMult, float opacityScale, float seedOff, float flashScale) {
 		const double cloudRadD = 1.0 + (layerAltM / planetRadM);
@@ -859,10 +1381,28 @@ void GeoSphere::RenderClouds(Graphics::Renderer *renderer, const DeferredCloudSt
 		const double halfThickBaseM = (layerType < 0.5f)
 			? (550.0 + 600.0 * double(stormIntensity))
 			: (350.0 + 300.0 * double(stormIntensity));
-		const double halfThickM = std::min(halfThickBaseM, layerAltM * 0.45);
+		double halfThickM = halfThickBaseM;
+		float fogBlend = 0.0f;
+		if (layerType < 0.5f) {
+			const double lowerAglM = std::max(0.0, layerAltM - st.localTerrainM);
+			fogBlend = float(1.0 - Clamp((lowerAglM - 180.0) / 520.0, 0.0, 1.0)) * nearSurfaceWeight;
+			if (lowerAglM <= 260.0) {
+				halfThickM = std::max(lowerAglM + 45.0, 125.0);
+			} else if (lowerAglM < 1200.0) {
+				const double tThick = Clamp((lowerAglM - 260.0) / 940.0, 0.0, 1.0);
+				halfThickM = std::min(140.0 + (halfThickBaseM - 140.0) * tThick, lowerAglM * 0.45);
+			} else {
+				halfThickM = std::min(halfThickBaseM, layerAltM * 0.45);
+			}
+		} else {
+			halfThickM = std::min(halfThickBaseM, std::max(200.0, (upperAltM - lowerAltM) * 0.40));
+		}
+
 		const double layerBotM = layerAltM - halfThickM;
 		const bool isInsideBound = (camLenD < boundRadD + safeNearMargin);
 		const bool isAboveOrInside = (camAltM >= layerBotM);
+		const double driftRad = (layerType < 0.5f) ? m_lowerCloudDriftRad : m_upperCloudDriftRad;
+		const double morphPhase = (layerType < 0.5f) ? m_lowerCloudMorph : m_upperCloudMorph;
 		Graphics::Material *cloudMat = isAboveOrInside
 			? (isInsideBound ? m_cloudAboveInsideMaterial.Get() : m_cloudAboveMaterial.Get())
 			: (isInsideBound ? m_cloudInsideMaterial.Get() : m_cloudMaterial.Get());
@@ -879,22 +1419,34 @@ void GeoSphere::RenderClouds(Graphics::Renderer *renderer, const DeferredCloudSt
 		cloudMat->SetPushConstant(s_flashCellName, strikeDirObj, cloudFlashLevel * flashScale);
 		cloudMat->SetPushConstant(s_flashColorName, liveFlashCol);
 		cloudMat->SetPushConstant(s_camDirObjName, camDirF);
+		cloudMat->SetPushConstant(s_cloudMotionName, vector3f(float(driftRad), float(morphPhase), float(halfThickM * 0.001)), fogBlend);
 		cloudMat->SetPushConstant(s_cloudQualityName, float(atmoQuality));
 
 		renderer->SetTransform(matrix4x4f(trans * matrix4x4d::ScaleMatrix(boundRadD)));
 		m_atmos->Draw(renderer, cloudMat);
 	};
 
+	const double pressAtm = sbody ? std::max(0.0, sbody->GetAtmSurfacePressure()) : 1.0;
+	const bool ovForcesClouds = weather.hasAtmosphere && ov.enabled && (ov.overrideClouds || ov.condition != WeatherCondition::CLEAR);
+	const float opT = float(Clamp((pressAtm - 0.04) / 0.42, 0.0, 1.0));
+	const float pressOpacity = ovForcesClouds ? 1.0f : (0.14f + 0.86f * opT * opT * (3.0f - 2.0f * opT));
+	const float lowOpacity = 0.98f * pressOpacity;
+	const float highOpacity = 0.62f * pressOpacity;
+	const bool allowLowerDeck = ovForcesClouds || (pressAtm >= 0.14);
+
 	const float upperFlashScale = (flash.strikeType == LightningStrikeType::HEAVY_UPWARD_SPRITE) ? 0.68f : 0.35f;
-	// Render single lower deck on Low/Medium (<= 2) and dual altitude layers on High/Extreme (>= 3)
-	if (atmoQuality <= 2) {
-		drawCloudLayer(lowerAltM, 0.0f, coverage, lowerLocalCover, 1.0f, 0.98f, 0.0f, 1.0f);
+	// Render single lower deck on Low/Medium (<= 2) and dual altitude layers on High/Extreme (>= 3).
+	// Very thin atmospheres (< 0.14 atm) only form high wispy cirrus/ice-crystal veils rather than dense lower cumulus decks.
+	if (!allowLowerDeck) {
+		drawCloudLayer(upperAltM, 1.0f, upperGlobalCover, upperLocalCover, 1.55f, highOpacity, 13.7f, upperFlashScale);
+	} else if (atmoQuality <= 2) {
+		drawCloudLayer(lowerAltM, 0.0f, coverage, lowerLocalCover, 1.0f, lowOpacity, 0.0f, 1.0f);
 	} else if (camAltM < lowerAltM) {
-		drawCloudLayer(upperAltM, 1.0f, upperGlobalCover, upperLocalCover, 1.55f, 0.62f, 13.7f, upperFlashScale);
-		drawCloudLayer(lowerAltM, 0.0f, coverage, lowerLocalCover, 1.0f, 0.98f, 0.0f, 1.0f);
+		drawCloudLayer(upperAltM, 1.0f, upperGlobalCover, upperLocalCover, 1.55f, highOpacity, 13.7f, upperFlashScale);
+		drawCloudLayer(lowerAltM, 0.0f, coverage, lowerLocalCover, 1.0f, lowOpacity, 0.0f, 1.0f);
 	} else {
-		drawCloudLayer(lowerAltM, 0.0f, coverage, lowerLocalCover, 1.0f, 0.98f, 0.0f, 1.0f);
-		drawCloudLayer(upperAltM, 1.0f, upperGlobalCover, upperLocalCover, 1.55f, 0.62f, 13.7f, upperFlashScale);
+		drawCloudLayer(lowerAltM, 0.0f, coverage, lowerLocalCover, 1.0f, lowOpacity, 0.0f, 1.0f);
+		drawCloudLayer(upperAltM, 1.0f, upperGlobalCover, upperLocalCover, 1.55f, highOpacity, 13.7f, upperFlashScale);
 	}
 }
 
@@ -965,9 +1517,62 @@ void GeoSphere::SetUpMaterials()
 		m_surfaceMaterial->SetTexture("terrainRegolithTex"_hash, m_texTerrainRegolith.Get());
 		m_surfaceMaterial->SetTexture("terrainCliffTex"_hash, m_texTerrainCliff.Get());
 		m_surfaceMaterial->SetTexture("terrainIceTex"_hash, m_texTerrainIce.Get());
+		if (m_terrain && m_terrain->HasHeightMap()) {
+			m_texDemDetail = BuildHeightMapDemTexture(Pi::renderer, m_terrain.Get(), m_demTexelRad);
+			m_hasDemDetail = m_texDemDetail.Valid();
+			m_demFadeIn = 1.0f;
+		} else if (m_texDemDetail.Valid()) {
+			m_hasDemDetail = true;
+		} else {
+			m_hasDemDetail = false;
+		}
+		m_surfaceMaterial->SetTexture("demDetailTex"_hash,
+			m_hasDemDetail ? m_texDemDetail.Get() : GetOrCreateDummyDemTexture(Pi::renderer));
 	}
 
 	CreateAtmosphereMaterial();
+}
+
+void GeoSphere::RequestProceduralDem()
+{
+	if (m_hasDemDetail || m_demJobPending || !m_terrain || m_terrain->HasHeightMap() || !m_sbody)
+		return;
+	if (m_sbody->IsBlackHole() ||
+		m_sbody->GetSuperType() == SystemBody::SUPERTYPE_STAR ||
+		m_sbody->GetType() == SystemBody::TYPE_BROWN_DWARF)
+		return;
+	if (Pi::detail.planets < 1 || s_activeDemJobs.load(std::memory_order_relaxed) >= 2)
+		return;
+
+	const int width = (Pi::detail.planets >= 3) ? 1024 : 512;
+	const int height = (Pi::detail.planets >= 3) ? 512 : 256;
+	const bool hasWater = (m_terrain->GetSurfaceEffects() & Terrain::EFFECT_WATER) != 0;
+	m_demJobPending = true;
+	m_demJob = Pi::GetAsyncJobQueue()->Queue(new OrbitalDemJob(
+		m_instanceId, m_terrain.Get(), width, height, m_sbody->GetRadius(), hasWater));
+}
+
+void GeoSphere::UploadPendingDem(Graphics::Renderer *renderer)
+{
+	if (m_pendingDemPixels.empty() || !renderer || !m_surfaceMaterial.Valid())
+		return;
+
+	const vector3f texSize(float(m_pendingDemW), float(m_pendingDemH), 0.0f);
+	const Graphics::TextureDescriptor desc(
+		Graphics::TEXTURE_RGBA_8888, texSize, Graphics::LINEAR_REPEAT,
+		true, false, false, 0, Graphics::TEXTURE_2D);
+	RefCountedPtr<Graphics::Texture> tex(renderer->CreateTexture(desc));
+	if (tex.Valid()) {
+		tex->Update(m_pendingDemPixels.data(), texSize, Graphics::TEXTURE_RGBA_8888);
+		m_texDemDetail = tex;
+		m_hasDemDetail = true;
+		m_demTexelRad = float(M_PI / double(std::max(m_pendingDemH, 1)));
+		m_demFadeIn = 0.0f;
+		m_surfaceMaterial->SetTexture("demDetailTex"_hash, m_texDemDetail.Get());
+	}
+	m_pendingDemPixels.clear();
+	m_pendingDemW = 0;
+	m_pendingDemH = 0;
 }
 
 void GeoSphere::CreateAtmosphereMaterial()
@@ -1004,19 +1609,26 @@ void GeoSphere::CreateAtmosphereMaterial()
 	cloudRsd.depthTest = true;
 	cloudRsd.depthWrite = false;
 
+	Graphics::Texture *cloudTex = GetOrCreateCloudNoiseTexture(Pi::renderer);
+	static const size_t s_cloudNoiseTexHash = "cloudNoiseTex"_hash;
+
 	Graphics::MaterialDescriptor cloudDesc;
 	cloudDesc.lighting = true;
 	m_cloudMaterial.Reset(Pi::renderer->CreateMaterial("planet_clouds", cloudDesc, cloudRsd, atmosVtxFmt));
+	if (cloudTex) m_cloudMaterial->SetTexture(s_cloudNoiseTexHash, cloudTex);
 
 	Graphics::RenderStateDesc cloudInsideRsd = cloudRsd;
 	cloudInsideRsd.cullMode = Graphics::CULL_FRONT;
 	m_cloudInsideMaterial.Reset(Pi::renderer->CreateMaterial("planet_clouds", cloudDesc, cloudInsideRsd, atmosVtxFmt));
+	if (cloudTex) m_cloudInsideMaterial->SetTexture(s_cloudNoiseTexHash, cloudTex);
 
 	Graphics::RenderStateDesc cloudAboveRsd = cloudRsd;
 	cloudAboveRsd.depthTest = false;
 	m_cloudAboveMaterial.Reset(Pi::renderer->CreateMaterial("planet_clouds", cloudDesc, cloudAboveRsd, atmosVtxFmt));
+	if (cloudTex) m_cloudAboveMaterial->SetTexture(s_cloudNoiseTexHash, cloudTex);
 
 	Graphics::RenderStateDesc cloudAboveInsideRsd = cloudInsideRsd;
 	cloudAboveInsideRsd.depthTest = false;
 	m_cloudAboveInsideMaterial.Reset(Pi::renderer->CreateMaterial("planet_clouds", cloudDesc, cloudAboveInsideRsd, atmosVtxFmt));
+	if (cloudTex) m_cloudAboveInsideMaterial->SetTexture(s_cloudNoiseTexHash, cloudTex);
 }

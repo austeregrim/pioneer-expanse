@@ -21,6 +21,7 @@
 #include "perlin.h"
 #include "utils.h"
 #include "vcacheopt/vcacheopt.h"
+#include <atomic>
 
 RefCountedPtr<GasPatchContext> GasGiant::s_patchContext;
 Graphics::RenderTarget *GasGiant::s_renderTarget;
@@ -33,6 +34,7 @@ namespace {
 	static float s_initialCPUDelayTime = 60.0f; // (perhaps) 60 seconds seems like a reasonable default
 	static float s_initialGPUDelayTime = 5.0f;	// (perhaps) 5 seconds seems like a reasonable default
 	static std::vector<GasGiant *> s_allGasGiants;
+	static std::atomic<uint64_t> s_nextGasGiantId{ 1 };
 
 	static const std::string GGJupiter("GGJupiter");
 	static const std::string GGNeptune("GGNeptune");
@@ -388,6 +390,99 @@ void GasGiant::InitAtmosphereProfile()
 	m_ggBandScale = bandScale;
 	m_ggStormXYZ = vector3f(stormStrength, stormLat, stormLon);
 	m_ggStormStyle = stormStyle;
+
+	if (isSol) {
+		if (colorFracName == GGUranus) {
+			// True optical Uranus: pale washed-out aquamarine/cyan, very low contrast
+			m_ggOpticalZone = vector3f(0.73f, 0.87f, 0.89f);
+			m_ggOpticalBelt = vector3f(0.67f, 0.82f, 0.86f);
+			m_ggOpticalContrast = 0.16f;
+			m_ggThermalGlow = 0.0f;
+			m_ggSpectralHue = vector3f(0.18f, 0.88f, 0.74f);
+			m_ggSudarskyClass = 0.0f;
+		} else if (colorFracName == GGNeptune || colorFracName == GGNeptune2) {
+			// True optical Neptune (Irwin et al. 2024): soft pale azure (NOT Voyager cobalt), Voyager blue in Enhanced
+			m_ggOpticalZone = vector3f(0.55f, 0.73f, 0.86f);
+			m_ggOpticalBelt = vector3f(0.47f, 0.65f, 0.80f);
+			m_ggOpticalContrast = 0.26f;
+			m_ggThermalGlow = 0.0f;
+			m_ggSpectralHue = vector3f(0.10f, 0.34f, 0.98f);
+			m_ggSudarskyClass = 0.0f;
+		} else if (colorFracName == GGSaturn || colorFracName == GGSaturn2) {
+			// True optical Saturn: luminous pale cream-gold & soft butterscotch-beige
+			m_ggOpticalZone = vector3f(0.94f, 0.90f, 0.78f);
+			m_ggOpticalBelt = vector3f(0.85f, 0.78f, 0.65f);
+			m_ggOpticalContrast = 0.34f;
+			m_ggThermalGlow = 0.0f;
+			m_ggSpectralHue = vector3f(0.92f, 0.68f, 0.22f);
+			m_ggSudarskyClass = 1.0f;
+		} else {
+			// True optical Jupiter: bright warm cream-ivory zones, dusty ochre/tan belts
+			m_ggOpticalZone = vector3f(0.95f, 0.92f, 0.86f);
+			m_ggOpticalBelt = vector3f(0.76f, 0.64f, 0.52f);
+			m_ggOpticalContrast = 0.62f;
+			m_ggThermalGlow = 0.0f;
+			m_ggSpectralHue = vector3f(0.95f, 0.42f, 0.16f);
+			m_ggSudarskyClass = 1.0f;
+		}
+	} else {
+		// Physical Sudarsky thermal & chemical classification for procedural exo-gas-giants
+		const double avgTempK = double(GetSystemBody()->GetAverageTemp());
+		const float r0 = float(rng.Double());
+		const float r1 = float(rng.Double());
+		const float r2 = float(rng.Double());
+
+		if (avgTempK < 110.0) {
+			// Class 0: Methane Ice Giant (pale aquamarine / soft azure)
+			m_ggSudarskyClass = 0.0f;
+			m_ggOpticalZone = vector3f(0.55f + 0.18f * r0, 0.71f + 0.16f * r0, 0.80f + 0.10f * r1);
+			m_ggOpticalBelt = vector3f(0.45f + 0.16f * r0, 0.61f + 0.14f * r0, 0.72f + 0.10f * r1);
+			m_ggOpticalContrast = 0.18f + 0.14f * r2;
+			m_ggThermalGlow = 0.0f;
+		} else if (avgTempK < 195.0) {
+			// Class I: Ammonia Clouds (luminous ivory, pale cream-gold, soft tan/ochre)
+			m_ggSudarskyClass = 1.0f;
+			m_ggOpticalZone = vector3f(0.84f + 0.11f * r0, 0.80f + 0.10f * r0, 0.68f + 0.14f * r1);
+			m_ggOpticalBelt = vector3f(0.66f + 0.14f * r0, 0.56f + 0.14f * r1, 0.44f + 0.14f * r2);
+			m_ggOpticalContrast = 0.32f + 0.30f * r2;
+			m_ggThermalGlow = 0.0f;
+		} else if (avgTempK < 360.0) {
+			// Class II: Water Clouds (luminous pearl / alabaster white)
+			m_ggSudarskyClass = 2.0f;
+			m_ggOpticalZone = vector3f(0.86f + 0.08f * r0, 0.88f + 0.07f * r0, 0.90f + 0.06f * r1);
+			m_ggOpticalBelt = vector3f(0.72f + 0.10f * r0, 0.76f + 0.09f * r1, 0.82f + 0.08f * r2);
+			m_ggOpticalContrast = 0.24f + 0.18f * r2;
+			m_ggThermalGlow = 0.0f;
+		} else if (avgTempK < 900.0) {
+			// Class III: Cloudless Rayleigh Scattering (deep navy / dark slate azure)
+			m_ggSudarskyClass = 3.0f;
+			m_ggOpticalZone = vector3f(0.20f + 0.12f * r0, 0.30f + 0.15f * r0, 0.52f + 0.16f * r1);
+			m_ggOpticalBelt = vector3f(0.12f + 0.10f * r0, 0.18f + 0.12f * r0, 0.38f + 0.15f * r1);
+			m_ggOpticalContrast = 0.22f + 0.16f * r2;
+			m_ggThermalGlow = 0.0f;
+		} else if (avgTempK < 1400.0) {
+			// Class IV: Alkali Metals Na/K (dark charcoal-bronze / smoky soot + subtle deep ember glow)
+			m_ggSudarskyClass = 4.0f;
+			m_ggOpticalZone = vector3f(0.20f + 0.10f * r0, 0.16f + 0.08f * r1, 0.19f + 0.08f * r2);
+			m_ggOpticalBelt = vector3f(0.11f + 0.07f * r0, 0.09f + 0.05f * r1, 0.12f + 0.06f * r2);
+			m_ggOpticalContrast = 0.35f + 0.20f * r2;
+			m_ggThermalGlow = float(Clamp((avgTempK - 900.0) / 500.0, 0.20, 0.55));
+		} else {
+			// Class V: Silicate/Iron Ultra-Hot Jupiter (silvery-taupe clouds + glowing crimson/amber rifts)
+			m_ggSudarskyClass = 5.0f;
+			m_ggOpticalZone = vector3f(0.54f + 0.14f * r0, 0.48f + 0.12f * r1, 0.44f + 0.10f * r2);
+			m_ggOpticalBelt = vector3f(0.34f + 0.12f * r0, 0.28f + 0.10f * r1, 0.26f + 0.08f * r2);
+			m_ggOpticalContrast = 0.45f + 0.22f * r2;
+			m_ggThermalGlow = float(Clamp(0.65 + (avgTempK - 1400.0) / 1200.0, 0.65, 1.0));
+		}
+
+		// Unique trace-chemistry false-color spectral fingerprint for Spectral Scan View
+		const double ang = rng.Double() * 6.2831853;
+		m_ggSpectralHue = vector3f(
+			Clamp(0.52f + 0.44f * float(std::cos(ang)), 0.08f, 0.98f),
+			Clamp(0.52f + 0.44f * float(std::cos(ang - 2.094395)), 0.08f, 0.98f),
+			Clamp(0.52f + 0.44f * float(std::cos(ang + 2.094395)), 0.08f, 0.98f));
+	}
 }
 
 GasGiant::GasGiant(const SystemBody *body) :
@@ -395,7 +490,8 @@ GasGiant::GasGiant(const SystemBody *body) :
 	m_hasTempCampos(false),
 	m_tempCampos(0.0),
 	m_hasGpuJobRequest(false),
-	m_timeDelay(s_initialCPUDelayTime)
+	m_timeDelay(s_initialCPUDelayTime),
+	m_instanceId(s_nextGasGiantId.fetch_add(1, std::memory_order_relaxed))
 {
 	s_allGasGiants.emplace_back(this);
 
@@ -446,12 +542,11 @@ void GasGiant::Reset()
 }
 
 //static
-bool GasGiant::OnAddTextureFaceResult(const SystemPath &path, GasGiantJobs::STextureFaceResult *res)
+bool GasGiant::OnAddTextureFaceResult(uint64_t instanceId, GasGiantJobs::STextureFaceResult *res)
 {
-	// Find the correct GeoSphere via it's system path, and give it the split result
-	for (std::vector<GasGiant *>::iterator i = s_allGasGiants.begin(), iEnd = s_allGasGiants.end(); i != iEnd; ++i) {
-		if (path == (*i)->GetSystemBody()->GetPath()) {
-			(*i)->AddTextureFaceResult(res);
+	for (GasGiant *gg : s_allGasGiants) {
+		if (gg && gg->GetInstanceId() == instanceId) {
+			gg->AddTextureFaceResult(res);
 			return true;
 		}
 	}
@@ -464,12 +559,11 @@ bool GasGiant::OnAddTextureFaceResult(const SystemPath &path, GasGiantJobs::STex
 }
 
 //static
-bool GasGiant::OnAddGPUGenResult(const SystemPath &path, GasGiantJobs::SGPUGenResult *res)
+bool GasGiant::OnAddGPUGenResult(uint64_t instanceId, GasGiantJobs::SGPUGenResult *res)
 {
-	// Find the correct GeoSphere via it's system path, and give it the split result
-	for (std::vector<GasGiant *>::iterator i = s_allGasGiants.begin(), iEnd = s_allGasGiants.end(); i != iEnd; ++i) {
-		if (path == (*i)->GetSystemBody()->GetPath()) {
-			(*i)->AddGPUGenResult(res);
+	for (GasGiant *gg : s_allGasGiants) {
+		if (gg && gg->GetInstanceId() == instanceId) {
+			gg->AddGPUGenResult(res);
 			return true;
 		}
 	}
@@ -638,7 +732,7 @@ void GasGiant::GenerateTexture()
 			assert(!m_hasJobRequest[i]);
 			assert(!m_job[i].HasJob());
 			m_hasJobRequest[i] = true;
-			GasGiantJobs::STextureFaceRequest *ssrd = new GasGiantJobs::STextureFaceRequest(&GetPatchFaces(i, 0), GetSystemBody()->GetPath(), i, s_texture_size_cpu[Pi::detail.planets], GetTerrain());
+			GasGiantJobs::STextureFaceRequest *ssrd = new GasGiantJobs::STextureFaceRequest(&GetPatchFaces(i, 0), GetSystemBody()->GetPath(), m_instanceId, i, s_texture_size_cpu[Pi::detail.planets], GetTerrain());
 			m_job[i] = Pi::GetAsyncJobQueue()->Queue(new GasGiantJobs::SingleTextureFaceJob(ssrd));
 		}
 	} else {
@@ -676,13 +770,21 @@ void GasGiant::GenerateTexture()
 		Random rng(GetSystemBody()->GetSeed() + 4609837);
 		const SystemBody *parent = GetSystemBody()->GetParent();
 		const std::string parentname = parent ? parent->GetName() : "";
-		const float hueShift = (parentname == "Sol") ? 0.0f : float(((rng.Double() * 2.0) - 1.0) * 0.9);
+		const float hueShift = 0.0f;
 
 		GasGiantJobs::GenFaceQuad *pQuad = new GasGiantJobs::GenFaceQuad(Pi::renderer, vector2f(s_texture_size_gpu[Pi::detail.planets], s_texture_size_gpu[Pi::detail.planets]), GasGiantType);
 
-		GasGiantJobs::SGPUGenRequest *pGPUReq = new GasGiantJobs::SGPUGenRequest(GetSystemBody()->GetPath(), s_texture_size_gpu[Pi::detail.planets], GetTerrain(), GetSystemBody()->GetRadius(), hueShift, pQuad, m_builtTexture.Get());
+		GasGiantJobs::SGPUGenRequest *pGPUReq = new GasGiantJobs::SGPUGenRequest(GetSystemBody()->GetPath(), m_instanceId, s_texture_size_gpu[Pi::detail.planets], GetTerrain(), GetSystemBody()->GetRadius(), hueShift, pQuad, m_builtTexture.Get());
 		m_gpuJob = Pi::GetSyncJobQueue()->Queue(new GasGiantJobs::SingleGPUGenJob(pGPUReq));
 		m_hasGpuJobRequest = true;
+	}
+}
+
+void GasGiant::EnsureInitialized()
+{
+	if (!m_surfaceTexture.Valid() && !m_patches[0]) {
+		m_timeDelay = 0.0f;
+		BuildFirstPatches();
 	}
 }
 
@@ -735,16 +837,14 @@ void GasGiant::Render(Graphics::Renderer *renderer, const matrix4x4d &modelView,
 	SetMaterialParameters(trans, radius, shadows, m_atmosphereParameters);
 	static const size_t s_ggParamsName = "ggParams"_hash;
 	static const size_t s_ggStormParamsName = "ggStormParams"_hash;
+	static const size_t s_ggOpticalZoneName = "ggOpticalZone"_hash;
+	static const size_t s_ggOpticalBeltName = "ggOpticalBelt"_hash;
+	static const size_t s_ggSpectralInfoName = "ggSpectralInfo"_hash;
 	m_surfaceMaterial->SetPushConstant(s_ggParamsName, m_ggParamsXYZ, m_ggBandScale);
 	m_surfaceMaterial->SetPushConstant(s_ggStormParamsName, m_ggStormXYZ, m_ggStormStyle);
-	if (m_atmosphereParameters.atmosDensity > 0.0) {
-		// make atmosphere sphere slightly bigger than required so
-		// that the edges of the pixel shader atmosphere jizz doesn't
-		// show ugly polygonal angles
-		DrawAtmosphereSurface(renderer, trans, campos,
-			m_atmosphereParameters.atmosRadius * 1.01,
-			m_atmosphereMaterial);
-	}
+	m_surfaceMaterial->SetPushConstant(s_ggOpticalZoneName, m_ggOpticalZone, m_ggThermalGlow);
+	m_surfaceMaterial->SetPushConstant(s_ggOpticalBeltName, m_ggOpticalBelt, m_ggOpticalContrast);
+	m_surfaceMaterial->SetPushConstant(s_ggSpectralInfoName, m_ggSpectralHue, m_ggSudarskyClass);
 
 	Color ambient;
 
@@ -766,11 +866,21 @@ void GasGiant::Render(Graphics::Renderer *renderer, const matrix4x4d &modelView,
 
 	renderer->SetTransform(matrix4x4f(modelView));
 
-	for (int i = 0; i < NUM_PATCHES; i++) {
-		m_patches[i]->Render(renderer, campos, modelView, frustum);
+	{
+		Graphics::ScopedPerfPass pass(renderer, Graphics::PerfPass::TERRAIN);
+		for (int i = 0; i < NUM_PATCHES; i++) {
+			m_patches[i]->Render(renderer, campos, modelView, frustum);
+		}
 	}
 
 	renderer->SetAmbientColor(oldAmbient);
+
+	if (m_atmosphereParameters.atmosDensity > 0.0) {
+		Graphics::ScopedPerfPass pass(renderer, Graphics::PerfPass::ATMOSPHERE);
+		DrawAtmosphereSurface(renderer, trans, campos,
+			m_atmosphereParameters.atmosRadius * 1.01,
+			m_atmosphereMaterial);
+	}
 
 	renderer->GetStats().AddToStatCount(Graphics::Stats::STAT_GASGIANTS, 1);
 }
@@ -806,7 +916,7 @@ void GasGiant::SetUpMaterials()
 		// atmosphere is blended
 		Graphics::RenderStateDesc rsd;
 		rsd.blendMode = Graphics::BLEND_ALPHA_ONE;
-		rsd.cullMode = Graphics::CULL_NONE;
+		rsd.cullMode = Graphics::CULL_FRONT;
 		rsd.depthWrite = false;
 
 		Graphics::VertexFormatDesc atmosVtxFmt = m_atmos->GetVertexFormat();

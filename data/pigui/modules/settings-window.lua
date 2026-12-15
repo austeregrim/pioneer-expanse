@@ -144,7 +144,20 @@ local function showVideoOptions()
 	local detailLabels = { lui.VERY_LOW, lui.LOW, lui.MEDIUM, lui.HIGH, lui.VERY_HIGH }
 	local selectedDetail = keyOf(detailLabels,keyOf(detailLevels, Engine.GetPlanetDetailLevel()))-1
 
-	local fullscreen = Engine.GetFullscreen()
+	local windowModes = { 0, 2, 1 }
+	local windowModeLabels = {
+		lui.WINDOW_MODE_WINDOWED or "Windowed",
+		lui.WINDOW_MODE_BORDERLESS or "Fullscreen Window",
+		lui.WINDOW_MODE_FULLSCREEN or "Fullscreen"
+	}
+	local curWindowMode = Engine.GetWindowMode()
+	local selectedWindowMode = 0
+	for i, mode in ipairs(windowModes) do
+		if mode == curWindowMode then
+			selectedWindowMode = i - 1
+			break
+		end
+	end
 	local vsync = Engine.GetVSyncEnabled()
 	local anisoFilter = Engine.GetAnisoFiltering()
 
@@ -227,6 +240,10 @@ local function showVideoOptions()
 
 	local realisticScattering = Engine.GetRealisticScattering()
 	local enhancedGraphics = Engine.GetEnhancedGraphics()
+	local hdrAutoExposure = true
+	if Engine.GetHdrAutoExposure then hdrAutoExposure = Engine.GetHdrAutoExposure() end
+	local starWhiteBalance = true
+	if Engine.GetStarWhiteBalance then starWhiteBalance = Engine.GetStarWhiteBalance() end
 	local skyboxFillerStars = Engine.GetSkyboxFillerStars()
 	local proceduralMilkyWay = Engine.GetProceduralMilkyWay()
 
@@ -282,17 +299,15 @@ local function showVideoOptions()
 		Engine.SetVideoResolution(mode.width,mode.height)
 	end
 
-	ui.columns(2,"video_display_checkboxes",false)
-	c,fullscreen = checkbox(lui.FULL_SCREEN, fullscreen)
+	c,selectedWindowMode = combo(lui.WINDOW_MODE or "Window mode", selectedWindowMode, windowModeLabels, lui.WINDOW_MODE_DESC or "Choose between Windowed, borderless Fullscreen Window (native desktop resolution, stays visible when clicking another monitor), or exclusive Fullscreen. Applies immediately.")
 	if c then
-		Engine.SetFullscreen(fullscreen)
+		Engine.SetWindowMode(windowModes[selectedWindowMode + 1])
 	end
-	ui.nextColumn()
+
 	c,vsync = checkbox(lui.VSYNC, vsync, lui.VSYNC_DESC)
 	if c then
 		Engine.SetVSyncEnabled(vsync)
 	end
-	ui.columns(1,"",false)
 
 	c,selectedFps = combo(lui.FRAME_RATE_LIMIT or "Frame Rate Limit", selectedFps, fpsLabels, lui.FRAME_RATE_LIMIT_DESC or "Limits maximum frames per second to reduce GPU load, heat, and fan noise.")
 	if c then
@@ -326,6 +341,21 @@ local function showVideoOptions()
 	c,enhancedGraphics = checkbox(lui.ENHANCED_GRAPHICS or "Enhanced Graphics (PBR, Glare & Lens Flare)", enhancedGraphics, lui.ENHANCED_GRAPHICS_DESC or "Enables enhanced PBR ship/station materials, star glare, and optical lens flare. Disable to restore Classic Pioneer graphics immediately.")
 	if c then
 		Engine.SetEnhancedGraphics(enhancedGraphics)
+	end
+
+	local exposureLabels = {
+		lui.EXPOSURE_STANDARD_LDR or "Standard (LDR)",
+		lui.EXPOSURE_HDR_AUTO or "HDR Auto-Exposure"
+	}
+	local selectedExposure = hdrAutoExposure and 1 or 0
+	c,selectedExposure = combo(lui.LIGHTING_EXPOSURE_MODE or "Lighting / Exposure Mode", selectedExposure, exposureLabels, lui.LIGHTING_EXPOSURE_MODE_DESC or "HDR Auto-Exposure adapts camera iris exposure to star brightness, distance, and photosphere glare (applies immediately).")
+	if c and Engine.SetHdrAutoExposure then
+		Engine.SetHdrAutoExposure(selectedExposure == 1)
+	end
+
+	c,starWhiteBalance = checkbox(lui.VIEWSCREEN_WHITE_BALANCE or "Viewscreen Star White Balance", starWhiteBalance, lui.VIEWSCREEN_WHITE_BALANCE_DESC or "Compensates extreme starlight tint (such as red dwarfs) through the ship viewscreen filter. Also toggleable on the HUD.")
+	if c and Engine.SetStarWhiteBalance then
+		Engine.SetStarWhiteBalance(starWhiteBalance)
 	end
 
 	c,skyboxFillerStars = checkbox(lui.SKYBOX_FILLER_STARS or "Skybox Random Filler Stars", skyboxFillerStars, lui.SKYBOX_FILLER_STARS_DESC or "Adds procedural galactic disc, bulge, and open cluster filler stars on top of real galaxy catalog stars (applies immediately).")
@@ -1049,7 +1079,7 @@ ui.optionsWindow = ModalWindow.New("Options", function()
 		end, ui.theme.buttonColors.danger)
 	end
 end, function (_, drawPopupFn)
-	ui.setNextWindowSize(optionsWinSize, 'Always')
+	ui.setNextWindowSize(Vector2(ui.screenWidth * 0.4, ui.screenHeight * 0.6), 'Always')
 	ui.setNextWindowPosCenter('Always')
 	local styleColors = {
 		PopupBg = ui.theme.styleColors.panel_900 or ui.theme.colors.modalBackground,

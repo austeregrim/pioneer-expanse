@@ -85,7 +85,7 @@ void TerrainHeightFractal<TerrainHeightMountainsCraters2>::GetHeights(const vect
 		n = smooth_basin_floor(n, 0.14, 0.05);
 
 		// True multi-scale cellular impact craters with central rebound peaks on major basins
-		n += multi_scale_craters(p, 4.0, 4, 0.14, 0.54, 0.26, m_seed ^ 0xA7C2u);
+		n += multi_scale_craters(p, 4.0, 5, 0.14, 0.54, 0.26, m_seed ^ 0xA7C2u);
 
 		n *= m_maxHeight;
 		heightsOut[i] = Clamp(n, 0.0, m_maxHeight);

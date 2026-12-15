@@ -14,6 +14,12 @@ PushConstant float enhancedGraphics
 PushConstant float uTime
 PushConstant vec4 ggParams
 PushConstant vec4 ggStormParams
+PushConstant vec4 ggOpticalZone
+PushConstant vec4 ggOpticalBelt
+PushConstant vec4 ggSpectralInfo
+PushConstant float sceneExposure
+PushConstant float starWhiteBalance
+PushConstant float spectralScanMode
 
 Vertex "gassphere_base.vert"
 Fragment "gassphere_base.frag"

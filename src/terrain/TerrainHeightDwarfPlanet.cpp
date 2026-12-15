@@ -51,7 +51,7 @@ void TerrainHeightFractal<TerrainHeightDwarfPlanet>::GetHeights(const vector3d *
 
 		// Multi-scale true cellular impact craters (denser & deeper on highlands, sparse/fresh on flooded basins)
 		const double craterMod = 0.30 + 0.70 * highlandMask;
-		h += multi_scale_craters(p, 3.8, 4, craterDepth * craterMod, craterDensity, 0.28, m_seed ^ 0xD4AFu);
+		h += multi_scale_craters(p, 3.8, 5, craterDepth * craterMod, craterDensity, 0.28, m_seed ^ 0xD4AFu);
 
 		// Cryovolcanic fracture rifts (linea/chasma) appear regionally on icy cryo-moons only
 		// (avoids unnatural global scarring lines on rocky dwarf planets)

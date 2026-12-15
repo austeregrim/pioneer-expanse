@@ -19,7 +19,7 @@ class GeoSphere;
 class SBaseRequest {
 public:
 	SBaseRequest(const vector3d &v0_, const vector3d &v1_, const vector3d &v2_, const vector3d &v3_, const vector3d &cn,
-		const uint32_t depth_, const SystemPath &sysPath_, const GeoPatchID &patchID_, const int edgeLen_, const double fracStep_,
+		const uint32_t depth_, const SystemPath &sysPath_, const uint64_t instanceId_, const GeoPatchID &patchID_, const int edgeLen_, const double fracStep_,
 		Terrain *pTerrain_) :
 		v0(v0_),
 		v1(v1_),
@@ -28,6 +28,7 @@ public:
 		centroid(cn),
 		depth(depth_),
 		sysPath(sysPath_),
+		instanceId(instanceId_),
 		patchID(patchID_),
 		edgeLen(edgeLen_),
 		fracStep(fracStep_),
@@ -41,6 +42,7 @@ public:
 	const vector3d centroid;
 	const uint32_t depth;
 	const SystemPath sysPath;
+	const uint64_t instanceId;
 	const GeoPatchID patchID;
 	const int edgeLen;
 	const double fracStep;
@@ -54,9 +56,9 @@ protected:
 class SQuadSplitRequest : public SBaseRequest {
 public:
 	SQuadSplitRequest(const vector3d &v0_, const vector3d &v1_, const vector3d &v2_, const vector3d &v3_, const vector3d &cn,
-		const uint32_t depth_, const SystemPath &sysPath_, const GeoPatchID &patchID_, const int edgeLen_, const double fracStep_,
+		const uint32_t depth_, const SystemPath &sysPath_, const uint64_t instanceId_, const GeoPatchID &patchID_, const int edgeLen_, const double fracStep_,
 		Terrain *pTerrain_) :
-		SBaseRequest(v0_, v1_, v2_, v3_, cn, depth_, sysPath_, patchID_, edgeLen_, fracStep_, pTerrain_)
+		SBaseRequest(v0_, v1_, v2_, v3_, cn, depth_, sysPath_, instanceId_, patchID_, edgeLen_, fracStep_, pTerrain_)
 	{
 		const int numVerts = NUMVERTICES(edgeLen_);
 		for (int i = 0; i < 4; ++i) {
@@ -101,9 +103,9 @@ protected:
 class SSingleSplitRequest : public SBaseRequest {
 public:
 	SSingleSplitRequest(const vector3d &v0_, const vector3d &v1_, const vector3d &v2_, const vector3d &v3_, const vector3d &cn,
-		const uint32_t depth_, const SystemPath &sysPath_, const GeoPatchID &patchID_, const int edgeLen_, const double fracStep_,
+		const uint32_t depth_, const SystemPath &sysPath_, const uint64_t instanceId_, const GeoPatchID &patchID_, const int edgeLen_, const double fracStep_,
 		Terrain *pTerrain_) :
-		SBaseRequest(v0_, v1_, v2_, v3_, cn, depth_, sysPath_, patchID_, edgeLen_, fracStep_, pTerrain_)
+		SBaseRequest(v0_, v1_, v2_, v3_, cn, depth_, sysPath_, instanceId_, patchID_, edgeLen_, fracStep_, pTerrain_)
 	{
 		const int numVerts = NUMVERTICES(edgeLen_);
 		heights = new double[numVerts];

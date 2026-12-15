@@ -50,6 +50,7 @@ static float EvaluateVertexShoreAndColor(
 	const int bx,
 	const int by,
 	const int borderedEdgeLen,
+	const double cellSpanM,
 	const vector3d &p,
 	const double height,
 	const vector3d &n,
@@ -80,7 +81,7 @@ static float EvaluateVertexShoreAndColor(
 		s = -1e-9;
 	}
 
-	constexpr double kMaxShoreDistM = 250.0;
+	constexpr double kMaxShoreDistM = 50000.0;
 	const double denom = std::max({ smoothedGrad, std::abs(s) / kMaxShoreDistM, 1e-15 });
 	float distM = float(Clamp(s / denom, -kMaxShoreDistM, kMaxShoreDistM));
 
@@ -90,10 +91,25 @@ static float EvaluateVertexShoreAndColor(
 		const double seaIceT = Clamp((rawCol.x - 0.15) / 0.60, 0.0, 1.0);
 		if (seaIceT > 0.01) {
 			distM = float(MathUtil::mix(double(distM), 120.0, seaIceT));
-		} else if (distM > -160.0f) {
-			// Shallow coastal ocean vertex: store local beach sand color (1 mm above sea level)
-			// so coastal triangles bridging ocean-to-land vertices never bleed dark ocean blue onto sand!
-			rawCol = pTerrain->GetColor(p, 1e-6, n);
+		} else {
+			bool nearLand = (distM > -200.0f);
+			if (!nearLand) {
+				for (int ky = -1; ky <= 1 && !nearLand; ++ky) {
+					for (int kx = -1; kx <= 1; ++kx) {
+						if (borderShore[(bx + kx) + (by + ky) * borderedEdgeLen] > 0.0) {
+							nearLand = true;
+							break;
+						}
+					}
+				}
+			}
+			if (nearLand) {
+				// Prevent dark ocean blue bleeding onto coastal land triangles while avoiding
+				// a wide yellow sand fringe at coarse orbital LODs.
+				const double orbitalT = Clamp((cellSpanM - 80.0) / 400.0, 0.0, 1.0);
+				const double coastH = MathUtil::mix(1e-6, 35.0 / std::max(pTerrain->GetPlanetRadius(), 1.0), orbitalT);
+				rawCol = pTerrain->GetColor(p, coastH, n);
+			}
 		}
 	}
 
@@ -166,12 +182,13 @@ void SSingleSplitRequest::GenerateMesh() const
 			*(nrm++) = vector3f(n);
 
 			// color & 32-bit signed shoreline distance
+			const double cellSpanM = 0.25 * ((x2 - x1).Length() + (y2 - y1).Length()) * pTerrain->GetPlanetRadius();
 			const vector3d p = GetSpherePoint(v0, v1, v2, v3, (x - BORDER_SIZE) * fracStep, (y - BORDER_SIZE) * fracStep);
 			assert(col != &colors[edgeLen * edgeLen]);
 			assert(sd != &shoreDists[edgeLen * edgeLen]);
 			*(sd++) = EvaluateVertexShoreAndColor(
 				pTerrain.Get(), hasWater, borderShore.get(), borderRawGrad.get(),
-				x, y, borderedEdgeLen, p, height, n, *col);
+				x, y, borderedEdgeLen, cellSpanM, p, height, n, *col);
 			++col;
 		}
 	}
@@ -186,7 +203,7 @@ void SSingleSplitRequest::GenerateMesh() const
 // ********************************************************************************
 void SinglePatchJob::OnFinish() // runs in primary thread of the context
 {
-	GeoSphere::OnAddSingleSplitResult(mData->sysPath, mpResults);
+	GeoSphere::OnAddSingleSplitResult(mData->instanceId, mpResults);
 	mpResults = nullptr;
 	BasePatchJob::OnFinish();
 }
@@ -224,7 +241,7 @@ SinglePatchJob::~SinglePatchJob()
 // ********************************************************************************
 void QuadPatchJob::OnFinish() // runs in primary thread of the context
 {
-	GeoSphere::OnAddQuadSplitResult(mData->sysPath, mpResults);
+	GeoSphere::OnAddQuadSplitResult(mData->instanceId, mpResults);
 	mpResults = nullptr;
 	BasePatchJob::OnFinish();
 }
@@ -355,12 +372,13 @@ void SQuadSplitRequest::GenerateSubPatchData(
 			*(nrm++) = vector3f(n);
 
 			// color & 32-bit signed shoreline distance
+			const double cellSpanM = 0.25 * ((x2 - x1).Length() + (y2 - y1).Length()) * pTerrain->GetPlanetRadius();
 			const vector3d p = GetSpherePoint(v0, v1, v2, v3, x * fracStep, y * fracStep);
 			assert(col != &colors[quadrantIndex][edgeLen * edgeLen]);
 			assert(sd != &shoreDists[quadrantIndex][edgeLen * edgeLen]);
 			*(sd++) = EvaluateVertexShoreAndColor(
 				pTerrain.Get(), hasWater, borderShore.get(), borderRawGrad.get(),
-				bx, by, borderedEdgeLen, p, height, n, *col);
+				bx, by, borderedEdgeLen, cellSpanM, p, height, n, *col);
 			++col;
 		}
 	}
