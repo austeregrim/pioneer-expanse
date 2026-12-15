@@ -910,6 +910,8 @@ namespace SceneGraph {
 				m_model->AddTag(nodename, parent, new Tag(m_renderer, m));
 			} else if (starts_with(nodename, "exit_")) {
 				m_model->AddTag(nodename, parent, new Tag(m_renderer, m));
+			} else if (starts_with(nodename, "headlight") || starts_with(nodename, "landinglight")) {
+				m_model->AddTag(nodename, parent, new Tag(m_renderer, m));
 			}
 			return;
 		}
