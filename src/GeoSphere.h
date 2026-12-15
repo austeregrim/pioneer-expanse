@@ -8,6 +8,7 @@
 
 #include "BaseSphere.h"
 #include "Camera.h"
+#include "JobQueue.h"
 #include "core/Log.h"
 #include "planet/WeatherSystem.h"
 #include "vector3.h"
@@ -58,8 +59,10 @@ public:
 	static void UninitGeoSphere();
 	static void UpdateAllGeoSpheres();
 	static void OnChangeGeoSphereDetailLevel();
-	static bool OnAddQuadSplitResult(const SystemPath &path, SQuadSplitResult *res);
-	static bool OnAddSingleSplitResult(const SystemPath &path, SSingleSplitResult *res);
+	static bool OnAddQuadSplitResult(uint64_t instanceId, SQuadSplitResult *res);
+	static bool OnAddSingleSplitResult(uint64_t instanceId, SSingleSplitResult *res);
+	static void OnAddOrbitalDemResult(uint64_t instanceId, std::vector<uint8_t> &&pixels, int width, int height);
+	inline uint64_t GetInstanceId() const { return m_instanceId; }
 
 	enum DebugFlags : uint32_t { // <enum scope='GeoSphere' name=GeoSphereDebugFlags prefix=DEBUG_ public>
 		DEBUG_NONE = 0x0,
@@ -69,6 +72,11 @@ public:
 	};
 	static void SetDebugFlags(Uint32 flags);
 	static Uint32 GetDebugFlags();
+	static void SetSuppressLODCapture(bool suppress);
+	static void SetLODBias(double bias);
+	static double GetLODBias();
+	static void SetForceMaxDepth(int maxDepth);
+	static int GetForceMaxDepth();
 
 	// in sbody radii
 	double GetMaxFeatureHeight() const final { return m_terrain->GetMaxHeight(); }
@@ -78,6 +86,7 @@ public:
 	void ProcessSplitResults();
 
 	void Reset() override;
+	bool IsReadyToRender() const override { return m_initStage >= eDefaultUpdateState; }
 
 	inline Sint32 GetMaxDepth() const { return m_maxDepth; }
 	bool IsPreloadActive() const { return m_preloadActive; }
@@ -130,6 +139,8 @@ private:
 		double camLenD = 1.0;
 		vector3d camDir = vector3d(0.0, 1.0, 0.0);
 		double camAltM = 0.0;
+		double localTerrainM = 0.0;
+		double gameTime = 0.0;
 		double atmo = 0.0;
 		float coverage = 0.0f;
 		float nearSurfaceWeight = 0.0f;
@@ -143,8 +154,15 @@ private:
 	void SetUpMaterials() override;
 	void CreateAtmosphereMaterial();
 	void RenderClouds(Graphics::Renderer *renderer, const DeferredCloudState &state);
+	void RequestProceduralDem();
+	void UploadPendingDem(Graphics::Renderer *renderer);
 
 	DeferredCloudState m_deferredCloudState;
+	double m_lastCloudTime = -1.0;
+	double m_lowerCloudDriftRad = 0.0;
+	double m_upperCloudDriftRad = 0.0;
+	double m_lowerCloudMorph = 0.0;
+	double m_upperCloudMorph = 0.0;
 
 	RefCountedPtr<Graphics::Texture> m_texHi;
 	RefCountedPtr<Graphics::Texture> m_texLo;
@@ -153,6 +171,15 @@ private:
 	RefCountedPtr<Graphics::Texture> m_texTerrainRegolith;
 	RefCountedPtr<Graphics::Texture> m_texTerrainCliff;
 	RefCountedPtr<Graphics::Texture> m_texTerrainIce;
+	RefCountedPtr<Graphics::Texture> m_texDemDetail;
+	bool m_hasDemDetail = false;
+	float m_demTexelRad = 0.00307f;
+	float m_demFadeIn = 1.0f;
+	bool m_demJobPending = false;
+	Job::Handle m_demJob;
+	std::vector<uint8_t> m_pendingDemPixels;
+	int m_pendingDemW = 0;
+	int m_pendingDemH = 0;
 	RefCountedPtr<Graphics::Material> m_cloudMaterial;
 	RefCountedPtr<Graphics::Material> m_cloudInsideMaterial;
 	RefCountedPtr<Graphics::Material> m_cloudAboveMaterial;
@@ -167,6 +194,7 @@ private:
 	EGSInitialisationStage m_initStage;
 
 	Sint32 m_maxDepth;
+	uint64_t m_instanceId;
 };
 
 #endif /* _GEOSPHERE_H */

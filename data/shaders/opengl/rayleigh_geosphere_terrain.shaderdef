@@ -12,6 +12,7 @@ Texture sampler2D oceanTexB
 Texture sampler2D terrainRegolithTex
 Texture sampler2D terrainCliffTex
 Texture sampler2D terrainIceTex
+Texture sampler2D demDetailTex
 
 Buffer LightData binding=0
 Buffer DrawData binding=1
@@ -28,6 +29,11 @@ PushConstant float uTime
 PushConstant vec4 CloudWeather
 PushConstant vec3 LightningColor
 PushConstant vec4 IceParams
+PushConstant float TerrainQuality
+PushConstant float sceneExposure
+PushConstant float starWhiteBalance
+PushConstant float spectralScanMode
+PushConstant vec4 DemParams
 
 Vertex "rayleigh_geosphere_terrain.vert"
 Fragment "rayleigh_geosphere_terrain.frag"

@@ -47,7 +47,7 @@ namespace GasGiantJobs {
 
 	class STextureFaceRequest {
 	public:
-		STextureFaceRequest(const vector3d *v_, const SystemPath &sysPath_, const Sint32 face_, const Sint32 uvDIMs_, Terrain *pTerrain_);
+		STextureFaceRequest(const vector3d *v_, const SystemPath &sysPath_, const uint64_t instanceId_, const Sint32 face_, const Sint32 uvDIMs_, Terrain *pTerrain_);
 
 		// RUNS IN ANOTHER THREAD!! MUST BE THREAD SAFE!
 		// Use only data local to this object
@@ -57,6 +57,7 @@ namespace GasGiantJobs {
 		inline Sint32 UVDims() const { return uvDIMs; }
 		Color *Colors() const { return colors; }
 		const SystemPath &SysPath() const { return sysPath; }
+		inline uint64_t InstanceId() const { return instanceId; }
 
 	protected:
 		// deliberately prevent copy constructor access
@@ -75,6 +76,7 @@ namespace GasGiantJobs {
 
 		const vector3d *corners;
 		const SystemPath sysPath;
+		const uint64_t instanceId;
 		const Sint32 face;
 		const Sint32 uvDIMs;
 		RefCountedPtr<Terrain> pTerrain;
@@ -165,12 +167,13 @@ namespace GasGiantJobs {
 	// ********************************************************************************
 	class SGPUGenRequest {
 	public:
-		SGPUGenRequest(const SystemPath &sysPath_, const Sint32 uvDIMs_, Terrain *pTerrain_, const float planetRadius_, const float hueAdjust_, GenFaceQuad *pQuad_, Graphics::Texture *pTex_);
+		SGPUGenRequest(const SystemPath &sysPath_, const uint64_t instanceId_, const Sint32 uvDIMs_, Terrain *pTerrain_, const float planetRadius_, const float hueAdjust_, GenFaceQuad *pQuad_, Graphics::Texture *pTex_);
 
 		inline Sint32 UVDims() const { return uvDIMs; }
 		Graphics::Texture *Texture() const { return m_texture.Get(); }
 		GenFaceQuad *Quad() const { return pQuad.get(); }
 		const SystemPath &SysPath() const { return sysPath; }
+		inline uint64_t InstanceId() const { return instanceId; }
 		void SetupMaterialParams(const int face);
 
 	protected:
@@ -183,6 +186,7 @@ namespace GasGiantJobs {
 		RefCountedPtr<Graphics::Texture> m_texture;
 
 		const SystemPath sysPath;
+		const uint64_t instanceId;
 		const Sint32 uvDIMs;
 		Terrain *pTerrain;
 		const float planetRadius;

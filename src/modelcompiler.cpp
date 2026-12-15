@@ -89,7 +89,7 @@ void SetupRenderer()
 	videoSettings.rendererType = Graphics::RENDERER_DUMMY;
 	videoSettings.width = s_config->Int("ScrWidth");
 	videoSettings.height = s_config->Int("ScrHeight");
-	videoSettings.fullscreen = false;
+	videoSettings.windowMode = Graphics::WINDOW_MODE_WINDOWED;
 	videoSettings.hidden = true;
 	videoSettings.requestedSamples = s_config->Int("AntiAliasingMode");
 	videoSettings.vsync = false;

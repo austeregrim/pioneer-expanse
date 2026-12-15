@@ -45,12 +45,19 @@ vector3d TerrainColorFractal<TerrainColorDwarfPlanet>::GetColor(const vector3d &
 		return col;
 	} else {
 		// Rocky cratered dwarf planet / airless moon (Ceres / Moon / Mercury palette)
-		const vector3d mareBasalt = interpolate_color(fineDust, m_darkrockColor[0] * 0.72, m_greyrockColor[0] * 0.48);
-		const vector3d highlandDust = interpolate_color(regional, m_greyrockColor[1] * 0.82, m_rockColor[0] * 0.78);
-		const vector3d freshEjecta = interpolate_color(fineDust, m_greyrockColor[2] * 1.12, vector3d(0.85, 0.84, 0.82));
+		const bool isMercury = (m_minBody.m_name == "Mercury");
+		const vector3d mareBasalt = isMercury
+			? interpolate_color(fineDust, vector3d(0.28, 0.27, 0.26), vector3d(0.37, 0.36, 0.34))
+			: interpolate_color(fineDust, m_darkrockColor[0] * 0.72, m_greyrockColor[0] * 0.48);
+		const vector3d highlandDust = isMercury
+			? interpolate_color(regional, vector3d(0.45, 0.44, 0.42), vector3d(0.55, 0.53, 0.51))
+			: interpolate_color(regional, m_greyrockColor[1] * 0.82, m_rockColor[0] * 0.78);
+		const vector3d freshEjecta = isMercury
+			? interpolate_color(fineDust, vector3d(0.66, 0.65, 0.63), vector3d(0.76, 0.75, 0.73))
+			: interpolate_color(fineDust, m_greyrockColor[2] * 1.12, vector3d(0.85, 0.84, 0.82));
 
 		// Smooth low basins are darker basaltic maria; highlands are brighter regolith
-		const double highlandBlend = Clamp((hNorm - 0.28) / 0.24, 0.0, 1.0);
+		const double highlandBlend = Clamp((hNorm - 0.22) / 0.56, 0.0, 1.0);
 		vector3d col = interpolate_color(highlandBlend, mareBasalt, highlandDust);
 		// Fresh bright rock & ejecta exposed on crater rims, central peaks, and steep walls
 		col = interpolate_color(steepness * 0.90, col, freshEjecta);

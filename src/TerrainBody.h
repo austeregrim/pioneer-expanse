@@ -33,9 +33,14 @@ public:
 
 	// returns value in metres
 	double GetMaxFeatureRadius() const { return m_maxFeatureHeight; }
+	bool IsBaseSphereReady() const;
+	bool HasBaseSphereFallback() const;
+	BaseSphere *GetBaseSphere() const { return m_baseSphere.get(); }
 
 	// implements calls to all relevant terrain management sub-systems
 	static void OnChangeDetailLevel(Graphics::Renderer *r);
+	static void SetPreserveShrunkDepth(bool preserve);
+	static double GetLastRenderScale();
 
 	const char *GetHeightFractalName() const;
 	const char *GetColorFractalName() const;

@@ -5,6 +5,8 @@
 
 Shader planet_clouds
 
+Texture sampler2D cloudNoiseTex
+
 PushConstant vec4 cloudParams
 PushConstant vec4 cloudTint
 PushConstant vec4 weatherParams
@@ -15,8 +17,11 @@ PushConstant vec4 layerParams
 PushConstant vec4 flashCell
 PushConstant vec3 flashColor
 PushConstant vec3 camDirObj
+PushConstant vec4 cloudMotion
 PushConstant float uTime
 PushConstant float cloudQuality
+PushConstant float sceneExposure
+PushConstant float starWhiteBalance
 
 Buffer LightData binding=0
 Buffer DrawData binding=1

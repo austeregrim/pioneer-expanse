@@ -18,43 +18,36 @@ TerrainColorFractal<TerrainColorIce>::TerrainColorFractal(const SystemBody *body
 template <>
 vector3d TerrainColorFractal<TerrainColorIce>::GetColor(const vector3d &p, double height, const vector3d &norm) const
 {
-	double n = m_invMaxHeight * height;
+	const double hNorm = Clamp(m_invMaxHeight * height, 0.0, 1.0);
+	if (hNorm <= 0.0)
+		return vector3d(0.88, 0.92, 0.96);
 
-	if (n <= 0.0) return vector3d(0.96, 0.96, 0.96);
+	const double flatness = Clamp(p.Dot(norm), 0.0, 1.0);
+	const double steepness = Clamp(1.0 - pow(flatness, 6.0), 0.0, 1.0);
+	const double iceFactor = Clamp(m_icyness, 0.0, 1.0);
 
-	const double flatness = pow(p.Dot(norm), 24.0);
-	double equatorial_desert = (2.0 - m_icyness) * (-1.0 + 2.0 * octavenoise(12, 0.5, 2.0, (n * 2.0) * p)) *
-		1.0 * (2.0 - m_icyness) * (1.0 - p.y * p.y);
-	double equatorial_region_1 = billow_octavenoise(m_fracdef[0], 0.5, p) * p.y * p.y;
-	double equatorial_region_2 = ridged_octavenoise(m_fracdef[5], 0.5, p) * p.x * p.x;
-	// cliff colours
-	vector3d color_cliffs;
-	// adds some variation
-	color_cliffs = interpolate_color(equatorial_region_1, m_rockColor[3], m_rockColor[0]);
-	color_cliffs = interpolate_color(equatorial_region_2, color_cliffs, m_rockColor[2]);
-	// main colours
-	vector3d col;
-	// start by interpolating between noise values for variation
-	col = interpolate_color(equatorial_region_1, m_darkrockColor[0], vector3d(1, 1, 1));
-	col = interpolate_color(equatorial_region_2, m_darkrockColor[1], col);
-	col = interpolate_color(equatorial_desert, col, vector3d(.96, .95, .94));
-	// scale by different colours depending on height for more variation
-	if (n > .666) {
-		n -= 0.666;
-		n *= 3.0;
-		col = interpolate_color(n, vector3d(.96, .95, .94), col);
-		col = interpolate_color(flatness, color_cliffs, col);
-		return col;
-	} else if (n > 0.333) {
-		n -= 0.333;
-		n *= 3.0;
-		col = interpolate_color(n, col, vector3d(.96, .95, .94));
-		col = interpolate_color(flatness, color_cliffs, col);
-		return col;
-	} else {
-		n *= 3.0;
-		col = interpolate_color(n, vector3d(.96, .95, .94), col);
-		col = interpolate_color(flatness, color_cliffs, col);
-		return col;
-	}
+	const double regional = octavenoise(5, 0.52, 2.0, p * 3.0);
+	const double detail = octavenoise(4, 0.50, 2.1, p * 8.5);
+
+	const vector3d pureIce(0.86, 0.87, 0.90);
+	const vector3d frostedIce = interpolate_color(detail, vector3d(0.75, 0.76, 0.79), vector3d(0.89, 0.89, 0.91));
+	// Mineral / tholin-stained chaos terrain & dark troughs (Europa Conamara Chaos / ridged plains)
+	const vector3d mineralDark = interpolate_color(
+		detail,
+		m_darkrockColor[0] * 0.35 + vector3d(0.36, 0.23, 0.16),
+		m_rockColor[0] * 0.35 + vector3d(0.46, 0.35, 0.27));
+	const vector3d freshIceCliff(0.92, 0.96, 1.00);
+
+	// Low troughs and chaos basins carry warm mineral/tholin staining; elevated ridges/plains are bright ice
+	const double basinMask = Clamp((0.52 - hNorm) / 0.40, 0.0, 1.0);
+	const double chaosRegion = Clamp((regional - 0.38) * 2.4, 0.0, 1.0);
+	const double mineralPatch = Clamp(chaosRegion * (0.48 + 0.52 * basinMask) + basinMask * 0.35 * (1.10 - 0.30 * iceFactor), 0.0, 1.0);
+	vector3d col = interpolate_color(mineralPatch, frostedIce, mineralDark);
+	col = interpolate_color(Clamp((hNorm - 0.50) / 0.42, 0.0, 1.0) * 0.45, col, pureIce);
+	col = interpolate_color(steepness * 0.65, col, freshIceCliff);
+
+	// Smooth polar frost caps
+	const double polar = Clamp((fabs(p.y) - 0.72) * 3.5, 0.0, 1.0);
+	col = interpolate_color(polar * 0.45, col, vector3d(0.90, 0.92, 0.96));
+	return col;
 }

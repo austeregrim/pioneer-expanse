@@ -8,6 +8,7 @@
 
 uniform int NumShadows;
 uniform float enhancedGraphics;
+uniform float starWhiteBalance;
 uniform sampler2D densityLUT;
 uniform sampler2D scatterLUT;
 
@@ -86,7 +87,7 @@ void main(void)
 			float lMin = min(min(lightColor.r, lightColor.g), lightColor.b);
 			float lSat = (lMax > 0.001) ? (lMax - lMin) / lMax : 0.0;
 			float lLum = dot(lightColor.rgb, vec3(0.2126, 0.7152, 0.0722));
-			float wbStrength = smoothstep(0.45, 0.88, lSat) * 0.24;
+			float wbStrength = smoothstep(0.20, 0.78, lSat) * 0.55 * clamp(starWhiteBalance, 0.0, 1.0);
 			lightColor.rgb = mix(lightColor.rgb, vec3(max(lLum, 0.24)), wbStrength);
 		}
 

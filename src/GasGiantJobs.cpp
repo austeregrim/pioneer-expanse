@@ -33,9 +33,10 @@ namespace GasGiantJobs {
 	};
 	const vector3d &GetPatchFaces(const Uint32 patch, const Uint32 face) { return s_patchFaces[patch][face]; }
 
-	STextureFaceRequest::STextureFaceRequest(const vector3d *v_, const SystemPath &sysPath_, const Sint32 face_, const Sint32 uvDIMs_, Terrain *pTerrain_) :
+	STextureFaceRequest::STextureFaceRequest(const vector3d *v_, const SystemPath &sysPath_, const uint64_t instanceId_, const Sint32 face_, const Sint32 uvDIMs_, Terrain *pTerrain_) :
 		corners(v_),
 		sysPath(sysPath_),
+		instanceId(instanceId_),
 		face(face_),
 		uvDIMs(uvDIMs_),
 		pTerrain(pTerrain_)
@@ -101,7 +102,7 @@ namespace GasGiantJobs {
 	void SingleTextureFaceJob::OnFinish() // runs in primary thread of the context
 	{
 		PROFILE_SCOPED()
-		GasGiant::OnAddTextureFaceResult(mData->SysPath(), mpResults);
+		GasGiant::OnAddTextureFaceResult(mData->InstanceId(), mpResults);
 		mpResults = nullptr;
 	}
 
@@ -193,9 +194,10 @@ namespace GasGiantJobs {
 	}
 
 	// ********************************************************************************
-	SGPUGenRequest::SGPUGenRequest(const SystemPath &sysPath_, const Sint32 uvDIMs_, Terrain *pTerrain_, const float planetRadius_, const float hueAdjust_, GenFaceQuad *pQuad_, Graphics::Texture *pTex_) :
+	SGPUGenRequest::SGPUGenRequest(const SystemPath &sysPath_, const uint64_t instanceId_, const Sint32 uvDIMs_, Terrain *pTerrain_, const float planetRadius_, const float hueAdjust_, GenFaceQuad *pQuad_, Graphics::Texture *pTex_) :
 		m_texture(pTex_),
 		sysPath(sysPath_),
+		instanceId(instanceId_),
 		uvDIMs(uvDIMs_),
 		pTerrain(pTerrain_),
 		planetRadius(planetRadius_),
@@ -299,7 +301,7 @@ namespace GasGiantJobs {
 	{
 		PROFILE_SCOPED()
 
-		GasGiant::OnAddGPUGenResult(mData->SysPath(), mpResults);
+		GasGiant::OnAddGPUGenResult(mData->InstanceId(), mpResults);
 		mpResults = nullptr;
 	}
 } // namespace GasGiantJobs

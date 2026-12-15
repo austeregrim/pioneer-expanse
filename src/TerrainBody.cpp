@@ -14,6 +14,21 @@
 #include "galaxy/SystemBody.h"
 #include "graphics/Renderer.h"
 
+namespace {
+	static bool s_preserveShrunkDepth = false;
+	static double s_lastRenderScale = 1.0;
+} // namespace
+
+void TerrainBody::SetPreserveShrunkDepth(bool preserve)
+{
+	s_preserveShrunkDepth = preserve;
+}
+
+double TerrainBody::GetLastRenderScale()
+{
+	return s_lastRenderScale;
+}
+
 TerrainBody::TerrainBody(SystemBody *sbody) :
 	Body(),
 	m_sbody(sbody),
@@ -40,6 +55,16 @@ void TerrainBody::InitTerrainBody()
 		}
 	}
 	m_maxFeatureHeight = (m_baseSphere->GetMaxFeatureHeight() + 1.0) * m_sbody->GetRadius();
+}
+
+bool TerrainBody::IsBaseSphereReady() const
+{
+	return m_baseSphere ? m_baseSphere->IsReadyToRender() : false;
+}
+
+bool TerrainBody::HasBaseSphereFallback() const
+{
+	return m_baseSphere ? m_baseSphere->HasFallbackVisual() : false;
 }
 
 void TerrainBody::SaveToJson(Json &jsonObj, Space *space)
@@ -83,6 +108,7 @@ void TerrainBody::Render(Graphics::Renderer *renderer, const Camera *camera, con
 	// the far clipping plane are proportionally downscaled while preserving
 	// view-space angular size and relative camera position.
 	int shrink = 0;
+	double shrinkScale = 1.0;
 	double len = fpos.Length();
 	double clipRad = std::max(rad, GetClipRadius());
 	if (m_sbody->GetSuperType() == SystemBody::SUPERTYPE_STAR) {
@@ -100,6 +126,7 @@ void TerrainBody::Render(Graphics::Renderer *renderer, const Camera *camera, con
 			clipRad *= 0.25;
 			fpos = 0.25 * fpos;
 			len *= 0.25;
+			shrinkScale *= 0.25;
 			++shrink;
 		}
 	} else {
@@ -110,10 +137,12 @@ void TerrainBody::Render(Graphics::Renderer *renderer, const Camera *camera, con
 				clipRad *= 0.25;
 				fpos = 0.25 * fpos;
 				len *= 0.25;
+				shrinkScale *= 0.25;
 				++shrink;
 			}
 		}
 	}
+	s_lastRenderScale = shrinkScale;
 
 	vector3d campos = fpos;
 	ftran.ClearToRotOnly();
@@ -147,7 +176,7 @@ void TerrainBody::Render(Graphics::Renderer *renderer, const Camera *camera, con
 	}
 
 	//clear depth buffer, shrunken objects should not interact with foreground
-	if (shrink)
+	if (shrink && !s_preserveShrunkDepth)
 		renderer->ClearDepthBuffer();
 }
 

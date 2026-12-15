@@ -111,6 +111,7 @@ private:
 
 	bool IsPatchVisible(const Graphics::Frustum &frustum, const vector3d &camPos) const;
 	bool IsOverHorizon(const vector3d &camPos) const;
+	void UpdateTileOffsets();
 
 	RefCountedPtr<GeoPatchContext> m_ctx;
 	struct Corners {

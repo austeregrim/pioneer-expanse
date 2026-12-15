@@ -52,7 +52,14 @@ public:
 	virtual const char *GetColorFractalName() const = 0;
 
 	double GetMaxHeight() const { return m_maxHeight; }
+	double GetMaxHeightInMeters() const { return m_maxHeightInMeters; }
 	double GetPlanetRadius() const { return m_planetRadius; }
+
+	bool HasHeightMapU16() const { return m_heightMapU16 != nullptr && m_heightMapSizeX > 0 && m_heightMapSizeY > 0; }
+	bool HasHeightMap() const { return (m_heightMapU16 != nullptr || m_heightMapI16 != nullptr) && m_heightMapSizeX > 0 && m_heightMapSizeY > 0; }
+	int GetHeightMapWidth() const { return m_heightMapSizeX; }
+	int GetHeightMapHeight() const { return m_heightMapSizeY; }
+	double GetHeightMapPixelMeters(int ix, int iy) const { return SampleHeightMapPixel(ix, iy); }
 
 	Uint32 GetSurfaceEffects() const { return m_surfaceEffects; }
 
@@ -78,13 +85,27 @@ protected:
 
 	Uint32 m_surfaceEffects;
 
-	// heightmap stuff
-	// XXX unify heightmap types
-	std::unique_ptr<double[]> m_heightMap;
+	// heightmap stuff (compact 16-bit storage, 4x less RAM than double[])
+	std::unique_ptr<Sint16[]> m_heightMapI16;
+	std::unique_ptr<Uint16[]> m_heightMapU16;
 	double m_heightScaling, m_minh;
 
 	int m_heightMapSizeX;
 	int m_heightMapSizeY;
+
+	inline double SampleHeightMapPixel(int ix, int iy) const
+	{
+		if (m_heightMapSizeX <= 0 || m_heightMapSizeY <= 0)
+			return 0.0;
+		const int wx = ((ix % m_heightMapSizeX) + m_heightMapSizeX) % m_heightMapSizeX;
+		const int cy = (iy < 0) ? 0 : ((iy >= m_heightMapSizeY) ? (m_heightMapSizeY - 1) : iy);
+		const size_t idx = size_t(cy) * size_t(m_heightMapSizeX) + size_t(wx);
+		if (m_heightMapI16)
+			return double(m_heightMapI16[idx]);
+		if (m_heightMapU16)
+			return double(m_heightMapU16[idx]) * m_heightScaling + m_minh;
+		return 0.0;
+	}
 
 	/** General attributes */
 	double m_maxHeight;
@@ -195,6 +216,7 @@ class TerrainHeightHillsRivers;
 
 class TerrainHeightMapped;
 class TerrainHeightMapped2;
+class TerrainHeightMappedDry;
 class TerrainHeightMountainsCraters2;
 class TerrainHeightMountainsCraters;
 

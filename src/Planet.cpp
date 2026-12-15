@@ -127,8 +127,10 @@ void Planet::GetAtmosphericState(double dist, double *outPressure, double *outDe
 
 WeatherState Planet::GetWeatherState(const vector3d &posRotFrame, double gameTime) const
 {
+	const uint32_t curGen = WeatherSystem::GetDebugOverrideGeneration();
 	for (const WeatherCacheEntry &entry : m_weatherCache) {
 		if (entry.valid &&
+			entry.overrideGen == curGen &&
 			(posRotFrame - entry.posRotFrame).LengthSqr() < 4.0 &&
 			std::abs(gameTime - entry.gameTime) < 0.05) {
 			return entry.state;
@@ -144,6 +146,7 @@ WeatherState Planet::GetWeatherState(const vector3d &posRotFrame, double gameTim
 	slot.valid = true;
 	slot.posRotFrame = posRotFrame;
 	slot.gameTime = gameTime;
+	slot.overrideGen = curGen;
 	slot.state = state;
 	m_weatherCacheCursor = (m_weatherCacheCursor + 1) % WEATHER_CACHE_SLOTS;
 
@@ -273,9 +276,11 @@ void Planet::DrawGasGiantRings(Renderer *renderer, const matrix4x4d &modelView)
 void Planet::SubRender(Renderer *r, const matrix4x4d &viewTran, const vector3d &camPos)
 {
 	if (m_surfaceScatter) {
+		Graphics::ScopedPerfPass pass(r, Graphics::PerfPass::SURFACE_SCATTER);
 		m_surfaceScatter->Render(r, viewTran, camPos);
 	}
 	if (GetSystemBody()->HasRings()) {
+		Graphics::ScopedPerfPass pass(r, Graphics::PerfPass::RINGS_BELTS);
 		if (m_ringField) {
 			m_ringField->Render(r, viewTran, camPos);
 		}

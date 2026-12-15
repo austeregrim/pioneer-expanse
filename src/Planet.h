@@ -49,6 +49,7 @@ private:
 		bool valid = false;
 		vector3d posRotFrame = vector3d(0.0);
 		double gameTime = 0.0;
+		uint32_t overrideGen = 0;
 		WeatherState state{};
 	};
 	static constexpr size_t WEATHER_CACHE_SLOTS = 4;

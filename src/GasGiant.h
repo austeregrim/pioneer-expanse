@@ -44,9 +44,13 @@ public:
 	double GetMaxFeatureHeight() const override { return 0.0; }
 
 	void Reset() override;
+	void EnsureInitialized() override;
+	bool IsReadyToRender() const override { return m_surfaceTexture.Valid(); }
+	bool HasFallbackVisual() const override { return m_surfaceTexture.Valid() || m_surfaceTextureSmall.Valid(); }
 
-	static bool OnAddTextureFaceResult(const SystemPath &path, GasGiantJobs::STextureFaceResult *res);
-	static bool OnAddGPUGenResult(const SystemPath &path, GasGiantJobs::SGPUGenResult *res);
+	static bool OnAddTextureFaceResult(uint64_t instanceId, GasGiantJobs::STextureFaceResult *res);
+	static bool OnAddGPUGenResult(uint64_t instanceId, GasGiantJobs::SGPUGenResult *res);
+	inline uint64_t GetInstanceId() const { return m_instanceId; }
 	static void InitGasGiant();
 	static void UninitGasGiant();
 	static void UpdateAllGasGiants();
@@ -90,6 +94,13 @@ private:
 	float m_ggBandScale = 5.5f;               // w of ggParams: broad layer count
 	vector3f m_ggStormXYZ{ 0.0f, -0.34f, 0.0f }; // x: stormStrength, y: primaryLat, z: primaryLon
 	float m_ggStormStyle = 0.0f;                 // w of ggStormParams: 0=warm GRS, 0.5=pale oval, 1=dark spot
+	vector3f m_ggOpticalZone{ 0.85f, 0.81f, 0.73f };
+	float m_ggThermalGlow = 0.0f;
+	vector3f m_ggOpticalBelt{ 0.64f, 0.52f, 0.42f };
+	float m_ggOpticalContrast = 0.50f;
+	vector3f m_ggSpectralHue{ 0.95f, 0.42f, 0.16f };
+	float m_ggSudarskyClass = 1.0f;
+	uint64_t m_instanceId;
 };
 
 #endif /* _GASGIANT_H */

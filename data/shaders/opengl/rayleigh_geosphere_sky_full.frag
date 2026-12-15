@@ -7,6 +7,7 @@
 #include "rayleigh-lib.glsl"
 
 uniform int NumShadows;
+uniform float sceneExposure;
 uniform sampler2D densityLUT;
 uniform sampler2D scatterLUT;
 
@@ -40,18 +41,23 @@ void main(void)
 	vec4 atmosphere = vec4(geosphereCenter, geosphereAtmosTopRad);
 
 	for (int i=0; i<NUM_LIGHTS; ++i) {
+		vec3 lightPosAU = uLight[i].position.xyz / AU;
+		float intensity = 1.f / dot(lightPosAU, lightPosAU); // magic to avoid calculating length and then squaring it
+		vec4 linDiff = toLinear(uLight[i].diffuse);
+		float peakC = max(linDiff.r, max(linDiff.g, linDiff.b));
+		if (i > 0 && intensity * peakC < 0.0005)
+			continue;
+
 		vec3 lightDir = normalize(vec3(uLight[i].position));
 
 		float uneclipsed = clamp(calcUneclipsedSky(eclipse, NumShadows, a, b, lightDir), 0.0, 1.0);
 
-		vec3 lightPosAU = uLight[i].position.xyz / AU;
-		float intensity = 1.f / dot(lightPosAU, lightPosAU); // magic to avoid calculating length and then squaring it
-
-		specularHighlight += calculateAtmosphereColor(planet, atmosphere, toLinear(uLight[i].diffuse), lightDir, vec3(0.0), eyenorm, uneclipsed, densityLUT, scatterLUT) * intensity;
+		specularHighlight += calculateAtmosphereColor(planet, atmosphere, linDiff, lightDir, vec3(0.0), eyenorm, uneclipsed, densityLUT, scatterLUT) * intensity;
 	}
 #endif
 
-	vec4 color = vec4(specularHighlight.rgb, 1.0) * 20;
+	vec4 color = vec4(specularHighlight.rgb, 1.0) * 20.0;
+	color.rgb *= max(sceneExposure, 0.01);
 
 	frag_color = toSRGB(1 - exp(-color));
 }

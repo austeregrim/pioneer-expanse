@@ -17,6 +17,12 @@ uniform float enhancedGraphics;
 uniform float uTime;
 uniform vec4 ggParams;      // x: archetype (0=Jup,1=Sat,2=Ura,3=Nep), y: seed, z: turbulence, w: bandScale
 uniform vec4 ggStormParams; // x: stormStrength, y: primaryLat, z: primaryLon, w: stormStyle
+uniform vec4 ggOpticalZone; // rgb: true optical zone albedo, a: thermal glow [0..1]
+uniform vec4 ggOpticalBelt; // rgb: true optical belt albedo, a: optical band contrast [0..1]
+uniform vec4 ggSpectralInfo;// rgb: false-color spectral fingerprint, a: Sudarsky class
+uniform float sceneExposure;
+uniform float starWhiteBalance;
+uniform float spectralScanMode;
 
 out vec4 frag_color;
 
@@ -322,12 +328,42 @@ void main(void)
 	float cloudBillow = smoothstep(0.28, 0.74, cloudDeck * 0.72 + cloudWisps * 0.28);
 	float deckMix = clamp(mix(zoneFactor, zoneFactor * 0.58 + cloudBillow * 0.42, 0.25 + 0.75 * turbulence), 0.0, 1.0);
 
-	vec3 deepBelt = texLower.rgb * mix(0.89, 0.78, 0.35 + 0.65 * turbulence);
-	vec3 brightZone = texUpper.rgb * mix(1.07, 1.16, 0.35 + 0.65 * turbulence);
-	vec3 cloudCol = mix(deepBelt, brightZone, deckMix);
-
-	cloudCol *= mix(0.94, 1.06, subLayer * (0.45 + 0.45 * turbulence));
-	cloudCol *= (1.0 + (cloudWisps - 0.5) * (0.04 + 0.20 * turbulence));
+	vec3 deepBelt;
+	vec3 brightZone;
+	vec3 cloudCol;
+	float texLumU = dot(texUpper.rgb, vec3(0.2126, 0.7152, 0.0722));
+	float texLumL = dot(texLower.rgb, vec3(0.2126, 0.7152, 0.0722));
+	if (spectralScanMode >= 1.5) {
+		// ENHANCED (NASA / Voyager / Cassini / Juno): boost real atmospheric chromophores & band contrast
+		float enhDeck = clamp(mix(deckMix, smoothstep(0.14, 0.86, deckMix), 0.78), 0.0, 1.0);
+		vec3 rawBelt = mix(ggOpticalBelt.rgb * (0.78 + 0.32 * texLumL), texLower.rgb * 0.90, 0.55);
+		vec3 rawZone = mix(ggOpticalZone.rgb * (0.94 + 0.16 * texLumU), texUpper.rgb * 1.12, 0.55);
+		float bLum = dot(rawBelt, vec3(0.2126, 0.7152, 0.0722));
+		float zLum = dot(rawZone, vec3(0.2126, 0.7152, 0.0722));
+		deepBelt = clamp(vec3(bLum) + (rawBelt - vec3(bLum)) * 1.68, 0.0, 1.0);
+		brightZone = clamp(vec3(zLum) + (rawZone - vec3(zLum)) * 1.48, 0.0, 1.0);
+		cloudCol = mix(deepBelt, brightZone, enhDeck);
+		cloudCol *= mix(0.88, 1.12, subLayer * (0.45 + 0.55 * turbulence));
+		cloudCol *= (1.0 + (cloudWisps - 0.5) * (0.14 + 0.20 * turbulence));
+	} else if (spectralScanMode >= 0.5) {
+		// SPECTRAL (JWST / Keck Near-IR & Methane-Band False Color): thermal depth -> indigo/amber, high cold hazes -> cyan/ice
+		float specDeck = clamp(mix(deckMix, smoothstep(0.16, 0.84, deckMix), 0.75), 0.0, 1.0);
+		vec3 thermalDeep = mix(vec3(0.14, 0.11, 0.28), vec3(0.96, 0.54, 0.14), clamp(1.0 - texLumL * 0.65, 0.0, 1.0));
+		deepBelt = mix(thermalDeep, ggSpectralInfo.rgb * (0.55 + 0.45 * texLumL), 0.32);
+		brightZone = mix(vec3(0.32, 0.82, 0.96), vec3(0.92, 0.98, 1.0), smoothstep(0.45, 0.92, texLumU));
+		cloudCol = mix(deepBelt, brightZone, specDeck);
+		cloudCol *= mix(0.86, 1.16, subLayer);
+		cloudCol *= (1.0 + (cloudWisps - 0.5) * 0.28);
+	} else {
+		// OPTICAL: true human-eye albedo palette (Irwin/HST/Cassini + Sudarsky classes)
+		float optContrast = clamp(ggOpticalBelt.a, 0.05, 1.0);
+		float softZone = mix(0.5, deckMix, clamp(0.32 + 0.68 * optContrast, 0.0, 1.0));
+		deepBelt = ggOpticalBelt.rgb * mix(0.96, 0.86 + 0.24 * texLumL, 0.55);
+		brightZone = ggOpticalZone.rgb * mix(0.98, 0.90 + 0.20 * texLumU, 0.55);
+		cloudCol = mix(deepBelt, brightZone, softZone);
+		cloudCol *= mix(1.0 - 0.06 * optContrast, 1.0 + 0.06 * optContrast, subLayer * (0.45 + 0.45 * turbulence));
+		cloudCol *= (1.0 + (cloudWisps - 0.5) * (0.04 + 0.14 * turbulence) * (0.35 + 0.65 * optContrast));
+	}
 
 	// High-altitude pale methane cirrus streaks on Neptune-class worlds
 	if (archetype >= 2.5) {
@@ -397,7 +433,7 @@ void main(void)
 		float lMin = min(min(lightDiff.r, lightDiff.g), lightDiff.b);
 		float lSat = (lMax > 0.001) ? (lMax - lMin) / lMax : 0.0;
 		float lLum = dot(lightDiff.rgb, vec3(0.2126, 0.7152, 0.0722));
-		float wbStrength = smoothstep(0.45, 0.88, lSat) * 0.26;
+		float wbStrength = smoothstep(0.20, 0.78, lSat) * 0.55 * clamp(starWhiteBalance, 0.0, 1.0);
 		lightDiff.rgb = mix(lightDiff.rgb, vec3(max(lLum, 0.28)), wbStrength);
 		CalcPlanetDiffuse(diff, lightDiff, L, cloudNorm, uneclipsed);
 	}
@@ -416,6 +452,14 @@ void main(void)
 	vec3 limbTint = mix(atmosColor.rgb, mix(texUpper.rgb, vec3(0.72, 0.86, 1.0), 0.45), 0.5);
 	vec3 limbGlow = limbTint * limbFresnel * smoothstep(0.0, 0.22, litLevel) * pow(max(litLevel, 0.0), 0.65) * 0.62;
 
+	vec3 thermalEmit = vec3(0.0);
+	float thermalGlow = clamp(ggOpticalZone.a, 0.0, 1.0);
+	if (thermalGlow > 0.01) {
+		float riftMask = clamp((1.0 - deckMix) * (0.55 + 0.45 * (1.0 - cloudBillow)), 0.0, 1.0);
+		vec3 glowCol = mix(vec3(0.75, 0.14, 0.03), vec3(1.0, 0.45, 0.10), riftMask);
+		thermalEmit = glowCol * thermalGlow * pow(riftMask, 1.3) * (0.65 + 0.35 * (1.0 - litLevel));
+	}
+
 	vec4 enhancedTex = vec4(clamp(cloudCol, 0.0, 1.25), texUpper.a);
 
 	frag_color =
@@ -426,5 +470,9 @@ void main(void)
 		(1.0-fogFactor)*(diff*atmosColor) +
 		  (0.02-clamp(fogFactor,0.0,0.01))*diff*ldprod*sunset +
 		  (pow((1.0-pow(fogFactor,0.75)),256.0)*0.4*diff*atmosColor)*sunset +
-		vec4(limbGlow, 0.0);
+		vec4(limbGlow + thermalEmit, 0.0);
+	if (abs(sceneExposure - 1.0) > 0.001) {
+		vec3 linGG = toLinear(clamp(frag_color.rgb, 0.0, 4.0)) * max(sceneExposure, 0.01);
+		frag_color.rgb = toSRGB(linGG / (vec3(1.0) + linGG * 0.25));
+	}
 }

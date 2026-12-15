@@ -96,21 +96,7 @@ GeoPatch::GeoPatch(const RefCountedPtr<GeoPatchContext> &ctx_, GeoSphere *gs,
 	m_splitLength = GEOPATCH_SUBDIVIDE_AT_CAMDIST / pow(2.0, m_depth) * distMult;
 	m_detailFreq = pow(2.0f, float(m_geosphere->GetMaxDepth()) - float(m_depth));
 
-	const double planetRad = m_geosphere->GetSystemBody()->GetRadius();
-	constexpr double kTriTilePeriod = 4096.0;
-	constexpr double kMacroTilePeriod = 131072.0;
-	auto wrapMod = [](double v, double period) {
-		const double r = fmod(v, period);
-		return r < 0.0 ? r + period : r;
-	};
-	m_tileOffset = vector3f(
-		float(wrapMod(m_clipCentroid.x * planetRad, kTriTilePeriod)),
-		float(wrapMod(m_clipCentroid.y * planetRad, kTriTilePeriod)),
-		float(wrapMod(m_clipCentroid.z * planetRad, kTriTilePeriod)));
-	m_macroOffset = vector3f(
-		float(wrapMod(m_clipCentroid.x * planetRad, kMacroTilePeriod)),
-		float(wrapMod(m_clipCentroid.y * planetRad, kMacroTilePeriod)),
-		float(wrapMod(m_clipCentroid.z * planetRad, kMacroTilePeriod)));
+	UpdateTileOffsets();
 
 #if USE_SUB_CENTROID_CLIPPING
 	for (size_t i = 0; i < NUM_HORIZON_POINTS; i++) {
@@ -340,7 +326,8 @@ void GeoPatch::Render(Graphics::Renderer *renderer, const vector3d &campos, cons
 	RenderLabelDebug(campos, modelView);
 #endif // DEBUG_PATCHES
 
-	if (m_kids[0]) {
+	const int forcedMax = GeoSphere::GetForceMaxDepth();
+	if (m_kids[0] && (forcedMax < 0 || m_depth < forcedMax)) {
 		for (int i = 0; i < NUM_KIDS; i++)
 			m_kids[i]->Render(renderer, campos, modelView, frustum);
 	} else if (HasHeightData()) {
@@ -393,7 +380,8 @@ void GeoPatch::GatherRenderablePatches(std::vector<std::pair<double, GeoPatch *>
 	if (!IsPatchVisible(frustum, campos))
 		return;
 
-	if (m_kids[0]) {
+	const int forcedMax = GeoSphere::GetForceMaxDepth();
+	if (m_kids[0] && (forcedMax < 0 || m_depth < forcedMax)) {
 		for (int i = 0; i < NUM_KIDS; i++)
 			m_kids[i]->GatherRenderablePatches(visiblePatches, renderer, campos, frustum);
 	} else if (m_patchVBOData->m_heights) {
@@ -416,7 +404,7 @@ void GeoPatch::LODUpdate(const vector3d &campos, const Graphics::Frustum &frustu
 	double centroidDist = DBL_MAX;
 	if (m_depth > 0) {
 		centroidDist = (campos - m_clipCentroid).Length();		// distance from camera to centre of the patch
-		const bool tooFar = (centroidDist >= m_splitLength);	// check if the distance is greater than the rough length, which is how far it should be before it can split
+		const bool tooFar = (centroidDist >= m_splitLength * GeoSphere::GetLODBias());	// check if the distance is greater than the rough length, which is how far it should be before it can split
 		if (m_depth >= std::min(GEOPATCH_MAX_DEPTH, m_geosphere->GetMaxDepth()) || tooFar) {
 			canSplit = false; // we're too deep in the quadtree or too far away so cannot split
 		}
@@ -433,7 +421,7 @@ void GeoPatch::LODUpdate(const vector3d &campos, const Graphics::Frustum &frustu
 			m_hasJobRequest = true;
 
 			SQuadSplitRequest *ssrd = new SQuadSplitRequest(m_corners->m_v0, m_corners->m_v1, m_corners->m_v2, m_corners->m_v3, m_clipCentroid.Normalized(), m_depth,
-				m_geosphere->GetSystemBody()->GetPath(), m_PatchID, m_ctx->GetEdgeLen() - 2,
+				m_geosphere->GetSystemBody()->GetPath(), m_geosphere->GetInstanceId(), m_PatchID, m_ctx->GetEdgeLen() - 2,
 				m_ctx->GetFrac(), m_geosphere->GetTerrain());
 
 			// add to the GeoSphere to be processed at end of all LODUpdate requests
@@ -481,7 +469,7 @@ void GeoPatch::PreloadLODUpdate(const vector3d &preloadCampos, const vector3d &a
 	if (!m_kids[0]) {
 		m_hasJobRequest = true;
 		SQuadSplitRequest *ssrd = new SQuadSplitRequest(m_corners->m_v0, m_corners->m_v1, m_corners->m_v2, m_corners->m_v3, m_clipCentroid.Normalized(), m_depth,
-			m_geosphere->GetSystemBody()->GetPath(), m_PatchID, m_ctx->GetEdgeLen() - 2,
+			m_geosphere->GetSystemBody()->GetPath(), m_geosphere->GetInstanceId(), m_PatchID, m_ctx->GetEdgeLen() - 2,
 			m_ctx->GetFrac(), m_geosphere->GetTerrain());
 		m_geosphere->AddQuadSplitRequest(centroidDist, ssrd, this);
 		--budgetRemaining;
@@ -498,7 +486,7 @@ void GeoPatch::RequestSinglePatch()
 		assert(!m_hasJobRequest);
 		m_hasJobRequest = true;
 		SSingleSplitRequest *ssrd = new SSingleSplitRequest(m_corners->m_v0, m_corners->m_v1, m_corners->m_v2, m_corners->m_v3, m_clipCentroid.Normalized(), m_depth,
-			m_geosphere->GetSystemBody()->GetPath(), m_PatchID, m_ctx->GetEdgeLen() - 2, m_ctx->GetFrac(), m_geosphere->GetTerrain());
+			m_geosphere->GetSystemBody()->GetPath(), m_geosphere->GetInstanceId(), m_PatchID, m_ctx->GetEdgeLen() - 2, m_ctx->GetFrac(), m_geosphere->GetTerrain());
 		m_job = Pi::GetAsyncJobQueue()->Queue(new SinglePatchJob(ssrd));
 	}
 }
@@ -559,8 +547,28 @@ void GeoPatch::ReceiveHeightResult(const SSplitResultData &data)
 
 	const double height = (h0 + h1 + h2 + h3) * 0.25;
 	m_clipCentroid *= (1.0 + height);
+	UpdateTileOffsets();
 
 	SetNeedToUpdateVBOs();
+}
+
+void GeoPatch::UpdateTileOffsets()
+{
+	const double planetRad = double(float(m_geosphere->GetSystemBody()->GetRadius()));
+	constexpr double kTriTilePeriod = 4096.0;
+	constexpr double kMacroTilePeriod = 131072.0;
+	auto wrapMod = [](double v, double period) {
+		const double r = fmod(v, period);
+		return r < 0.0 ? r + period : r;
+	};
+	m_tileOffset = vector3f(
+		float(wrapMod(m_clipCentroid.x * planetRad, kTriTilePeriod)),
+		float(wrapMod(m_clipCentroid.y * planetRad, kTriTilePeriod)),
+		float(wrapMod(m_clipCentroid.z * planetRad, kTriTilePeriod)));
+	m_macroOffset = vector3f(
+		float(wrapMod(m_clipCentroid.x * planetRad, kMacroTilePeriod)),
+		float(wrapMod(m_clipCentroid.y * planetRad, kMacroTilePeriod)),
+		float(wrapMod(m_clipCentroid.z * planetRad, kMacroTilePeriod)));
 }
 
 void GeoPatch::ReceiveJobHandle(Job::Handle job)
