@@ -106,7 +106,7 @@ end
 --       this mechanism with a timewarp-invariant timer instead.
 --       See : https://github.com/pioneerspacesim/pioneer/pull/5932#discussion_r1800544550
 local SURFACE_SCAN_UPDATE_RATE = 0.25
-local ORBITAL_SCAN_UPDATE_RATE = 0.5
+local ORBITAL_SCAN_UPDATE_RATE = 0.25
 
 -- Square meters to square kilometers
 local SQUARE_KILOMETERS = 10^6
@@ -311,13 +311,20 @@ end
 local function getOrbitalScanDuration(body)
 	local sbody = body and body:GetSystemBody()
 	local r = sbody and sbody.radius or 6371000
-	-- Scaled duration based on radius: min 5s, max 45s
-	return math.min(45.0, 5.0 + 40.0 * math.sqrt(math.min(r, 70000000) / 70000000))
+	-- Scaled duration based on radius: min 4s, max 20s (stars & gas giants cap at 20s)
+	return math.min(20.0, 4.0 + 16.0 * math.sqrt(math.min(r, 70000000) / 70000000))
 end
 
 local function getScanMaxDistance(body, isOrbital)
-	local radius = body:GetSystemBody().radius
+	local sbody = body:GetSystemBody()
+	local radius = sbody.radius
 	if isOrbital then
+		if sbody.superType == "STAR" then
+			local LIGHT_SPEED = 299792458.0
+			local solMass = math.clamp((sbody.mass or 1.9885e30) / 1.9885e30, 0.1, 100.0)
+			local massMinDist = (10.0 * LIGHT_SPEED) * (solMass ^ 0.35)
+			return math.max(radius * 18.0, massMinDist)
+		end
 		return math.max(radius * 12.0, 24000000)
 	else
 		return math.max(radius * 4.0, 8000000)
@@ -1019,18 +1026,21 @@ function ScanManager:OnUpdateScan(scan)
 			end
 			self.withinParameters = true
 
-			if not scan.scanDuration then
+			if not scan.scanDuration or scan.scanDuration > 20.0 then
 				scan.scanDuration = getOrbitalScanDuration(body)
-				scan.elapsedTime = 0.0
+				scan.elapsedTime = scan.elapsedTime or 0.0
 			end
 
-			local dt = ORBITAL_SCAN_UPDATE_RATE
+			local now = Game.time
+			local dt = scan.lastUpdateTime and math.min(2.0, math.max(0.0, now - scan.lastUpdateTime)) or ORBITAL_SCAN_UPDATE_RATE
+			scan.lastUpdateTime = now
 			scan.elapsedTime = (scan.elapsedTime or 0.0) + dt
 			scan.coverage = math.min(scan.targetCoverage, scan.targetCoverage * (scan.elapsedTime / scan.scanDuration))
 
 			if scan.coverage >= scan.targetCoverage or scan.elapsedTime >= scan.scanDuration then
 				scan.coverage = scan.targetCoverage
 				scan.complete = true
+				scan.lastUpdateTime = nil
 				self.activeScan = nil
 				self.activeCallback = nil
 				self.withinParameters = false
@@ -1046,6 +1056,7 @@ function ScanManager:OnUpdateScan(scan)
 			end
 			return false
 		else
+			scan.lastUpdateTime = nil
 			if self.withinParameters then
 				Event.Queue("onScanRangeExit", self.ship, scan.id)
 			end
@@ -1139,7 +1150,7 @@ function ScanManager:GetRecommendedScanOrbitRadius(body, isOrbital)
 	local maxDist = getScanMaxDistance(body, isOrbital)
 	if isOrbital then
 		if sbody and sbody.superType == "STAR" then
-			return math.min(maxDist * 0.65, math.max(r * 3.5, 2500000))
+			return math.min(maxDist * 0.65, math.max(r * 4.5, maxDist * 0.45))
 		end
 		return math.min(maxDist * 0.65, math.max(r * 2.8, 1200000))
 	else

@@ -218,7 +218,7 @@ function scanDisplay:drawSystemSurvey()
 	local list = {}
 	for _, b in ipairs(bodies) do
 		local sb = b:GetSystemBody()
-		if sb and sb.superType ~= "STARPORT" then
+		if sb and sb.superType ~= "STARPORT" and sb.isDiscovered ~= false then
 			local dist = player and player:GetPositionRelTo(b):length() or 0
 			table.insert(list, { body = b, sbody = sb, dist = dist })
 		end

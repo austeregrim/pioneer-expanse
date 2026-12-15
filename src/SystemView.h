@@ -22,6 +22,9 @@
 #include <sigc++/signal.h>
 
 class GuiApplication;
+#include <unordered_map>
+
+class Body;
 class StarSystem;
 class SystemBody;
 class Orbit;
@@ -154,7 +157,9 @@ struct AtlasBodyLayout {
 	float radius;
 	bool isVertical;
 	bool isBinary;
+	bool isVirtualContainer;
 	vector2f offset;
+	vector2f visualHalf;
 	vector2f size;
 
 	std::vector<AtlasBodyLayout> children;
@@ -226,6 +231,7 @@ private:
 	SystemSelectionMode m_systemSelectionMode;
 	bool m_viewingCurrentSystem;
 	bool m_unexplored;
+	uint64_t m_lastDiscoveryVersion = 0;
 };
 
 /**
@@ -294,6 +300,7 @@ public:
 
 	RefCountedPtr<StarSystem> GetCurrentSystem();
 	void SetCurrentSystem(RefCountedPtr<StarSystem> system);
+	void RefreshDiscoveryLayout();
 
 	void AccelerateTime(float step);
 	bool IsRealTime() const { return m_realtime; }
@@ -310,7 +317,8 @@ public:
 
 	double ProjectedSize(double size, vector3d pos);
 	bool ProjectBodyOffset(const SystemBody *sbody, const vector3d &offset, bool rotating, vector3f &outScreenPos) const;
-	float AtlasViewPlanetGap(float planetRadius) { return std::max(planetRadius * 0.6, 1.33); }
+	Body *GetCachedAtlasRemoteBody(const SystemBody *sbody) const;
+	float AtlasViewPlanetGap(float planetRadius) { return std::max(planetRadius * 0.75f, 1.35f); }
 	float AtlasViewPixelPerUnit();
 
 	float GetZoom() const;
@@ -349,7 +357,7 @@ private:
 	void AddBodyTrack(const SystemBody *b, const vector3d &offset = vector3d());
 
 	void LayoutSystemBody(SystemBody *body, AtlasBodyLayout &layout);
-	void RenderAtlasBody(const AtlasBodyLayout &layout, vector3f pos, const matrix4x4f &cameraTrans);
+	void RenderAtlasBody(const AtlasBodyLayout &layout, vector3f pos, const matrix4x4f &cameraTrans, const matrix4x4f &atlasOrtho);
 
 	// Project a track to screenspace with the current renderer state and add it to the list of projected objects
 	void AddProjected(Projectable p, Projectable::types type, const vector3d &transformedPos, float screensize = 0.f);
@@ -413,8 +421,14 @@ private:
 	double m_timeStep;
 
 	std::unique_ptr<Graphics::Drawables::Disk> m_bodyIcon;
+	std::unique_ptr<Graphics::MeshObject> m_atlasQuad;
 	std::unique_ptr<Graphics::Material> m_bodyMat;
 	std::unique_ptr<Graphics::Material> m_atlasMat;
+	std::unique_ptr<Graphics::Material> m_atlasGridOrbMat;
+	std::unordered_map<const SystemBody *, std::unique_ptr<Body>> m_atlasRemoteBodies;
+	std::unordered_map<const SystemBody *, int> m_atlasRemoteWaitFrames;
+	double m_atlasAnimTime = 0.0;
+	int m_atlasRemoteCreatedThisFrame = 0;
 	std::unique_ptr<Graphics::Material> m_lineMat;
 	std::unique_ptr<Graphics::Material> m_gridMat;
 	std::unique_ptr<Graphics::Material> m_beltAnnulusMat;

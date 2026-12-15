@@ -2546,8 +2546,8 @@ static int l_pigui_get_player_relative_position(lua_State *l)
 	if (anchor->IsType(ObjectType::TERRAINBODY)) {
 		vector3d localPos = rotating ? offset : (anchor->GetOrient().Transpose() * offset);
 		vector3d dir = localPos.NormalizedSafe();
-		const double latDeg = RAD2DEG(std::asin(Clamp(dir.y, -1.0, 1.0)));
-		const double lonDeg = RAD2DEG(std::atan2(dir.z, dir.x));
+		const double latDeg = RAD2DEG(std::atan2(dir.y, std::hypot(dir.x, dir.z)));
+		const double lonDeg = RAD2DEG(std::atan2(dir.x, dir.z));
 		const double surfR = static_cast<const TerrainBody *>(anchor)->GetTerrainHeight(dir);
 		const double altM = localPos.Length() - surfR;
 		isSurface = (altM < std::max(50000.0, sbody->GetRadius() * 0.15));
@@ -2736,6 +2736,29 @@ bool PiGui::first_body_is_more_important_than(Body *body, Body *other)
  *   multiple - true if group consists of more than one body
  *   bodies - array of all <Body> objects in the group, sorted by importance
  */
+static bool IsBodyDiscoveredForHUD(const Body *body, bool isExplicitTarget)
+{
+	if (!body || isExplicitTarget)
+		return true;
+	const ObjectType t = body->GetType();
+	if (t == ObjectType::STAR)
+		return true;
+	const SystemBody *sb = body->GetSystemBody();
+	if (sb && sb->GetSuperType() == SystemBody::SUPERTYPE_STAR)
+		return true;
+	if (!Pi::game || !Pi::game->GetSpace() || !Pi::game->GetSpace()->GetStarSystem())
+		return true;
+	const StarSystem *sys = Pi::game->GetSpace()->GetStarSystem().Get();
+	if (!sys || !sys->GetUnexplored())
+		return true;
+	if (t == ObjectType::BELTCLUSTER)
+		return false;
+	if (body->IsType(ObjectType::TERRAINBODY) || t == ObjectType::SPACESTATION) {
+		return !sb || sys->IsBodyDiscovered(sb);
+	}
+	return true;
+}
+
 static int l_pigui_get_projected_bodies_grouped(lua_State *l)
 {
 	PROFILE_SCOPED()
@@ -2755,6 +2778,7 @@ static int l_pigui_get_projected_bodies_grouped(lua_State *l)
 		if (body == Pi::game->GetPlayer()) continue;
 		if (body->GetType() == ObjectType::PROJECTILE) continue;
 		const bool isExplicitTarget = (body == nav_target || body == combat_target || body == follow_target);
+		if (!IsBodyDiscoveredForHUD(body, isExplicitTarget)) continue;
 		bool checkTerrainOcclusion = false;
 		if (body->GetType() == ObjectType::SHIP) {
 			const Ship *otherShip = static_cast<const Ship *>(body);
@@ -2878,9 +2902,14 @@ static int l_pigui_get_projected_bodies(lua_State *l)
 	PROFILE_SCOPED()
 	PiGui::TSS_vector filtered;
 	filtered.reserve(Pi::game->GetSpace()->GetNumBodies());
+	const Body *nav_target = Pi::game->GetPlayer()->GetNavTarget();
+	const Body *combat_target = Pi::game->GetPlayer()->GetCombatTarget();
+	const Body *follow_target = Pi::game->GetPlayer()->GetFollowTarget();
 	for (Body *body : Pi::game->GetSpace()->GetBodies()) {
 		if (body == Pi::game->GetPlayer()) continue;
 		if (body->GetType() == ObjectType::PROJECTILE) continue;
+		const bool isExplicitTarget = (body == nav_target || body == combat_target || body == follow_target);
+		if (!IsBodyDiscoveredForHUD(body, isExplicitTarget)) continue;
 		if (body->GetType() == ObjectType::SHIP &&
 			!SupercruiseController::IsShipVisibleToPlayer(Pi::player, static_cast<const Ship *>(body)))
 			continue;
@@ -2916,10 +2945,15 @@ static int l_pigui_get_targets_nearby(lua_State *l)
 
 	std::vector<Body *> filtered;
 	filtered.reserve(nearby.size() + 16);
+	const Body *nav_target = Pi::player ? Pi::player->GetNavTarget() : nullptr;
+	const Body *combat_target = Pi::player ? Pi::player->GetCombatTarget() : nullptr;
+	const Body *follow_target = Pi::player ? Pi::player->GetFollowTarget() : nullptr;
 	for (Body *body : nearby) {
 		if (body == Pi::player) continue;
 		if (body->GetType() == ObjectType::PROJECTILE) continue;
 		if (body->GetType() == ObjectType::SHIP) continue;
+		const bool isExplicitTarget = (body == nav_target || body == combat_target || body == follow_target);
+		if (!IsBodyDiscoveredForHUD(body, isExplicitTarget)) continue;
 		if (body->GetPositionRelTo(Pi::player).Length() > range_max) continue;
 		filtered.push_back(body);
 	}

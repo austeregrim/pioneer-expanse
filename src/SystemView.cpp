@@ -2,6 +2,7 @@
 // Licensed under the terms of the GPL v3. See licenses/GPL-3.txt
 
 #include "SystemView.h"
+#include "BaseSphere.h"
 #include "BeltClusterBody.h"
 #include "GameConfig.h"
 
@@ -11,9 +12,12 @@
 #include "HyperspaceCloud.h"
 #include "Input.h"
 #include "Pi.h"
+#include "Planet.h"
 #include "Player.h"
 #include "SectorView.h"
 #include "Space.h"
+#include "Star.h"
+#include "TerrainBody.h"
 #include "gameconsts.h"
 #include "ship/SupercruiseController.h"
 #include "graphics/VertexBuffer.h"
@@ -32,6 +36,7 @@
 #include "graphics/RenderState.h"
 #include "graphics/TextureBuilder.h"
 #include "graphics/Types.h"
+#include "planet/PlanetGlobeRenderer.h"
 
 #include "imgui/imgui.h"
 #include "profiler/Profiler.h"
@@ -284,6 +289,12 @@ void SystemView::Update()
 		m_map->SetCurrentSystem(system);
 	}
 
+	const uint64_t discVer = m_game->GetGalaxy() ? m_game->GetGalaxy()->GetBodyDiscoveryVersion() : 0;
+	if (discVer != m_lastDiscoveryVersion) {
+		m_lastDiscoveryVersion = discVer;
+		m_map->RefreshDiscoveryLayout();
+	}
+
 	m_map->Update(ft);
 	m_map->HandleInput(ft);
 
@@ -341,8 +352,10 @@ void SystemView::Update()
 			AddCloudTracks(time);
 		}
 
-		// draw asteroid belt clusters
-		AddBeltClusterTracks(time);
+		// draw asteroid belt clusters (only if system is explored)
+		if (system && !system->GetUnexplored()) {
+			AddBeltClusterTracks(time);
+		}
 
 		// draw player and planner
 		vector3d ppos(0.0);
@@ -453,6 +466,8 @@ SystemMapViewport::SystemMapViewport(GuiApplication *app) :
 
 SystemMapViewport::~SystemMapViewport()
 {
+	m_atlasRemoteBodies.clear();
+	m_atlasRemoteWaitFrames.clear();
 }
 
 void SystemMapViewport::AccelerateTime(float step)
@@ -464,6 +479,14 @@ void SystemMapViewport::AccelerateTime(float step)
 void SystemMapViewport::SetRealTime()
 {
 	m_realtime = true;
+}
+
+Body *SystemMapViewport::GetCachedAtlasRemoteBody(const SystemBody *sbody) const
+{
+	if (!sbody)
+		return nullptr;
+	auto it = m_atlasRemoteBodies.find(sbody);
+	return (it != m_atlasRemoteBodies.end()) ? it->second.get() : nullptr;
 }
 
 void SystemMapViewport::ResetViewpoint()
@@ -517,6 +540,8 @@ void SystemMapViewport::SetCurrentSystem(RefCountedPtr<StarSystem> system)
 	ClearSelectedObject();
 
 	m_system = system;
+	m_atlasRemoteBodies.clear();
+	m_atlasRemoteWaitFrames.clear();
 
 	if (m_system) {
 		SystemBody *body = m_system->GetRootBody().Get();
@@ -526,6 +551,20 @@ void SystemMapViewport::SetCurrentSystem(RefCountedPtr<StarSystem> system)
 	}
 
 	ResetViewpoint();
+}
+
+void SystemMapViewport::RefreshDiscoveryLayout()
+{
+	if (!m_system || !m_system->GetRootBody())
+		return;
+	const bool wasEmpty = (m_atlasLayout.body == nullptr || (m_atlasLayout.isVirtualContainer && m_atlasLayout.children.empty()));
+	SystemBody *body = m_system->GetRootBody().Get();
+	m_atlasLayout = {};
+	m_atlasLayout.isVertical = body->GetType() == SystemBody::TYPE_GRAVPOINT;
+	LayoutSystemBody(body, m_atlasLayout);
+	if (wasEmpty) {
+		ResetViewpoint();
+	}
 }
 
 void SystemMapViewport::RenderOrbit(const Projectable &p, const ProjectedOrbit *orbitData, const vector3d &offset)
@@ -619,30 +658,35 @@ void SystemMapViewport::AddBodyTrack(const SystemBody *b, const vector3d &offset
 	if (b->GetType() == SystemBody::TYPE_STARPORT_SURFACE)
 		return;
 
-	if (b->GetType() != SystemBody::TYPE_GRAVPOINT || m_showGravpoints)
+	const bool discovered = !m_system || m_system->IsBodyDiscovered(b);
+	const bool hasDescendant = !m_system || m_system->HasDiscoveredDescendant(b);
+	if (!hasDescendant)
+		return;
+
+	if ((b->GetType() != SystemBody::TYPE_GRAVPOINT && discovered) || (b->GetType() == SystemBody::TYPE_GRAVPOINT && m_showGravpoints))
 		AddObjectTrack({ Projectable::OBJECT, Projectable::SYSTEMBODY, b, offset });
 
-	// perfect-knowledge abstraction: track all child bodies
+	// Recurse child bodies (emitting tracks/orbits only for discovered bodies)
 	if (b->HasChildren()) {
 		for (const SystemBody *kid : b->GetChildren()) {
 			if (kid->GetType() == SystemBody::TYPE_STARPORT_SURFACE) {
-				// we need the distance to the center of the planet
-				double radius = GetStarportHeightAboveTerrain ? GetStarportHeightAboveTerrain(kid) : b->GetRadius();
-
-				AddObjectTrack({ Projectable::OBJECT, Projectable::SYSTEMBODY, kid,
-					offset + position_of_surface_starport_relative_to_parent(kid, m_time, radius) });
+				if (!m_system || m_system->IsBodyDiscovered(kid)) {
+					double radius = GetStarportHeightAboveTerrain ? GetStarportHeightAboveTerrain(kid) : b->GetRadius();
+					AddObjectTrack({ Projectable::OBJECT, Projectable::SYSTEMBODY, kid,
+						offset + position_of_surface_starport_relative_to_parent(kid, m_time, radius) });
+				}
 				continue;
 			}
 
-			if (!is_zero_general(kid->GetOrbit().GetSemiMajorAxis())) {
-				// Add the body's orbit
-				Projectable p(Projectable::ORBIT, Projectable::SYSTEMBODY, kid);
-				p.worldpos = offset;
-				AddOrbitTrack(p, &kid->GetOrbit(), svColor[SYSTEMBODY_ORBIT], 0.0);
-			}
+			if (!m_system || m_system->HasDiscoveredDescendant(kid)) {
+				if ((!m_system || m_system->IsBodyDiscovered(kid)) && !is_zero_general(kid->GetOrbit().GetSemiMajorAxis())) {
+					Projectable p(Projectable::ORBIT, Projectable::SYSTEMBODY, kid);
+					p.worldpos = offset;
+					AddOrbitTrack(p, &kid->GetOrbit(), svColor[SYSTEMBODY_ORBIT], 0.0);
+				}
 
-			// not using current time yet
-			AddBodyTrack(kid, offset + kid->GetOrbit().OrbitalPosAtTime(m_time));
+				AddBodyTrack(kid, offset + kid->GetOrbit().OrbitalPosAtTime(m_time));
+			}
 		}
 	}
 }
@@ -884,6 +928,27 @@ void SystemMapViewport::Draw3D()
 		m_atlasMat->SetTexture(Graphics::Renderer::GetName("texture0"), TextureBuilder::GetWhiteTexture(m_renderer));
 	}
 
+	if (!m_atlasQuad) {
+		Graphics::VertexArray quadVerts(Graphics::ATTRIB_POSITION | Graphics::ATTRIB_UV0);
+		quadVerts.Add(vector3f(-1.0f, -1.0f, 0.0f), vector2f(0.0f, 0.0f));
+		quadVerts.Add(vector3f(1.0f, -1.0f, 0.0f), vector2f(1.0f, 0.0f));
+		quadVerts.Add(vector3f(1.0f, 1.0f, 0.0f), vector2f(1.0f, 1.0f));
+		quadVerts.Add(vector3f(-1.0f, -1.0f, 0.0f), vector2f(0.0f, 0.0f));
+		quadVerts.Add(vector3f(1.0f, 1.0f, 0.0f), vector2f(1.0f, 1.0f));
+		quadVerts.Add(vector3f(-1.0f, 1.0f, 0.0f), vector2f(0.0f, 1.0f));
+		m_atlasQuad.reset(m_renderer->CreateMeshObjectFromArray(&quadVerts));
+	}
+
+	if (!m_atlasGridOrbMat && m_atlasQuad) {
+		Graphics::MaterialDescriptor desc;
+		Graphics::RenderStateDesc rsd;
+		rsd.blendMode = Graphics::BLEND_ALPHA;
+		rsd.depthTest = false;
+		rsd.depthWrite = false;
+		rsd.cullMode = Graphics::CULL_NONE;
+		m_atlasGridOrbMat.reset(m_renderer->CreateMaterial("atlas_grid_orb", desc, rsd, m_atlasQuad->GetFormat()));
+	}
+
 	if (!m_beltAnnulusMat) {
 		Graphics::MaterialDescriptor desc;
 		Graphics::RenderStateDesc rsd;
@@ -1022,7 +1087,8 @@ void SystemMapViewport::DrawOrreryView()
 
 	m_renderer->SetTransform(m_cameraSpace);
 
-	RenderAsteroidBelts();
+	if (!m_system->GetUnexplored())
+		RenderAsteroidBelts();
 
 	if (m_gridDrawing != GridDrawing::OFF) {
 		// calculate lines for this system:
@@ -1033,20 +1099,16 @@ void SystemMapViewport::DrawOrreryView()
 static constexpr double SCALE_EXPONENT = 1.0 / 1.9;
 static constexpr double STAR_SCALE_EXPONENT = 1.0 / 3.8;
 
-// Return a unit-scale relative size for a body; this is not a 'real' size, but one that preserves relative scale
+// Return a logarithmic visual radius for every non-gravpoint body in Hierarchical Tree View
 double get_body_radius(SystemBody *b)
 {
-	if (b->GetType() == SystemBody::TYPE_GRAVPOINT)
+	if (!b || b->GetType() == SystemBody::TYPE_GRAVPOINT)
 		return 0.0;
-
-	double x = b->GetRadius() / EARTH_RADIUS;
-	if (b->GetSuperType() == SystemBody::SUPERTYPE_STAR)
-		// Stars are bigger at smaller sizes, but grow much slower.
-		// A star has the same perceptual size as a planet at roughly 32 earth radiuses
-		return pow(x, STAR_SCALE_EXPONENT) * 2.5;
-	else
-		// small objects have a min. radius of 0.25, earth has radius of 1, larger objects grow logarithmically
-		return pow(x, SCALE_EXPONENT) + std::max(0.25 * (1.0 - pow(x, 4.0)), 0.0);
+	if (b->GetSuperType() == SystemBody::SUPERTYPE_STARPORT)
+		return 0.62;
+	const double rKm = std::max(b->GetRadius() / 1000.0, 100.0);
+	const double logR = std::log10(rKm);
+	return Clamp(0.45 + (logR - 2.0) * 0.36, 0.45, 2.35);
 }
 
 // LayoutSystemBody accumulates the size of all children bodies into the passed
@@ -1055,17 +1117,25 @@ double get_body_radius(SystemBody *b)
 // The offset and isVertical layout fields are reserved for the caller to set.
 void SystemMapViewport::LayoutSystemBody(SystemBody *body, AtlasBodyLayout &layout)
 {
+	const bool isGrav = (body->GetType() == SystemBody::TYPE_GRAVPOINT);
+	const bool isDisc = !m_system || m_system->IsBodyDiscovered(body);
+
 	layout.body = body;
-	layout.radius = get_body_radius(body);
-	layout.size = vector2f(layout.radius);
+	layout.isBinary = isGrav;
+	layout.isVirtualContainer = isGrav || !isDisc;
+	layout.radius = layout.isVirtualContainer ? 0.0f : float(get_body_radius(body));
+	float visualHalfX = layout.radius;
+	float visualHalfY = layout.radius;
+	if (!layout.isVirtualContainer && body->HasRings()) {
+		const float ringOuter = Clamp(float(body->GetRings().maxRadius.ToDouble()), 1.15f, 2.85f);
+		visualHalfX = std::max(visualHalfX, layout.radius * ringOuter * 1.06f);
+		visualHalfY = std::max(visualHalfY, layout.radius * (1.0f + (ringOuter - 1.0f) * 0.45f));
+	}
+	layout.visualHalf = vector2f(visualHalfX, visualHalfY);
+	layout.size = layout.visualHalf;
 
 	const int orient = layout.isVertical ? 1 : 0;
 	const int crossdir = layout.isVertical ? 0 : 1;
-
-	if (body->GetType() == SystemBody::TYPE_GRAVPOINT) {
-		layout.isBinary = true;
-		// layout.offset[crossdir] += 10.0f; // gravpoint debugging
-	}
 
 	if (!body->GetNumChildren())
 		return;
@@ -1073,6 +1143,8 @@ void SystemMapViewport::LayoutSystemBody(SystemBody *body, AtlasBodyLayout &layo
 	float maxRadius = layout.radius;
 	for (auto *child : body->GetChildren()) {
 		if (child->GetType() == SystemBody::TYPE_STARPORT_SURFACE)
+			continue;
+		if (m_system && !m_system->HasDiscoveredDescendant(child))
 			continue;
 
 		AtlasBodyLayout child_layout{};
@@ -1086,10 +1158,10 @@ void SystemMapViewport::LayoutSystemBody(SystemBody *body, AtlasBodyLayout &layo
 		LayoutSystemBody(child, child_layout);
 
 		// layout.size measures to the edge of the last encountered body
-		// so we add the radius of the current child body plus a gap
+		// so we add the visual half-extent of the current child body plus a gap
 		float offset = layout.size[orient];
 		if (offset > 0)
-			offset += child_layout.radius + AtlasViewPlanetGap(child_layout.radius);
+			offset += child_layout.visualHalf[orient] + AtlasViewPlanetGap(child_layout.radius);
 		child_layout.offset[orient] = offset;
 
 		layout.size[orient] = offset + child_layout.size[orient];
@@ -1099,46 +1171,114 @@ void SystemMapViewport::LayoutSystemBody(SystemBody *body, AtlasBodyLayout &layo
 		layout.children.push_back(child_layout);
 	}
 
-	if (layout.isBinary) {
-		// if we're a gravpoint, set the "radius" from the maximum radius of our direct children
-		// (used to determine how much back-fill space is reserved to avoid overlap)
+	if (layout.isVirtualContainer) {
 		layout.radius = maxRadius;
+		layout.visualHalf = vector2f(maxRadius);
 	}
 }
 
-void SystemMapViewport::RenderAtlasBody(const AtlasBodyLayout &layout, vector3f pos, const matrix4x4f &cameraTrans)
+void SystemMapViewport::RenderAtlasBody(const AtlasBodyLayout &layout, vector3f pos, const matrix4x4f &cameraTrans, const matrix4x4f &atlasOrtho)
 {
 	pos += vector3f(layout.offset.x, -layout.offset.y, 0.f);
 
-	if (layout.body->GetType() != SystemBody::TYPE_GRAVPOINT) {
+	if (!layout.isVirtualContainer && layout.body) {
+		const float halfW = std::max(0.001f, m_atlasViewW * m_atlasZoom * 0.5f);
+		const float halfH = std::max(0.001f, m_atlasViewH * m_atlasZoom * 0.5f);
+		const vector2f ndcCenter(
+			(pos.x + m_atlasPos.x) / halfW,
+			(pos.y - m_atlasPos.y) / halfH);
+		const float pixPerUnit = AtlasViewPixelPerUnit();
+		const float rPx = layout.radius * pixPerUnit;
+
+		// Ensure projection/transform are set to Atlas ortho space before AddProjected
+		m_renderer->SetProjection(atlasOrtho);
 		matrix4x4f bodyTrans = matrix4x4f::Identity;
 		bodyTrans.Translate(pos);
 		bodyTrans.Scale(layout.radius);
 		m_renderer->SetTransform(cameraTrans * bodyTrans);
+		AddProjected({ Projectable::OBJECT, Projectable::SYSTEMBODY, layout.body }, Projectable::OBJECT, vector3d(), rPx);
 
-		// Drawables::GetAxes3DDrawable(m_renderer)->Draw(m_renderer);
-		Graphics::Texture *bodyTex = TextureBuilder::Model(layout.body->GetIcon()).GetOrCreateTexture(m_renderer, "bodyicons");
-		m_atlasMat->SetTexture(Graphics::Renderer::GetName("texture0"), bodyTex);
-		m_bodyIcon->Draw(m_renderer, m_atlasMat.get());
+		const bool onScreen = (std::abs(ndcCenter.x) <= 1.35f && std::abs(ndcCenter.y) <= 1.35f && rPx >= 2.0f);
+		if (onScreen && layout.body->GetSuperType() == SystemBody::SUPERTYPE_STARPORT) {
+			AtlasBody3DParams params;
+			params.ndcCenter = ndcCenter;
+			params.pixelRadius = rPx;
+			params.simTime = m_atlasAnimTime;
+			PlanetGlobeRenderer::RenderAtlasStationLive3D(m_renderer, m_system.Get(), layout.body, params);
+		} else if (onScreen && layout.body->GetSuperType() != SystemBody::SUPERTYPE_STARPORT) {
+			const bool hasOrbitalVisual = !m_system || m_system->HasBodyOrbitalVisual(layout.body);
+			bool drewLive3D = false;
 
-		float pixPerUnit = AtlasViewPixelPerUnit();
-		AddProjected({ Projectable::OBJECT, Projectable::SYSTEMBODY, layout.body }, Projectable::OBJECT, vector3d(), layout.radius * pixPerUnit);
+			if (hasOrbitalVisual) {
+				Body *renderBody = nullptr;
+				bool isRemote = false;
+
+				if (Pi::game && Pi::game->GetSpace() && Pi::game->GetSpace()->GetStarSystem() &&
+					m_system && Pi::game->GetSpace()->GetStarSystem()->GetPath().IsSameSystem(m_system->GetPath())) {
+					renderBody = Pi::game->GetSpace()->FindBodyForPath(&layout.body->GetPath());
+				}
+
+				if (!renderBody) {
+					isRemote = true;
+					auto it = m_atlasRemoteBodies.find(layout.body);
+					if (it != m_atlasRemoteBodies.end()) {
+						renderBody = it->second.get();
+					} else if (m_atlasRemoteCreatedThisFrame < 2) {
+						++m_atlasRemoteCreatedThisFrame;
+						Body *created = (layout.body->GetSuperType() == SystemBody::SUPERTYPE_STAR)
+							? static_cast<Body *>(new Star(layout.body))
+							: static_cast<Body *>(new Planet(layout.body));
+						created->SetLabel(layout.body->GetName());
+						m_atlasRemoteBodies.emplace(layout.body, std::unique_ptr<Body>(created));
+						m_atlasRemoteWaitFrames[layout.body] = 0;
+						renderBody = created;
+					}
+				}
+
+				if (renderBody) {
+					TerrainBody *tb = renderBody->IsType(ObjectType::TERRAINBODY) ? static_cast<TerrainBody *>(renderBody) : nullptr;
+					if (tb && tb->GetBaseSphere()) {
+						tb->GetBaseSphere()->EnsureInitialized();
+						if (isRemote || (Pi::game && Pi::game->IsPaused())) {
+							tb->GetBaseSphere()->Update();
+						}
+					}
+					int &waitFrames = m_atlasRemoteWaitFrames[layout.body];
+					++waitFrames;
+					const bool ready = !tb || tb->IsBaseSphereReady() || (waitFrames >= 90 && tb->HasBaseSphereFallback());
+					if (ready) {
+						AtlasBody3DParams params;
+						params.ndcCenter = ndcCenter;
+						params.pixelRadius = rPx;
+						params.simTime = m_time;
+						drewLive3D = PlanetGlobeRenderer::RenderAtlasBodyLive3D(m_renderer, m_system.Get(), renderBody, layout.body, params);
+					}
+				}
+			}
+
+			if (!drewLive3D && m_atlasQuad && m_atlasGridOrbMat) {
+				m_renderer->SetProjection(atlasOrtho);
+				matrix4x4f orbTrans = matrix4x4f::Identity;
+				orbTrans.Translate(pos);
+				orbTrans.Scale(layout.radius * 1.19f);
+				m_renderer->SetTransform(cameraTrans * orbTrans);
+
+				m_atlasGridOrbMat->SetPushConstant("orbColor"_hash, vector3f(0.32f, 0.78f, 0.96f), 1.0f);
+				m_atlasGridOrbMat->SetPushConstant("orbParams"_hash, vector3f(float(m_atlasAnimTime), 0.0f, 0.0f), 0.0f);
+				m_renderer->DrawMesh(m_atlasQuad.get(), m_atlasGridOrbMat.get());
+			}
+		}
 	}
-	/* else { // gravpoint debugging
-		matrix4x4f bodyTrans = matrix4x4f::Identity;
-		bodyTrans.Translate(pos - vector3f(layout.offset.x, -layout.offset.y, 0.f));
-		m_renderer->SetTransform(cameraTrans * bodyTrans);
-
-		Drawables::GetAxes3DDrawable(m_renderer)->Draw(m_renderer);
-	} */
 
 	for (const auto &child : layout.children) {
-		RenderAtlasBody(child, pos, cameraTrans);
+		RenderAtlasBody(child, pos, cameraTrans, atlasOrtho);
 	}
 }
 
 void SystemMapViewport::DrawAtlasView()
 {
+	m_atlasRemoteCreatedThisFrame = 0;
+
 	// Set up the perspective projection for the background stars
 	m_renderer->SetPerspectiveProjection(CAMERA_FOV, float(m_viewportSize.w) / m_viewportSize.h, 1.f, 1500.f);
 
@@ -1162,7 +1302,8 @@ void SystemMapViewport::DrawAtlasView()
 	m_renderer->ClearDepthBuffer();
 
 	// Pick an orthographic projection scale that has the same apparent size as a perspective projection at 30m.
-	m_renderer->SetProjection(matrix4x4f::OrthoMatrix(m_atlasViewW * m_atlasZoom, m_atlasViewH * m_atlasZoom, 1.0, 1000.0));
+	const matrix4x4f atlasOrtho = matrix4x4f::OrthoMatrix(m_atlasViewW * m_atlasZoom, m_atlasViewH * m_atlasZoom, 1.0, 1000.0);
+	m_renderer->SetProjection(atlasOrtho);
 
 	matrix4x4f cameraTrans = matrix4x4f::Identity;
 	cameraTrans.Translate(vector3f(m_atlasPos.x, -m_atlasPos.y, -10.0));
@@ -1174,12 +1315,12 @@ void SystemMapViewport::DrawAtlasView()
 	m_renderer->SetTransform(cameraTrans * gridTransform);
 	DrawGrid(64.0);
 
-	// Don't draw bodies in unexplored systems
-	if (m_system->GetUnexplored())
+	// Don't draw bodies when no bodies have been discovered in this system
+	if (!m_system->HasAnyDiscoveredBody())
 		return;
 
 	// Draw the system atlas layout, offsetting the position to ensure it's roughly centered on the grid
-	RenderAtlasBody(m_atlasLayout, vector3f{ -m_atlasPosDefault.x, m_atlasPosDefault.y, 0.0f }, cameraTrans);
+	RenderAtlasBody(m_atlasLayout, vector3f{ -m_atlasPosDefault.x, m_atlasPosDefault.y, 0.0f }, cameraTrans, atlasOrtho);
 }
 
 void SystemMapViewport::ReleaseMouseCapture()
@@ -1362,10 +1503,11 @@ void SystemMapViewport::Update(float ft)
 	} else {
 		m_time += m_timeStep * ft;
 	}
+	m_atlasAnimTime += double(ft);
 
 	if (m_displayMode == SystemView::Mode::Orrery) {
-		if (m_system && !m_system->GetUnexplored() && m_system->GetRootBody()) {
-			// all systembodies draws here
+		if (m_system && m_system->HasAnyDiscoveredBody() && m_system->GetRootBody()) {
+			// all discovered systembodies draw here
 			AddBodyTrack(m_system->GetRootBody().Get(), vector3d::Zero);
 		}
 	}

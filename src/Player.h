@@ -58,6 +58,7 @@ public:
 	void OnCockpitActivated();
 
 	virtual void StaticUpdate(const float timeStep) override;
+	void UpdateProximityBodyDiscovery(bool isInitialArrival = false);
 	virtual vector3d GetManeuverVelocity() const;
 	virtual int GetManeuverTime() const;
 
@@ -88,6 +89,7 @@ private:
 	float m_takeoffDuration;
 	bool m_takeoffFromStation;
 	bool m_hyperspaceJumpSoundPlayed = false;
+	float m_proximityDiscoveryTimer = 0.0f;
 	MaterialsInventory m_materials;
 	double m_fsdJumpBoost = 1.0;
 };

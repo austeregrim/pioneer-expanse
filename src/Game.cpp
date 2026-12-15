@@ -23,6 +23,7 @@
 #include "ObjectViewerView.h"
 #endif
 #include "Pi.h"
+#include "PlanetSurfaceView.h"
 #include "Player.h"
 #include "SaveGameManager.h"
 #include "SectorView.h"
@@ -113,6 +114,8 @@ Game::Game(const SystemPath &path, const double startDateTime, const char *shipT
 		m_player->SetPosition(pos);
 		m_player->SetVelocity(randomOrthoDirection * orbitalVelocity);
 	}
+
+	m_player->UpdateProximityBodyDiscovery(true);
 
 	// Record when we started playing this save so we can determine how long it's been played this session
 	m_sessionStartTimestamp = std::chrono::steady_clock::now().time_since_epoch().count();
@@ -753,6 +756,7 @@ void Game::SwitchToNormalSpace()
 	}
 	m_hyperspaceClouds.clear();
 
+	m_player->UpdateProximityBodyDiscovery(true);
 	LuaEvent::Queue("onEnterSystem", m_player.get());
 
 	m_space->GetBackground()->SetDrawFlags(Background::Container::DRAW_SKYBOX | Background::Container::DRAW_STARS);
@@ -821,6 +825,7 @@ void Game::SwitchToInterstellarVoid()
 	cloud->SetPosition(vector3d::Zero);
 	m_space->AddBody(cloud);
 
+	m_player->UpdateProximityBodyDiscovery(true);
 	LuaEvent::Queue("onEnterSystem", m_player.get());
 
 	m_space->GetBackground()->SetDrawFlags(Background::Container::DRAW_SKYBOX | Background::Container::DRAW_STARS);
@@ -1263,7 +1268,8 @@ Game::Views::Views() :
 	m_worldView(nullptr),
 	m_deathView(nullptr),
 	m_spaceStationView(nullptr),
-	m_infoView(nullptr)
+	m_infoView(nullptr),
+	m_planetSurfaceView(nullptr)
 {
 }
 
@@ -1276,6 +1282,7 @@ void Game::Views::SetRenderer(Graphics::Renderer *r)
 	m_spaceStationView->SetRenderer(r);
 	m_worldView->SetRenderer(r);
 	m_deathView->SetRenderer(r);
+	m_planetSurfaceView->SetRenderer(r);
 
 #if WITH_OBJECTVIEWER
 	m_objectViewerView->SetRenderer(r);
@@ -1290,6 +1297,7 @@ void Game::Views::Init(Game *game)
 	m_spaceStationView = new View("StationView");
 	m_infoView = new View("InfoView");
 	m_deathView = new DeathView(game);
+	m_planetSurfaceView = new PlanetSurfaceView(game);
 
 #if WITH_OBJECTVIEWER
 	m_objectViewerView = new ObjectViewerView();
@@ -1307,6 +1315,7 @@ void Game::Views::LoadFromJson(const Json &jsonObj, Game *game)
 	m_spaceStationView = new View("StationView");
 	m_infoView = new View("InfoView");
 	m_deathView = new DeathView(game);
+	m_planetSurfaceView = new PlanetSurfaceView(game);
 
 #if WITH_OBJECTVIEWER
 	m_objectViewerView = new ObjectViewerView();
@@ -1321,6 +1330,7 @@ Game::Views::~Views()
 	if (m_objectViewerView) delete m_objectViewerView;
 #endif
 
+	if (m_planetSurfaceView) delete m_planetSurfaceView;
 	if (m_deathView) delete m_deathView;
 	if (m_infoView) delete m_infoView;
 	if (m_spaceStationView) delete m_spaceStationView;

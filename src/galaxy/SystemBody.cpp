@@ -164,7 +164,7 @@ void SystemBodyData::LoadFromJson(const Json &obj)
 	m_heightMapFilename = obj.value<std::string>("heightMapFilename", "");
 	m_heightMapFractal = obj.value<uint32_t>("heightMapFractal", 0);
 
-	m_heightMapFractal = std::min(m_heightMapFractal, uint32_t(1));
+	m_heightMapFractal = std::min(m_heightMapFractal, uint32_t(3));
 }
 
 double GetPlanckBrightness(const double wavelength_nm, const int temperature)

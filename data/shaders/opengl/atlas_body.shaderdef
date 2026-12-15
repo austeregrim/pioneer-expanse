@@ -1,0 +1,13 @@
+## Copyright © 2008-2026 Pioneer Developers. See AUTHORS.txt for details
+## Licensed under the terms of the GPL v3. See licenses/GPL-3.txt
+
+# Procedural planet/star thumbnail composite shader for Hierarchical Tree View
+
+Shader atlas_body
+
+Texture sampler2D texture0 name=texture0
+PushConstant vec4 atlasParams
+Buffer DrawData binding=1
+
+Vertex "atlas_body.vert"
+Fragment "atlas_body.frag"

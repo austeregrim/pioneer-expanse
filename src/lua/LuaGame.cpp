@@ -17,6 +17,7 @@
 #include "LuaUtils.h"
 #include "ObjectViewerView.h"
 #include "Pi.h"
+#include "PlanetSurfaceView.h"
 #include "Player.h"
 #include "SaveGameManager.h"
 #include "SectorMap.h"
@@ -1270,6 +1271,289 @@ static int l_game_get_sector_paths(lua_State *l)
 	return 1;
 }
 
+static void PushSurfaceSampleToLua(lua_State *l, const PlanetSurfaceView::SurfaceSample &s)
+{
+	if (!s.valid) {
+		lua_pushnil(l);
+		return;
+	}
+	lua_createtable(l, 0, 12);
+	lua_pushboolean(l, true);
+	lua_setfield(l, -2, "valid");
+	lua_pushnumber(l, s.latDeg);
+	lua_setfield(l, -2, "lat");
+	lua_pushnumber(l, s.lonDeg);
+	lua_setfield(l, -2, "lon");
+	lua_pushnumber(l, s.elevationM);
+	lua_setfield(l, -2, "elevationM");
+	lua_pushnumber(l, s.slopeDeg);
+	lua_setfield(l, -2, "slopeDeg");
+	lua_pushnumber(l, s.pressureAtm);
+	lua_setfield(l, -2, "pressureAtm");
+	lua_pushnumber(l, s.tempK);
+	lua_setfield(l, -2, "tempK");
+	lua_pushboolean(l, s.isDaylight);
+	lua_setfield(l, -2, "isDaylight");
+	LuaPush(l, s.biome);
+	lua_setfield(l, -2, "biome");
+	lua_pushnumber(l, s.screenPos.x);
+	lua_setfield(l, -2, "screenX");
+	lua_pushnumber(l, s.screenPos.y);
+	lua_setfield(l, -2, "screenY");
+
+	lua_createtable(l, 0, 3);
+	lua_pushnumber(l, s.localOffsetM.x);
+	lua_setfield(l, -2, "x");
+	lua_pushnumber(l, s.localOffsetM.y);
+	lua_setfield(l, -2, "y");
+	lua_pushnumber(l, s.localOffsetM.z);
+	lua_setfield(l, -2, "z");
+	lua_setfield(l, -2, "offset");
+}
+
+static int l_game_open_planet_surface_view(lua_State *l)
+{
+	if (!Pi::game || !Pi::game->GetPlanetSurfaceView())
+		return 0;
+
+	SystemBody *sbody = LuaObject<SystemBody>::GetFromLua(1);
+	if (!sbody) {
+		Body *b = LuaObject<Body>::GetFromLua(1);
+		if (b)
+			sbody = const_cast<SystemBody *>(b->GetSystemBody());
+	}
+	if (!sbody)
+		return 0;
+
+	const SystemBody::BodySuperType st = sbody->GetSuperType();
+	if (st != SystemBody::SUPERTYPE_ROCKY_PLANET && st != SystemBody::SUPERTYPE_GAS_GIANT)
+		return 0;
+
+	RefCountedPtr<StarSystem> sys(sbody->GetStarSystem());
+	if (!sys)
+		return 0;
+
+	PlanetSurfaceView *psv = Pi::game->GetPlanetSurfaceView();
+	psv->OpenForBody(sys, sbody, Pi::GetView());
+	Pi::SetView(psv);
+	return 0;
+}
+
+static int l_game_close_planet_surface_view(lua_State *l)
+{
+	if (Pi::game && Pi::game->GetPlanetSurfaceView())
+		Pi::game->GetPlanetSurfaceView()->ReturnToPreviousView();
+	return 0;
+}
+
+static int l_game_get_planet_surface_view_state(lua_State *l)
+{
+	PlanetSurfaceView *psv = Pi::game ? Pi::game->GetPlanetSurfaceView() : nullptr;
+	if (!psv || !psv->GetSystemBody() || !psv->GetSystem()) {
+		lua_pushnil(l);
+		return 1;
+	}
+
+	lua_createtable(l, 0, 14);
+	LuaObject<StarSystem>::PushToLua(psv->GetSystem().Get());
+	lua_setfield(l, -2, "system");
+	LuaObject<SystemBody>::PushToLua(psv->GetSystemBody());
+	lua_setfield(l, -2, "sbody");
+	lua_pushboolean(l, psv->IsFullSurfaceUnlocked());
+	lua_setfield(l, -2, "unlocked");
+	lua_pushboolean(l, psv->GetSystem()->HasBodyOrbitalVisual(psv->GetSystemBody()));
+	lua_setfield(l, -2, "hasOrbitalScan");
+	lua_pushboolean(l, psv->GetSystem()->HasBodySurfaceGlobe(psv->GetSystemBody()));
+	lua_setfield(l, -2, "hasSurfaceScan");
+	lua_pushboolean(l, psv->GetSystem()->IsKnownAtStart());
+	lua_setfield(l, -2, "isKnownAtStart");
+	lua_pushboolean(l, psv->IsGasGiant());
+	lua_setfield(l, -2, "isGasGiant");
+	lua_pushboolean(l, psv->IsTidallyLocked());
+	lua_setfield(l, -2, "isTidallyLocked");
+	LuaPush(l, psv->GetLightMode() == PlanetSurfaceView::LightMode::SURVEY ? "SURVEY" : "LIVE_SUN");
+	lua_setfield(l, -2, "lightMode");
+	const char *viewModeStr = "OPTICAL";
+	if (psv->GetViewMode() == PlanetSurfaceView::ViewMode::SPECTRAL)
+		viewModeStr = "SPECTRAL";
+	else if (psv->GetViewMode() == PlanetSurfaceView::ViewMode::ENHANCED)
+		viewModeStr = "ENHANCED";
+	LuaPush(l, viewModeStr);
+	lua_setfield(l, -2, "viewMode");
+	lua_pushboolean(l, psv->GetSpectralMode());
+	lua_setfield(l, -2, "spectralMode");
+	lua_pushboolean(l, psv->GetShowGraticule());
+	lua_setfield(l, -2, "showGraticule");
+	lua_pushboolean(l, psv->GetShowAtmosphere());
+	lua_setfield(l, -2, "showAtmosphere");
+	lua_pushboolean(l, psv->GetSystemBody()->HasAtmosphere() && !psv->IsGasGiant());
+	lua_setfield(l, -2, "hasAtmosphere");
+	lua_pushnumber(l, psv->GetZoomRadii());
+	lua_setfield(l, -2, "zoomRadii");
+
+	PushSurfaceSampleToLua(l, psv->GetHoverSample());
+	lua_setfield(l, -2, "hover");
+	PushSurfaceSampleToLua(l, psv->GetSelectedPin());
+	lua_setfield(l, -2, "pin");
+
+	const auto &pins = psv->GetStarportPins();
+	lua_createtable(l, int(pins.size()), 0);
+	for (size_t i = 0; i < pins.size(); ++i) {
+		const auto &sp = pins[i];
+		lua_createtable(l, 0, 7);
+		LuaObject<SystemBody>::PushToLua(sp.sbody);
+		lua_setfield(l, -2, "sbody");
+		LuaPush(l, sp.sbody ? sp.sbody->GetName() : "");
+		lua_setfield(l, -2, "name");
+		lua_pushnumber(l, sp.latDeg);
+		lua_setfield(l, -2, "lat");
+		lua_pushnumber(l, sp.lonDeg);
+		lua_setfield(l, -2, "lon");
+		lua_pushnumber(l, sp.screenPos.x);
+		lua_setfield(l, -2, "screenX");
+		lua_pushnumber(l, sp.screenPos.y);
+		lua_setfield(l, -2, "screenY");
+		lua_pushboolean(l, sp.visible);
+		lua_setfield(l, -2, "visible");
+		lua_rawseti(l, -2, int(i) + 1);
+	}
+	lua_setfield(l, -2, "starports");
+
+	if (psv->IsShipPinValid()) {
+		lua_createtable(l, 0, 6);
+		lua_pushnumber(l, psv->GetShipPinLat());
+		lua_setfield(l, -2, "lat");
+		lua_pushnumber(l, psv->GetShipPinLon());
+		lua_setfield(l, -2, "lon");
+		lua_pushnumber(l, psv->GetShipPinAltM());
+		lua_setfield(l, -2, "altM");
+		lua_pushnumber(l, psv->GetShipPinScreen().x);
+		lua_setfield(l, -2, "screenX");
+		lua_pushnumber(l, psv->GetShipPinScreen().y);
+		lua_setfield(l, -2, "screenY");
+		lua_pushboolean(l, psv->IsShipPinFrontFacing());
+		lua_setfield(l, -2, "visible");
+		lua_setfield(l, -2, "shipPos");
+	}
+	return 1;
+}
+
+static int l_game_set_planet_surface_light_mode(lua_State *l)
+{
+	if (!Pi::game || !Pi::game->GetPlanetSurfaceView())
+		return 0;
+	const std::string mode = LuaPull<std::string>(l, 1);
+	Pi::game->GetPlanetSurfaceView()->SetLightMode(
+		mode == "SURVEY" ? PlanetSurfaceView::LightMode::SURVEY : PlanetSurfaceView::LightMode::LIVE_SUN);
+	return 0;
+}
+
+static int l_game_set_planet_surface_spectral_mode(lua_State *l)
+{
+	if (!Pi::game || !Pi::game->GetPlanetSurfaceView())
+		return 0;
+	Pi::game->GetPlanetSurfaceView()->SetSpectralMode(lua_toboolean(l, 1) != 0);
+	return 0;
+}
+
+static int l_game_set_planet_surface_view_mode(lua_State *l)
+{
+	if (!Pi::game || !Pi::game->GetPlanetSurfaceView())
+		return 0;
+	const std::string mode = LuaPull<std::string>(l, 1);
+	PlanetSurfaceView::ViewMode vm = PlanetSurfaceView::ViewMode::OPTICAL;
+	if (mode == "SPECTRAL")
+		vm = PlanetSurfaceView::ViewMode::SPECTRAL;
+	else if (mode == "ENHANCED")
+		vm = PlanetSurfaceView::ViewMode::ENHANCED;
+	Pi::game->GetPlanetSurfaceView()->SetViewMode(vm);
+	return 0;
+}
+
+static int l_game_set_planet_surface_show_graticule(lua_State *l)
+{
+	if (!Pi::game || !Pi::game->GetPlanetSurfaceView())
+		return 0;
+	Pi::game->GetPlanetSurfaceView()->SetShowGraticule(lua_toboolean(l, 1) != 0);
+	return 0;
+}
+
+static int l_game_set_planet_surface_show_atmosphere(lua_State *l)
+{
+	if (!Pi::game || !Pi::game->GetPlanetSurfaceView())
+		return 0;
+	Pi::game->GetPlanetSurfaceView()->SetShowAtmosphere(lua_toboolean(l, 1) != 0);
+	return 0;
+}
+
+static int l_game_reset_planet_surface_camera(lua_State *l)
+{
+	if (Pi::game && Pi::game->GetPlanetSurfaceView())
+		Pi::game->GetPlanetSurfaceView()->ResetCamera();
+	return 0;
+}
+
+static int l_game_focus_planet_surface_coords(lua_State *l)
+{
+	if (!Pi::game || !Pi::game->GetPlanetSurfaceView())
+		return 0;
+	const double latDeg = luaL_checknumber(l, 1);
+	const double lonDeg = luaL_checknumber(l, 2);
+	Pi::game->GetPlanetSurfaceView()->FocusLatLon(latDeg, lonDeg);
+	return 0;
+}
+
+static int l_game_clear_planet_surface_pin(lua_State *l)
+{
+	if (Pi::game && Pi::game->GetPlanetSurfaceView())
+		Pi::game->GetPlanetSurfaceView()->ClearSelectedPin();
+	return 0;
+}
+
+static int l_game_zoom_planet_surface(lua_State *l)
+{
+	if (Pi::game && Pi::game->GetPlanetSurfaceView()) {
+		const double steps = luaL_checknumber(l, 1);
+		Pi::game->GetPlanetSurfaceView()->ZoomBySteps(steps);
+	}
+	return 0;
+}
+
+static int l_game_select_planet_surface_at_cursor(lua_State *l)
+{
+	bool selected = false;
+	if (Pi::game && Pi::game->GetPlanetSurfaceView())
+		selected = Pi::game->GetPlanetSurfaceView()->SelectPinAtHover();
+	lua_pushboolean(l, selected);
+	return 1;
+}
+
+static int l_game_project_planet_surface_offset(lua_State *l)
+{
+	PlanetSurfaceView *psv = Pi::game ? Pi::game->GetPlanetSurfaceView() : nullptr;
+	if (!psv) {
+		lua_pushnil(l);
+		return 1;
+	}
+	const double ox = luaL_checknumber(l, 1);
+	const double oy = luaL_checknumber(l, 2);
+	const double oz = luaL_checknumber(l, 3);
+	vector2f sp(0.0f);
+	bool front = false;
+	if (!psv->ProjectRotatingOffset(vector3d(ox, oy, oz), sp, front)) {
+		lua_pushnil(l);
+		return 1;
+	}
+	lua_createtable(l, 0, 3);
+	lua_pushboolean(l, front);
+	lua_setfield(l, -2, "visible");
+	lua_pushnumber(l, sp.x);
+	lua_setfield(l, -2, "x");
+	lua_pushnumber(l, sp.y);
+	lua_setfield(l, -2, "y");
+	return 1;
+}
+
 void LuaGame::Register()
 {
 	lua_State *l = Lua::manager->GetLuaState();
@@ -1342,6 +1626,20 @@ void LuaGame::Register()
 		{ "RegisterConstructedStation", l_game_register_constructed_station },
 		{ "GetConstructedStations", l_game_get_constructed_stations },
 		{ "GetSectorPaths", l_game_get_sector_paths },
+		{ "OpenPlanetSurfaceView", l_game_open_planet_surface_view },
+		{ "ClosePlanetSurfaceView", l_game_close_planet_surface_view },
+		{ "GetPlanetSurfaceViewState", l_game_get_planet_surface_view_state },
+		{ "SetPlanetSurfaceLightMode", l_game_set_planet_surface_light_mode },
+		{ "SetPlanetSurfaceSpectralMode", l_game_set_planet_surface_spectral_mode },
+		{ "SetPlanetSurfaceViewMode", l_game_set_planet_surface_view_mode },
+		{ "SetPlanetSurfaceShowGraticule", l_game_set_planet_surface_show_graticule },
+		{ "SetPlanetSurfaceShowAtmosphere", l_game_set_planet_surface_show_atmosphere },
+		{ "ResetPlanetSurfaceCamera", l_game_reset_planet_surface_camera },
+		{ "FocusPlanetSurfaceCoords", l_game_focus_planet_surface_coords },
+		{ "ClearPlanetSurfacePin", l_game_clear_planet_surface_pin },
+		{ "ZoomPlanetSurface", l_game_zoom_planet_surface },
+		{ "SelectPlanetSurfaceAtCursor", l_game_select_planet_surface_at_cursor },
+		{ "ProjectPlanetSurfaceOffset", l_game_project_planet_surface_offset },
 
 		{ 0, 0 }
 	};

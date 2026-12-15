@@ -10,7 +10,10 @@
 #include "JsonFwd.h"
 #include "PerfStats.h"
 #include "RefCounted.h"
+#include "SystemPath.h"
 #include <cstdio>
+#include <cstdint>
+#include <map>
 
 struct SDL_Surface;
 class GalaxyGenerator;
@@ -59,6 +62,24 @@ public:
 	const std::string &GetGeneratorName() const;
 	int GetGeneratorVersion() const;
 
+	// Per-body progressive discovery & scan flags (Plan O)
+	enum BodyDiscoveryFlag : uint8_t {
+		BODY_DISC_NONE = 0,
+		BODY_DISC_PROXIMITY = 1 << 0,
+		BODY_DISC_SYSTEM_SCAN = 1 << 1,
+		BODY_DISC_ORBITAL_SCAN = 1 << 2,
+		BODY_DISC_SURFACE_SCAN = 1 << 3,
+	};
+
+	uint8_t GetBodyDiscoveryFlags(const SystemPath &path) const;
+	bool AddBodyDiscoveryFlags(const SystemPath &path, uint8_t flags);
+	bool HasAnyDiscoveredBodyInSystem(const SystemPath &sysPath) const;
+	uint64_t GetBodyDiscoveryVersion() const { return m_bodyDiscoveryVersion; }
+	void BumpBodyDiscoveryVersion() { ++m_bodyDiscoveryVersion; }
+	void ClearBodyDiscoveryFlags();
+	void SaveBodyDiscoveryFlagsToJson(Json &jsonObj) const;
+	void LoadBodyDiscoveryFlagsFromJson(const Json &jsonObj);
+
 	Perf::Stats &GetStats() { return m_stats; }
 	const Perf::Stats &GetStats() const { return m_stats; }
 
@@ -70,6 +91,8 @@ private:
 	StarSystemCache m_starSystemCache;
 	FactionsDatabase m_factions;
 	CustomSystemsDatabase m_customSystems;
+	std::map<SystemPath, uint8_t> m_bodyDiscoveryFlags;
+	uint64_t m_bodyDiscoveryVersion = 0;
 };
 
 class DensityMapGalaxy : public Galaxy {

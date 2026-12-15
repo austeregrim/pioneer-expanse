@@ -2329,6 +2329,28 @@ void SupercruiseController::ComputeAISteering(const vector3d &targetPosRelToShip
 	}
 }
 
+double SupercruiseController::ComputeRawBodyGravityStrain(const Body *b, double distM)
+{
+	if (!b)
+		return 0.0;
+	const SystemBody *sb = b->GetSystemBody();
+	if (!sb)
+		return 0.0;
+
+	const double r = std::max(sb->GetRadius(), 1000.0);
+	const double exclR = GetExclusionZoneRadius(b);
+	const double h = std::max(distM - exclR, 1000.0);
+	if (sb->GetSuperType() == SystemBody::SUPERTYPE_STAR) {
+		const double hLs = h / LIGHT_SPEED;
+		const double starMassInSols = Clamp(sb->GetMassInSols().ToDouble(), 0.1, 100.0);
+		const double massScale = std::pow(starMassInSols, 0.35);
+		const double effectiveH_ls = hLs / massScale;
+		const double strainDist = effectiveH_ls / 8.0;
+		return 1.0 / (1.0 + std::pow(std::max(0.01, strainDist), 1.35));
+	}
+	return 1.0 / (1.0 + std::pow(h / (r * 2.0), 1.25));
+}
+
 void SupercruiseController::UpdateEnvironmentAndTarget(float timeStep, Body **outHitExclusionBody, bool *outHitRing)
 {
 	if (outHitExclusionBody)
@@ -2405,13 +2427,13 @@ void SupercruiseController::UpdateEnvironmentAndTarget(float timeStep, Body **ou
 			const double massScale = std::pow(starMassInSols, 0.35);
 			const double effectiveH_ls = hLs / massScale;
 
-			// Near exclusion boundary (effectiveH_ls <= 1.0 ls): 100 km/s - 1.0 Mm/s
-			// 1.0 ls to 8.0 ls: 1.0 Mm/s ramping up to 1.0 c
-			// 8.0 ls to 50.0 ls: 1.0 c ramping up to 25.0 c
+			// Exclusion edge to 1.0 ls: 0.02c (~6 Mm/s) -> 0.20c (~60 Mm/s)
+			// 1.0 ls to 5.0 ls: 0.20c -> 1.0c
+			// 5.0 ls to 50.0 ls: 1.0c -> 25.0c
 			// > 50.0 ls: accelerating freely into deep-space FTL
 			vBody = ComputeStarGravityWellSpeedLimit(effectiveH_ls);
 
-			const double strainDist = effectiveH_ls / 20.0;
+			const double strainDist = effectiveH_ls / 8.0;
 			strain = 1.0 / (1.0 + std::pow(std::max(0.01, strainDist), 1.35));
 		} else {
 			// Planetary/lunar gravity well: parameterized by planetary radii (hRadii = h / r)

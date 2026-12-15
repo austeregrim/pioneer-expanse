@@ -374,10 +374,12 @@ local function getObjectData(obj)
 
 	--SystemBody data is static so we use cache
 	--Ship data migh be dynamic in the future
-	if isSystemBody and data_cache.prev_body == body then
+	local hasOrbScan = (not isSystemBody) or (body.hasOrbitalScan ~= false)
+	if isSystemBody and data_cache.prev_body == body and data_cache.prev_orb_scan == hasOrbScan then
 		data = data_cache.body
 	else
 		data_cache.prev_body = body
+		data_cache.prev_orb_scan = hasOrbScan
 
 		if isSystemBody then -- system body
 			local parent = body.parent
@@ -395,49 +397,62 @@ local function getObjectData(obj)
 			if techLevel == 11 then
 				techLevel = luc.MILITARY
 			end
-			data = {
-				{ name = lc.MASS, icon = icons.body_radius,
-					value = (not starport) and ui.Format.Mass(body.mass) or nil },
-				{ name = lc.RADIUS, icon = icons.body_radius,
-					value = (not starport) and ui.Format.Distance(body.radius) or nil },
-				{ name = lc.SURFACE_TEMPERATURE, icon = icons.temperature,
-					value = (not starport) and ui.Format.Temperature(body.averageTemp) or nil },
-				{ name = lc.SURFACE_PRESSURE, icon = icons.pressure,
-					value = (not starport) and ui.Format.Pressure(body.surfacePressure) or nil },
-				{ name = lc.SURFACE_GRAVITY, icon = icons.body_radius,
-					value = (not starport) and ui.Format.Speed(body.gravity, true).."²"..
-												" ("..ui.Format.Gravity(body.gravity / 9.80665)..")" or nil },
-				{ name = lc.ESCAPE_VELOCITY, icon = icons.body_radius,
-					value = (not starport) and ui.Format.Speed(body.escapeVelocity , true) or nil },
-				{ name = lc.MEAN_DENSITY, icon = icons.body_radius,
-					value = (not starport) and ui.Format.Number(body.meanDensity, 0).." "..lc.UNIT_DENSITY or nil },
-				{ name = lc.ORBITAL_PERIOD, icon = icons.body_orbit_period,
-					value = op and op > 0 and ui.Format.Duration(op, 2) or nil },
-				{ name = lc.DAY_LENGTH, icon = icons.body_day_length,
-					value = rp > 0 and ui.Format.Duration(rp, 2) or nil },
-				{ name = luc.ORBIT_APOAPSIS, icon = icons.body_semi_major_axis,
-					value = (parent and not surface) and ui.Format.Distance(body.apoapsis) or nil },
-				{ name = luc.ORBIT_PERIAPSIS, icon = icons.body_semi_major_axis,
-					value = (parent and not surface) and ui.Format.Distance(body.periapsis) or nil },
-				{ name = lc.SEMI_MAJOR_AXIS, icon = icons.body_semi_major_axis,
-					value = semimajoraxis },
-				{ name = lc.ECCENTRICITY, icon = icons.body_semi_major_axis,
-					value = (parent and not surface) and string.format("%0.2f", body.eccentricity) or nil },
-				{ name = lc.AXIAL_TILT, icon = icons.body_semi_major_axis,
-					value = (not starport) and string.format("%0.2f", body.axialTilt) or nil },
-				{ name = lc.POPULATION, icon = icons.personal,
-					value = pop > 0 and ui.Format.NumberAbbv(pop) or nil },
-				{ name = luc.TECH_LEVEL, icon = icons.equipment,
-					value = starport and techLevel or nil },
-				{ name = "Ring Type", icon = icons.info,
-					value = body.hasRings and body.ringType or nil },
-				{ name = "Ring Reserves", icon = icons.info,
-					value = body.hasRings and body.ringReserve or nil },
-				{ name = "Ring Span", icon = icons.body_radius,
-					value = body.hasRings and (ui.Format.Distance(body.ringInnerRadius) .. " – " .. ui.Format.Distance(body.ringOuterRadius)) or nil },
-				{ name = "Ring Bands", icon = icons.body_semi_major_axis,
-					value = body.hasRings and tostring(body.ringBandCount) or nil }
-			}
+			if (not starport) and (not hasOrbScan) then
+				data = {
+					{ name = "Scan Status", icon = icons.info,
+						value = "Unscanned (Orbital Scan Required)" },
+					{ name = lc.ORBITAL_PERIOD, icon = icons.body_orbit_period,
+						value = op and op > 0 and ui.Format.Duration(op, 2) or nil },
+					{ name = lc.SEMI_MAJOR_AXIS, icon = icons.body_semi_major_axis,
+						value = semimajoraxis },
+					{ name = lc.ECCENTRICITY, icon = icons.body_semi_major_axis,
+						value = (parent and not surface) and string.format("%0.2f", body.eccentricity) or nil },
+				}
+			else
+				data = {
+					{ name = lc.MASS, icon = icons.body_radius,
+						value = (not starport) and ui.Format.Mass(body.mass) or nil },
+					{ name = lc.RADIUS, icon = icons.body_radius,
+						value = (not starport) and ui.Format.Distance(body.radius) or nil },
+					{ name = lc.SURFACE_TEMPERATURE, icon = icons.temperature,
+						value = (not starport) and ui.Format.Temperature(body.averageTemp) or nil },
+					{ name = lc.SURFACE_PRESSURE, icon = icons.pressure,
+						value = (not starport) and ui.Format.Pressure(body.surfacePressure) or nil },
+					{ name = lc.SURFACE_GRAVITY, icon = icons.body_radius,
+						value = (not starport) and ui.Format.Speed(body.gravity, true).."²"..
+													" ("..ui.Format.Gravity(body.gravity / 9.80665)..")" or nil },
+					{ name = lc.ESCAPE_VELOCITY, icon = icons.body_radius,
+						value = (not starport) and ui.Format.Speed(body.escapeVelocity , true) or nil },
+					{ name = lc.MEAN_DENSITY, icon = icons.body_radius,
+						value = (not starport) and ui.Format.Number(body.meanDensity, 0).." "..lc.UNIT_DENSITY or nil },
+					{ name = lc.ORBITAL_PERIOD, icon = icons.body_orbit_period,
+						value = op and op > 0 and ui.Format.Duration(op, 2) or nil },
+					{ name = lc.DAY_LENGTH, icon = icons.body_day_length,
+						value = rp > 0 and ui.Format.Duration(rp, 2) or nil },
+					{ name = luc.ORBIT_APOAPSIS, icon = icons.body_semi_major_axis,
+						value = (parent and not surface) and ui.Format.Distance(body.apoapsis) or nil },
+					{ name = luc.ORBIT_PERIAPSIS, icon = icons.body_semi_major_axis,
+						value = (parent and not surface) and ui.Format.Distance(body.periapsis) or nil },
+					{ name = lc.SEMI_MAJOR_AXIS, icon = icons.body_semi_major_axis,
+						value = semimajoraxis },
+					{ name = lc.ECCENTRICITY, icon = icons.body_semi_major_axis,
+						value = (parent and not surface) and string.format("%0.2f", body.eccentricity) or nil },
+					{ name = lc.AXIAL_TILT, icon = icons.body_semi_major_axis,
+						value = (not starport) and string.format("%0.2f", body.axialTilt) or nil },
+					{ name = lc.POPULATION, icon = icons.personal,
+						value = pop > 0 and ui.Format.NumberAbbv(pop) or nil },
+					{ name = luc.TECH_LEVEL, icon = icons.equipment,
+						value = starport and techLevel or nil },
+					{ name = "Ring Type", icon = icons.info,
+						value = body.hasRings and body.ringType or nil },
+					{ name = "Ring Reserves", icon = icons.info,
+						value = body.hasRings and body.ringReserve or nil },
+					{ name = "Ring Span", icon = icons.body_radius,
+						value = body.hasRings and (ui.Format.Distance(body.ringInnerRadius) .. " – " .. ui.Format.Distance(body.ringOuterRadius)) or nil },
+					{ name = "Ring Bands", icon = icons.body_semi_major_axis,
+						value = body.hasRings and tostring(body.ringBandCount) or nil }
+				}
+			end
 
 			--change the internal cached data only when new is fully built
 			--prevents additional flickering
@@ -542,7 +557,7 @@ local function getBodyIcon(obj, forWorld, isOrrery)
 		else
 			return icons.ship
 		end
-	elseif forWorld and not isOrrery and obj.ref.superType ~= "STARPORT" and obj.ref.type ~= "PLANET_ASTEROID" then
+	elseif forWorld and not isOrrery then
 		return icons.empty
 	else
 		return _getBodyIcon(obj.ref, forWorld)
@@ -813,8 +828,18 @@ local infoView = {
 					if bmId then
 						PlayerState.RemoveBookmark(bmId)
 					else
-						PlayerState.AddBookmark(body.path, { note = body.astroDescription })
+						PlayerState.AddBookmark(body.path, { note = (body.superType == "STARPORT" or body.hasOrbitalScan ~= false) and body.astroDescription or "Unscanned Body" })
 					end
+					ui.playSfx("OK")
+				end
+				ui.spacing()
+			end
+
+			if isSystemBody and (body.superType == "ROCKY_PLANET" or body.superType == "GAS_GIANT") and Game.OpenPlanetSurfaceView then
+				local surfUnlocked = (body.superType == "GAS_GIANT") and (body.hasOrbitalScan ~= false) or (body.hasSurfaceScan ~= false)
+				local surfLbl = surfUnlocked and "SURFACE MAP##sv_info_surface" or "SURFACE MAP (SCAN REQ.)##sv_info_surface"
+				if ui.button(surfLbl, Vector2(-1, 0), ui.theme.buttonColors.selected) then
+					Game.OpenPlanetSurfaceView(body)
 					ui.playSfx("OK")
 				end
 				ui.spacing()
@@ -838,7 +863,11 @@ local infoView = {
 			end
 
 			if isSystemBody then
-				ui.textWrapped(body.astroDescription)
+				if body.superType == "STARPORT" or body.hasOrbitalScan ~= false then
+					ui.textWrapped(body.astroDescription)
+				else
+					ui.textColored(colors.fontDim, "Unscanned celestial body — perform an Orbital Scan for classification and telemetry.")
+				end
 
 				ui.separator()
 				ui.spacing()
@@ -1299,8 +1328,14 @@ function makePopup()
 				if bmId then
 					PlayerState.RemoveBookmark(bmId)
 				else
-					PlayerState.AddBookmark(popup_object.ref.path, { note = popup_object.ref.astroDescription })
+					PlayerState.AddBookmark(popup_object.ref.path, { note = (popup_object.ref.superType == "STARPORT" or popup_object.ref.hasOrbitalScan ~= false) and popup_object.ref.astroDescription or "Unscanned Body" })
 				end
+				ui.playSfx("OK")
+			end
+		end
+		if isSystemBody and (popup_object.ref.superType == "ROCKY_PLANET" or popup_object.ref.superType == "GAS_GIANT") and Game.OpenPlanetSurfaceView then
+			if ui.selectable("Inspect Surface", false, {}) then
+				Game.OpenPlanetSurfaceView(popup_object.ref)
 				ui.playSfx("OK")
 			end
 		end
@@ -1317,7 +1352,7 @@ local expanded_hover_body = nil -- body with expanded hover area (atlas view onl
 local function displayOnScreenObjects()
 	local isOrrery = systemView:GetDisplayMode() == 'Orrery'
 
-	Windows.unexplored.visible = not systemView:GetSystem().explored
+	Windows.unexplored.visible = not systemView:GetSystem().hasAnyDiscoveredBody
 	if Windows.unexplored.visible then return end
 
 	local should_show_label = isOrrery and ui.shouldShowLabels()
@@ -1503,7 +1538,14 @@ local function displayOnScreenObjects()
 		if hoveredObject then
 			selectedObject = hoveredObject.ref
 			systemView:SetSelectedObject(hoveredObject.type, hoveredObject.base, hoveredObject.ref)
-			systemView:ViewSelectedObject()
+			if not isOrrery and hoveredObject.base == Projectable.SYSTEMBODY and
+				(hoveredObject.ref.superType == "ROCKY_PLANET" or hoveredObject.ref.superType == "GAS_GIANT") and
+				Game.OpenPlanetSurfaceView then
+				Game.OpenPlanetSurfaceView(hoveredObject.ref)
+				ui.playSfx("OK")
+			else
+				systemView:ViewSelectedObject()
+			end
 		else
 			selectedObject = nil
 			systemView:ClearSelectedObject()

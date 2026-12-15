@@ -799,6 +799,43 @@ static int l_starsystem_explore(lua_State *l)
 	return 0;
 }
 
+static int l_starsystem_mark_body_scanned(lua_State *l)
+{
+	StarSystem *s = LuaObject<StarSystem>::CheckFromLua(1);
+	const Uint32 bodyIndex = static_cast<Uint32>(luaL_checkinteger(l, 2));
+	const bool isOrbital = lua_toboolean(l, 3) != 0;
+	SystemPath bp = s->GetPath();
+	bp.bodyIndex = bodyIndex;
+	const SystemBody *sb = s->GetBodyByPath(bp);
+	lua_pushboolean(l, sb ? s->MarkBodyScanned(sb, isOrbital) : false);
+	return 1;
+}
+
+static int l_starsystem_mark_body_discovered_proximity(lua_State *l)
+{
+	StarSystem *s = LuaObject<StarSystem>::CheckFromLua(1);
+	const Uint32 bodyIndex = static_cast<Uint32>(luaL_checkinteger(l, 2));
+	SystemPath bp = s->GetPath();
+	bp.bodyIndex = bodyIndex;
+	const SystemBody *sb = s->GetBodyByPath(bp);
+	lua_pushboolean(l, sb ? s->MarkBodyDiscoveredProximity(sb) : false);
+	return 1;
+}
+
+static int l_starsystem_attr_has_any_discovered_body(lua_State *l)
+{
+	StarSystem *s = LuaObject<StarSystem>::CheckFromLua(1);
+	lua_pushboolean(l, s->HasAnyDiscoveredBody());
+	return 1;
+}
+
+static int l_starsystem_attr_is_known_at_start(lua_State *l)
+{
+	StarSystem *s = LuaObject<StarSystem>::CheckFromLua(1);
+	lua_pushboolean(l, s->IsKnownAtStart());
+	return 1;
+}
+
 /*
  * Attribute: name
  *
@@ -1091,6 +1128,8 @@ void LuaObject<StarSystem>::RegisterClass()
 		{ "ExportToLua", l_starsystem_export_to_lua },
 
 		{ "Explore", l_starsystem_explore },
+		{ "MarkBodyScanned", l_starsystem_mark_body_scanned },
+		{ "MarkBodyDiscoveredProximity", l_starsystem_mark_body_discovered_proximity },
 		{ "GetAsteroidBelts", l_starsystem_get_asteroid_belts },
 
 		{ 0, 0 }
@@ -1107,6 +1146,8 @@ void LuaObject<StarSystem>::RegisterClass()
 		{ "faction", l_starsystem_attr_faction },
 		{ "govtype", l_starsystem_attr_govtype },
 		{ "explored", l_starsystem_attr_explored },
+		{ "hasAnyDiscoveredBody", l_starsystem_attr_has_any_discovered_body },
+		{ "isKnownAtStart", l_starsystem_attr_is_known_at_start },
 		{ "isInterstellar", l_starsystem_attr_is_interstellar },
 		{ "numberOfStars", l_starsystem_attr_number_of_stars },
 		{ "numberOfStations", l_starsystem_attr_number_of_stations },

@@ -571,8 +571,8 @@ TEST_CASE("SupercruiseFuelBurnAndDeepSpaceSpeed")
 
 	SUBCASE("Deep-space star gravity well speed scales beyond 2001c for 0.5 ly companion transits")
 	{
-		CHECK(SupercruiseController::ComputeStarGravityWellSpeedLimit(1.0) == doctest::Approx(1000000.0));
-		CHECK(SupercruiseController::ComputeStarGravityWellSpeedLimit(8.0) == doctest::Approx(c));
+		CHECK(SupercruiseController::ComputeStarGravityWellSpeedLimit(1.0) == doctest::Approx(0.20 * c));
+		CHECK(SupercruiseController::ComputeStarGravityWellSpeedLimit(5.0) == doctest::Approx(c));
 		CHECK(SupercruiseController::ComputeStarGravityWellSpeedLimit(50.0) == doctest::Approx(25.0 * c));
 		CHECK(SupercruiseController::ComputeStarGravityWellSpeedLimit(500.0) == doctest::Approx(317.5 * c));
 		CHECK(SupercruiseController::ComputeStarGravityWellSpeedLimit(5000.0) > 2001.0 * c);

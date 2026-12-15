@@ -842,7 +842,7 @@ void SystemBody::EditorAPI::EditProperties(SystemBody *body, Random &rng, UndoSy
 
 	Draw::HelpMarker("Path to a custom heightmap file for this body, relative to the game's data directory.");
 
-	ImGui::SliderInt("HMap Fractal", reinterpret_cast<int *>(&body->m_heightMapFractal), 0, 1, "%d", ImGuiSliderFlags_AlwaysClamp);
+	ImGui::SliderInt("HMap Fractal", reinterpret_cast<int *>(&body->m_heightMapFractal), 0, 3, "%d", ImGuiSliderFlags_AlwaysClamp);
 	if (Draw::UndoHelper("Edit Heightmap Fractal", undo))
 		AddUndoSingleValue(undo, &body->m_heightMapFractal);
 

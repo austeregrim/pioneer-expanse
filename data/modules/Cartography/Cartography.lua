@@ -256,6 +256,10 @@ function Cartography.RecordBodyScan(body, isOrbital)
 		state.stats.surfaceScans = state.stats.surfaceScans + 1
 	end
 
+	if Game.system and Game.system.MarkBodyScanned and sbody and sbody.index then
+		Game.system:MarkBodyScanned(sbody.index, isOrbital == true)
+	end
+
 	Event.Queue("onCartographyScanRecorded", Game.system, body, isOrbital)
 	return true
 end
@@ -529,6 +533,27 @@ function Cartography.GetStats()
 	return state.stats
 end
 
+local function syncSavedScansToGalaxy()
+	if not Game.system or Game.system.isInterstellar or not Game.system.MarkBodyScanned then return end
+	local sysKey = Cartography.GetSystemKey(Game.system.path)
+	if not sysKey then return end
+	local function syncTable(bodies)
+		if not bodies then return end
+		for bodyKey, bRec in pairs(bodies) do
+			local idxStr = tostring(bodyKey):match("(%d+)$")
+			local idx = idxStr and tonumber(idxStr)
+			if idx then
+				if bRec.orbital then Game.system:MarkBodyScanned(idx, true) end
+				if bRec.surface then Game.system:MarkBodyScanned(idx, false) end
+			end
+		end
+	end
+	local rec = state.unsoldSystems[sysKey]
+	if rec then syncTable(rec.bodies) end
+	local sold = state.soldKeys[sysKey]
+	if sold then syncTable(sold.bodies) end
+end
+
 local function onEnterSystem()
 	activeDiscovery = nil
 	if Game.system and Game.system.isInterstellar then return end
@@ -536,6 +561,7 @@ local function onEnterSystem()
 		local key = Cartography.GetSystemKey(Game.system.path)
 		state.originallyUnexplored[key] = true
 	end
+	syncSavedScansToGalaxy()
 end
 
 local function onLeaveSystem()
@@ -549,7 +575,17 @@ local function onGameStart()
 		local key = Cartography.GetSystemKey(Game.system.path)
 		state.originallyUnexplored[key] = true
 	end
+	syncSavedScansToGalaxy()
 end
+
+Event.Register("onBodyProximityDiscovered", function(body, newlyFound)
+	if not body then return end
+	if newlyFound and newlyFound > 1 then
+		Comms.Message(string.format("Gravitational perturbations resolved around %s: %d bodies charted.", body.label or "Unknown Body", newlyFound))
+	else
+		Comms.Message(string.format("Gravity well detected: %s added to system chart.", body.label or "Unknown Body"))
+	end
+end)
 
 Event.Register("onEnterSystem", onEnterSystem)
 Event.Register("onLeaveSystem", onLeaveSystem)

@@ -10,6 +10,17 @@ local pigui = Engine.pigui
 ---@class ui
 local ui = {}
 
+setmetatable(ui, {
+	__index = function(_, key)
+		if key == "screenWidth" then
+			return pigui.screen_width
+		elseif key == "screenHeight" then
+			return pigui.screen_height
+		end
+		return nil
+	end
+})
+
 ui.raw = pigui
 
 ui.calcTextAlignment = pigui.CalcTextAlignment
@@ -17,8 +28,6 @@ ui.alignTextToLineHeight = pigui.AlignTextToLineHeight
 ui.alignTextToFramePadding = pigui.AlignTextToFramePadding
 ui.lineOnClock = pigui.lineOnClock
 ui.pointOnClock = pigui.pointOnClock
-ui.screenWidth = pigui.screen_width
-ui.screenHeight = pigui.screen_height
 
 ui.bringWindowToDisplayFront = pigui.bringWindowToDisplayFront ---@type fun()
 
