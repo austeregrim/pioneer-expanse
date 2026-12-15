@@ -2131,6 +2131,23 @@ void WorldView::UpdateScreenshotMode()
 	m_cameraContext->SetCameraOrient(finalOrient);
 	m_cameraContext->BeginFrame();
 	m_camera->Update();
+
+	if (m_weatherEffects) {
+		const FrameId playerFrameId = Pi::player->GetFrame();
+		const FrameId camFrameId = m_cameraContext->GetTempFrame();
+		if (playerFrameId.valid() && camFrameId.valid()) {
+			matrix4x4d frameRotToCam;
+			Frame::GetFrameTransform(playerFrameId, camFrameId, frameRotToCam);
+			frameRotToCam[12] = frameRotToCam[13] = frameRotToCam[14] = 0.0;
+			frameRotToCam[15] = 1.0;
+
+			matrix4x4d camToPlayerFrame;
+			Frame::GetFrameTransform(camFrameId, playerFrameId, camToPlayerFrame);
+			m_weatherEffects->SetCameraPosition(camToPlayerFrame.GetTranslate());
+			m_weatherEffects->Update(m_game->IsPaused() ? 0.0f : m_game->GetTimeStep());
+			m_weatherEffects->SetTransform(frameRotToCam);
+		}
+	}
 }
 
 void WorldView::BuildScreenshotContext(std::string &outHeader, std::string &outTelemetry) const
@@ -2339,6 +2356,25 @@ void WorldView::CaptureScreenshot()
 	capCtx->ApplyDrawTransforms(m_renderer);
 	capCam.Update();
 	capCam.Draw();
+
+	if (m_weatherEffects) {
+		const FrameId playerFrameId = Pi::player->GetFrame();
+		const FrameId capCamFrameId = capCtx->GetTempFrame();
+		if (playerFrameId.valid() && capCamFrameId.valid()) {
+			matrix4x4d frameRotToCam;
+			Frame::GetFrameTransform(playerFrameId, capCamFrameId, frameRotToCam);
+			frameRotToCam[12] = frameRotToCam[13] = frameRotToCam[14] = 0.0;
+			frameRotToCam[15] = 1.0;
+
+			matrix4x4d camToPlayerFrame;
+			Frame::GetFrameTransform(capCamFrameId, playerFrameId, camToPlayerFrame);
+			m_weatherEffects->SetCameraPosition(camToPlayerFrame.GetTranslate());
+			m_weatherEffects->Update(0.0f);
+			m_weatherEffects->SetTransform(frameRotToCam);
+			capCtx->ApplyDrawTransforms(m_renderer);
+			m_weatherEffects->Render(m_renderer);
+		}
+	}
 
 	struct OrbitalLabelItem {
 		std::string name;

@@ -521,14 +521,31 @@ void GeoSphere::Render(Graphics::Renderer *renderer, const matrix4x4d &modelView
 	WeatherState weather{};
 	LightningFlash flash{};
 	LightningPalette lightningPalette{};
+	vector3d flashStrikeDir = camDir;
 	if (hasWeatherAtmo) {
 		const double sampleAltM = std::clamp(camAltM, 0.0, std::min(3000.0, std::max(1000.0, atmTopM * 0.25)));
 		weather = WeatherSystem::Sample(sbody, camDir, sampleAltM, gameTime);
 		if (weather.hasAtmosphere) {
-			flash = WeatherSystem::SampleLightningFlash(sbody->GetSeed(), gameTime, weather.lightningActivity);
+			PrecipitationType flashPrecip = weather.precipType;
+			if (camAltM < 130000.0) {
+				const auto strikes = WeatherSystem::SampleWorldLightning(sbody, camDir * planetRadM, gameTime);
+				float bestScore = 0.0f;
+				for (const WorldLightningStrike &s : strikes) {
+					const float score = std::max(s.flash.intensity, s.flash.cloudFlashIntensity) * s.distFade;
+					if (score > bestScore) {
+						bestScore = score;
+						flash = s.flash;
+						flash.intensity *= s.distFade;
+						flash.cloudFlashIntensity *= s.distFade;
+						flash.fireballIntensity *= s.distFade;
+						flashStrikeDir = s.strikeDir;
+						flashPrecip = s.precipType;
+					}
+				}
+			}
 			lightningPalette = WeatherSystem::ComputeLightningPalette(
 				sbody->GetAtmosOxidizing(), sbody->GetAtmSurfaceDensity(), sbody->GetAtmSurfacePressure(),
-				double(sbody->GetAverageTemp()), sbody->GetVolcanicity(), weather.precipType);
+				double(sbody->GetAverageTemp()), sbody->GetVolcanicity(), flashPrecip);
 		}
 	}
 
@@ -733,6 +750,7 @@ void GeoSphere::Render(Graphics::Renderer *renderer, const matrix4x4d &modelView
 			st.liveFlashCol = liveFlashCol;
 			st.weather = weather;
 			st.flash = flash;
+			st.flashStrikeDir = flashStrikeDir;
 
 			if (m_deferClouds) {
 				m_deferredCloudState = st;
@@ -791,11 +809,7 @@ void GeoSphere::RenderClouds(Graphics::Renderer *renderer, const DeferredCloudSt
 		: globalHighM;
 	const double upperAltM = globalHighM * (1.0 - double(nearSurfaceWeight)) + weatherHighM * double(nearSurfaceWeight);
 
-	vector3d east, north, up;
-	WeatherSystem::BuildLocalENU(camDir, east, north, up);
-	const vector3d strikePos = camDir * (planetRadM + lowerAltM) +
-		(east * std::cos(double(flash.azimuthRad)) + north * std::sin(double(flash.azimuthRad))) * double(flash.distanceM);
-	const vector3f strikeDirObj = vector3f(strikePos.NormalizedSafe());
+	const vector3f strikeDirObj = vector3f(st.flashStrikeDir.NormalizedSafe());
 
 	const float seed = float((sbody ? sbody->GetSeed() : 0u) & 0xFFFFu) * 0.001f;
 	const float camAlt = float(camLenD);

@@ -18,6 +18,7 @@
 #include "planet/WeatherSystem.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -86,7 +87,8 @@ struct PendingThunder {
 	bool isExplosion = false;
 };
 
-static uint32_t s_lastLightningSeed = 0;
+static std::array<uint32_t, 8> s_recentLightningSeeds{};
+static size_t s_recentLightningCursor = 0;
 static std::vector<PendingThunder> s_pendingThunders;
 static sigc::connection onChangeCamTypeConnection;
 
@@ -240,42 +242,53 @@ static void UpdateWeatherSounds(float v_env, bool isExterior)
 		}
 	}
 
-	if (sbody && weather.lightningActivity > 0.05 && altFade > 0.05f) {
-		const LightningFlash flash = WeatherSystem::SampleLightningFlash(sbody->GetSeed(), gameTime, weather.lightningActivity);
-		const bool isHeavy = (flash.strikeType != LightningStrikeType::STANDARD_DOWNWARD);
-		const bool readyToThunder = flash.triggeredThisWindow && flash.boltSeed != 0 &&
-			(!isHeavy || flash.strokeIntensity >= 0.20f);
-		if (readyToThunder && flash.boltSeed != s_lastLightningSeed) {
-			s_lastLightningSeed = flash.boltSeed;
+	if (sbody && altFade > 0.05f && !Pi::game->IsPaused()) {
+		const auto strikes = WeatherSystem::SampleWorldLightning(sbody, Pi::player->GetPosition(), gameTime);
+		for (const WorldLightningStrike &strike : strikes) {
+			const LightningFlash &flash = strike.flash;
+			const bool isHeavy = (flash.strikeType != LightningStrikeType::STANDARD_DOWNWARD);
+			const bool readyToThunder = flash.triggeredThisWindow && flash.boltSeed != 0 &&
+				(!isHeavy || flash.strokeIntensity >= 0.20f);
+			if (!readyToThunder)
+				continue;
+
+			const bool alreadyQueued = std::find(s_recentLightningSeeds.begin(), s_recentLightningSeeds.end(), flash.boltSeed) != s_recentLightningSeeds.end();
+			if (alreadyQueued)
+				continue;
+
+			s_recentLightningSeeds[s_recentLightningCursor % s_recentLightningSeeds.size()] = flash.boltSeed;
+			++s_recentLightningCursor;
+
 			const size_t maxQueued = (Pi::game->GetTimeAccel() > Game::TIMEACCEL_1X) ? 1u : 4u;
 			if (s_pendingThunders.size() < maxQueued) {
-				vector3d east, north, up;
-				WeatherSystem::BuildLocalENU(Pi::player->GetPosition(), east, north, up);
-				const vector3d strikeDirHoriz = east * std::cos(double(flash.azimuthRad)) + north * std::sin(double(flash.azimuthRad));
+				const vector3d playerPos = Pi::player->GetPosition();
+				const vector3d playerUp = playerPos.NormalizedSafe();
+				vector3d toStrike = strike.strikeDir - playerUp * strike.strikeDir.Dot(playerUp);
+				const vector3d strikeDirHoriz = (toStrike.LengthSqr() > 1e-10) ? toStrike.Normalized() : Pi::player->GetOrient().VectorZ();
 				const vector3d shipRight = Pi::player->GetOrient().VectorX();
 				const float pan = Clamp(float(strikeDirHoriz.Dot(shipRight)) * 0.55f, -0.55f, 0.55f);
 
-				const float delaySec = Clamp(flash.distanceM / 340.0f, 0.9f, 6.5f);
-				const float distAtten = Clamp(1.18f - (flash.distanceM / 5800.0f), 0.32f, 1.0f);
+				const float delaySec = Clamp(float(strike.distanceFromRefM) / 340.0f, 0.35f, 8.0f);
+				const float distAtten = Clamp(1.18f - (float(strike.distanceFromRefM) / 5800.0f), 0.25f, 1.0f) * strike.distFade;
 				const float hullScale = isExterior ? 1.0f : 0.74f;
 				const float heavyGain = isHeavy ? 1.12f : 1.0f;
 				// Note: Sound::PlaySfx already scales by Sound::GetSfxVolume() inside the backend
-				const float baseVol = Clamp(0.95f * heavyGain * distAtten * Clamp(densityGain, 0.35f, 1.25f) * altFade * hullScale, 0.16f, 1.0f);
-				const float volL = Clamp(baseVol * (1.0f - pan * 0.45f), 0.08f, 1.0f);
-				const float volR = Clamp(baseVol * (1.0f + pan * 0.45f), 0.08f, 1.0f);
+				const float baseVol = Clamp(0.95f * heavyGain * distAtten * Clamp(densityGain, 0.35f, 1.25f) * altFade * hullScale, 0.12f, 1.0f);
+				const float volL = Clamp(baseVol * (1.0f - pan * 0.45f), 0.06f, 1.0f);
+				const float volR = Clamp(baseVol * (1.0f + pan * 0.45f), 0.06f, 1.0f);
 				s_pendingThunders.push_back({ delaySec, volL, volR, flash.boltSeed % 4u, false });
 
 				if (isHeavy && flash.restrikeCount >= 2 && s_pendingThunders.size() < maxQueued) {
-					s_pendingThunders.push_back({ delaySec + 0.42f, Clamp(volL * 0.68f, 0.08f, 1.0f), Clamp(volR * 0.68f, 0.08f, 1.0f), (flash.boltSeed + 1u) % 4u, false });
+					s_pendingThunders.push_back({ delaySec + 0.42f, Clamp(volL * 0.68f, 0.06f, 1.0f), Clamp(volR * 0.68f, 0.06f, 1.0f), (flash.boltSeed + 1u) % 4u, false });
 				}
 
 				if (isHeavy && s_pendingThunders.size() < maxQueued) {
 					const LightningPalette palette = WeatherSystem::ComputeLightningPalette(
 						sbody->GetAtmosOxidizing(), sbody->GetAtmSurfaceDensity(), sbody->GetAtmSurfacePressure(),
-						double(sbody->GetAverageTemp()), sbody->GetVolcanicity(), weather.precipType);
+						double(sbody->GetAverageTemp()), sbody->GetVolcanicity(), strike.precipType);
 					if (palette.fireballStrength >= 0.35f) {
 						const float expGain = Clamp(0.72f * palette.fireballStrength, 0.25f, 0.85f);
-						s_pendingThunders.push_back({ delaySec, Clamp(volL * expGain, 0.08f, 1.0f), Clamp(volR * expGain, 0.08f, 1.0f), 0u, true });
+						s_pendingThunders.push_back({ delaySec, Clamp(volL * expGain, 0.06f, 1.0f), Clamp(volR * expGain, 0.06f, 1.0f), 0u, true });
 					}
 				}
 			}
@@ -317,7 +330,8 @@ void AmbientSounds::Uninit()
 	s_nextHullClackSec = 0.25f;
 	s_nextHullThudSec = 0.8f;
 	s_lastGulpIdx = s_lastTickIdx = s_lastClackIdx = s_lastThudIdx = -1;
-	s_lastLightningSeed = 0;
+	s_recentLightningSeeds.fill(0u);
+	s_recentLightningCursor = 0;
 	s_lastHullCreakTime = -100.0;
 }
 

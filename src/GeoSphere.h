@@ -137,6 +137,7 @@ private:
 		vector3f liveFlashCol = vector3f(1.0f);
 		WeatherState weather{};
 		LightningFlash flash{};
+		vector3d flashStrikeDir = vector3d(0.0, 1.0, 0.0);
 	};
 
 	void SetUpMaterials() override;
