@@ -23,6 +23,7 @@
 #include <SDL_scancode.h>
 #include "Space.h"
 #include "TerrainBody.h"
+#include "gameconsts.h"
 #include "WorldView.h"
 #include "galaxy/StarSystem.h"
 #include "graphics/Graphics.h"
@@ -2934,6 +2935,165 @@ static int l_pigui_get_projected_bodies(lua_State *l)
 	return 1;
 }
 
+static int l_pigui_get_landing_terrain_scan(lua_State *l)
+{
+	PROFILE_SCOPED()
+	int gridN = lua_isnumber(l, 1) ? Clamp(int(lua_tointeger(l, 1)), 5, 25) : 15;
+	if ((gridN % 2) == 0)
+		gridN = std::min(25, gridN + 1);
+	double reqHalfSpanM = lua_isnumber(l, 2) ? double(lua_tonumber(l, 2)) : 0.0;
+
+	if (!Pi::game || !Pi::player) {
+		lua_pushnil(l);
+		return 1;
+	}
+
+	const Ship::FlightState fs = Pi::player->GetFlightState();
+	if (fs == Ship::DOCKED || fs == Ship::SUPERCRUISE || fs == Ship::HYPERSPACE) {
+		lua_pushnil(l);
+		return 1;
+	}
+
+	Frame *frame = Frame::GetFrame(Pi::player->GetFrame());
+	Body *body = frame ? frame->GetBody() : nullptr;
+	if (!body || !body->IsType(ObjectType::TERRAINBODY)) {
+		lua_pushnil(l);
+		return 1;
+	}
+
+	const TerrainBody *tb = static_cast<const TerrainBody *>(body);
+	FrameId bodyRotFrame = tb->GetFrame();
+	Frame *rotF = bodyRotFrame.valid() ? Frame::GetFrame(bodyRotFrame) : nullptr;
+	vector3d shipPos(0.0);
+	vector3d shipVel(0.0);
+	matrix3x3d shipOrient = matrix3x3d::Identity;
+
+	if (rotF && rotF->IsRotFrame()) {
+		shipPos = Pi::player->GetPositionRelTo(bodyRotFrame);
+		shipVel = Pi::player->GetVelocityRelTo(bodyRotFrame);
+		shipOrient = Pi::player->GetOrientRelTo(bodyRotFrame);
+	} else {
+		const matrix3x3d invBodyOrient = tb->GetOrient().Transpose();
+		shipPos = invBodyOrient * Pi::player->GetPositionRelTo(tb);
+		shipVel = invBodyOrient * Pi::player->GetVelocityRelTo(tb);
+		shipOrient = invBodyOrient * Pi::player->GetOrientRelTo(tb->GetFrame());
+	}
+
+	const double distCenter = shipPos.Length();
+	const vector3d up = (distCenter > 1.0) ? (shipPos / distCenter) : vector3d(0.0, 1.0, 0.0);
+	const double centerTerrainR = tb->GetTerrainHeight(up);
+	const double gearOffset = std::max(0.0, -Pi::player->GetAabb().min.y);
+	const double altAGL = distCenter - centerTerrainR - gearOffset;
+
+	if (altAGL > 50000.0) {
+		lua_pushnil(l);
+		return 1;
+	}
+
+	const double halfSpanM = (reqHalfSpanM > 0.0)
+		? Clamp(reqHalfSpanM, 40.0, 2500.0)
+		: Clamp(std::max(85.0, altAGL * 0.95), 85.0, 1500.0);
+
+	const vector3d shipFwd = -shipOrient.VectorZ();
+	const vector3d shipUp = shipOrient.VectorY();
+	const vector3d shipRight = shipOrient.VectorX();
+
+	vector3d fwd = shipFwd - up * shipFwd.Dot(up);
+	if (fwd.LengthSqr() < 1e-4) {
+		fwd = shipUp - up * shipUp.Dot(up);
+		if (fwd.LengthSqr() < 1e-4)
+			fwd = vector3d(0.0, 0.0, 1.0) - up * up.z;
+		if (fwd.LengthSqr() < 1e-4)
+			fwd = vector3d(1.0, 0.0, 0.0) - up * up.x;
+	}
+	fwd = fwd.NormalizedSafe();
+	const vector3d right = fwd.Cross(up).NormalizedSafe();
+
+	const vector3d centerSurfPos = up * centerTerrainR;
+	double minH = DBL_MAX;
+	double maxH = -DBL_MAX;
+
+	lua_newtable(l);
+	lua_pushinteger(l, gridN);
+	lua_setfield(l, -2, "gridN");
+	lua_pushnumber(l, halfSpanM);
+	lua_setfield(l, -2, "halfSpanM");
+
+	lua_createtable(l, gridN * gridN, 0);
+	int idx = 1;
+	for (int iz = 0; iz < gridN; ++iz) {
+		const double z = ((double(iz) / double(gridN - 1)) * 2.0 - 1.0) * halfSpanM;
+		for (int ix = 0; ix < gridN; ++ix) {
+			const double x = ((double(ix) / double(gridN - 1)) * 2.0 - 1.0) * halfSpanM;
+			const vector3d sampleDir = (centerSurfPos + right * x + fwd * z).NormalizedSafe();
+			const double h = tb->GetTerrainHeight(sampleDir) - centerTerrainR;
+			minH = std::min(minH, h);
+			maxH = std::max(maxH, h);
+			lua_pushnumber(l, h);
+			lua_rawseti(l, -2, idx++);
+		}
+	}
+	lua_setfield(l, -2, "heights");
+
+	const double shipRadius = Pi::player->GetClipRadius();
+	const double stepD = Clamp(shipRadius * 0.5, 6.0, 15.0);
+	const double hpx = tb->GetTerrainHeight((centerSurfPos + right * stepD).NormalizedSafe()) - centerTerrainR;
+	const double hnx = tb->GetTerrainHeight((centerSurfPos - right * stepD).NormalizedSafe()) - centerTerrainR;
+	const double hpz = tb->GetTerrainHeight((centerSurfPos + fwd * stepD).NormalizedSafe()) - centerTerrainR;
+	const double hnz = tb->GetTerrainHeight((centerSurfPos - fwd * stepD).NormalizedSafe()) - centerTerrainR;
+	const double gx = (hpx - hnx) / (2.0 * stepD);
+	const double gz = (hpz - hnz) / (2.0 * stepD);
+	const double centerSlopeDeg = RAD2DEG(std::atan(std::hypot(gx, gz)));
+
+	const double upDot = Clamp(shipUp.Dot(up), -1.0, 1.0);
+	const double tiltDeg = RAD2DEG(std::acos(upDot));
+	const double pitchDeg = RAD2DEG(std::asin(Clamp(shipFwd.Dot(up), -1.0, 1.0)));
+	const double rollDeg = RAD2DEG(std::asin(Clamp(shipRight.Dot(up), -1.0, 1.0)));
+	const double vertSpeed = shipVel.Dot(up);
+	const double horizRight = shipVel.Dot(right);
+	const double horizFwd = shipVel.Dot(fwd);
+	const double totalSpeed = shipVel.Length();
+
+	lua_pushnumber(l, minH);
+	lua_setfield(l, -2, "minH");
+	lua_pushnumber(l, maxH);
+	lua_setfield(l, -2, "maxH");
+	lua_pushnumber(l, altAGL);
+	lua_setfield(l, -2, "altAGL");
+	lua_pushnumber(l, gearOffset);
+	lua_setfield(l, -2, "gearOffset");
+	lua_pushnumber(l, shipRadius);
+	lua_setfield(l, -2, "shipRadius");
+	lua_pushnumber(l, vertSpeed);
+	lua_setfield(l, -2, "vertSpeed");
+	lua_pushnumber(l, horizRight);
+	lua_setfield(l, -2, "horizRight");
+	lua_pushnumber(l, horizFwd);
+	lua_setfield(l, -2, "horizFwd");
+	lua_pushnumber(l, totalSpeed);
+	lua_setfield(l, -2, "totalSpeed");
+	lua_pushnumber(l, tiltDeg);
+	lua_setfield(l, -2, "tiltDeg");
+	lua_pushnumber(l, pitchDeg);
+	lua_setfield(l, -2, "pitchDeg");
+	lua_pushnumber(l, rollDeg);
+	lua_setfield(l, -2, "rollDeg");
+	lua_pushnumber(l, centerSlopeDeg);
+	lua_setfield(l, -2, "centerSlopeDeg");
+	lua_pushboolean(l, upDot > 0.99);
+	lua_setfield(l, -2, "levelOk");
+	lua_pushboolean(l, totalSpeed < MAX_LANDING_SPEED);
+	lua_setfield(l, -2, "speedOk");
+	lua_pushboolean(l, centerSlopeDeg < 15.0);
+	lua_setfield(l, -2, "slopeOk");
+	lua_pushboolean(l, fs == Ship::LANDED);
+	lua_setfield(l, -2, "landed");
+	lua_pushnumber(l, double(Pi::player->GetWheelState()));
+	lua_setfield(l, -2, "gearState");
+
+	return 1;
+}
+
 static int l_pigui_get_targets_nearby(lua_State *l)
 {
 	PROFILE_SCOPED()
@@ -4235,6 +4395,7 @@ void LuaObject<PiGui::Instance>::RegisterClass()
 		{ "UserDirPath", l_pigui_user_dir_path },
 		{ "ShouldDrawUI", l_pigui_should_draw_ui },
 		{ "GetTargetsNearby", l_pigui_get_targets_nearby },
+		{ "GetLandingTerrainScan", l_pigui_get_landing_terrain_scan },
 		{ "GetProjectedBodies", l_pigui_get_projected_bodies },
 		{ "GetProjectedBodiesGrouped", l_pigui_get_projected_bodies_grouped },
 		{ "GetPlayerRelativePosition", l_pigui_get_player_relative_position },
