@@ -22,6 +22,7 @@ local mercury = CustomSystemBody:new('Mercury', 'PLANET_TERRESTRIAL')
 	:inclination(math.deg2rad(7.0))
 	:rotation_period(f(59,1))
 	:axial_tilt(fixed.deg2rad(f(1,100)))
+	:height_map('mercury.hmap',2)
 	:metallicity(f(9,10))
 	:volcanicity(f(1,2))
 	:atmos_density(f(0,1))
@@ -41,6 +42,7 @@ local venus = CustomSystemBody:new('Venus', 'PLANET_TERRESTRIAL')
 	:inclination(math.deg2rad(3.39))
 	:rotation_period(f(243,1))
 	:axial_tilt(fixed.deg2rad(f(26,10)))
+	:height_map('venus.hmap',3)
 	:metallicity(f(1,2))
 	:volcanicity(f(8,10))
 	:atmos_density(f(53,1))
@@ -66,21 +68,21 @@ local earth = CustomSystemBody:new('Earth', 'PLANET_TERRESTRIAL')
 	:atmos_density(f(1,1))
 	:atmos_oxidizing(f(99,100))
 	:ocean_cover(f(7,10))
-	:ice_cover(f(5,10))
+	:ice_cover(f(32,100))
 	:life(f(9,10))
 	:orbital_phase_at_start(fixed.deg2rad(f(336,1)))
 	:rings(false)
 
 local earth_starports = {
-	CustomSystemBody:new('Shanghai', 'STARPORT_SURFACE')
-		:latitude(math.deg2rad(31))
-		:longitude(math.deg2rad(-121)),
+	CustomSystemBody:new('Shanghai Xincheng', 'STARPORT_SURFACE')
+		:latitude(math.deg2rad(29.9560))
+		:longitude(math.deg2rad(-121.1500)),
 	CustomSystemBody:new('Mexico City', 'STARPORT_SURFACE')
 		:latitude(math.deg2rad(19))
 		:longitude(math.deg2rad(99)),
-	CustomSystemBody:new('London', 'STARPORT_SURFACE')
-		:latitude(math.deg2rad(51))
-		:longitude(0)
+	CustomSystemBody:new('New London (North Downs)', 'STARPORT_SURFACE')
+		:latitude(math.deg2rad(51.3187))
+		:longitude(math.deg2rad(0.0220))
 		:space_station_type("ground_station"),
 	CustomSystemBody:new('Moscow', 'STARPORT_SURFACE')
 		:latitude(math.deg2rad(55))
@@ -116,18 +118,19 @@ local moon = {
 		:temp(220)
 		:semi_major_axis(f(257,100000))
 		:eccentricity(f(549,10000))
-		:height_map('moon.hmap',1)
+		:height_map('moon.hmap',2)
 		:inclination(math.deg2rad(5.145))
 		:rotation_period(f(273,10))
 		:axial_tilt(fixed.deg2rad(f(668,100)))
 		:orbital_phase_at_start(fixed.deg2rad(f(0,1)))
 		:rotational_phase_at_start(fixed.deg2rad(f(0,1)))
 		:volcanicity(f(0,1))
+		:ice_cover(f(3,100))
 		:rings(false),
 	{
 		CustomSystemBody:new('Tranquility Base', 'STARPORT_SURFACE')
 			:latitude(math.deg2rad(0.6875))
-			:longitude(math.deg2rad(23.4334)),
+			:longitude(math.deg2rad(-23.4334)),
 		CustomSystemBody:new('Mariasurīru', 'STARPORT_SURFACE')
 			:latitude(math.deg2rad(14.000))
 			:longitude(math.deg2rad(-303.2))
@@ -160,16 +163,16 @@ local mars = CustomSystemBody:new('Mars', 'PLANET_TERRESTRIAL')
 local mars_starports = {
 	CustomSystemBody:new('Bradbury Landing', 'STARPORT_SURFACE')
 		:seed(201299135)
-		:latitude(math.deg2rad(-4.5895))
-		:longitude(math.deg2rad(-137.4417)),
+		:latitude(math.deg2rad(-4.8132))
+		:longitude(math.deg2rad(-137.6755)),
 	CustomSystemBody:new('Cydonia', 'STARPORT_SURFACE')
 		:seed(2874781459)
-		:latitude(math.deg2rad(-29))
-		:longitude(math.deg2rad(124)),
+		:latitude(math.deg2rad(32.8571))
+		:longitude(math.deg2rad(3.8896)),
 	CustomSystemBody:new('Olympus Mons', 'STARPORT_SURFACE')
 		:seed(3046926584)
-		:latitude(math.deg2rad(25.60955))
-		:longitude(math.deg2rad(-41.35269)),
+		:latitude(math.deg2rad(18.65))
+		:longitude(math.deg2rad(133.8)),
 	CustomSystemBody:new('Mars High Orbit', 'STARPORT_ORBITAL')
 		:semi_major_axis(f(5068,100000000))
 		:rotation_period(f(11,24)),
@@ -242,6 +245,8 @@ local vesta = CustomSystemBody:new('Vesta', 'PLANET_TERRESTRIAL')
 	:inclination(math.deg2rad(7.14043)) -- 7.14043°
 	:rotation_period(f(2226,10000)) -- 5.342h
 	:axial_tilt(fixed.deg2rad(f(29,1))) -- 29°
+	:height_map('vesta.hmap',2)
+	:ice_cover(f(2,100))
 	:rings(false)
 
 local ceres = CustomSystemBody:new('Ceres', 'PLANET_TERRESTRIAL')
@@ -253,6 +258,8 @@ local ceres = CustomSystemBody:new('Ceres', 'PLANET_TERRESTRIAL')
 	:inclination(math.deg2rad(10.593)) -- 10.593°
 	:rotation_period(f(3781,10000)) -- 9h
 	:axial_tilt(fixed.deg2rad(f(4,1))) -- 4°
+	:height_map('ceres.hmap',2)
+	:ice_cover(f(12,100))
 	:rings(false)
 
 local jupiter = CustomSystemBody:new('Jupiter', 'PLANET_GAS_GIANT')
@@ -704,6 +711,7 @@ local pluto = CustomSystemBody:new('Pluto', 'PLANET_TERRESTRIAL')
 	:inclination(math.deg2rad(11.88))
 	:rotation_period(f(153,24))
 	:axial_tilt(fixed.deg2rad(f(296,10)))
+	:height_map('pluto.hmap',2)
 	:orbital_phase_at_start(fixed.deg2rad(f(315,1)))
 	:ice_cover(f(1,1))
 	:rings(false)
@@ -724,6 +732,7 @@ local charon = {
 		:inclination(math.deg2rad(119.5))
 		:rotation_period(f(6,10))
 		:axial_tilt(fixed.deg2rad(f(668,100)))
+		:height_map('charon.hmap',2)
 		:volcanicity(f(0,1))
 		:ice_cover(f(1,1))
 		:rings(false),
