@@ -19,6 +19,7 @@ uniform sampler2D terrainRegolithTex;
 uniform sampler2D terrainCliffTex;
 uniform sampler2D terrainIceTex;
 uniform sampler2D demDetailTex;
+uniform sampler2D strataLutTex;
 uniform int NumShadows;
 in vec2 texCoord0;
 
@@ -35,6 +36,8 @@ in vec3 rawAlbedo;
 in vec3 varyingInscatter;
 in vec4 vertexColor;
 in float vShoreDistM;
+in float vStrataCoordM;
+in vec4 vGeoProv;
 
 out vec4 frag_color;
 
@@ -52,6 +55,7 @@ uniform float sceneExposure;
 uniform float starWhiteBalance;
 uniform float spectralScanMode;
 uniform vec4 DemParams;
+uniform vec4 StrataParams;
 
 #define detailScaleHi (PatchDetailFrequency * 4.0)
 #define detailScaleLo (PatchDetailFrequency * 0.5)
@@ -770,7 +774,7 @@ void main(void)
 				vec2 dDemDy = vec2(dot(dSdy, eastObjDem) / (6.28318530 * cosLatDem), -dot(dSdy, northObjDem) / 3.14159265);
 				vec4 demSmp = textureGrad(demDetailTex, vec2(uDem, clamp(vDem, 0.001, 0.999)), dDemDx, dDemDy);
 				float demTexelRad = max(DemParams.w, 0.002);
-				float demTexelFade = smoothstep(demTexelRad * 0.14, demTexelRad * 0.48, pSphereFootprint);
+				float demTexelFade = smoothstep(demTexelRad * 0.015, demTexelRad * 0.14, pSphereFootprint);
 				demNormFade = smoothstep(3500.0, 28000.0, distMeters) * smoothstep(0.03, 0.14, cosLatDem) * demTexelFade;
 				demSlope = (demSmp.rg * 2.0 - 1.0) * DemParams.y * demNormFade;
 				demRim = (demSmp.a - 0.5) * 2.0 * demNormFade;
@@ -787,8 +791,8 @@ void main(void)
 				float o90 = (wOrb90 > 0.005) ? (rgeoFbm3D(pSphere * 90.0 + vec3(macroGrad * 0.7)) * 2.0 - 1.0) : 0.0;
 				float wOrb280 = (1.0 - smoothstep(0.12, 0.30, pSphereFootprint * 280.0)) * orbitalWeight;
 				float o280 = (wOrb280 > 0.005) ? (rgeoNoise3D(pSphere * 280.0 + vec3(o90 * 0.85)) * 2.0 - 1.0) : 0.0;
-				orbContrastDelta = o90 * 0.12 * wOrb90 + o280 * 0.09 * wOrb280;
-				orbBumpLocal = o90 * 210.0 * wOrb90 + o280 * 75.0 * wOrb280;
+				orbContrastDelta = o90 * 0.08 * wOrb90 + o280 * 0.06 * wOrb280;
+				orbBumpLocal = o90 * 140.0 * wOrb90 + o280 * 50.0 * wOrb280;
 			}
 
 			// Distance-gated 5-scale 3D periodic quintic FBM geological detail (tiered by TerrainQuality)
@@ -906,6 +910,42 @@ void main(void)
 			vec3 cliffBedrockTint = mix(vec3(0.68, 0.69, 0.74), vec3(1.02, 0.92, 0.82), strata);
 			vec3 hollowSoilTint = mix(vec3(0.88, 0.86, 0.78), vec3(1.08, 1.02, 0.92), clamp(triClose * 0.5 + 0.5, 0.0, 1.0));
 			triTint = mix(hollowSoilTint, cliffBedrockTint, clamp(cliffMask * 0.88 + screeMask * 0.48, 0.0, 1.0) * midFade);
+
+			// 1D tilted stratigraphic column lookup (zero extra GPU 3D FBM loops)
+			if (StrataParams.w > 0.5 && iceMask < 0.92 && (cliffMask + screeMask * 0.45) > 0.02) {
+				float uStrata = vStrataCoordM * StrataParams.x + triMacro * 0.16 + triMid * 0.06;
+				vec4 strataSmp = textureGrad(strataLutTex, vec2(uStrata, 0.5), vec2(dFdx(uStrata), 0.0), vec2(dFdy(uStrata), 0.0));
+				vec3 strataTint = strataSmp.rgb * (255.0 / 128.0);
+				float bedHardness = strataSmp.a;
+				float strataWeight = clamp(cliffMask * 0.92 + screeMask * 0.30, 0.0, 1.0) * (1.0 - iceMask * 0.85) * StrataParams.y * midFade;
+				triTint = mix(triTint, triTint * strataTint, strataWeight);
+				bumpMeters += (bedHardness - 0.5) * StrataParams.z * cliffMask * StrataParams.y * midFade;
+			}
+
+			// Geological provenance weathering modulation (talusScree, impactEjecta, fluvialSilt, volcanicAlt)
+			float provTalus = clamp(vGeoProv.x, 0.0, 1.0);
+			float provEjecta = clamp(vGeoProv.y, 0.0, 1.0);
+			float provSilt = clamp(vGeoProv.z, 0.0, 1.0);
+			float provVolc = clamp(vGeoProv.w, 0.0, 1.0);
+			if (provTalus > 0.01) {
+				bumpMeters += (triClose * 0.45 * closeFade + triMicro * 0.16 * microFade) * provTalus * (1.0 - waterMask);
+				triTint = mix(triTint, cliffBedrockTint, provTalus * 0.35 * midFade);
+			}
+			if (provEjecta > 0.01) {
+				triAlbedoMod = clamp(triAlbedoMod * (1.0 + 0.24 * provEjecta * (0.65 + 0.35 * triMid)), 0.38, 1.75);
+				bumpMeters += triMicro * 0.14 * microFade * provEjecta;
+			}
+			if (provSilt > 0.01) {
+				float siltFlat = provSilt * (1.0 - cliffMask) * (1.0 - waterMask);
+				bumpMeters *= (1.0 - 0.52 * siltFlat);
+				triTint = mix(triTint, vec3(0.76, 0.72, 0.64), siltFlat * 0.40 * midFade);
+			}
+			if (provVolc > 0.01) {
+				vec3 basaltTint = vec3(0.72, 0.71, 0.74);
+				vec3 sulfurTint = vec3(1.16, 1.06, 0.68);
+				vec3 volcTint = mix(basaltTint, sulfurTint, smoothstep(0.55, 0.95, provVolc));
+				triTint = mix(triTint, triTint * volcTint, provVolc * 0.55 * midFade);
+			}
 
 			if (iceMask > 0.015) {
 				const vec4 kDefaultIceTex = vec4(0.5, 0.5, 1.0, 0.5);
@@ -1213,6 +1253,9 @@ void main(void)
 		vec3 landColor = final.rgb * contrastMod * mineralTint * icyLift;
 		if (hasDem && demNormFade > 0.001) {
 			landColor *= clamp(1.0 + demRim * DemParams.z + demElev * 0.14, 0.68, 1.38);
+			float demSteep = smoothstep(0.18, 0.68, length(demSlope));
+			float demLum = dot(landColor, vec3(0.30, 0.50, 0.20));
+			landColor = mix(landColor, vec3(demLum * 0.78), demSteep * 0.35 * demNormFade);
 		}
 		// Multi-tone natural soil, gravel pebbles, and weathered stone breakup (eliminates flat monochrome plains)
 		float earthLum = dot(landColor, vec3(0.32, 0.48, 0.20));

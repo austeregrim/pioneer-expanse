@@ -66,6 +66,7 @@ public:
 			normals[i] = new vector3f[numVerts];
 			colors[i] = new Color3ub[numVerts];
 			shoreDists[i] = new float[numVerts];
+			provenance[i] = new TerrainVertexProvenance[numVerts];
 		}
 		const int numBorderedVerts = NUMVERTICES((edgeLen_ * 2) + (BORDER_SIZE * 2) - 1);
 		borderHeights.reset(new double[numBorderedVerts]);
@@ -88,6 +89,7 @@ public:
 	Color3ub *colors[4];
 	double *heights[4];
 	float *shoreDists[4];
+	TerrainVertexProvenance *provenance[4];
 
 	// these are created with the request but are destroyed when the request is finished
 	std::unique_ptr<double[]> borderHeights;
@@ -112,6 +114,7 @@ public:
 		normals = new vector3f[numVerts];
 		colors = new Color3ub[numVerts];
 		shoreDists = new float[numVerts];
+		provenance = new TerrainVertexProvenance[numVerts];
 
 		const int numBorderedVerts = NUMVERTICES(edgeLen_ + (BORDER_SIZE * 2));
 		borderHeights.reset(new double[numBorderedVerts]);
@@ -130,6 +133,7 @@ public:
 	Color3ub *colors;
 	double *heights;
 	float *shoreDists;
+	TerrainVertexProvenance *provenance;
 
 	// these are created with the request but are destroyed when the request is finished
 	std::unique_ptr<double[]> borderHeights;
@@ -148,12 +152,14 @@ struct SSplitResultData {
 		normals(nullptr),
 		colors(nullptr),
 		shoreDists(nullptr),
+		provenance(nullptr),
 		patchID(0) {}
-	SSplitResultData(double *heights_, vector3f *n_, Color3ub *c_, float *sd_, const vector3d &v0_, const vector3d &v1_, const vector3d &v2_, const vector3d &v3_, const GeoPatchID &patchID_) :
+	SSplitResultData(double *heights_, vector3f *n_, Color3ub *c_, float *sd_, TerrainVertexProvenance *prov_, const vector3d &v0_, const vector3d &v1_, const vector3d &v2_, const vector3d &v3_, const GeoPatchID &patchID_) :
 		heights(heights_),
 		normals(n_),
 		colors(c_),
 		shoreDists(sd_),
+		provenance(prov_),
 		v0(v0_),
 		v1(v1_),
 		v2(v2_),
@@ -165,6 +171,7 @@ struct SSplitResultData {
 	vector3f *normals;
 	Color3ub *colors;
 	float *shoreDists;
+	TerrainVertexProvenance *provenance;
 	vector3d v0, v1, v2, v3;
 	GeoPatchID patchID;
 };
@@ -200,10 +207,10 @@ public:
 	{
 	}
 
-	void addResult(const int kidIdx, double *h_, vector3f *n_, Color3ub *c_, float *sd_, const vector3d &v0_, const vector3d &v1_, const vector3d &v2_, const vector3d &v3_, const GeoPatchID &patchID_)
+	void addResult(const int kidIdx, double *h_, vector3f *n_, Color3ub *c_, float *sd_, TerrainVertexProvenance *prov_, const vector3d &v0_, const vector3d &v1_, const vector3d &v2_, const vector3d &v3_, const GeoPatchID &patchID_)
 	{
 		assert(kidIdx >= 0 && kidIdx < NUM_RESULT_DATA);
-		mData[kidIdx] = (SSplitResultData(h_, n_, c_, sd_, v0_, v1_, v2_, v3_, patchID_));
+		mData[kidIdx] = (SSplitResultData(h_, n_, c_, sd_, prov_, v0_, v1_, v2_, v3_, patchID_));
 	}
 
 	inline const SSplitResultData &data(const int32_t idx) const { return mData[idx]; }
@@ -227,6 +234,10 @@ public:
 				delete[] mData[i].shoreDists;
 				mData[i].shoreDists = NULL;
 			}
+			if (mData[i].provenance) {
+				delete[] mData[i].provenance;
+				mData[i].provenance = NULL;
+			}
 		}
 	}
 
@@ -245,9 +256,9 @@ public:
 	{
 	}
 
-	void addResult(double *h_, vector3f *n_, Color3ub *c_, float *sd_, const vector3d &v0_, const vector3d &v1_, const vector3d &v2_, const vector3d &v3_, const GeoPatchID &patchID_)
+	void addResult(double *h_, vector3f *n_, Color3ub *c_, float *sd_, TerrainVertexProvenance *prov_, const vector3d &v0_, const vector3d &v1_, const vector3d &v2_, const vector3d &v3_, const GeoPatchID &patchID_)
 	{
-		mData = (SSplitResultData(h_, n_, c_, sd_, v0_, v1_, v2_, v3_, patchID_));
+		mData = (SSplitResultData(h_, n_, c_, sd_, prov_, v0_, v1_, v2_, v3_, patchID_));
 	}
 
 	inline const SSplitResultData &data() const { return mData; }
@@ -270,6 +281,10 @@ public:
 			if (mData.shoreDists) {
 				delete[] mData.shoreDists;
 				mData.shoreDists = NULL;
+			}
+			if (mData.provenance) {
+				delete[] mData.provenance;
+				mData.provenance = NULL;
 			}
 		}
 	}

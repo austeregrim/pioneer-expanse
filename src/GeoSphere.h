@@ -172,6 +172,11 @@ private:
 	RefCountedPtr<Graphics::Texture> m_texTerrainCliff;
 	RefCountedPtr<Graphics::Texture> m_texTerrainIce;
 	RefCountedPtr<Graphics::Texture> m_texDemDetail;
+	RefCountedPtr<Graphics::Texture> m_texStrataLut;
+	float m_strataInvPeriodM = 0.01f;
+	float m_strataStrength = 0.0f;
+	float m_strataRelief = 0.0f;
+	float m_strataEnabled = 0.0f;
 	bool m_hasDemDetail = false;
 	float m_demTexelRad = 0.00307f;
 	float m_demFadeIn = 1.0f;

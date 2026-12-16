@@ -202,6 +202,79 @@ double noise(const vector3d &p)
 	return 32.0 * (n0 + n1 + n2 + n3);
 }
 
+double noise_with_deriv(const vector3d &p, vector3d &outGrad)
+{
+	const double s = (p.x + p.y + p.z) * F3;
+	const int i = fastfloor(p.x + s);
+	const int j = fastfloor(p.y + s);
+	const int k = fastfloor(p.z + s);
+
+	const double t = (i + j + k) * G3;
+	const double X0 = i - t;
+	const double Y0 = j - t;
+	const double Z0 = k - t;
+	const double x0 = p.x - X0;
+	const double y0 = p.y - Y0;
+	const double z0 = p.z - Z0;
+
+	const int x_ge_y = x0 >= y0;
+	const int y_ge_z = y0 >= z0;
+	const int x_ge_z = x0 >= z0;
+
+	const int i1 = x_ge_y & x_ge_z;
+	const int j1 = y_ge_z & (!x_ge_y);
+	const int k1 = (!x_ge_z) & (!y_ge_z);
+
+	const int i2 = x_ge_y | x_ge_z;
+	const int j2 = (!x_ge_y) | y_ge_z;
+	const int k2 = !(x_ge_z & y_ge_z);
+
+	const double x1 = x0 - i1 + G3;
+	const double y1 = y0 - j1 + G3;
+	const double z1 = z0 - k1 + G3;
+	const double x2 = x0 - i2 + G3mul2;
+	const double y2 = y0 - j2 + G3mul2;
+	const double z2 = z0 - k2 + G3mul2;
+	const double x3 = x0 - 1.0 + G3mul3;
+	const double y3 = y0 - 1.0 + G3mul3;
+	const double z3 = z0 - 1.0 + G3mul3;
+
+	const int ii = i & 255;
+	const int jj = j & 255;
+	const int kk = k & 255;
+	const int gi0 = mod12[perm[ii + perm[jj + perm[kk]]]];
+	const int gi1 = mod12[perm[ii + i1 + perm[jj + j1 + perm[kk + k1]]]];
+	const int gi2 = mod12[perm[ii + i2 + perm[jj + j2 + perm[kk + k2]]]];
+	const int gi3 = mod12[perm[ii + 1 + perm[jj + 1 + perm[kk + 1]]]];
+
+	double val = 0.0;
+	double gx = 0.0, gy = 0.0, gz = 0.0;
+
+	auto accum = [&](const double *g, double x, double y, double z) {
+		const double tk = 0.5 - x * x - y * y - z * z;
+		if (tk > 0.0) {
+			const double t2 = tk * tk;
+			const double t3 = t2 * tk;
+			const double t4 = t2 * t2;
+			const double gr = dot(g, x, y, z);
+			val += t4 * gr;
+			const double d = -8.0 * t3 * gr;
+			gx += t4 * g[0] + d * x;
+			gy += t4 * g[1] + d * y;
+			gz += t4 * g[2] + d * z;
+		}
+	};
+
+	accum(grad3[gi0], x0, y0, z0);
+	accum(grad3[gi1], x1, y1, z1);
+	accum(grad3[gi2], x2, y2, z2);
+	accum(grad3[gi3], x3, y3, z3);
+
+	constexpr double kScale = 72.0;
+	outGrad = vector3d(gx * kScale, gy * kScale, gz * kScale);
+	return val * kScale;
+}
+
 #ifdef UNIT_TEST
 #include <stdio.h>
 #include <stdlib.h>

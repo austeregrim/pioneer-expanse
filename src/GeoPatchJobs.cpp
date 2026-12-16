@@ -164,6 +164,7 @@ void SSingleSplitRequest::GenerateMesh() const
 	vector3f *nrm = normals;
 	double *hts = heights;
 	float *sd = shoreDists;
+	TerrainVertexProvenance *prv = provenance;
 	vrts = borderVertexs.get();
 	for (int y = BORDER_SIZE; y < borderedEdgeLen - BORDER_SIZE; y++) {
 		for (int x = BORDER_SIZE; x < borderedEdgeLen - BORDER_SIZE; x++) {
@@ -190,6 +191,7 @@ void SSingleSplitRequest::GenerateMesh() const
 				pTerrain.Get(), hasWater, borderShore.get(), borderRawGrad.get(),
 				x, y, borderedEdgeLen, cellSpanM, p, height, n, *col);
 			++col;
+			*(prv++) = pTerrain->GetVertexProvenance(p, height, n);
 		}
 	}
 	assert(hts == &heights[edgeLen * edgeLen]);
@@ -220,7 +222,7 @@ void SinglePatchJob::OnRun() // RUNS IN ANOTHER THREAD!! MUST BE THREAD SAFE!
 
 	// add this patches data
 	SSingleSplitResult *sr = new SSingleSplitResult(srd.patchID.GetPatchFaceIdx(), srd.depth);
-	sr->addResult(srd.heights, srd.normals, srd.colors, srd.shoreDists,
+	sr->addResult(srd.heights, srd.normals, srd.colors, srd.shoreDists, srd.provenance,
 		srd.v0, srd.v1, srd.v2, srd.v3,
 		srd.patchID.NextPatchID(srd.depth + 1, 0));
 	// store the result
@@ -284,7 +286,7 @@ void QuadPatchJob::OnRun() // RUNS IN ANOTHER THREAD!! MUST BE THREAD SAFE!
 			borderedEdgeLen);
 
 		// add this patches data
-		sr->addResult(i, srd.heights[i], srd.normals[i], srd.colors[i], srd.shoreDists[i],
+		sr->addResult(i, srd.heights[i], srd.normals[i], srd.colors[i], srd.shoreDists[i], srd.provenance[i],
 			vecs[i][0], vecs[i][1], vecs[i][2], vecs[i][3],
 			srd.patchID.NextPatchID(srd.depth + 1, i));
 	}
@@ -349,6 +351,7 @@ void SQuadSplitRequest::GenerateSubPatchData(
 	vector3f *nrm = normals[quadrantIndex];
 	double *hts = heights[quadrantIndex];
 	float *sd = shoreDists[quadrantIndex];
+	TerrainVertexProvenance *prv = provenance[quadrantIndex];
 	const bool hasWater = (pTerrain->GetSurfaceEffects() & Terrain::EFFECT_WATER) != 0;
 
 	// step over the small square
@@ -380,6 +383,7 @@ void SQuadSplitRequest::GenerateSubPatchData(
 				pTerrain.Get(), hasWater, borderShore.get(), borderRawGrad.get(),
 				bx, by, borderedEdgeLen, cellSpanM, p, height, n, *col);
 			++col;
+			*(prv++) = pTerrain->GetVertexProvenance(p, height, n);
 		}
 	}
 	assert(hts == &heights[quadrantIndex][edgeLen * edgeLen]);

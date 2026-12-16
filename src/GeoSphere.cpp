@@ -61,6 +61,22 @@ void GeoSphere::InitGeoSphere()
 
 static RefCountedPtr<Graphics::Texture> s_cloudNoiseTex;
 static RefCountedPtr<Graphics::Texture> s_dummyDemTex;
+static RefCountedPtr<Graphics::Texture> s_dummyStrataTex;
+
+static Graphics::Texture *GetOrCreateDummyStrataTexture(Graphics::Renderer *r)
+{
+	if (s_dummyStrataTex.Valid() || !r)
+		return s_dummyStrataTex.Get();
+	std::vector<uint8_t> px(size_t(4 * 4 * 4), 128);
+	const vector3f sz(4.0f, 4.0f, 0.0f);
+	const Graphics::TextureDescriptor desc(
+		Graphics::TEXTURE_RGBA_8888, sz, Graphics::LINEAR_REPEAT,
+		false, false, false, 0, Graphics::TEXTURE_2D);
+	s_dummyStrataTex.Reset(r->CreateTexture(desc));
+	if (s_dummyStrataTex.Valid())
+		s_dummyStrataTex->Update(px.data(), sz, Graphics::TEXTURE_RGBA_8888);
+	return s_dummyStrataTex.Get();
+}
 
 static Graphics::Texture *GetOrCreateDummyDemTexture(Graphics::Renderer *r)
 {
@@ -83,7 +99,8 @@ static void PackDemHeightGridToRGBA8(
 	int outH,
 	double planetRadM,
 	bool clampSeaToZero,
-	std::vector<uint8_t> &outPixels)
+	std::vector<uint8_t> &outPixels,
+	bool isProcedural = false)
 {
 	// 2nd-98th percentile elevation bounds & 95th percentile gradient for adaptive slope gain
 	std::vector<double> samples;
@@ -134,7 +151,9 @@ static void PackDemHeightGridToRGBA8(
 
 	std::sort(grads.begin(), grads.end());
 	const double gradP95 = grads.empty() ? 0.20 : grads[std::min(grads.size() - 1, grads.size() * 95 / 100)];
-	const double slopeGain = Clamp(0.82 / std::max(gradP95, 0.015), 2.2, 11.0);
+	const double slopeGain = isProcedural
+		? Clamp(0.80 / std::max(gradP95, 0.016), 2.2, 10.0)
+		: Clamp(0.82 / std::max(gradP95, 0.015), 2.2, 11.0);
 
 	outPixels.resize(size_t(outW * outH * 4));
 	for (int y = 0; y < outH; ++y) {
@@ -266,7 +285,7 @@ namespace {
 			if (m_cancel.load(std::memory_order_relaxed))
 				return;
 
-			PackDemHeightGridToRGBA8(heightsM.data(), m_width, m_height, m_planetRadius, m_hasWater, m_pixels);
+			PackDemHeightGridToRGBA8(heightsM.data(), m_width, m_height, m_planetRadius, m_hasWater, m_pixels, true);
 		}
 
 		void OnFinish() override
@@ -438,6 +457,7 @@ void GeoSphere::UninitGeoSphere()
 {
 	s_cloudNoiseTex.Reset();
 	s_dummyDemTex.Reset();
+	s_dummyStrataTex.Reset();
 	assert(s_patchContext.Unique());
 	s_patchContext.Reset();
 }
@@ -1147,6 +1167,9 @@ void GeoSphere::Render(Graphics::Renderer *renderer, const matrix4x4d &modelView
 		static const size_t s_iceParamsHash = "IceParams"_hash;
 		m_surfaceMaterial->SetPushConstant(s_iceParamsHash, vector3f(iceSupport, iceWorldBias, snowBias), iceQuality);
 
+		static const size_t s_strataParamsHash = "StrataParams"_hash;
+		m_surfaceMaterial->SetPushConstant(s_strataParamsHash, vector3f(m_strataInvPeriodM, m_strataStrength, m_strataRelief), m_strataEnabled);
+
 		const float terrainQuality = isThumbMode ? 1.0f : float(Clamp(Pi::detail.planets, 0, 4));
 		static const size_t s_terrainQualityHash = "TerrainQuality"_hash;
 		m_surfaceMaterial->SetPushConstant(s_terrainQualityHash, terrainQuality);
@@ -1162,7 +1185,7 @@ void GeoSphere::Render(Graphics::Renderer *renderer, const matrix4x4d &modelView
 		static const size_t s_demParamsHash = "DemParams"_hash;
 		m_surfaceMaterial->SetPushConstant(
 			s_demParamsHash,
-			vector3f(m_hasDemDetail ? 1.0f : 0.0f, 0.78f * m_demFadeIn, 0.26f * m_demFadeIn),
+			vector3f(m_hasDemDetail ? 1.0f : 0.0f, 0.92f * m_demFadeIn, 0.30f * m_demFadeIn),
 			m_demTexelRad);
 	}
 
@@ -1528,6 +1551,32 @@ void GeoSphere::SetUpMaterials()
 		}
 		m_surfaceMaterial->SetTexture("demDetailTex"_hash,
 			m_hasDemDetail ? m_texDemDetail.Get() : GetOrCreateDummyDemTexture(Pi::renderer));
+
+		std::vector<uint8_t> strataPixels;
+		int lutW = 0, lutH = 0;
+		float invPeriodM = 0.01f, strength = 0.0f;
+		if (m_terrain && m_terrain->BuildStratigraphicLutRGBA8(strataPixels, lutW, lutH, invPeriodM, strength)) {
+			const vector3f sz(float(lutW), float(lutH), 0.0f);
+			const Graphics::TextureDescriptor desc(
+				Graphics::TEXTURE_RGBA_8888, sz, Graphics::LINEAR_REPEAT,
+				true, false, false, 0, Graphics::TEXTURE_2D);
+			m_texStrataLut.Reset(Pi::renderer->CreateTexture(desc));
+			if (m_texStrataLut.Valid()) {
+				m_texStrataLut->Update(strataPixels.data(), sz, Graphics::TEXTURE_RGBA_8888);
+				m_strataInvPeriodM = invPeriodM;
+				m_strataStrength = strength;
+				m_strataRelief = 1.35f;
+				m_strataEnabled = 1.0f;
+			}
+		} else {
+			m_texStrataLut.Reset();
+			m_strataInvPeriodM = 0.01f;
+			m_strataStrength = 0.0f;
+			m_strataRelief = 0.0f;
+			m_strataEnabled = 0.0f;
+		}
+		m_surfaceMaterial->SetTexture("strataLutTex"_hash,
+			m_texStrataLut.Valid() ? m_texStrataLut.Get() : GetOrCreateDummyStrataTexture(Pi::renderer));
 	}
 
 	CreateAtmosphereMaterial();
@@ -1544,8 +1593,8 @@ void GeoSphere::RequestProceduralDem()
 	if (Pi::detail.planets < 1 || s_activeDemJobs.load(std::memory_order_relaxed) >= 2)
 		return;
 
-	const int width = (Pi::detail.planets >= 3) ? 1024 : 512;
-	const int height = (Pi::detail.planets >= 3) ? 512 : 256;
+	const int width = (Pi::detail.planets >= 2) ? 2048 : 1024;
+	const int height = (Pi::detail.planets >= 2) ? 1024 : 512;
 	const bool hasWater = (m_terrain->GetSurfaceEffects() & Terrain::EFFECT_WATER) != 0;
 	m_demJobPending = true;
 	m_demJob = Pi::GetAsyncJobQueue()->Queue(new OrbitalDemJob(
