@@ -726,7 +726,7 @@ local function displayRadar()
 	wasGearExtended = gearExtended
 
 	if gearExtended and not landingRadarOverride then
-		local now = os.clock()
+		local now = ui.getTime()
 		local reqSpan = landingTerrain.auto_zoom and 0 or landingTerrain.manual_span
 		if not cachedTerrainScan or (now - cachedTerrainTime) >= 0.05 or reqSpan ~= cachedTerrainSpan then
 			cachedTerrainScan = ui.getLandingTerrainScan(15, reqSpan)
