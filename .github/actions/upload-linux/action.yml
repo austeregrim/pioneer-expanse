@@ -45,6 +45,7 @@ runs:
       shell: bash
       env:
         BUILD_SLUG: ${{ inputs.build_slug }}
+        TAG_NAME: ${{ inputs.tag_name }}
       run: ./scripts/package-release.sh
 
     - name: Upload Release Files

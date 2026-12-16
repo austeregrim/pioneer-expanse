@@ -432,7 +432,7 @@ static Graphics::Texture *GetOrCreateCloudNoiseTexture(Graphics::Renderer *r)
 		}
 	}
 
-	const vector3f texSize(float(TEX_SIZE), float(TEX_SIZE), 0.0f);
+	const vector3f texSize{ static_cast<float>(TEX_SIZE), static_cast<float>(TEX_SIZE), 0.0f };
 	const Graphics::TextureDescriptor desc(
 		Graphics::TEXTURE_RGBA_8888, texSize, Graphics::LINEAR_REPEAT,
 		true, false, false, 0, Graphics::TEXTURE_2D);
@@ -1575,7 +1575,7 @@ void GeoSphere::SetUpMaterials()
 		int lutW = 0, lutH = 0;
 		float invPeriodM = 0.01f, strength = 0.0f;
 		if (!m_isThumbnailOnly && m_terrain && m_terrain->BuildStratigraphicLutRGBA8(strataPixels, lutW, lutH, invPeriodM, strength)) {
-			const vector3f sz(float(lutW), float(lutH), 0.0f);
+			const vector3f sz{ static_cast<float>(lutW), static_cast<float>(lutH), 0.0f };
 			const Graphics::TextureDescriptor desc(
 				Graphics::TEXTURE_RGBA_8888, sz, Graphics::LINEAR_REPEAT,
 				true, false, false, 0, Graphics::TEXTURE_2D);
@@ -1644,7 +1644,7 @@ void GeoSphere::UploadPendingDem(Graphics::Renderer *renderer)
 		return;
 
 	const bool useMipmaps = (m_pendingDemStage >= 3);
-	const vector3f texSize(float(m_pendingDemW), float(m_pendingDemH), 0.0f);
+	const vector3f texSize{ static_cast<float>(m_pendingDemW), static_cast<float>(m_pendingDemH), 0.0f };
 	const Graphics::TextureDescriptor desc(
 		Graphics::TEXTURE_RGBA_8888, texSize, Graphics::LINEAR_REPEAT,
 		useMipmaps, false, false, 0, Graphics::TEXTURE_2D);

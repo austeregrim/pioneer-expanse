@@ -229,7 +229,7 @@ void WeatherEffects::InitSpriteAtlas(Graphics::Renderer *r)
 		}
 	}
 
-	const vector3f texSize(float(ATLAS_SIZE), float(ATLAS_SIZE), 0.0f);
+	const vector3f texSize{ static_cast<float>(ATLAS_SIZE), static_cast<float>(ATLAS_SIZE), 0.0f };
 	const Graphics::TextureDescriptor texDesc(
 		Graphics::TEXTURE_RGBA_8888, texSize, Graphics::LINEAR_CLAMP,
 		true, false, false, 0, Graphics::TEXTURE_2D);
