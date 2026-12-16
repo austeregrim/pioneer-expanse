@@ -55,15 +55,15 @@ vec4 sampleCloudAtlasGrad(vec3 d, float scale, vec2 uvOff, vec3 dDdx, vec3 dDdy)
 	vec3 gY = dDdy * scale;
 	vec4 smp = vec4(0.0);
 	float wSum = 0.0;
-	if (tw.x > 0.001) {
+	if (tw.x > 0.02) {
 		smp += textureGrad(cloudNoiseTex, d.yz * scale + uvOff, gX.yz, gY.yz) * tw.x;
 		wSum += tw.x;
 	}
-	if (tw.y > 0.001) {
+	if (tw.y > 0.02) {
 		smp += textureGrad(cloudNoiseTex, d.xz * scale + uvOff, gX.xz, gY.xz) * tw.y;
 		wSum += tw.y;
 	}
-	if (tw.z > 0.001) {
+	if (tw.z > 0.02) {
 		smp += textureGrad(cloudNoiseTex, d.xy * scale + uvOff, gX.xy, gY.xy) * tw.z;
 		wSum += tw.z;
 	}
