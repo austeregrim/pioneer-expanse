@@ -7,12 +7,15 @@
 #include "Frame.h"
 #include "Game.h"
 #include "GameConfig.h"
+#include "GeoSphere.h"
 #include "MathUtil.h"
 #include "Pi.h"
 #include "Planet.h"
 #include "Random.h"
 #include "Space.h"
 #include "SpaceStation.h"
+#include "collider/Geom.h"
+#include "collider/GeomTree.h"
 #include "galaxy/SystemBody.h"
 #include "graphics/Light.h"
 #include "graphics/Material.h"
@@ -25,6 +28,7 @@
 #include "perlin.h"
 #include "planet/WeatherSystem.h"
 #include "profiler/Profiler.h"
+#include "terrain/PlanetaryGeology.h"
 
 #include <algorithm>
 #include <cmath>
@@ -34,6 +38,7 @@ namespace {
 
 constexpr double EMBED_FRAC = 0.20;
 constexpr int MAX_HULL_VERTS = 48;
+constexpr double kMegaBucketScales[4] = { 18.0, 32.0, 56.0, 90.0 };
 
 inline uint64_t SplitMix64(uint64_t x)
 {
@@ -418,10 +423,236 @@ SurfaceScatter::SurfaceScatter(Planet *planet) :
 	}
 }
 
-SurfaceScatter::~SurfaceScatter() = default;
+SurfaceScatter::~SurfaceScatter()
+{
+	ClearActiveCollisionGeoms();
+}
+
+void SurfaceScatter::ClearActiveCollisionGeoms()
+{
+	if (m_activeMegaGeoms.empty()) {
+		m_registeredRotFrameId = FrameId::Invalid;
+		return;
+	}
+	Frame *rf = m_registeredRotFrameId.valid() ? Frame::GetFrame(m_registeredRotFrameId) : nullptr;
+	for (auto &kv : m_activeMegaGeoms) {
+		if (kv.second.geom) {
+			if (rf) {
+				rf->RemoveStaticGeom(kv.second.geom);
+			}
+			delete kv.second.geom;
+		}
+	}
+	m_activeMegaGeoms.clear();
+	m_registeredRotFrameId = FrameId::Invalid;
+}
+
+std::unique_ptr<Graphics::MeshObject> SurfaceScatter::BuildMegaOutcropMesh(
+	Graphics::Renderer *r,
+	int archetype,
+	bool withTangents,
+	std::vector<vector3f> &outShadowHull,
+	std::vector<vector3f> &outColVerts,
+	std::vector<uint32_t> &outColIndices) const
+{
+	outShadowHull.clear();
+	outColVerts.clear();
+	outColIndices.clear();
+
+	const Graphics::AttributeSet attribs = withTangents
+		? (Graphics::ATTRIB_POSITION | Graphics::ATTRIB_NORMAL | Graphics::ATTRIB_DIFFUSE | Graphics::ATTRIB_UV0 | Graphics::ATTRIB_TANGENT)
+		: (Graphics::ATTRIB_POSITION | Graphics::ATTRIB_NORMAL | Graphics::ATTRIB_DIFFUSE);
+	Graphics::VertexArray va(attribs);
+	std::vector<uint16_t> drawIndices;
+
+	auto addShadowPt = [&](const vector3f &pt) {
+		if (outShadowHull.size() >= size_t(MAX_HULL_VERTS))
+			return;
+		for (const vector3f &q : outShadowHull) {
+			if ((pt - q).LengthSqr() < 1e-3f)
+				return;
+		}
+		outShadowHull.push_back(pt);
+	};
+
+	auto pushTri = [&](const vector3f &a, const vector3f &b, const vector3f &c, const Color &ca, const Color &cb, const Color &cc) {
+		const vector3f n = (b - a).Cross(c - a).NormalizedSafe();
+		const float ax = std::abs(n.x), ay = std::abs(n.y), az = std::abs(n.z);
+		int domAxis = 2;
+		vector3f tAxis(1.0f, 0.0f, 0.0f);
+		if (ax >= ay && ax >= az) {
+			domAxis = 0;
+			tAxis = vector3f(0.0f, 0.0f, 1.0f);
+		} else if (ay >= ax && ay >= az) {
+			domAxis = 1;
+			tAxis = vector3f(1.0f, 0.0f, 0.0f);
+		}
+		auto projUV = [domAxis](const vector3f &v) -> vector2f {
+			if (domAxis == 0) return vector2f(v.z, v.y) * 0.25f;
+			if (domAxis == 1) return vector2f(v.x, v.z) * 0.25f;
+			return vector2f(v.x, v.y) * 0.25f;
+		};
+		vector3f tang = (tAxis - n * n.Dot(tAxis)).NormalizedSafe();
+		if (tang.LengthSqr() < 0.01f)
+			tang = vector3f(0.0f, 1.0f, 0.0f);
+
+		const vector3f pts[3] = { a, b, c };
+		const Color cols[3] = { ca, cb, cc };
+		for (int k = 0; k < 3; ++k) {
+			const uint16_t idx = uint16_t(va.GetNumVerts());
+			if (withTangents) {
+				va.Add(pts[k], cols[k], n, projUV(pts[k]), tang);
+			} else {
+				va.Add(pts[k], cols[k], n);
+			}
+			drawIndices.push_back(idx);
+			outColIndices.push_back(uint32_t(outColVerts.size()));
+			outColVerts.push_back(pts[k]);
+			addShadowPt(pts[k]);
+		}
+	};
+
+	auto pushQuad = [&](const vector3f &v00, const vector3f &v10, const vector3f &v11, const vector3f &v01,
+		const Color &c00, const Color &c10, const Color &c11, const Color &c01) {
+		pushTri(v00, v10, v11, c00, c10, c11);
+		pushTri(v00, v11, v01, c00, c11, c01);
+	};
+
+	auto strataCol = [&](float bedCoord, bool icy) -> Color {
+		const float wave = 0.5f + 0.5f * std::sin(bedCoord * 18.0f);
+		if (icy) {
+			const uint8_t rC = uint8_t(190.0f + 45.0f * wave);
+			const uint8_t gC = uint8_t(212.0f + 35.0f * wave);
+			const uint8_t bC = uint8_t(230.0f + 25.0f * wave);
+			return Color(rC, gC, bC, 255);
+		}
+		const uint8_t rC = uint8_t(165.0f + 65.0f * wave);
+		const uint8_t gC = uint8_t(145.0f + 55.0f * wave);
+		const uint8_t bC = uint8_t(128.0f + 48.0f * wave);
+		return Color(rC, gC, bC, 255);
+	};
+
+	if (archetype == MEGA_HOGBACK_SLAB) {
+		// Vasquez Rocks style tilted overhanging sandstone fin (sheared +Z by +0.62 * y)
+		const int ySegs = 5;
+		const float wX = 0.85f;
+		const float hY = 1.15f;
+		const float thickZ = 0.28f;
+		for (int iy = 0; iy < ySegs; ++iy) {
+			const float t0 = float(iy) / float(ySegs);
+			const float t1 = float(iy + 1) / float(ySegs);
+			const float y0 = t0 * hY;
+			const float y1 = t1 * hY;
+			const float x0 = wX * (1.0f - 0.32f * t0);
+			const float x1 = wX * (1.0f - 0.32f * t1);
+			const float zOff0 = 0.62f * y0;
+			const float zOff1 = 0.62f * y1;
+			const float ledge0 = 0.04f * std::sin(t0 * 14.0f);
+			const float ledge1 = 0.04f * std::sin(t1 * 14.0f);
+			const float zF0 = zOff0 + thickZ * (1.0f - 0.25f * t0) + ledge0;
+			const float zB0 = zOff0 - thickZ * (1.0f - 0.25f * t0);
+			const float zF1 = zOff1 + thickZ * (1.0f - 0.25f * t1) + ledge1;
+			const float zB1 = zOff1 - thickZ * (1.0f - 0.25f * t1);
+			const Color c0 = strataCol(t0, false);
+			const Color c1 = strataCol(t1, false);
+			pushQuad({ -x0, y0, zF0 }, { x0, y0, zF0 }, { x1, y1, zF1 }, { -x1, y1, zF1 }, c0, c0, c1, c1);
+			pushQuad({ x0, y0, zB0 }, { -x0, y0, zB0 }, { -x1, y1, zB1 }, { x1, y1, zB1 }, c0, c0, c1, c1);
+			pushQuad({ x0, y0, zF0 }, { x0, y0, zB0 }, { x1, y1, zB1 }, { x1, y1, zF1 }, c0, c0, c1, c1);
+			pushQuad({ -x0, y0, zB0 }, { -x0, y0, zF0 }, { -x1, y1, zF1 }, { -x1, y1, zB1 }, c0, c0, c1, c1);
+			if (iy == ySegs - 1) {
+				pushQuad({ -x1, y1, zF1 }, { x1, y1, zF1 }, { x1, y1, zB1 }, { -x1, y1, zB1 }, c1, c1, c1, c1);
+			}
+		}
+	} else if (archetype == MEGA_SLOT_CANYON_RIB) {
+		// Antelope Canyon curved, undercut overhanging sandstone buttress
+		const int ySegs = 6;
+		const float wX = 0.72f;
+		const float hY = 1.10f;
+		for (int iy = 0; iy < ySegs; ++iy) {
+			const float t0 = float(iy) / float(ySegs);
+			const float t1 = float(iy + 1) / float(ySegs);
+			const float y0 = t0 * hY;
+			const float y1 = t1 * hY;
+			const float overhang0 = 0.42f * std::sin(t0 * float(M_PI) * 0.85f);
+			const float overhang1 = 0.42f * std::sin(t1 * float(M_PI) * 0.85f);
+			const float thick0 = 0.22f + 0.16f * std::sin(t0 * float(M_PI));
+			const float thick1 = 0.22f + 0.16f * std::sin(t1 * float(M_PI));
+			const float x0 = wX * (1.0f - 0.18f * t0);
+			const float x1 = wX * (1.0f - 0.18f * t1);
+			const Color c0 = strataCol(t0 * 1.2f, false);
+			const Color c1 = strataCol(t1 * 1.2f, false);
+			pushQuad({ -x0, y0, overhang0 + thick0 }, { x0, y0, overhang0 + thick0 }, { x1, y1, overhang1 + thick1 }, { -x1, y1, overhang1 + thick1 }, c0, c0, c1, c1);
+			pushQuad({ x0, y0, overhang0 - thick0 }, { -x0, y0, overhang0 - thick0 }, { -x1, y1, overhang1 - thick1 }, { x1, y1, overhang1 - thick1 }, c0, c0, c1, c1);
+			pushQuad({ x0, y0, overhang0 + thick0 }, { x0, y0, overhang0 - thick0 }, { x1, y1, overhang1 - thick1 }, { x1, y1, overhang1 + thick1 }, c0, c0, c1, c1);
+			pushQuad({ -x0, y0, overhang0 - thick0 }, { -x0, y0, overhang0 + thick0 }, { -x1, y1, overhang1 + thick1 }, { -x1, y1, overhang1 - thick1 }, c0, c0, c1, c1);
+			if (iy == ySegs - 1) {
+				pushQuad({ -x1, y1, overhang1 + thick1 }, { x1, y1, overhang1 + thick1 }, { x1, y1, overhang1 - thick1 }, { -x1, y1, overhang1 - thick1 }, c1, c1, c1, c1);
+			}
+		}
+	} else if (archetype == MEGA_BASALT_PILLAR_CLUSTER) {
+		// 6 hexagonal basalt columns of staggered heights
+		struct ColSpec { float ox, oz, rad, h; };
+		static constexpr ColSpec kCols[6] = {
+			{  0.00f,  0.00f, 0.28f, 1.15f },
+			{  0.42f,  0.14f, 0.24f, 0.88f },
+			{ -0.40f,  0.18f, 0.23f, 0.96f },
+			{  0.22f, -0.38f, 0.22f, 0.72f },
+			{ -0.26f, -0.34f, 0.24f, 0.64f },
+			{  0.02f,  0.44f, 0.21f, 0.54f }
+		};
+		for (int c = 0; c < 6; ++c) {
+			const ColSpec &cs = kCols[c];
+			const Color cBot = strataCol(0.1f + 0.12f * float(c), false);
+			const Color cTop = strataCol(0.75f + 0.08f * float(c), false);
+			const vector3f topCenter(cs.ox, cs.h, cs.oz);
+			for (int s = 0; s < 6; ++s) {
+				const float a0 = float(s) * (2.0f * float(M_PI) / 6.0f);
+				const float a1 = float(s + 1) * (2.0f * float(M_PI) / 6.0f);
+				const vector3f b0(cs.ox + cs.rad * std::cos(a0), 0.0f, cs.oz + cs.rad * std::sin(a0));
+				const vector3f b1(cs.ox + cs.rad * std::cos(a1), 0.0f, cs.oz + cs.rad * std::sin(a1));
+				const vector3f t0(b0.x, cs.h, b0.z);
+				const vector3f t1(b1.x, cs.h, b1.z);
+				pushQuad(b0, b1, t1, t0, cBot, cBot, cTop, cTop);
+				pushTri(topCenter, t1, t0, cTop, cTop, cTop);
+			}
+		}
+	} else {
+		// MEGA_CRATER_MONOLITH: tall angular shatter-cone / cryo-ice spire
+		const int sides = 6;
+		const float rBase = 0.42f;
+		const float rMid = 0.52f;
+		const float yMid = 0.55f;
+		const float yTop = 1.32f;
+		const vector3f apex(0.08f, yTop, -0.06f);
+		const Color cBase = strataCol(0.15f, true);
+		const Color cMid = strataCol(0.55f, true);
+		const Color cTop = strataCol(0.95f, true);
+		for (int s = 0; s < sides; ++s) {
+			const float a0 = float(s) * (2.0f * float(M_PI) / float(sides));
+			const float a1 = float(s + 1) * (2.0f * float(M_PI) / float(sides));
+			const float j0 = 1.0f + 0.16f * std::sin(float(s) * 2.7f);
+			const float j1 = 1.0f + 0.16f * std::sin(float(s + 1) * 2.7f);
+			const vector3f b0(rBase * j0 * std::cos(a0), 0.0f, rBase * j0 * std::sin(a0));
+			const vector3f b1(rBase * j1 * std::cos(a1), 0.0f, rBase * j1 * std::sin(a1));
+			const vector3f m0(rMid * j0 * std::cos(a0 + 0.12f), yMid, rMid * j0 * std::sin(a0 + 0.12f));
+			const vector3f m1(rMid * j1 * std::cos(a1 + 0.12f), yMid, rMid * j1 * std::sin(a1 + 0.12f));
+			pushQuad(b0, b1, m1, m0, cBase, cBase, cMid, cMid);
+			pushTri(m0, m1, apex, cMid, cMid, cTop);
+		}
+	}
+
+	Graphics::IndexBuffer *idxBuf = r->CreateIndexBuffer(Uint32(drawIndices.size()), Graphics::BUFFER_USAGE_STATIC, Graphics::INDEX_BUFFER_16BIT);
+	Uint16 *idxPtr = idxBuf->Map16(Graphics::BUFFER_MAP_WRITE);
+	std::copy(drawIndices.begin(), drawIndices.end(), idxPtr);
+	idxBuf->Unmap();
+
+	return std::unique_ptr<Graphics::MeshObject>(r->CreateMeshObjectFromArray(&va, idxBuf));
+}
 
 void SurfaceScatter::InitGraphics(Graphics::Renderer *r, int quality, bool enhanced)
 {
+	ClearActiveCollisionGeoms();
+
 	const int subdivs = (quality <= 1) ? 1 : 2;
 	const bool useNormalMap = (quality >= 2) && enhanced;
 
@@ -437,6 +668,22 @@ void SurfaceScatter::InitGraphics(Graphics::Renderer *r, int quality, bool enhan
 	for (int i = 0; i < NUM_VARIANTS; ++i) {
 		m_rockMeshes[i] = BuildRockMesh(r, m_baseSeed + uint32_t(i) * 4999U + 271U, i, subdivs, useNormalMap, m_rockShadowHulls[i]);
 		m_iceMeshes[i] = BuildIceMesh(r, m_baseSeed + uint32_t(i) * 7919U + 613U, i, subdivs, useNormalMap, m_iceShadowHulls[i]);
+	}
+	for (int a = 0; a < NUM_MEGA_ARCHETYPES; ++a) {
+		std::vector<vector3f> colVerts;
+		std::vector<uint32_t> colIndices;
+		m_megaMeshes[a] = BuildMegaOutcropMesh(r, a, useNormalMap, m_megaShadowHulls[a], colVerts, colIndices);
+		const std::vector<Uint32> triFlags(colIndices.size() / 3, 0u);
+		for (int b = 0; b < NUM_MEGA_BUCKETS; ++b) {
+			const float sc = float(kMegaBucketScales[b]);
+			std::vector<vector3f> scaledVerts(colVerts.size());
+			for (size_t vi = 0; vi < colVerts.size(); ++vi) {
+				scaledVerts[vi] = colVerts[vi] * sc;
+			}
+			m_megaGeomTrees[a][b] = std::make_unique<GeomTree>(
+				int(scaledVerts.size()), int(colIndices.size() / 3),
+				scaledVerts, colIndices, triFlags);
+		}
 	}
 
 	Graphics::VertexFormatDesc vtxFormat = m_rockMeshes[0]->GetFormat();
@@ -658,11 +905,25 @@ SurfaceScatter::CachedCell &SurfaceScatter::GetOrBuildCell(int face, uint8_t tie
 	}
 
 	std::vector<RockInstance> rocks;
-	const double cellSize = (tier == 0) ? CELL_LARGE : CELL_SMALL;
+	const double cellSize = (tier == 2) ? CELL_MEGA : ((tier == 0) ? CELL_LARGE : CELL_SMALL);
 	uint64_t state = HashCell(face, tier, gx, gz, m_baseSeed);
 
-	const int maxAttempts = (tier == 0) ? 7 : 8;
+	const PlanetaryGeology *geo = (tier == 2 && m_planet && m_planet->GetBaseSphere() && m_planet->GetBaseSphere()->GetTerrain())
+		? m_planet->GetBaseSphere()->GetTerrain()->GetPlanetaryGeology()
+		: nullptr;
+	if (tier == 2 && (!geo || geo->IsAsteroid())) {
+		const vector3d cellCenterUnit = CubeMetersToUnit(face, (double(gx) + 0.5) * cellSize, (double(gz) + 0.5) * cellSize);
+		const double cellCenterH = m_planet->GetTerrainHeight(cellCenterUnit);
+		m_lruList.push_front(key);
+		CachedCell entry;
+		entry.lruIt = m_lruList.begin();
+		entry.centerPosRotM = cellCenterUnit * (cellCenterH + 2.0);
+		return m_cellCache.emplace(key, std::move(entry)).first->second;
+	}
+
+	const int maxAttempts = (tier == 2) ? 3 : ((tier == 0) ? 7 : 8);
 	rocks.reserve(size_t(maxAttempts));
+	std::vector<const GeologicalFeature *> nearFeats;
 
 	for (int i = 0; i < maxAttempts; ++i) {
 		const double uOff = NextRand01(state);
@@ -686,7 +947,7 @@ SurfaceScatter::CachedCell &SurfaceScatter::GetOrBuildCell(int face, uint8_t tie
 		const vector3d east = refAxis.Cross(unitDir).Normalized();
 		const vector3d north = unitDir.Cross(east).Normalized();
 
-		const double epsRad = 1.5 * m_invPlanetRadius;
+		const double epsRad = (tier == 2 ? 4.0 : 1.5) * m_invPlanetRadius;
 		const vector3d uE = (unitDir + east * epsRad).Normalized();
 		const vector3d uW = (unitDir - east * epsRad).Normalized();
 		const vector3d uN = (unitDir + north * epsRad).Normalized();
@@ -725,6 +986,77 @@ SurfaceScatter::CachedCell &SurfaceScatter::GetOrBuildCell(int face, uint8_t tie
 		const double clump = noise(unitDir * 2200.0);
 		bool isIceChunk = false;
 		double spawnProb = 0.0;
+
+		if (tier == 2) {
+			const MacroSample ms = geo->SampleMacro(unitDir);
+			geo->GetFeaturesNear(unitDir, 0.08, nearFeats);
+			bool nearCraterMonolith = false;
+			bool craterIce = false;
+			for (const GeologicalFeature *f : nearFeats) {
+				if ((f->kind == GeoFeatureKind::IMPACT_CRATER_MAJOR || f->kind == GeoFeatureKind::IMPACT_CRATER_MINERAL) &&
+					(f->hasIceMonolith || f->freshness > 0.72f)) {
+					const double ang = std::acos(Clamp(f->unitDir.Dot(unitDir), -1.0, 1.0));
+					if (ang < f->angularRadiusRad * 0.38) {
+						nearCraterMonolith = true;
+						craterIce = f->hasIceMonolith || (m_icyness > 0.55);
+						break;
+					}
+				}
+			}
+
+			uint8_t archetype = 255;
+			bool megaIce = false;
+			double megaProb = 0.0;
+			if (nearCraterMonolith) {
+				archetype = MEGA_CRATER_MONOLITH;
+				megaIce = craterIce;
+				megaProb = 0.55;
+			} else if (ms.hogback > 0.26) {
+				archetype = MEGA_HOGBACK_SLAB;
+				megaProb = Clamp(ms.hogback * 0.65, 0.15, 0.62);
+			} else if (ms.slotCanyon > 0.24 && slope > 0.10) {
+				archetype = MEGA_SLOT_CANYON_RIB;
+				megaProb = Clamp(ms.slotCanyon * 0.60, 0.15, 0.55);
+			} else if ((ms.volcanicAlt > 0.32 || m_volcanicity > 0.45) && slope > 0.14) {
+				archetype = MEGA_BASALT_PILLAR_CLUSTER;
+				megaProb = 0.38;
+			}
+			if (archetype == 255 || NextRand01(state) > megaProb)
+				continue;
+
+			RockInstance inst;
+			inst.isMega = true;
+			inst.variant = archetype;
+			inst.isIce = megaIce;
+			inst.sizeBucket = uint8_t(int(NextRand01(state) * double(NUM_MEGA_BUCKETS)) % NUM_MEGA_BUCKETS);
+			inst.scale = kMegaBucketScales[inst.sizeBucket];
+			inst.maxDist = 5200.0;
+			inst.groundPosRotM = unitDir * h0;
+			inst.unitDir = unitDir;
+			inst.surfNormal = surfNormal;
+			inst.slope = slope;
+			inst.instanceId = SplitMix64(HashCell(face, tier, gx, gz, m_baseSeed) ^ uint64_t(i + 1));
+
+			vector3d gEast, gNorth;
+			PlanetaryGeology::GetTangentBasis(unitDir, gEast, gNorth);
+			const vector3d dipDir = gEast * ms.dipEast + gNorth * ms.dipNorth;
+			vector3d bX0 = (archetype == MEGA_HOGBACK_SLAB && dipDir.LengthSqr() > 1e-6)
+				? unitDir.Cross(dipDir).Normalized()
+				: ((std::abs(unitDir.y) < 0.92) ? vector3d(0.0, 1.0, 0.0) : vector3d(1.0, 0.0, 0.0)).Cross(unitDir).Normalized();
+			const vector3d bZ0 = bX0.Cross(unitDir).Normalized();
+			const double yawJitter = (archetype == MEGA_HOGBACK_SLAB) ? (NextRand01(state) - 0.5) * 0.35 : (NextRand01(state) * 2.0 * M_PI);
+			inst.orient = matrix3x3d::FromVectors(bX0, unitDir, bZ0) * matrix3x3d::RotateY(yawJitter);
+
+			const double gR = Clamp(groundCol.x, 0.06, 1.0) * 255.0;
+			const double gG = Clamp(groundCol.y, 0.06, 1.0) * 255.0;
+			const double gB = Clamp(groundCol.z, 0.06, 1.0) * 255.0;
+			const double tone = 0.85 + 0.25 * NextRand01(state);
+			inst.color = megaIce
+				? Color(222, 236, 250, 255)
+				: Color(uint8_t(Clamp(gR * tone, 55.0, 240.0)), uint8_t(Clamp(gG * tone, 55.0, 240.0)), uint8_t(Clamp(gB * tone, 55.0, 240.0)), 255);
+			rocks.push_back(inst);
+			continue;
+		}
 
 		if (iceMask >= 0.06) {
 			// Flat/gently rolling ice sheets stay completely clean; only steep broken ice ridges get clustered glacial ice blocks
@@ -856,8 +1188,10 @@ void SurfaceScatter::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, c
 	const vector3d camUnit = camRotM / camLen;
 	const double camTerrainRad = m_planet->GetTerrainHeight(camUnit);
 	const double agl = camLen - camTerrainRad;
-	if (agl > 1150.0 * distMult)
+	if (agl > 5500.0 * distMult) {
+		ClearActiveCollisionGeoms();
 		return;
+	}
 
 	if (!m_rockMaterial || !m_iceMaterial || m_builtQuality != quality || m_builtEnhanced != enhanced)
 		InitGraphics(r, quality, enhanced);
@@ -995,6 +1329,9 @@ void SurfaceScatter::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, c
 	int rendered = 0;
 	const double aglFade = Clamp(1.0 - (agl - 650.0 * distMult) / (500.0 * distMult), 0.0, 1.0);
 	const double smallAglFade = Clamp(1.0 - (agl - 140.0 * distMult) / (140.0 * distMult), 0.0, 1.0);
+	const double megaAglFade = 1.0 - Smoothstep(3800.0 * distMult, 5500.0 * distMult, agl);
+	const int range2 = (quality >= 3) ? 14 : 10;
+	const int budget2 = 160;
 	const double maxFeatureRadiusM = std::max(m_planetRadius + 1.0, m_planet->GetMaxFeatureRadius());
 
 	m_shadowVerts.Clear();
@@ -1002,6 +1339,18 @@ void SurfaceScatter::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, c
 		b.clear();
 	for (auto &b : m_iceBuckets)
 		b.clear();
+	for (auto &b : m_megaRockBuckets)
+		b.clear();
+	for (auto &b : m_megaIceBuckets)
+		b.clear();
+
+	struct MegaCollisionCandidate {
+		const RockInstance *inst;
+		vector3d posRotM;
+		double dist;
+	};
+	std::vector<MegaCollisionCandidate> megaCollisionCandidates;
+	++m_frameCounter;
 
 	const uint8_t shR = weather.hasAtmosphere ? 5 : 0;
 	const uint8_t shG = weather.hasAtmosphere ? 8 : 0;
@@ -1059,7 +1408,7 @@ void SurfaceScatter::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, c
 
 		const int64_t cx = FloorCell(camUM, cellSize);
 		const int64_t cz = FloorCell(camVM, cellSize);
-		const double shadowMaxDist = (tier == 0) ? (320.0 * distMult) : 55.0;
+		const double shadowMaxDist = (tier == 2) ? (1200.0 * distMult) : ((tier == 0) ? (320.0 * distMult) : 55.0);
 		const double shadowMaxDistSq = shadowMaxDist * shadowMaxDist;
 		int tierCount = 0;
 
@@ -1116,13 +1465,18 @@ void SurfaceScatter::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, c
 					continue;
 
 				const double dist = std::sqrt(distSq);
-				const double fadeOut = 1.0 - Smoothstep(effMaxDist * 0.68, effMaxDist, dist);
+				const double fadeOut = inst.isMega
+					? ((dist <= 3800.0) ? 1.0 : (1.0 - Smoothstep(3800.0, effMaxDist, dist)))
+					: (1.0 - Smoothstep(effMaxDist * 0.68, effMaxDist, dist));
 				const double s = inst.scale * fadeOut * tierFade;
 				if (s <= 0.04)
 					continue;
 
 				// Anchor embedded base to live scale so distance fade shrinks into the ground without detaching
 				const vector3d posRotM = inst.groundPosRotM - inst.unitDir * (s * EMBED_FRAC);
+				if (inst.isMega && dist <= 3600.0) {
+					megaCollisionCandidates.push_back({ &inst, posRotM, dist });
+				}
 				const vector3d posView = viewRotInvR * (posRotM - camRotM);
 				if (posView.z > s * 2.0)
 					continue;
@@ -1156,7 +1510,12 @@ void SurfaceScatter::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, c
 					1.0f);
 				gpu.emissive = Color4f(0.0f, 0.0f, 0.0f, cellSunVis);
 
-				if (inst.isIce)
+				if (inst.isMega) {
+					if (inst.isIce)
+						m_megaIceBuckets[inst.variant].push_back(gpu);
+					else
+						m_megaRockBuckets[inst.variant].push_back(gpu);
+				} else if (inst.isIce)
 					m_iceBuckets[inst.variant].push_back(gpu);
 				else
 					m_rockBuckets[inst.variant].push_back(gpu);
@@ -1175,9 +1534,9 @@ void SurfaceScatter::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, c
 						const vector3f dirView(viewRotInvR * shDir);
 						const vector3f sideView(viewRotInvR * shSide);
 
-						const std::vector<vector3f> &hullProxy = inst.isIce
-							? m_iceShadowHulls[inst.variant]
-							: m_rockShadowHulls[inst.variant];
+						const std::vector<vector3f> &hullProxy = inst.isMega
+							? m_megaShadowHulls[inst.variant]
+							: (inst.isIce ? m_iceShadowHulls[inst.variant] : m_rockShadowHulls[inst.variant]);
 						const int nPts = std::min<int>(int(hullProxy.size()), MAX_HULL_VERTS);
 
 						vector2f basePts[MAX_HULL_VERTS];
@@ -1248,6 +1607,51 @@ void SurfaceScatter::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, c
 
 	renderTier(0, CELL_LARGE, range0, aglFade, budget0, keep0);
 	renderTier(1, CELL_SMALL, range1, smallAglFade, budget1, keep1);
+	renderTier(2, CELL_MEGA, range2, megaAglFade, budget2, 1.0);
+
+	// Update close-range rotating-frame collision Geoms for Tier-2 mega-outcrops
+	if (!Pi::game || !m_planet || !m_planet->GetFrame().valid() || agl > 4200.0) {
+		ClearActiveCollisionGeoms();
+	} else {
+		Frame *pf = Frame::GetFrame(m_planet->GetFrame());
+		FrameId rotId = (pf && pf->GetRotFrame().valid()) ? pf->GetRotFrame() : FrameId{};
+		Frame *rf = rotId.valid() ? Frame::GetFrame(rotId) : nullptr;
+		if (!rf) {
+			ClearActiveCollisionGeoms();
+		} else {
+			if (m_registeredRotFrameId.valid() && m_registeredRotFrameId != rotId) {
+				ClearActiveCollisionGeoms();
+			}
+			m_registeredRotFrameId = rotId;
+
+			for (const MegaCollisionCandidate &cand : megaCollisionCandidates) {
+				const RockInstance &inst = *cand.inst;
+				auto it = m_activeMegaGeoms.find(inst.instanceId);
+				if (it != m_activeMegaGeoms.end()) {
+					it->second.lastSeenFrame = m_frameCounter;
+				} else if (cand.dist <= 3200.0) {
+					GeomTree *tree = m_megaGeomTrees[inst.variant][inst.sizeBucket].get();
+					if (tree) {
+						Geom *g = new Geom(tree, matrix4x4d(inst.orient), cand.posRotM, m_planet);
+						rf->AddStaticGeom(g);
+						m_activeMegaGeoms.emplace(inst.instanceId, ActiveMegaGeom{ g, m_frameCounter });
+					}
+				}
+			}
+
+			for (auto it = m_activeMegaGeoms.begin(); it != m_activeMegaGeoms.end();) {
+				if (it->second.lastSeenFrame != m_frameCounter) {
+					if (it->second.geom) {
+						rf->RemoveStaticGeom(it->second.geom);
+						delete it->second.geom;
+					}
+					it = m_activeMegaGeoms.erase(it);
+				} else {
+					++it;
+				}
+			}
+		}
+	}
 
 	if (!m_shadowVerts.IsEmpty() && m_shadowMaterial) {
 		r->SetTransform(matrix4x4f::Identity);
@@ -1261,6 +1665,10 @@ void SurfaceScatter::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, c
 		uint32_t rockCounts[NUM_VARIANTS] = {};
 		uint32_t iceOffsets[NUM_VARIANTS] = {};
 		uint32_t iceCounts[NUM_VARIANTS] = {};
+		uint32_t megaRockOffsets[NUM_MEGA_ARCHETYPES] = {};
+		uint32_t megaRockCounts[NUM_MEGA_ARCHETYPES] = {};
+		uint32_t megaIceOffsets[NUM_MEGA_ARCHETYPES] = {};
+		uint32_t megaIceCounts[NUM_MEGA_ARCHETYPES] = {};
 		uint32_t cursor = 0;
 
 		if (dst) {
@@ -1282,6 +1690,24 @@ void SurfaceScatter::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, c
 				std::copy(bucket.begin(), bucket.end(), dst + cursor);
 				cursor += iceCounts[v];
 			}
+			for (int v = 0; v < NUM_MEGA_ARCHETYPES; ++v) {
+				const auto &bucket = m_megaRockBuckets[v];
+				if (bucket.empty())
+					continue;
+				megaRockOffsets[v] = cursor;
+				megaRockCounts[v] = uint32_t(bucket.size());
+				std::copy(bucket.begin(), bucket.end(), dst + cursor);
+				cursor += megaRockCounts[v];
+			}
+			for (int v = 0; v < NUM_MEGA_ARCHETYPES; ++v) {
+				const auto &bucket = m_megaIceBuckets[v];
+				if (bucket.empty())
+					continue;
+				megaIceOffsets[v] = cursor;
+				megaIceCounts[v] = uint32_t(bucket.size());
+				std::copy(bucket.begin(), bucket.end(), dst + cursor);
+				cursor += megaIceCounts[v];
+			}
 			ib.buffer->UnmapRange(false);
 		}
 
@@ -1302,6 +1728,17 @@ void SurfaceScatter::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, c
 				Graphics::IndexBuffer *idxBuf = m_rockMeshes[v]->GetIndexBuffer();
 				r->Draw({ vtxBindings, 2 }, idxBuf, m_rockMaterial.get(), idxBuf->GetIndexCount(), rockCounts[v]);
 			}
+			for (int v = 0; v < NUM_MEGA_ARCHETYPES; ++v) {
+				if (megaRockCounts[v] == 0 || !m_megaMeshes[v])
+					continue;
+				Graphics::BufferBinding<Graphics::VertexBuffer> slice{ ib.buffer, ib.offset + megaRockOffsets[v], megaRockCounts[v] };
+				const Graphics::BufferBinding<Graphics::VertexBuffer> vtxBindings[2] = {
+					{ m_megaMeshes[v]->GetVertexBuffer() },
+					slice
+				};
+				Graphics::IndexBuffer *idxBuf = m_megaMeshes[v]->GetIndexBuffer();
+				r->Draw({ vtxBindings, 2 }, idxBuf, m_rockMaterial.get(), idxBuf->GetIndexCount(), megaRockCounts[v]);
+			}
 
 			m_iceMaterial->SetPushConstant("rockLightScale"_hash, lScale);
 			m_iceMaterial->SetPushConstant("surfaceEnv"_hash, surfaceEnv);
@@ -1315,6 +1752,17 @@ void SurfaceScatter::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, c
 				};
 				Graphics::IndexBuffer *idxBuf = m_iceMeshes[v]->GetIndexBuffer();
 				r->Draw({ vtxBindings, 2 }, idxBuf, m_iceMaterial.get(), idxBuf->GetIndexCount(), iceCounts[v]);
+			}
+			for (int v = 0; v < NUM_MEGA_ARCHETYPES; ++v) {
+				if (megaIceCounts[v] == 0 || !m_megaMeshes[v])
+					continue;
+				Graphics::BufferBinding<Graphics::VertexBuffer> slice{ ib.buffer, ib.offset + megaIceOffsets[v], megaIceCounts[v] };
+				const Graphics::BufferBinding<Graphics::VertexBuffer> vtxBindings[2] = {
+					{ m_megaMeshes[v]->GetVertexBuffer() },
+					slice
+				};
+				Graphics::IndexBuffer *idxBuf = m_megaMeshes[v]->GetIndexBuffer();
+				r->Draw({ vtxBindings, 2 }, idxBuf, m_iceMaterial.get(), idxBuf->GetIndexCount(), megaIceCounts[v]);
 			}
 		}
 	}

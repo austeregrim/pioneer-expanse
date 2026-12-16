@@ -5,6 +5,7 @@
 #define _SURFACESCATTER_H
 
 #include "Color.h"
+#include "FrameId.h"
 #include "graphics/VertexArray.h"
 #include "matrix3x3.h"
 #include "matrix4x4.h"
@@ -18,6 +19,8 @@
 #include <vector>
 
 class Planet;
+class Geom;
+class GeomTree;
 
 namespace Graphics {
 	class Material;
@@ -43,8 +46,11 @@ private:
 		double maxDist;         // Tier cull distance in meters
 		double slope;           // Local terrain slope (1 - cos(theta))
 		Color color;            // Biome-tinted vertex modulation color
-		uint8_t variant;        // Mesh variant index [0..NUM_VARIANTS-1]
-		bool isIce;             // True for fractured glacial ice chunks, false for stone
+		uint64_t instanceId = 0;
+		uint8_t variant = 0;    // Mesh variant index [0..NUM_VARIANTS-1] or [0..NUM_MEGA_ARCHETYPES-1]
+		uint8_t sizeBucket = 0; // Quantized collision size bucket [0..NUM_MEGA_BUCKETS-1]
+		bool isIce = false;     // True for fractured glacial ice chunks / ice monoliths
+		bool isMega = false;    // True for Tier-2 overhanging 3D geological mega-outcrops
 	};
 
 	struct RockInstanceGPU {
@@ -79,14 +85,27 @@ private:
 	};
 
 	static constexpr int NUM_VARIANTS = 6;
+	static constexpr int NUM_MEGA_ARCHETYPES = 4;
+	static constexpr int NUM_MEGA_BUCKETS = 4;
 	static constexpr int MAX_VISIBLE_ROCKS = 1400;
 	static constexpr size_t MAX_CACHED_CELLS = 1024;
 	static constexpr double CELL_LARGE = 64.0;
 	static constexpr double CELL_SMALL = 24.0;
+	static constexpr double CELL_MEGA = 256.0;
+
+	enum MegaArchetype : uint8_t {
+		MEGA_HOGBACK_SLAB = 0,
+		MEGA_SLOT_CANYON_RIB = 1,
+		MEGA_BASALT_PILLAR_CLUSTER = 2,
+		MEGA_CRATER_MONOLITH = 3
+	};
 
 	void InitGraphics(Graphics::Renderer *r, int quality, bool enhanced);
 	std::unique_ptr<Graphics::MeshObject> BuildRockMesh(Graphics::Renderer *r, uint32_t seed, int variant, int subdivs, bool withTangents, std::vector<vector3f> &outShadowHull) const;
 	std::unique_ptr<Graphics::MeshObject> BuildIceMesh(Graphics::Renderer *r, uint32_t seed, int variant, int subdivs, bool withTangents, std::vector<vector3f> &outShadowHull) const;
+	std::unique_ptr<Graphics::MeshObject> BuildMegaOutcropMesh(Graphics::Renderer *r, int archetype, bool withTangents, std::vector<vector3f> &outShadowHull, std::vector<vector3f> &outColVerts, std::vector<uint32_t> &outColIndices) const;
+	void ClearActiveCollisionGeoms();
+	void UpdateMegaCollision(const vector3d &camRotM, uint64_t frameTick);
 	vector3d CubeMetersToUnit(int face, double uM, double vM) const;
 	CachedCell &GetOrBuildCell(int face, uint8_t tier, int64_t gx, int64_t gz);
 
@@ -112,13 +131,25 @@ private:
 	std::unique_ptr<Graphics::Material> m_shadowMaterial;
 	std::array<std::unique_ptr<Graphics::MeshObject>, NUM_VARIANTS> m_rockMeshes;
 	std::array<std::unique_ptr<Graphics::MeshObject>, NUM_VARIANTS> m_iceMeshes;
+	std::array<std::unique_ptr<Graphics::MeshObject>, NUM_MEGA_ARCHETYPES> m_megaMeshes;
 	std::array<std::vector<vector3f>, NUM_VARIANTS> m_rockShadowHulls;
 	std::array<std::vector<vector3f>, NUM_VARIANTS> m_iceShadowHulls;
+	std::array<std::vector<vector3f>, NUM_MEGA_ARCHETYPES> m_megaShadowHulls;
+	std::array<std::array<std::unique_ptr<GeomTree>, NUM_MEGA_BUCKETS>, NUM_MEGA_ARCHETYPES> m_megaGeomTrees;
+	struct ActiveMegaGeom {
+		Geom *geom = nullptr;
+		uint64_t lastSeenFrame = 0;
+	};
+	std::unordered_map<uint64_t, ActiveMegaGeom> m_activeMegaGeoms;
+	FrameId m_registeredRotFrameId;
+	uint64_t m_frameCounter = 0;
 	Graphics::VertexArray m_shadowVerts;
 	std::list<CellKey> m_lruList;
 	std::unordered_map<CellKey, CachedCell, CellKeyHash> m_cellCache;
 	std::array<std::vector<RockInstanceGPU>, NUM_VARIANTS> m_rockBuckets;
 	std::array<std::vector<RockInstanceGPU>, NUM_VARIANTS> m_iceBuckets;
+	std::array<std::vector<RockInstanceGPU>, NUM_MEGA_ARCHETYPES> m_megaRockBuckets;
+	std::array<std::vector<RockInstanceGPU>, NUM_MEGA_ARCHETYPES> m_megaIceBuckets;
 };
 
 #endif /* _SURFACESCATTER_H */
