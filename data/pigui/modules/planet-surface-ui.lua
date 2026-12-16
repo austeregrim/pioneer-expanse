@@ -22,6 +22,7 @@ local pionillium = ui.fonts.pionillium
 local lastBodyKey = nil
 local selectedBookmarkId = nil
 local selectedStarportIdx = nil
+local selectedPoiId = nil
 
 local function getBodyKey(sbody)
 	if not sbody or not sbody.path then return nil end
@@ -42,6 +43,46 @@ end
 local function clearLuaSelection()
 	selectedBookmarkId = nil
 	selectedStarportIdx = nil
+	selectedPoiId = nil
+end
+
+local function poiKindColor(kind)
+	if kind == "geyser_plume" then return Color(90, 225, 255, 255)
+	elseif kind == "fumarole_vent" or kind == "volcanic_caldera" then return Color(255, 135, 65, 255)
+	elseif kind == "diamond_crater" then return Color(155, 240, 255, 255)
+	elseif kind == "precious_metal_crater" then return Color(255, 215, 95, 255)
+	elseif kind == "crashed_wreck" then return Color(255, 105, 85, 255)
+	end
+	return Color(135, 235, 165, 255)
+end
+
+local function poiDisplayColor(poi)
+	if not poi.identified then
+		local oc = poi.orbitalClass
+		if oc == "crater" then return Color(165, 205, 225, 255)
+		elseif oc == "vent" then return Color(235, 175, 95, 255)
+		elseif oc == "beacon" then return Color(255, 115, 85, 255)
+		else return Color(155, 195, 175, 255)
+		end
+	end
+	return poiKindColor(poi.kind)
+end
+
+local function collectPlanetPOIs(sbody, bodyUnlocked)
+	local list = {}
+	if not Game.GetSurfacePOIs or not Game.ProjectPlanetSurfaceOffset or not sbody then
+		return list
+	end
+	local raw = Game.GetSurfacePOIs(sbody, bodyUnlocked == true) or {}
+	for _, poi in ipairs(raw) do
+		local proj = Game.ProjectPlanetSurfaceOffset(poi.offsetX or 0, poi.offsetY or 0, poi.offsetZ or 0)
+		local edgeProj = nil
+		if poi.isSearchArea and poi.searchEdgeX then
+			edgeProj = Game.ProjectPlanetSurfaceOffset(poi.searchEdgeX, poi.searchEdgeY, poi.searchEdgeZ)
+		end
+		table.insert(list, { poi = poi, proj = proj, edgeProj = edgeProj })
+	end
+	return list
 end
 
 local function formatLatLon(lat, lon)
@@ -158,6 +199,35 @@ local function displayOnGlobeMarkers(state, bookmarks)
 			formatLatLon(state.pin.lat, state.pin.lon))
 	end
 
+	-- 4b. Surface POIs
+	if state.pois then
+		for _, entry in ipairs(state.pois) do
+			if entry.proj and entry.proj.visible then
+				local p2 = Vector2(entry.proj.x, entry.proj.y)
+				local isSel = (selectedPoiId == entry.poi.id)
+				local col = isSel and Color(255, 255, 255, 255) or poiDisplayColor(entry.poi)
+				if entry.poi.isSearchArea then
+					local rSearch = ui.rescaleUI(18)
+					if entry.edgeProj and entry.edgeProj.visible then
+						local dx = entry.edgeProj.x - entry.proj.x
+						local dy = entry.edgeProj.y - entry.proj.y
+						rSearch = math.max(ui.rescaleUI(12), math.min(ui.rescaleUI(85), math.sqrt(dx * dx + dy * dy)))
+					end
+					ui.addCircleFilled(p2, rSearch, Color(col.r, col.g, col.b, 38), 24)
+					ui.addCircle(p2, rSearch, Color(col.r, col.g, col.b, isSel and 255 or 210), 24, isSel and 2.2 or 1.5)
+					ui.addCircleFilled(p2, ui.rescaleUI(3), col, 10)
+					local lbl = string.format("%s (~%.1f km)", entry.poi.name or "Search Area", (entry.poi.searchRadiusM or 0) / 1000)
+					drawMarkerLabel(p2 + Vector2(rSearch + ui.rescaleUI(6), 0), lbl, col)
+				else
+					local r = isSel and ui.rescaleUI(7) or ui.rescaleUI(5)
+					ui.addCircleFilled(p2, r, col, 12)
+					ui.addCircle(p2, r + ui.rescaleUI(2), Color(10, 15, 24, 220), 12, 1.5)
+					drawMarkerLabel(p2 + Vector2(ui.rescaleUI(10), 0), entry.poi.name or "Signature", col)
+				end
+			end
+		end
+	end
+
 	-- 5. Player ship overhead marker
 	if state.shipPos and state.shipPos.visible then
 		local p2 = Vector2(state.shipPos.screenX, state.shipPos.screenY)
@@ -210,6 +280,25 @@ local function handleGlobeLeftClick(state, bookmarks)
 		end
 	end
 
+	-- 2b. Check visible surface POIs
+	for _, entry in ipairs(state.pois or {}) do
+		if entry.proj and entry.proj.visible then
+			local dx = mp.x - entry.proj.x
+			local dy = mp.y - entry.proj.y
+			if (dx * dx + dy * dy) <= hitRadiusSq then
+				selectedPoiId = entry.poi.id
+				selectedStarportIdx = nil
+				selectedBookmarkId = nil
+				if Game.ClearPlanetSurfacePin then Game.ClearPlanetSurfacePin() end
+				if Game.FocusPlanetSurfaceCoords then
+					Game.FocusPlanetSurfaceCoords(entry.poi.latDeg, entry.poi.lonDeg)
+				end
+				ui.playSfx("OK")
+				return
+			end
+		end
+	end
+
 	-- 3. Drop coordinate pin on rocky unlocked surface
 	if state.unlocked and not state.isGasGiant and Game.SelectPlanetSurfaceAtCursor then
 		if Game.SelectPlanetSurfaceAtCursor() then
@@ -242,6 +331,17 @@ local function displayPlanetSurfaceUI()
 	end
 
 	local bookmarks = collectPlanetBookmarks(sbody)
+	state.pois = (state.unlocked and not state.isGasGiant) and collectPlanetPOIs(sbody, state.unlocked) or {}
+	local selectedPoiEntry = nil
+	if selectedPoiId then
+		for _, entry in ipairs(state.pois) do
+			if entry.poi.id == selectedPoiId then
+				selectedPoiEntry = entry
+				break
+			end
+		end
+		if not selectedPoiEntry then selectedPoiId = nil end
+	end
 	local selectedBmEntry = nil
 	if selectedBookmarkId then
 		for _, entry in ipairs(bookmarks) do
@@ -588,6 +688,53 @@ local function displayPlanetSurfaceUI()
 							Game.ClearPlanetSurfacePin()
 							ui.playSfx("OK")
 						end
+					elseif selectedPoiEntry then
+						local poi = selectedPoiEntry.poi
+						ui.withFont(pionillium.medlarge, function()
+							ui.textColored(poiDisplayColor(poi), poi.name or "Surface Signature")
+						end)
+						ui.textColored(colors.fontDim, string.format("%s | %s",
+							poi.biomeHint or "Orbital Signature", formatLatLon(poi.latDeg or 0, poi.lonDeg or 0)))
+						if poi.identified then
+							ui.text(string.format("Elev: %s | Survey Bonus: %d Cr",
+								formatElevation(poi.elevationM), math.floor(poi.cartographyBonusCr or 0)))
+							if poi.scanned then
+								ui.textColored(Color(95, 235, 165, 255), "SURVEYED — Geological Data Logged")
+							elseif poi.missionKnown then
+								ui.textColored(Color(115, 215, 255, 255), "CHARTER WAYPOINT — Fly < 4.5 km for survey bonus")
+							else
+								ui.textColored(colors.fontDim, "LANDMARK — Fly < 4.5 km for geological survey bonus")
+							end
+							if poi.plumeHeightM and poi.plumeHeightM > 0 then
+								ui.textColored(Color(115, 230, 255, 255), string.format("Plume: %.0f m | %.0f K",
+									poi.plumeHeightM, poi.plumeTempK or 0))
+							end
+						else
+							ui.text(string.format("Elev: %s | Survey Value: Unknown", formatElevation(poi.elevationM)))
+							if poi.isSearchArea then
+								ui.textColored(Color(255, 200, 90, 255), string.format("SEARCH AREA (~%.1f km radius) — Fly < 3.5 km to locate & identify",
+									(poi.searchRadiusM or 0) / 1000))
+							else
+								ui.textColored(Color(255, 200, 90, 255), "UNIDENTIFIED SIGNATURE — Fly < 4.5 km to identify & survey")
+							end
+						end
+						ui.textWrapped(poi.description or "")
+						ui.spacing()
+						if ui.button("SET SURFACE NAV TARGET##psv_poi_nav", Vector2(-1, 0), ui.theme.buttonColors.selected) then
+							local wpId = "surface_poi_" .. tostring(poi.id)
+							CrossSystemNav.SetActivePositionBookmark(wpId, {
+								kind = "POSITION",
+								path = sbody.path,
+								label = poi.name or "Surface POI",
+								offset = { x = poi.offsetX or 0, y = poi.offsetY or 0, z = poi.offsetZ or 0 },
+								rotating = true,
+								lat = poi.latDeg,
+								lon = poi.lonDeg,
+								alt = poi.elevationM,
+								isSurface = true,
+							})
+							ui.playSfx("OK")
+						end
 					else
 						ui.withFont(pionillium.medlarge, function()
 							ui.textColored(colors.fontDim, "Active Target / Pin")
@@ -603,6 +750,47 @@ local function displayPlanetSurfaceUI()
 				ui.spacing()
 				ui.separator()
 				ui.child("psv_locations", Vector2(0, -1), {}, function()
+					if state.unlocked and not state.isGasGiant then
+						ui.withFont(pionillium.small, function()
+							ui.textColored(Color(135, 235, 165, 255), "SURFACE SIGNATURES & POIs")
+						end)
+						if #(state.pois or {}) > 0 then
+							for _, entry in ipairs(state.pois) do
+								local poi = entry.poi
+								local isSel = (selectedPoiId == poi.id)
+								if ui.button((poi.name or "POI") .. "##psv_poi_" .. tostring(poi.id), Vector2(rightW * 0.66, 0),
+									isSel and ui.theme.buttonColors.selected or ui.theme.buttonColors.default) then
+									selectedPoiId = poi.id
+									selectedStarportIdx = nil
+									selectedBookmarkId = nil
+									if Game.ClearPlanetSurfacePin then Game.ClearPlanetSurfacePin() end
+									if Game.FocusPlanetSurfaceCoords then Game.FocusPlanetSurfaceCoords(poi.latDeg, poi.lonDeg) end
+									ui.playSfx("OK")
+								end
+								ui.sameLine()
+								if ui.button("TGT##psv_poi_tgt_" .. tostring(poi.id), Vector2(-1, 0), ui.theme.buttonColors.dark) then
+									local wpId = "surface_poi_" .. tostring(poi.id)
+									CrossSystemNav.SetActivePositionBookmark(wpId, {
+										kind = "POSITION",
+										path = sbody.path,
+										label = poi.name or "Surface POI",
+										offset = { x = poi.offsetX or 0, y = poi.offsetY or 0, z = poi.offsetZ or 0 },
+										rotating = true,
+										lat = poi.latDeg,
+										lon = poi.lonDeg,
+										alt = poi.elevationM,
+										isSurface = true,
+									})
+									ui.playSfx("OK")
+								end
+							end
+						else
+							ui.textColored(colors.fontDim, "No surface signatures resolved yet.")
+						end
+						ui.textWrapped("Note: Orbital scans only detect broad anomalies. Fly within 3.5–4.5 km to identify crater contents, vent chemistry, formations & beacons.")
+						ui.spacing()
+						ui.separator()
+					end
 					if #(state.starports or {}) > 0 then
 						ui.withFont(pionillium.small, function()
 							ui.textColored(Color(255, 210, 95, 255), "SURFACE STARPORTS")

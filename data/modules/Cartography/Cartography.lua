@@ -350,7 +350,14 @@ local function computeSystemPayout(rec)
 	end
 	local isEligibleDistance = (dist >= Cartography.MIN_SALE_DISTANCE_LY)
 
-	local total = discoveryPay + bodyTotal + fullSystemBonus
+	local poiTotal = 0
+	if rec.pois then
+		for _, p in pairs(rec.pois) do
+			poiTotal = poiTotal + (p.bonus or 0)
+		end
+	end
+
+	local total = discoveryPay + bodyTotal + fullSystemBonus + poiTotal
 	return {
 		key = rec.key,
 		name = rec.name,
@@ -361,6 +368,7 @@ local function computeSystemPayout(rec)
 		scannedCount = scannedBodies,
 		isFullSystem = isFullSystem,
 		fullSystemBonus = fullSystemBonus,
+		poiTotal = poiTotal,
 		isKnownSystem = isKnownSys,
 		bodies = bodyList,
 		totalPay = total,
@@ -584,6 +592,60 @@ Event.Register("onBodyProximityDiscovered", function(body, newlyFound)
 		Comms.Message(string.format("Gravitational perturbations resolved around %s: %d bodies charted.", body.label or "Unknown Body", newlyFound))
 	else
 		Comms.Message(string.format("Gravity well detected: %s added to system chart.", body.label or "Unknown Body"))
+	end
+end)
+
+Event.Register("onSurfacePOIDiscovered", function(player, poiName, poiKind, bonusCr, bodyPath)
+	if not player or not player:IsPlayer() or not Game.system then return end
+	local rec = ensureSystemRecord(Game.system)
+	rec.pois = rec.pois or {}
+	local poiKey = tostring(bodyPath or "") .. "#" .. tostring(poiName or "")
+	if not rec.pois[poiKey] then
+		rec.pois[poiKey] = {
+			name = poiName,
+			kind = poiKind,
+			bonus = math.floor((tonumber(bonusCr) or 1200) * 0.5),
+			scanned = false,
+		}
+		Comms.ImportantMessage(string.format("Surface Anomaly Detected: %s. Approach closely to identify and survey.",
+			tostring(poiName)))
+	end
+end)
+
+Event.Register("onSurfacePOIScanned", function(player, poiId, poiName, poiKind, bonusCr, bodyPath, ox, oy, oz, latDeg, lonDeg, elevM)
+	if not player or not player:IsPlayer() or not Game.system then return end
+	local rec = ensureSystemRecord(Game.system)
+	rec.pois = rec.pois or {}
+	local poiKey = tostring(bodyPath or "") .. "#" .. tostring(poiId or poiName or "")
+	local entry = rec.pois[poiKey]
+	if not entry or not entry.scanned then
+		local fullBonus = math.floor(tonumber(bonusCr) or 1200)
+		rec.pois[poiKey] = {
+			name = poiName,
+			kind = poiKind,
+			bonus = fullBonus,
+			scanned = true,
+		}
+		Comms.ImportantMessage(string.format("Surface Site Identified & Surveyed: %s (+%d Cr cartography data).",
+			tostring(poiName), fullBonus))
+
+		local okNav, CrossSystemNav = pcall(require, 'modules.System.CrossSystemNav')
+		if okNav and CrossSystemNav and ox and oy and oz then
+			local active = CrossSystemNav.GetActivePositionBookmark and CrossSystemNav.GetActivePositionBookmark()
+			if active and active.id == ("surface_poi_" .. tostring(poiId)) then
+				CrossSystemNav.SetActivePositionBookmark(active.id, {
+					kind = "POSITION",
+					path = bodyPath,
+					label = poiName,
+					offset = { x = ox, y = oy, z = oz },
+					rotating = true,
+					lat = latDeg,
+					lon = lonDeg,
+					alt = elevM,
+					isSurface = true,
+				})
+			end
+		end
 	end
 end)
 

@@ -1,6 +1,7 @@
 // Copyright © 2008-2026 Pioneer Developers. See AUTHORS.txt for details
 // Licensed under the terms of the GPL v3. See licenses/GPL-3.txt
 
+#include "BaseSphere.h"
 #include "LuaGame.h"
 #include "DateTime.h"
 #include "DeathView.h"
@@ -33,6 +34,9 @@
 #include "galaxy/Sector.h"
 #include "galaxy/SystemBody.h"
 #include "pigui/LuaPiGui.h"
+#include "planet/SurfaceFeatureGenerator.h"
+#include "terrain/PlanetaryGeology.h"
+#include "TerrainBody.h"
 
 /*
  * Interface: Game
@@ -1554,6 +1558,189 @@ static int l_game_project_planet_surface_offset(lua_State *l)
 	return 1;
 }
 
+static const SystemBody *ResolveSystemBodyArg(lua_State *l, int idx)
+{
+	if (SystemBody *sb = LuaObject<SystemBody>::GetFromLua(idx))
+		return sb;
+	if (SystemPath *sp = LuaObject<SystemPath>::GetFromLua(idx)) {
+		if (Pi::game && Pi::game->GetGalaxy()) {
+			RefCountedPtr<StarSystem> sys = Pi::game->GetGalaxy()->GetStarSystem(*sp);
+			if (sys)
+				return sys->GetBodyByPath(*sp);
+		}
+	}
+	return nullptr;
+}
+
+static void PushSurfacePOITable(lua_State *l, const SurfacePOI &poi, const SurfacePOIDelta &delta, const SystemBody *sb, bool revealAll)
+{
+	const bool isIdentified = revealAll || delta.scanned || delta.missionKnown;
+	const bool isSearchArea = (poi.searchRadiusM > 0.0 && !delta.scanned && !delta.missionKnown);
+	const double bodyR = sb ? sb->GetRadius() : 0.0;
+	const vector3d exactPos = poi.unitDir * (bodyR + poi.elevationM);
+	const vector3d dispDir = isSearchArea ? poi.searchUnitDir : poi.unitDir;
+	const double dispLat = isSearchArea ? poi.searchLatDeg : poi.latDeg;
+	const double dispLon = isSearchArea ? poi.searchLonDeg : poi.lonDeg;
+	const double dispElev = isSearchArea ? poi.searchElevationM : poi.elevationM;
+	const vector3d dispPos = dispDir * (bodyR + dispElev);
+
+	lua_newtable(l);
+	lua_pushinteger(l, poi.id);
+	lua_setfield(l, -2, "id");
+	lua_pushstring(l, SurfaceFeatureGenerator::KindToString(poi.kind));
+	lua_setfield(l, -2, "kind");
+	lua_pushstring(l, poi.orbitalClass.c_str());
+	lua_setfield(l, -2, "orbitalClass");
+	lua_pushboolean(l, isIdentified);
+	lua_setfield(l, -2, "identified");
+	if (isIdentified) {
+		lua_pushstring(l, poi.name.c_str());
+		lua_setfield(l, -2, "name");
+		lua_pushstring(l, poi.description.c_str());
+		lua_setfield(l, -2, "description");
+		lua_pushstring(l, poi.biomeHint.c_str());
+		lua_setfield(l, -2, "biomeHint");
+	} else {
+		lua_pushstring(l, poi.unidentifiedName.c_str());
+		lua_setfield(l, -2, "name");
+		lua_pushstring(l, poi.unidentifiedDescription.c_str());
+		lua_setfield(l, -2, "description");
+		lua_pushstring(l, "Unidentified Orbital Signature");
+		lua_setfield(l, -2, "biomeHint");
+	}
+	lua_pushboolean(l, isSearchArea);
+	lua_setfield(l, -2, "isSearchArea");
+	lua_pushnumber(l, isSearchArea ? poi.searchRadiusM : 0.0);
+	lua_setfield(l, -2, "searchRadiusM");
+	lua_pushboolean(l, delta.discovered);
+	lua_setfield(l, -2, "discovered");
+	lua_pushboolean(l, delta.scanned);
+	lua_setfield(l, -2, "scanned");
+	lua_pushboolean(l, delta.missionKnown);
+	lua_setfield(l, -2, "missionKnown");
+	lua_pushnumber(l, dispLat);
+	lua_setfield(l, -2, "latDeg");
+	lua_pushnumber(l, dispLon);
+	lua_setfield(l, -2, "lonDeg");
+	lua_pushnumber(l, dispElev);
+	lua_setfield(l, -2, "elevationM");
+	lua_pushnumber(l, poi.radiusM);
+	lua_setfield(l, -2, "radiusM");
+	lua_pushnumber(l, isIdentified ? poi.plumeHeightM : 0.0);
+	lua_setfield(l, -2, "plumeHeightM");
+	lua_pushnumber(l, isIdentified ? poi.plumeTempK : 0.0);
+	lua_setfield(l, -2, "plumeTempK");
+	lua_pushnumber(l, isIdentified ? poi.cartographyBonusCr : 0.0);
+	lua_setfield(l, -2, "cartographyBonusCr");
+	lua_pushnumber(l, dispPos.x);
+	lua_setfield(l, -2, "offsetX");
+	lua_pushnumber(l, dispPos.y);
+	lua_setfield(l, -2, "offsetY");
+	lua_pushnumber(l, dispPos.z);
+	lua_setfield(l, -2, "offsetZ");
+	lua_pushnumber(l, dispDir.x);
+	lua_setfield(l, -2, "unitX");
+	lua_pushnumber(l, dispDir.y);
+	lua_setfield(l, -2, "unitY");
+	lua_pushnumber(l, dispDir.z);
+	lua_setfield(l, -2, "unitZ");
+
+	if (isSearchArea) {
+		vector3d east, north;
+		PlanetaryGeology::GetTangentBasis(poi.searchUnitDir, east, north);
+		const vector3d edgePos = dispPos + east * poi.searchRadiusM;
+		lua_pushnumber(l, edgePos.x);
+		lua_setfield(l, -2, "searchEdgeX");
+		lua_pushnumber(l, edgePos.y);
+		lua_setfield(l, -2, "searchEdgeY");
+		lua_pushnumber(l, edgePos.z);
+		lua_setfield(l, -2, "searchEdgeZ");
+	}
+
+	lua_pushnumber(l, poi.latDeg);
+	lua_setfield(l, -2, "exactLatDeg");
+	lua_pushnumber(l, poi.lonDeg);
+	lua_setfield(l, -2, "exactLonDeg");
+	lua_pushnumber(l, poi.elevationM);
+	lua_setfield(l, -2, "exactElevationM");
+	lua_pushnumber(l, exactPos.x);
+	lua_setfield(l, -2, "exactOffsetX");
+	lua_pushnumber(l, exactPos.y);
+	lua_setfield(l, -2, "exactOffsetY");
+	lua_pushnumber(l, exactPos.z);
+	lua_setfield(l, -2, "exactOffsetZ");
+
+	if (Pi::game && Pi::game->GetPlayer() && Pi::game->GetSpace() && sb) {
+		if (Body *b = Pi::game->GetSpace()->FindBodyForPath(&sb->GetPath())) {
+			if (Frame *pf = Frame::GetFrame(b->GetFrame())) {
+				FrameId rotId = pf->GetRotFrame();
+				Player *pl = Pi::game->GetPlayer();
+				if (rotId.valid() && (pl->GetFrame() == b->GetFrame() || pl->GetFrame() == rotId)) {
+					double d = (pl->GetPositionRelTo(rotId) - exactPos).Length();
+					lua_pushnumber(l, d);
+					lua_setfield(l, -2, "playerDistM");
+				}
+			}
+		}
+	}
+}
+
+static int l_game_get_surface_pois_impl(lua_State *l, bool filterVisible)
+{
+	const SystemBody *sb = ResolveSystemBodyArg(l, 1);
+	if (!sb) {
+		lua_newtable(l);
+		return 1;
+	}
+	bool bodyScanned = false;
+	if (lua_gettop(l) >= 2 && lua_isboolean(l, 2))
+		bodyScanned = lua_toboolean(l, 2);
+	else if (sb->GetStarSystem())
+		bodyScanned = sb->GetStarSystem()->HasBodySurfaceGlobe(sb);
+
+	const Terrain *terrain = nullptr;
+	if (Pi::game && Pi::game->GetSpace()) {
+		if (Body *b = Pi::game->GetSpace()->FindBodyForPath(&sb->GetPath())) {
+			if (b->IsType(ObjectType::TERRAINBODY)) {
+				if (BaseSphere *bs = static_cast<TerrainBody *>(b)->GetBaseSphere())
+					terrain = bs->GetTerrain();
+			}
+		}
+	}
+
+	const std::vector<SurfacePOI> pois = SurfaceFeatureGenerator::GetOrGeneratePOIs(sb, terrain);
+	const SystemPath path = sb->GetPath();
+	lua_newtable(l);
+	int idx = 1;
+	for (const auto &poi : pois) {
+		SurfacePOIDelta delta = SurfaceFeatureGenerator::GetDelta(path, poi.id);
+		if (filterVisible && !SurfaceFeatureGenerator::IsPOIVisible(poi, delta, bodyScanned))
+			continue;
+		PushSurfacePOITable(l, poi, delta, sb, !filterVisible);
+		lua_rawseti(l, -2, idx++);
+	}
+	return 1;
+}
+
+static int l_game_get_surface_pois(lua_State *l)
+{
+	return l_game_get_surface_pois_impl(l, true);
+}
+
+static int l_game_get_all_surface_pois(lua_State *l)
+{
+	return l_game_get_surface_pois_impl(l, false);
+}
+
+static int l_game_mark_surface_poi_mission_known(lua_State *l)
+{
+	const SystemBody *sb = ResolveSystemBodyArg(l, 1);
+	uint32_t poiId = static_cast<uint32_t>(luaL_checkinteger(l, 2));
+	if (sb)
+		SurfaceFeatureGenerator::MarkMissionKnown(sb->GetPath(), poiId);
+	return 0;
+}
+
 void LuaGame::Register()
 {
 	lua_State *l = Lua::manager->GetLuaState();
@@ -1640,6 +1827,9 @@ void LuaGame::Register()
 		{ "ZoomPlanetSurface", l_game_zoom_planet_surface },
 		{ "SelectPlanetSurfaceAtCursor", l_game_select_planet_surface_at_cursor },
 		{ "ProjectPlanetSurfaceOffset", l_game_project_planet_surface_offset },
+		{ "GetSurfacePOIs", l_game_get_surface_pois },
+		{ "GetAllSurfacePOIs", l_game_get_all_surface_pois },
+		{ "MarkSurfacePOIMissionKnown", l_game_mark_surface_poi_mission_known },
 
 		{ 0, 0 }
 	};
