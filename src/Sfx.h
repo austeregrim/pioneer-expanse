@@ -35,15 +35,15 @@ namespace SfxParams {
 	inline constexpr float MISSILE_EXHAUST_MAX_SPREAD = 20.0f;
 
 	inline constexpr float EXHAUST_MAX_PLAYER_DISTANCE = 5000.0f;
-	inline constexpr float EXHAUST_INITIAL_VELOCITY = 320.0f;
+	inline constexpr float EXHAUST_INITIAL_VELOCITY = 140.0f;
 	inline constexpr float EXHAUST_INITIAL_SPREAD = 0.1f;
 	inline constexpr float EXHAUST_TIME_BEFORE_SPREAD = 0.05f;
-	inline constexpr float EXHAUST_MAX_SPREAD = 50.0f;
+	inline constexpr float EXHAUST_MAX_SPREAD = 18.0f;
 	inline constexpr float EXHAUST_DUST_SIZE = 200.0f;
 	inline constexpr float EXHAUST_NOISE_STRENGTH = 2.0f;	// Fragment noise amplitude at sea-level air density
-	inline constexpr float EXHAUST_LIFETIME = 10.0f;
+	inline constexpr float EXHAUST_LIFETIME = 2.2f;
 	inline constexpr float EXHAUST_WIND_SPEED = 32.0f;
-	inline constexpr float EXHAUST_PARTICLES_PER_SHIP_PER_SEC = 1800.0f;
+	inline constexpr float EXHAUST_PARTICLES_PER_SHIP_PER_SEC = 900.0f;
 	inline constexpr float EXHAUST_MIN_REACTION_POWER = 0.02f;
 	inline constexpr float EXHAUST_STREAM_TIMESTEP_CAP = 0.1f;
 	inline constexpr float EXHAUST_DUST_RADIAL_KICK_SPEED = 24.0f;
@@ -51,7 +51,7 @@ namespace SfxParams {
 	inline constexpr float EXHAUST_DUST_LOWEST_NON_CULL_PROB = 0.05f;	// Keep at least one in 20 particles
 	inline constexpr float EXHAUST_LOG_SCALE = 2.0f;	// The log scale factor determining how opaque manouvering thruster exhaust is compared to main thruster exhaust
 	inline constexpr float EXHAUST_ANGULAR_FACTOR = 0.2f;	// Rotational thruster exhaust is reduced by this factor, otherwise it looks far too strong
-	inline constexpr float EXHAUST_DRAG_FACTOR = 0.5f;	// Increase to have more atmospheric drag, so the jets shoot out less far before becoming cloud-like
+	inline constexpr float EXHAUST_DRAG_FACTOR = 1.35f;	// Increase to have more atmospheric drag, so the jets shoot out less far before becoming cloud-like
 
 	inline constexpr float REENTRY_GLOW_MIN_SPEED = 350.0f;  // Minimum speed at 1.0 atm where the re-entry shield glow effect will start to show
 	inline constexpr float REENTRY_GLOW_MAX_SPEED = 600.0f;  // Speed at 1.0 atm at which the re-entry shield glow effect will max out

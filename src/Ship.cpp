@@ -2650,7 +2650,7 @@ void Ship::SpawnThrusterExhaustParticles(float timeStep)
 
 	ExhaustEnvironment env;
 	env.density = density;
-	env.opacityAtmosphereFactor = float(density / 1.225);
+	env.opacityAtmosphereFactor = float(Clamp(density / 1.225, 0.0, 1.0)) * 0.65f;
 	env.windVel = windVel;
 	env.groundRadius = groundRadiusAtShip;
 	env.dustTint = dustTint;
