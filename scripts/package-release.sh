@@ -3,7 +3,7 @@ set -e
 
 # Package a build and prepare it for upload to Github.
 
-TAG_NAME=$(git describe --tags --exact-match HEAD || date +%Y%m%d)
+TAG_NAME="${TAG_NAME:-$(git describe --tags --exact-match HEAD || date +%Y%m%d)}"
 
 if [ -z "$BUILD_SLUG" ]; then
 	BUILD_SLUG=linux-x64-release

@@ -210,9 +210,18 @@ void PlanetaryGeology::GenerateInternal() const
 	};
 
 	m_dichotomyAxis = RandomUnitVec(rng);
-	m_warpOffA = vector3d(rng.Double(-20.0, 20.0), rng.Double(-20.0, 20.0), rng.Double(-20.0, 20.0));
-	m_warpOffB = vector3d(rng.Double(-20.0, 20.0), rng.Double(-20.0, 20.0), rng.Double(-20.0, 20.0));
-	m_warpOffC = vector3d(rng.Double(-20.0, 20.0), rng.Double(-20.0, 20.0), rng.Double(-20.0, 20.0));
+	const double waX = rng.Double(-20.0, 20.0);
+	const double waY = rng.Double(-20.0, 20.0);
+	const double waZ = rng.Double(-20.0, 20.0);
+	m_warpOffA = vector3d(waX, waY, waZ);
+	const double wbX = rng.Double(-20.0, 20.0);
+	const double wbY = rng.Double(-20.0, 20.0);
+	const double wbZ = rng.Double(-20.0, 20.0);
+	m_warpOffB = vector3d(wbX, wbY, wbZ);
+	const double wcX = rng.Double(-20.0, 20.0);
+	const double wcY = rng.Double(-20.0, 20.0);
+	const double wcZ = rng.Double(-20.0, 20.0);
+	m_warpOffC = vector3d(wcX, wcY, wcZ);
 
 	if (m_isAsteroid) {
 		const int numCraters = rng.Int32(4, 8);
