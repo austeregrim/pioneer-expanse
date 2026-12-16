@@ -889,14 +889,18 @@ vector3d SurfaceScatter::CubeMetersToUnit(int face, double uM, double vM) const
 	return v.Normalized();
 }
 
-SurfaceScatter::CachedCell &SurfaceScatter::GetOrBuildCell(int face, uint8_t tier, int64_t gx, int64_t gz)
+SurfaceScatter::CachedCell *SurfaceScatter::GetOrBuildCell(int face, uint8_t tier, int64_t gx, int64_t gz, int &newCellsBuilt)
 {
 	const CellKey key{ gx, gz, uint8_t(face), tier };
 	auto it = m_cellCache.find(key);
 	if (it != m_cellCache.end()) {
 		m_lruList.splice(m_lruList.begin(), m_lruList, it->second.lruIt);
-		return it->second;
+		return &it->second;
 	}
+
+	if (newCellsBuilt >= MAX_NEW_CELLS_PER_FRAME)
+		return nullptr;
+	++newCellsBuilt;
 
 	if (m_cellCache.size() >= MAX_CACHED_CELLS) {
 		const CellKey &evictKey = m_lruList.back();
@@ -918,7 +922,7 @@ SurfaceScatter::CachedCell &SurfaceScatter::GetOrBuildCell(int face, uint8_t tie
 		CachedCell entry;
 		entry.lruIt = m_lruList.begin();
 		entry.centerPosRotM = cellCenterUnit * (cellCenterH + 2.0);
-		return m_cellCache.emplace(key, std::move(entry)).first->second;
+		return &m_cellCache.emplace(key, std::move(entry)).first->second;
 	}
 
 	const int maxAttempts = (tier == 2) ? 3 : ((tier == 0) ? 7 : 8);
@@ -932,6 +936,31 @@ SurfaceScatter::CachedCell &SurfaceScatter::GetOrBuildCell(int face, uint8_t tie
 		const double vM = (double(gz) + vOff) * cellSize;
 
 		const vector3d unitDir = CubeMetersToUnit(face, uM, vM);
+
+		// Fast-path Tier-2 pre-rejection before 5x GetTerrainHeight + GetTerrainColor
+		MacroSample tier2Ms{};
+		bool nearCraterMonolith = false;
+		bool craterIce = false;
+		if (tier == 2) {
+			tier2Ms = geo->SampleMacro(unitDir);
+			geo->GetFeaturesNear(unitDir, 0.08, nearFeats);
+			for (const GeologicalFeature *f : nearFeats) {
+				if ((f->kind == GeoFeatureKind::IMPACT_CRATER_MAJOR || f->kind == GeoFeatureKind::IMPACT_CRATER_MINERAL) &&
+					(f->hasIceMonolith || f->freshness > 0.72f)) {
+					const double ang = std::acos(Clamp(f->unitDir.Dot(unitDir), -1.0, 1.0));
+					if (ang < f->angularRadiusRad * 0.38) {
+						nearCraterMonolith = true;
+						craterIce = f->hasIceMonolith || (m_icyness > 0.55);
+						break;
+					}
+				}
+			}
+			if (!nearCraterMonolith && tier2Ms.hogback <= 0.26 && tier2Ms.slotCanyon <= 0.24 &&
+				tier2Ms.volcanicAlt <= 0.32 && m_volcanicity <= 0.45) {
+				continue;
+			}
+		}
+
 		const double h0 = m_planet->GetTerrainHeight(unitDir);
 
 		// Exclude submerged ocean beds
@@ -988,22 +1017,7 @@ SurfaceScatter::CachedCell &SurfaceScatter::GetOrBuildCell(int face, uint8_t tie
 		double spawnProb = 0.0;
 
 		if (tier == 2) {
-			const MacroSample ms = geo->SampleMacro(unitDir);
-			geo->GetFeaturesNear(unitDir, 0.08, nearFeats);
-			bool nearCraterMonolith = false;
-			bool craterIce = false;
-			for (const GeologicalFeature *f : nearFeats) {
-				if ((f->kind == GeoFeatureKind::IMPACT_CRATER_MAJOR || f->kind == GeoFeatureKind::IMPACT_CRATER_MINERAL) &&
-					(f->hasIceMonolith || f->freshness > 0.72f)) {
-					const double ang = std::acos(Clamp(f->unitDir.Dot(unitDir), -1.0, 1.0));
-					if (ang < f->angularRadiusRad * 0.38) {
-						nearCraterMonolith = true;
-						craterIce = f->hasIceMonolith || (m_icyness > 0.55);
-						break;
-					}
-				}
-			}
-
+			const MacroSample &ms = tier2Ms;
 			uint8_t archetype = 255;
 			bool megaIce = false;
 			double megaProb = 0.0;
@@ -1155,7 +1169,7 @@ SurfaceScatter::CachedCell &SurfaceScatter::GetOrBuildCell(int face, uint8_t tie
 	entry.rocks = std::move(rocks);
 	entry.lruIt = m_lruList.begin();
 	entry.centerPosRotM = cellCenterUnit * (cellCenterH + 2.0);
-	return m_cellCache.emplace(key, std::move(entry)).first->second;
+	return &m_cellCache.emplace(key, std::move(entry)).first->second;
 }
 
 void SurfaceScatter::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, const vector3d &camPos)
@@ -1402,6 +1416,7 @@ void SurfaceScatter::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, c
 		}
 	};
 
+	int newCellsBuilt = 0;
 	auto renderTier = [&](uint8_t tier, double cellSize, int range, double tierFade, int budget, double keepProb) {
 		if (tierFade <= 0.01 || rendered >= maxTotalRocks || budget <= 0 || keepProb <= 0.0)
 			return;
@@ -1410,12 +1425,18 @@ void SurfaceScatter::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, c
 		const int64_t cz = FloorCell(camVM, cellSize);
 		const double shadowMaxDist = (tier == 2) ? (1200.0 * distMult) : ((tier == 0) ? (320.0 * distMult) : 55.0);
 		const double shadowMaxDistSq = shadowMaxDist * shadowMaxDist;
+		const int64_t maxCellDistSq = int64_t(range) * int64_t(range);
 		int tierCount = 0;
 
 		for (const CellOffset &off : GetSortedCellOffsets(range)) {
+			if (off.distSq > maxCellDistSq)
+				break;
 			const int64_t gx = cx + off.dx;
 			const int64_t gz = cz + off.dz;
-			CachedCell &cell = GetOrBuildCell(face, tier, gx, gz);
+			CachedCell *cellPtr = GetOrBuildCell(face, tier, gx, gz, newCellsBuilt);
+			if (!cellPtr)
+				continue;
+			CachedCell &cell = *cellPtr;
 			const std::vector<RockInstance> &cellRocks = cell.rocks;
 			if (cellRocks.empty())
 				continue;
