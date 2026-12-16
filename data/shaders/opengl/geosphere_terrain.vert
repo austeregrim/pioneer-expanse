@@ -14,6 +14,8 @@ out vec3 varyingObjY;
 out vec3 varyingObjZ;
 out vec4 vertexColor;
 out float vShoreDistM;
+out float vStrataCoordM;
+out vec4 vGeoProv;
 
 out vec2 texCoord0;
 out float dist;
@@ -26,6 +28,8 @@ void main(void)
 {
 	gl_Position = matrixTransform();
 	vShoreDistM = a_uv1.x;
+	vStrataCoordM = a_uv1.y;
+	vGeoProv = vec4(a_uv0.z, a_uv0.w, a_uv1.z, a_uv1.w);
 	vertexColor = vec4(a_color.rgb, 1.0);
 	varyingEyepos = vec3(uViewMatrix * a_vertex);
 	mat3 nMat = normalMatrix();

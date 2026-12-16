@@ -21,8 +21,11 @@ public:
 		vector3f pos;
 		vector3f norm;
 		Color4ub col;
-		vector2f uv;
-		float shoreDist;
+		struct Float4 {
+			float x, y, z, w;
+		};
+		Float4 uv;      // xy = patch UV, z = talusScree [0..1], w = impactEjecta [0..1]
+		Float4 geoData; // x = shoreDistM, y = strataCoordM, z = fluvialSilt [0..1], w = volcanicAlt [0..1]
 	};
 
 	static Graphics::VertexFormatDesc GetVertexFormatDesc();

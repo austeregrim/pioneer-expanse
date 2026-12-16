@@ -203,7 +203,7 @@ void PlanetSurfaceView::OnSwitchTo()
 	m_dragging = false;
 	m_dragAccumPx = 0.0f;
 	m_surveyScanPhase = 0.0f;
-	GeoSphere::SetLODBias(1.35);
+	GeoSphere::SetLODBias(2.2);
 }
 
 void PlanetSurfaceView::OnSwitchFrom()
@@ -1121,7 +1121,7 @@ void PlanetSurfaceView::Draw3D()
 		const Color prevAmbient = m_renderer->GetAmbientColor();
 
 		if (m_lightMode == LightMode::SURVEY) {
-			const vector3f keyDir = vector3f(0.62f, 0.38f, 0.68f).Normalized();
+			const vector3f keyDir = vector3f(0.80f, 0.36f, 0.48f).Normalized();
 			const float surveyAU = IsGasGiant() ? 6.0f : 1.05f;
 			const Graphics::Light light(Graphics::Light::LIGHT_DIRECTIONAL, keyDir * (surveyAU * 1.49598e11f), Color::WHITE, Color::WHITE);
 			const float intensity = 1.0f;

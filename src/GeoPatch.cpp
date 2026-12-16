@@ -135,6 +135,7 @@ void GeoPatch::UpdateVBOs(Graphics::Renderer *renderer)
 		const vector3f *pNorm = m_patchVBOData->m_normals.get();
 		const Color3ub *pColr = m_patchVBOData->m_colors.get();
 		const float *pShore = m_patchVBOData->m_shoreDists.get();
+		const TerrainVertexProvenance *pProv = m_patchVBOData->m_provenance.get();
 
 		double minh = DBL_MAX;
 
@@ -168,11 +169,25 @@ void GeoPatch::UpdateVBOs(Graphics::Renderer *renderer)
 				vtxPtr->col[3] = 255;
 				++pColr; // next colour
 
-				// uv coords
-				vtxPtr->uv.x = 1.0f - xFrac;
-				vtxPtr->uv.y = yFrac;
-
-				vtxPtr->shoreDist = pShore ? (*pShore++) : 1000.0f;
+				// uv coords & provenance
+				vtxPtr->uv.x = float(1.0 - xFrac);
+				vtxPtr->uv.y = float(yFrac);
+				if (pProv) {
+					vtxPtr->uv.z = float(pProv->talusScree) * (1.0f / 255.0f);
+					vtxPtr->uv.w = float(pProv->impactEjecta) * (1.0f / 255.0f);
+					vtxPtr->geoData.x = pShore ? (*pShore++) : 1000.0f;
+					vtxPtr->geoData.y = pProv->strataCoordM;
+					vtxPtr->geoData.z = float(pProv->fluvialSilt) * (1.0f / 255.0f);
+					vtxPtr->geoData.w = float(pProv->volcanicAlt) * (1.0f / 255.0f);
+					++pProv;
+				} else {
+					vtxPtr->uv.z = 0.0f;
+					vtxPtr->uv.w = 0.0f;
+					vtxPtr->geoData.x = pShore ? (*pShore++) : 1000.0f;
+					vtxPtr->geoData.y = float(height * m_geosphere->GetSystemBody()->GetRadius());
+					vtxPtr->geoData.z = 0.0f;
+					vtxPtr->geoData.w = 0.0f;
+				}
 
 				++vtxPtr; // next vertex
 			}
@@ -197,7 +212,7 @@ void GeoPatch::UpdateVBOs(Graphics::Renderer *renderer)
 			vtxPtr->norm = vtxInr->norm;
 			vtxPtr->col = vtxInr->col;
 			vtxPtr->uv = vtxInr->uv;
-			vtxPtr->shoreDist = vtxInr->shoreDist;
+			vtxPtr->geoData = vtxInr->geoData;
 		}
 		// right-edge
 		for (Sint32 y = 1; y < edgeLen - 1; y++) {
@@ -212,7 +227,7 @@ void GeoPatch::UpdateVBOs(Graphics::Renderer *renderer)
 			vtxPtr->norm = vtxInr->norm;
 			vtxPtr->col = vtxInr->col;
 			vtxPtr->uv = vtxInr->uv;
-			vtxPtr->shoreDist = vtxInr->shoreDist;
+			vtxPtr->geoData = vtxInr->geoData;
 		}
 		// ----------------------------------------------------
 		const Sint32 innerTop = 1;
@@ -233,7 +248,7 @@ void GeoPatch::UpdateVBOs(Graphics::Renderer *renderer)
 			vtxPtr->norm = vtxInr->norm;
 			vtxPtr->col = vtxInr->col;
 			vtxPtr->uv = vtxInr->uv;
-			vtxPtr->shoreDist = vtxInr->shoreDist;
+			vtxPtr->geoData = vtxInr->geoData;
 		}
 		// bottom-edge
 		for (Sint32 x = 1; x < edgeLen - 1; x++) {
@@ -248,7 +263,7 @@ void GeoPatch::UpdateVBOs(Graphics::Renderer *renderer)
 			vtxPtr->norm = vtxInr->norm;
 			vtxPtr->col = vtxInr->col;
 			vtxPtr->uv = vtxInr->uv;
-			vtxPtr->shoreDist = vtxInr->shoreDist;
+			vtxPtr->geoData = vtxInr->geoData;
 		}
 		// ----------------------------------------------------
 		// corners
@@ -289,6 +304,7 @@ void GeoPatch::UpdateVBOs(Graphics::Renderer *renderer)
 		m_patchVBOData->m_normals.reset();
 		m_patchVBOData->m_colors.reset();
 		m_patchVBOData->m_shoreDists.reset();
+		m_patchVBOData->m_provenance.reset();
 
 #if DEBUG_PATCHES
 #ifdef DEBUG_BOUNDING_SPHERES
@@ -535,7 +551,7 @@ void GeoPatch::ReceiveHeightmap(const SSingleSplitResult *psr)
 
 void GeoPatch::ReceiveHeightResult(const SSplitResultData &data)
 {
-	m_patchVBOData.reset(new PatchVBOData(data.heights, data.normals, data.colors, data.shoreDists));
+	m_patchVBOData.reset(new PatchVBOData(data.heights, data.normals, data.colors, data.shoreDists, data.provenance));
 
 	// skirt vertices are not present in the heights array
 	const int edgeLen = m_ctx->GetEdgeLen() - 2;

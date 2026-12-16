@@ -92,9 +92,12 @@ Graphics::VertexFormatDesc GeoPatchContext::GetVertexFormatDesc()
 {
 	Graphics::VertexFormatDesc vbd = Graphics::VertexFormatDesc::FromAttribSet(
 		Graphics::ATTRIB_POSITION | Graphics::ATTRIB_NORMAL | Graphics::ATTRIB_DIFFUSE | Graphics::ATTRIB_UV0);
-	// Bind 32-bit signed shoreline distance (meters) to location 4 (a_uv1.x in attributes.glsl)
+	// Upgrade location 3 (a_uv0) to FLOAT4: xy = patch UV, z = talusScree, w = impactEjecta
+	assert(vbd.attribs[3].location == 3);
+	vbd.attribs[3] = { Graphics::ATTRIB_FORMAT_FLOAT4, 3, 0, uint16_t(offsetof(VBOVertex, uv)) };
+	// Bind location 4 (a_uv1) to FLOAT4: x = shoreDistM, y = strataCoordM, z = fluvialSilt, w = volcanicAlt
 	assert(vbd.attribs[4].format == Graphics::ATTRIB_FORMAT_NONE);
-	vbd.attribs[4] = { Graphics::ATTRIB_FORMAT_FLOAT, 4, 0, uint16_t(offsetof(VBOVertex, shoreDist)) };
+	vbd.attribs[4] = { Graphics::ATTRIB_FORMAT_FLOAT4, 4, 0, uint16_t(offsetof(VBOVertex, geoData)) };
 	vbd.bindings[0].stride = sizeof(VBOVertex);
 	return vbd;
 }

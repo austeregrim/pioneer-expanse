@@ -313,7 +313,7 @@ namespace TerrainFeature {
 		}
 	} // namespace
 
-	double cellular_crater_layer(const vector3d &p, double frequency, double density, double depth, double rimHeight, double centralPeak, uint32_t seedOffset)
+	double cellular_crater_layer_ex(const vector3d &p, double frequency, double density, double depth, double rimRatio, double centralPeak, uint32_t seedOffset, double rimRoughness, double ageBias, double *outExcavAtten)
 	{
 		const vector3d q = p * frequency;
 		const int32_t ix = static_cast<int32_t>(floor(q.x));
@@ -321,6 +321,7 @@ namespace TerrainFeature {
 		const int32_t iz = static_cast<int32_t>(floor(q.z));
 
 		double total = 0.0;
+		double excav = 1.0;
 
 		for (int32_t dz = -1; dz <= 1; ++dz) {
 			const int32_t cz = iz + dz;
@@ -336,70 +337,72 @@ namespace TerrainFeature {
 					const uint32_t h1 = cell_hash(cx, cy, cz, seedOffset + 101u);
 					const uint32_t h2 = cell_hash(cx, cy, cz, seedOffset + 211u);
 					const uint32_t h3 = cell_hash(cx, cy, cz, seedOffset + 307u);
-					const uint32_t h4 = cell_hash(cx, cy, cz, seedOffset + 409u);
-					const uint32_t h5 = cell_hash(cx, cy, cz, seedOffset + 521u);
 
-					// Jittered crater center inside cell [0.15, 0.85]
-					const double centerX = static_cast<double>(cx) + 0.15 + 0.70 * hash_to_unit(h1);
-					const double centerY = static_cast<double>(cy) + 0.15 + 0.70 * hash_to_unit(h2);
-					const double centerZ = static_cast<double>(cz) + 0.15 + 0.70 * hash_to_unit(h3);
+					// Jittered crater center inside cell [0.15, 0.85], fast-rejected if not on the sphere shell
+					const double jx = static_cast<double>(cx) + 0.15 + 0.70 * hash_to_unit(h1);
+					const double jy = static_cast<double>(cy) + 0.15 + 0.70 * hash_to_unit(h2);
+					const double jz = static_cast<double>(cz) + 0.15 + 0.70 * hash_to_unit(h3);
+					const double cLen = sqrt(jx * jx + jy * jy + jz * jz);
+					if (std::abs(cLen - frequency) > 0.56)
+						continue;
 
-					const double rx = q.x - centerX;
-					const double ry = q.y - centerY;
-					const double rz = q.z - centerZ;
+					// Project center onto the sphere of radius `frequency`
+					const double invC = frequency / std::max(cLen, 1e-9);
+					const double sx = jx * invC;
+					const double sy = jy * invC;
+					const double sz = jz * invC;
+
+					const double rx = q.x - sx;
+					const double ry = q.y - sy;
+					const double rz = q.z - sz;
 					const double d2 = rx * rx + ry * ry + rz * rz;
 
-					// Crater radius in cell units [0.20, 0.42], ejecta extends to 1.48 * r (< 0.63, safely inside 3x3x3)
-					const double r = 0.20 + 0.22 * hash_to_unit(h4);
-					const double outerR = r * 1.48;
+					const uint32_t h4 = cell_hash(cx, cy, cz, seedOffset + 409u);
+					// Power-law skewed radius in [0.16, 0.44]
+					const double r = 0.16 + 0.28 * pow(hash_to_unit(h4), 1.45);
+					const double outerR = r * 1.70;
 					if (d2 >= outerR * outerR)
 						continue;
 
-					// Per-crater geological age: 0.0 = fresh young impact, 1.0 = ancient eroded/slumped ghost crater
-					const double age = hash_to_unit(h5);
-					const double freshness = 1.0 - age;
-
-					// Organic rim & wall perturbation so craters aren't sterile geometric circles
-					const double warpAmt = 0.055 + 0.085 * age;
-					const double organicWarp = noise(q * 2.6 + vector3d(11.3, 7.1, 5.9)) * warpAmt;
+					const uint32_t h5 = cell_hash(cx, cy, cz, seedOffset + 521u);
 					const double uRaw = sqrt(d2) / r;
-					// Fade warp smoothly to 0 at outer boundary so cell continuity remains C1-exact
-					const double boundaryFade = Clamp((1.48 - uRaw) / 0.28, 0.0, 1.0);
-					const double u = std::max(0.0, uRaw + organicWarp * boundaryFade);
+					const double age = Clamp(hash_to_unit(h5) * (1.0 - ageBias) + ageBias, 0.0, 1.0);
+					const double fresh = 1.0 - age;
 
-					// Scale depth and rim with both crater radius and geological age
-					const double sizeScale = r / 0.36;
-					const double ageDepthScale = 0.32 + 0.68 * freshness * freshness;
-					const double ageRimScale = 0.16 + 0.84 * freshness * freshness;
-					const double cDepth = depth * sizeScale * ageDepthScale;
-					const double cRim = rimHeight * sizeScale * ageRimScale;
+					// Tight NASA-calibrated rim roughness (fades cleanly to 0 at outer boundary)
+					const double bfade = Clamp((1.70 - uRaw) / 0.35, 0.0, 1.0);
+					const double u = std::max(0.0, uRaw + rimRoughness * (0.024 + 0.032 * age) * bfade);
+
+					const double sizeScale = r / 0.34;
+					const double cDepth = depth * sizeScale * (0.20 + 0.80 * fresh * fresh);
+					const double cRim = cDepth * rimRatio * (0.18 + 0.82 * fresh);
 
 					double dh = 0.0;
 					if (u < 1.0) {
-						// Aged craters have shallower, wider-sloped, sediment-filled floors
-						const double bowlRaw = u * u - 1.0;
-						const double floorLvl = -0.80 + 0.24 * age;
-						const double k = 0.14 + 0.12 * age;
+						const double floorLvl = -0.68 + 0.28 * age;
+						const double k = 0.18 + 0.16 * age;
+						const double bowlRaw = pow(u, 2.1) - 1.0;
 						const double diff = bowlRaw - floorLvl;
-						// Normalize so bowl(u=1.0) == 0.0 exactly, eliminating vertical step cliffs along crater rims
 						const double bowlAtRim = 0.5 * (floorLvl + sqrt(floorLvl * floorLvl + k * k)) - 0.5 * k;
 						const double bowl = (0.5 * (bowlRaw + floorLvl + sqrt(diff * diff + k * k)) - 0.5 * k) - bowlAtRim;
 
 						const double u2 = u * u;
-						const double rim = cRim * u2 * u2;
+						const double u4 = u2 * u2;
+						const double rim = cRim * u4 * sqrt(u2 * u); // u^5.5
 
-						// Central rebound peaks survive primarily in younger, fresher large impacts
 						double peak = 0.0;
-						if (centralPeak > 0.0 && freshness > 0.35 && u < 0.42) {
-							const double peakFresh = (freshness - 0.35) / 0.65;
-							peak = centralPeak * sizeScale * peakFresh * exp(-u2 * 22.0);
+						if (centralPeak > 0.0 && fresh > 0.35 && u < 0.45) {
+							const double peakFresh = (fresh - 0.35) / 0.65;
+							const double ur = u / 0.18;
+							peak = centralPeak * cDepth * peakFresh * exp(-(ur * ur));
 						}
 
 						dh = bowl * cDepth + rim + peak;
-					} else if (u < 1.48) {
-						// Smooth outer ejecta apron decaying to 0 with zero derivative at u = 1.48
-						const double t = (1.48 - u) / 0.48;
-						dh = cRim * t * t * (3.0 - 2.0 * t);
+						const double tAtt = 1.0 - u2;
+						excav = std::min(excav, 1.0 - 0.50 * fresh * (tAtt * tAtt));
+					} else if (u < 1.70) {
+						const double t = (1.70 - u) / 0.70;
+						dh = cRim * pow(t, 2.6) * (1.0 + 0.14 * rimRoughness);
 					}
 
 					total += dh;
@@ -407,6 +410,73 @@ namespace TerrainFeature {
 			}
 		}
 
+		if (outExcavAtten)
+			*outExcavAtten = excav;
+		return total;
+	}
+
+	double cellular_crater_layer(const vector3d &p, double frequency, double density, double depth, double rimHeight, double centralPeak, uint32_t seedOffset)
+	{
+		const double rimRoughness = noise(p * (frequency * 2.2));
+		const double rimRatio = rimHeight / std::max(depth, 1e-9);
+		return cellular_crater_layer_ex(p, frequency, density, depth, rimRatio, centralPeak, seedOffset, rimRoughness, 0.0, nullptr);
+	}
+
+	double cellular_cinder_cones(const vector3d &p, double frequency, double density, double height, uint32_t seedOffset)
+	{
+		if (density <= 1e-5 || height <= 0.0)
+			return 0.0;
+
+		const vector3d q = p * frequency;
+		const int32_t ix = static_cast<int32_t>(floor(q.x));
+		const int32_t iy = static_cast<int32_t>(floor(q.y));
+		const int32_t iz = static_cast<int32_t>(floor(q.z));
+
+		double total = 0.0;
+		for (int32_t dz = -1; dz <= 1; ++dz) {
+			const int32_t cz = iz + dz;
+			for (int32_t dy = -1; dy <= 1; ++dy) {
+				const int32_t cy = iy + dy;
+				for (int32_t dx = -1; dx <= 1; ++dx) {
+					const int32_t cx = ix + dx;
+
+					const uint32_t h0 = cell_hash(cx, cy, cz, seedOffset);
+					if (hash_to_unit(h0) > density)
+						continue;
+
+					const uint32_t h1 = cell_hash(cx, cy, cz, seedOffset + 101u);
+					const uint32_t h2 = cell_hash(cx, cy, cz, seedOffset + 211u);
+					const uint32_t h3 = cell_hash(cx, cy, cz, seedOffset + 307u);
+
+					const double jx = static_cast<double>(cx) + 0.15 + 0.70 * hash_to_unit(h1);
+					const double jy = static_cast<double>(cy) + 0.15 + 0.70 * hash_to_unit(h2);
+					const double jz = static_cast<double>(cz) + 0.15 + 0.70 * hash_to_unit(h3);
+					const double cLen = sqrt(jx * jx + jy * jy + jz * jz);
+					if (std::abs(cLen - frequency) > 0.56)
+						continue;
+
+					const double invC = frequency / std::max(cLen, 1e-9);
+					const double rx = q.x - jx * invC;
+					const double ry = q.y - jy * invC;
+					const double rz = q.z - jz * invC;
+					const double d2 = rx * rx + ry * ry + rz * rz;
+
+					const uint32_t h4 = cell_hash(cx, cy, cz, seedOffset + 409u);
+					const double r = 0.14 + 0.22 * hash_to_unit(h4);
+					if (d2 >= r * r)
+						continue;
+
+					const double u = sqrt(d2) / r;
+					const double oneMinusU = 1.0 - u;
+					double cone = oneMinusU * oneMinusU * (1.0 + 2.0 * u);
+					if (u < 0.22) {
+						const double d = 1.0 - u / 0.22;
+						cone -= 0.28 * d * d;
+					}
+					total += height * (r / 0.25) * cone;
+				}
+			}
+		}
 		return total;
 	}
 

@@ -89,9 +89,9 @@ TEST_CASE("TerrainColorContinuity")
 	SUBCASE("TFGood (Manna II profile)")
 	{
 		TestSystemBody body;
-		// Manna II: volatileGas=2.104, liquid=0.630, ices=0.111, temp=284K, life=0.55 -> TFGood
+		// Manna II: volatileGas=2.104, liquid=0.630, ices=0.111, temp=284K, life=0.55 -> Geological
 		RefCountedPtr<Terrain> terrain(Terrain::InstanceTerrain(&body));
-		CHECK(std::string(terrain->GetColorFractalName()) == "TFGood");
+		CHECK(std::string(terrain->GetColorFractalName()) == "Geological");
 		VerifyTerrainColorContinuity(terrain.Get(), p, 0.08);
 	}
 
@@ -100,7 +100,7 @@ TEST_CASE("TerrainColorContinuity")
 		TestSystemBody body;
 		body.SetParams(123456u, 288, fixed(85, 100), fixed(70, 100), fixed(3, 100), fixed(1225, 1000));
 		RefCountedPtr<Terrain> terrain(Terrain::InstanceTerrain(&body));
-		CHECK(std::string(terrain->GetColorFractalName()) == "EarthLike");
+		CHECK(std::string(terrain->GetColorFractalName()) == "Geological");
 		VerifyTerrainColorContinuity(terrain.Get(), p, 0.08);
 	}
 
@@ -109,7 +109,7 @@ TEST_CASE("TerrainColorContinuity")
 		TestSystemBody body;
 		body.SetParams(654321u, 275, fixed(25, 100), fixed(40, 100), fixed(15, 100), fixed(50, 100));
 		RefCountedPtr<Terrain> terrain(Terrain::InstanceTerrain(&body));
-		CHECK(std::string(terrain->GetColorFractalName()) == "TFPoor");
+		CHECK(std::string(terrain->GetColorFractalName()) == "Geological");
 		VerifyTerrainColorContinuity(terrain.Get(), p, 0.08);
 	}
 
@@ -118,7 +118,7 @@ TEST_CASE("TerrainColorContinuity")
 		TestSystemBody body;
 		body.SetParams(998877u, 230, fixed(80, 100), fixed(5, 100), fixed(5, 100), fixed(80, 100));
 		RefCountedPtr<Terrain> terrain(Terrain::InstanceTerrain(&body));
-		CHECK(std::string(terrain->GetColorFractalName()) == "Desert");
+		CHECK(std::string(terrain->GetColorFractalName()) == "Geological");
 		VerifyTerrainColorContinuity(terrain.Get(), p, 0.08);
 	}
 
@@ -281,5 +281,117 @@ TEST_CASE("Terrain signed shore field continuity and zero-sawtooth shoreline")
 		body.SetParams(123456u, 288, fixed(85, 100), fixed(45, 100), fixed(3, 100), fixed(1225, 1000));
 		RefCountedPtr<Terrain> terrain(new TerrainGenerator<TerrainHeightMountainsNormal, TerrainColorEarthLike>(&body));
 		verifySignAgreement(terrain.Get(), 500);
+	}
+
+	SUBCASE("Unified Geological Manna II & EarthLike sign agreement & 20m zero-sawtooth")
+	{
+		TestSystemBody manna;
+		RefCountedPtr<Terrain> tManna(Terrain::InstanceTerrain(&manna));
+		CHECK(std::string(tManna->GetHeightFractalName()) == "Geological");
+		verifySignAgreement(tManna.Get(), 500);
+
+		TestSystemBody earth;
+		earth.SetParams(123456u, 288, fixed(85, 100), fixed(45, 100), fixed(3, 100), fixed(1225, 1000));
+		RefCountedPtr<Terrain> tEarth(Terrain::InstanceTerrain(&earth));
+		verifySignAgreement(tEarth.Get(), 500);
+
+		// Locate a real coastline crossing on the Geological planet and verify 20m grid perpendicular error < 0.60m
+		const double planetRad = tEarth->GetPlanetRadius();
+		vector3d coastPt(1.0, 0.0, 0.0);
+		bool foundCoast = false;
+		double prevH = -1.0;
+		vector3d prevP(1.0, 0.0, 0.0);
+		for (int step = 0; step < 3600; ++step) {
+			const double ang = (double(step) / 3600.0) * 2.0 * M_PI;
+			const vector3d pn = vector3d(std::cos(ang), 0.01 * std::sin(ang * 3.0), std::sin(ang)).Normalized();
+			double h = 0.0;
+			tEarth->GetHeights(&pn, &h, 1);
+			if (step > 0 && ((prevH <= 0.0 && h > 0.0) || (prevH > 0.0 && h <= 0.0))) {
+				vector3d a = prevP, b = pn;
+				double ha = prevH;
+				for (int bi = 0; bi < 24; ++bi) {
+					vector3d m = (a + b).Normalized();
+					double hm = 0.0;
+					tEarth->GetHeights(&m, &hm, 1);
+					if ((ha > 0.0) == (hm > 0.0)) {
+						a = m;
+						ha = hm;
+					} else {
+						b = m;
+					}
+				}
+				coastPt = (a + b).Normalized();
+				foundCoast = true;
+				break;
+			}
+			prevH = h;
+			prevP = pn;
+		}
+		REQUIRE(foundCoast);
+
+		constexpr int W = 35;
+		constexpr double kStepM = 20.0;
+		const vector3d up = coastPt;
+		const vector3d tx = up.Cross(vector3d(0.0, 1.0, 0.0)).Normalized();
+		const vector3d ty = up.Cross(tx).Normalized();
+
+		std::vector<vector3d> gridPts(W * W);
+		std::vector<double> gridShores(W * W);
+		for (int gy = 0; gy < W; ++gy) {
+			for (int gx = 0; gx < W; ++gx) {
+				const double dx = (gx - W / 2) * kStepM / planetRad;
+				const double dy = (gy - W / 2) * kStepM / planetRad;
+				gridPts[gx + gy * W] = (up + tx * dx + ty * dy).Normalized();
+			}
+		}
+		tEarth->GetShoreField(gridPts.data(), gridShores.data(), W * W);
+
+		std::vector<double> rawGrad(W * W, 0.0);
+		for (int gy = 1; gy < W - 1; ++gy) {
+			for (int gx = 1; gx < W - 1; ++gx) {
+				const int idx = gx + gy * W;
+				const double dsdx = (gridShores[idx + 1] - gridShores[idx - 1]) / (2.0 * kStepM);
+				const double dsdy = (gridShores[idx + W] - gridShores[idx - W]) / (2.0 * kStepM);
+				rawGrad[idx] = std::hypot(dsdx, dsdy);
+			}
+		}
+
+		std::vector<double> distM(W * W, 0.0);
+		for (int gy = 2; gy < W - 2; ++gy) {
+			for (int gx = 2; gx < W - 2; ++gx) {
+				const int idx = gx + gy * W;
+				const double sg = (rawGrad[idx - W - 1] + 2.0 * rawGrad[idx - W] + rawGrad[idx - W + 1]
+					+ 2.0 * rawGrad[idx - 1] + 4.0 * rawGrad[idx] + 2.0 * rawGrad[idx + 1]
+					+ rawGrad[idx + W - 1] + 2.0 * rawGrad[idx + W] + rawGrad[idx + W + 1]) / 16.0;
+				distM[idx] = gridShores[idx] / std::max(sg, 1e-15);
+			}
+		}
+
+		int crossingCount = 0;
+		double maxPerpErrorM = 0.0;
+		for (int gy = 3; gy < W - 4; ++gy) {
+			for (int gx = 3; gx < W - 4; ++gx) {
+				const int idx = gx + gy * W;
+				const double d0 = distM[idx];
+				const int neighbors[2] = { idx + 1, idx + W };
+				for (int nIdx : neighbors) {
+					const double d1 = distM[nIdx];
+					if ((d0 <= 0.0 && d1 > 0.0) || (d0 > 0.0 && d1 <= 0.0)) {
+						const double t = d0 / (d0 - d1);
+						const vector3d pInterp = (gridPts[idx] * (1.0 - t) + gridPts[nIdx] * t).Normalized();
+						double sTrue = 0.0;
+						tEarth->GetShoreField(&pInterp, &sTrue, 1);
+						const double sg = (rawGrad[idx - W - 1] + 2.0 * rawGrad[idx - W] + rawGrad[idx - W + 1]
+							+ 2.0 * rawGrad[idx - 1] + 4.0 * rawGrad[idx] + 2.0 * rawGrad[idx + 1]
+							+ rawGrad[idx + W - 1] + 2.0 * rawGrad[idx + W] + rawGrad[idx + W + 1]) / 16.0;
+						const double perpErrM = std::abs(sTrue) / std::max(sg, 1e-15);
+						maxPerpErrorM = std::max(maxPerpErrorM, perpErrM);
+						++crossingCount;
+					}
+				}
+			}
+		}
+		REQUIRE(crossingCount >= 10);
+		CHECK(maxPerpErrorM < 0.60);
 	}
 }

@@ -11,6 +11,7 @@ Texture sampler2D terrainRegolithTex
 Texture sampler2D terrainCliffTex
 Texture sampler2D terrainIceTex
 Texture sampler2D demDetailTex
+Texture sampler2D strataLutTex
 
 Buffer LightData binding=0
 Buffer DrawData binding=1
@@ -32,6 +33,7 @@ PushConstant vec4 DemParams
 PushConstant float sceneExposure
 PushConstant float starWhiteBalance
 PushConstant float spectralScanMode
+PushConstant vec4 StrataParams
 
 Vertex "geosphere_terrain.vert"
 Fragment "geosphere_terrain.frag"

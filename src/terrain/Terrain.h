@@ -11,14 +11,25 @@
 #include "../Quaternion.h"
 #include "../galaxy/SystemPath.h"
 
+#include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 #ifdef _MSC_VER
 #pragma warning(disable : 4250) // workaround for MSVC 2008 multiple inheritance bug
 #endif
 
 class SystemBody;
+class PlanetaryGeology;
+
+struct TerrainVertexProvenance {
+	float strataCoordM = 0.0f;
+	uint8_t talusScree = 0;
+	uint8_t impactEjecta = 0;
+	uint8_t fluvialSilt = 0;
+	uint8_t volcanicAlt = 0;
+};
 
 template <typename, typename>
 class TerrainGenerator;
@@ -62,6 +73,18 @@ public:
 	double GetHeightMapPixelMeters(int ix, int iy) const { return SampleHeightMapPixel(ix, iy); }
 
 	Uint32 GetSurfaceEffects() const { return m_surfaceEffects; }
+
+	virtual TerrainVertexProvenance GetVertexProvenance(const vector3d &p, double height, const vector3d &norm) const
+	{
+		TerrainVertexProvenance out;
+		out.strataCoordM = float(height * m_planetRadius);
+		return out;
+	}
+	virtual bool BuildStratigraphicLutRGBA8(std::vector<uint8_t> &outPixels, int &outW, int &outH, float &outInvPeriodM, float &outStrength) const
+	{
+		return false;
+	}
+	const PlanetaryGeology *GetPlanetaryGeology() const { return m_geology.get(); }
 
 	double BiCubicInterpolation(const vector3d &p) const;
 
@@ -144,6 +167,7 @@ protected:
 		std::string m_name;
 	};
 	MinBodyData m_minBody;
+	std::shared_ptr<PlanetaryGeology> m_geology;
 };
 
 template <typename HeightFractal>
@@ -167,6 +191,14 @@ public:
 	TerrainColorFractal() = delete;
 	vector3d GetColor(const vector3d &p, double height, const vector3d &norm) const final;
 	const char *GetColorFractalName() const final;
+	TerrainVertexProvenance GetVertexProvenance(const vector3d &p, double height, const vector3d &norm) const override
+	{
+		return Terrain::GetVertexProvenance(p, height, norm);
+	}
+	bool BuildStratigraphicLutRGBA8(std::vector<uint8_t> &outPixels, int &outW, int &outH, float &outInvPeriodM, float &outStrength) const override
+	{
+		return Terrain::BuildStratigraphicLutRGBA8(outPixels, outW, outH, outInvPeriodM, outStrength);
+	}
 
 protected:
 	TerrainColorFractal(const SystemBody *body);
@@ -281,6 +313,12 @@ class TerrainColorTFGood;
 class TerrainColorTFPoor;
 class TerrainColorVolcanic;
 
+class TerrainHeightGeological;
+class TerrainColorGeological;
+
+template <> void TerrainHeightFractal<TerrainHeightGeological>::GetShoreField(const vector3d *vP, double *shoreOut, const size_t count) const;
+template <> TerrainVertexProvenance TerrainColorFractal<TerrainColorGeological>::GetVertexProvenance(const vector3d &p, double height, const vector3d &norm) const;
+template <> bool TerrainColorFractal<TerrainColorGeological>::BuildStratigraphicLutRGBA8(std::vector<uint8_t> &outPixels, int &outW, int &outH, float &outInvPeriodM, float &outStrength) const;
 template <> void TerrainHeightFractal<TerrainHeightHillsDunes>::GetShoreField(const vector3d *vP, double *shoreOut, const size_t count) const;
 template <> void TerrainHeightFractal<TerrainHeightHillsRidged>::GetShoreField(const vector3d *vP, double *shoreOut, const size_t count) const;
 template <> void TerrainHeightFractal<TerrainHeightHillsRivers>::GetShoreField(const vector3d *vP, double *shoreOut, const size_t count) const;

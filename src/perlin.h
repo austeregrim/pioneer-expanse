@@ -7,5 +7,6 @@
 #include "vector3.h"
 
 double noise(const vector3d &p);
+double noise_with_deriv(const vector3d &p, vector3d &outGrad);
 
 #endif /* _PERLIN_H */
