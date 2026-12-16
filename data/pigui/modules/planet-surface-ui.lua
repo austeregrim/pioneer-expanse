@@ -7,6 +7,7 @@ local Lang = require 'Lang'
 local PlayerState = require 'PlayerState'
 local CrossSystemNav = require 'modules.System.CrossSystemNav'
 local Gravity = require 'pigui.libs.gravity'
+local LoadingSpinner = require 'pigui.libs.loading-spinner'
 local ui = require 'pigui'
 local Vector2 = _G.Vector2
 local Color = _G.Color
@@ -23,6 +24,14 @@ local lastBodyKey = nil
 local selectedBookmarkId = nil
 local selectedStarportIdx = nil
 local selectedPoiId = nil
+
+-- Planet surface loading spinner animation state
+local loadOverlayAlpha = 0.0
+local loadAnimStartTime = nil
+local lastLoadFrameTime = nil
+local wasLoading = false
+local lastLoadingTitle = nil
+local lastLoadingSub = nil
 
 local function getBodyKey(sbody)
 	if not sbody or not sbody.path then return nil end
@@ -91,11 +100,12 @@ local function formatLatLon(lat, lon)
 	return string.format("%.2f° %s  |  %.2f° %s", math.abs(lat), ns, math.abs(lon), ew)
 end
 
-local function formatElevation(elevM)
+local function formatElevation(elevM, showSign)
+	local prefix = (showSign and elevM > 0.5) and "+" or ""
 	if math.abs(elevM) >= 1000.0 then
-		return string.format("%.2f km", elevM / 1000.0)
+		return string.format("%s%.2f km", prefix, elevM / 1000.0)
 	end
-	return string.format("%.0f m", elevM)
+	return string.format("%s%.0f m", prefix, elevM)
 end
 
 local function drawMarkerLabel(pos, text, col)
@@ -328,6 +338,11 @@ local function displayPlanetSurfaceUI()
 	if bodyKey ~= lastBodyKey then
 		lastBodyKey = bodyKey
 		clearLuaSelection()
+		loadOverlayAlpha = 0.0
+		loadAnimStartTime = nil
+		wasLoading = false
+		lastLoadingTitle = nil
+		lastLoadingSub = nil
 	end
 
 	local bookmarks = collectPlanetBookmarks(sbody)
@@ -366,6 +381,53 @@ local function displayPlanetSurfaceUI()
 	if state.unlocked then
 		displayOnGlobeMarkers(state, bookmarks)
 		handleGlobeLeftClick(state, bookmarks)
+	end
+
+	-- Digital 3x3 spiraling loading spinner while planet surface/atmosphere is constructing
+	local nowTime = ui.getTime()
+	local dt = lastLoadFrameTime and math.max(0.0, math.min(0.1, nowTime - lastLoadFrameTime)) or 0.016
+	lastLoadFrameTime = nowTime
+
+	local isLoading = (state.unlocked == true) and (state.isLoading == true)
+	if isLoading and not wasLoading then
+		loadAnimStartTime = nowTime
+	end
+	wasLoading = isLoading
+
+	if isLoading then
+		loadOverlayAlpha = math.min(1.0, loadOverlayAlpha + dt / 0.16)
+	else
+		loadOverlayAlpha = math.max(0.0, loadOverlayAlpha - dt / 0.38)
+	end
+
+	if loadOverlayAlpha > 0.005 then
+		local elapsed = loadAnimStartTime and math.max(0.0, nowTime - loadAnimStartTime) or 0.0
+		local dotCount = (math.floor(elapsed * 2.5) % 3) + 1
+		local dots = string.rep(".", dotCount)
+
+		if isLoading or not lastLoadingTitle then
+			local stage = state.loadingStage
+			if stage == "ATMOSPHERE" then
+				lastLoadingTitle = "SYNTHESIZING ATMOSPHERE"
+				lastLoadingSub = "COMPILING BAND TELEMETRY"
+			elseif stage == "INIT" then
+				lastLoadingTitle = "SYNTHESIZING SURFACE"
+				lastLoadingSub = "ALLOCATING GEOSPHERE MESH"
+			elseif stage == "SWEEP" then
+				lastLoadingTitle = "RESOLVING HOLOGRAM"
+				lastLoadingSub = "TOPOGRAPHIC SCAN SWEEP"
+			else
+				lastLoadingTitle = "SYNTHESIZING SURFACE"
+				lastLoadingSub = "COMPILING TOPOGRAPHIC MATRIX"
+			end
+		end
+
+		LoadingSpinner.draw(Vector2(winW * 0.5, winH * 0.84), elapsed, {
+			title = lastLoadingTitle,
+			subtitle = lastLoadingSub .. dots,
+			alpha = loadOverlayAlpha,
+			minTextWidth = ui.rescaleUI(245),
+		})
 	end
 
 	-- Top-Left Header Bar (avoids overlapping top-center Fx view bar)
@@ -533,7 +595,14 @@ local function displayPlanetSurfaceUI()
 
 				ui.textColored(colors.fontDim, "Elevation")
 				ui.nextColumn()
-				ui.text(h and formatElevation(h.elevationM) or "—")
+				if h then
+					local hasDatum = (h.datumHeightM or 0) > 1.0
+					local dispElev = hasDatum and (h.datumElevationM or h.elevationM) or h.elevationM
+					local refLabel = hasDatum and " (Datum)" or " (MSL)"
+					ui.text(formatElevation(dispElev, hasDatum) .. refLabel)
+				else
+					ui.text("—")
+				end
 				ui.nextColumn()
 
 				ui.textColored(colors.fontDim, "Terrain Slope")
@@ -637,8 +706,10 @@ local function displayPlanetSurfaceUI()
 							ui.textColored(Color(255, 200, 80, 255), "Selected Surface Pin")
 						end)
 						ui.text(formatLatLon(p.lat, p.lon))
+						local pHasDatum = (p.datumHeightM or 0) > 1.0
+						local pDispElev = pHasDatum and (p.datumElevationM or p.elevationM) or p.elevationM
 						ui.textColored(colors.fontDim, string.format("%s | Elev %s | Slope %.1f°",
-							p.biome or "Surface", formatElevation(p.elevationM), p.slopeDeg or 0))
+							p.biome or "Surface", formatElevation(pDispElev, pHasDatum), p.slopeDeg or 0))
 						ui.spacing()
 
 						if ui.button("SET SURFACE NAV TARGET##psv_nav", Vector2(-1, 0), ui.theme.buttonColors.selected) then

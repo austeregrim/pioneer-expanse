@@ -25,46 +25,112 @@ inline double QuinticSmooth(double e0, double e1, double x)
 	return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
 }
 
-// Fast Jordan/Swiss analytical derivative FBM in [0..1]
-inline double EvalErosionFbm(const vector3d &p, double freq, int octaves, double erosionDamp)
+// 8 orthonormal 3x3 rotation matrices for crater layers so every layer evaluates on |p| == 1.0
+struct Mat3 {
+	double m[9];
+};
+
+static constexpr Mat3 kLayerRots[8] = {
+	{ {  1.00,  0.00,  0.00,  0.00,  1.00,  0.00,  0.00,  0.00,  1.00 } },
+	{ {  0.80,  0.00,  0.60,  0.36,  0.80, -0.48, -0.48,  0.60,  0.64 } },
+	{ {  0.80,  0.36, -0.48,  0.00,  0.80,  0.60,  0.60, -0.48,  0.64 } },
+	{ {  0.36,  0.80, -0.48, -0.48,  0.60,  0.64,  0.80,  0.00,  0.60 } },
+	{ { -0.48,  0.60,  0.64,  0.80,  0.00,  0.60,  0.36,  0.80, -0.48 } },
+	{ {  0.64, -0.48,  0.60,  0.60,  0.80,  0.00, -0.48,  0.36,  0.80 } },
+	{ {  0.00,  0.60,  0.80, -0.80,  0.48, -0.36, -0.60, -0.64,  0.48 } },
+	{ { -0.60, -0.64,  0.48,  0.00,  0.60,  0.80, -0.80,  0.48, -0.36 } },
+};
+
+inline vector3d RotateLayer(const vector3d &p, int idx)
 {
+	const Mat3 &r = kLayerRots[idx & 7];
+	return vector3d(
+		r.m[0] * p.x + r.m[1] * p.y + r.m[2] * p.z,
+		r.m[3] * p.x + r.m[4] * p.y + r.m[5] * p.z,
+		r.m[6] * p.x + r.m[7] * p.y + r.m[8] * p.z);
+}
+
+inline vector3d UnrotateLayer(const vector3d &p, int idx)
+{
+	const Mat3 &r = kLayerRots[idx & 7];
+	return vector3d(
+		r.m[0] * p.x + r.m[3] * p.y + r.m[6] * p.z,
+		r.m[1] * p.x + r.m[4] * p.y + r.m[7] * p.z,
+		r.m[2] * p.x + r.m[5] * p.y + r.m[8] * p.z);
+}
+
+struct CraterMaskCtx {
+	const PlanetaryGeology *geo = nullptr;
+	int layerIdx = 0;
+};
+
+double AirlessPostMareCenterMask(const vector3d &unitCenter, const void *userData)
+{
+	const auto *ctx = static_cast<const CraterMaskCtx *>(userData);
+	const vector3d trueCenter = UnrotateLayer(unitCenter, ctx->layerIdx);
+	return 1.0 - 0.72 * ctx->geo->SampleMareMaskFast(trueCenter);
+}
+
+double MarsHighlandCenterMask(const vector3d &unitCenter, const void *userData)
+{
+	const auto *ctx = static_cast<const CraterMaskCtx *>(userData);
+	const vector3d trueCenter = UnrotateLayer(unitCenter, ctx->layerIdx);
+	return 0.22 + 0.78 * ctx->geo->SampleHighlandMaskFast(trueCenter);
+}
+
+// Fast domain-warped, octave-rotated natural terrain FBM in [0..1] (zero axis-aligned Perlin grid or sharp V-creases)
+inline double EvalNaturalTerrainFbm(const vector3d &p, double freq, int octaves, double erosionDamp)
+{
+	const double wf = freq * 0.38;
+	const vector3d warp(
+		noise(p * wf + vector3d(3.7, 9.1, 2.3)),
+		noise(p * wf + vector3d(8.3, 1.9, 6.7)),
+		noise(p * wf + vector3d(5.1, 4.3, 7.9)));
+	vector3d q = (p * freq) + warp * 0.28;
 	double sum = 0.0;
-	double amp = 0.5;
+	double amp = 0.50;
 	double norm = 0.0;
-	double f = freq;
-	vector3d gradSum(0.0);
+	double prev = 0.5;
+	constexpr double kPeak = 1.0 - 0.282842712475; // 1.0 - sqrt(0.08)
 
 	for (int i = 0; i < octaves; ++i) {
-		vector3d grad(0.0);
-		const double n = noise_with_deriv(p * f, grad);
-		const double ridge = 1.0 - std::abs(n);
-		const double shaped = ridge * ridge;
-		gradSum += grad * amp;
-		const double damp = 1.0 / (1.0 + erosionDamp * gradSum.LengthSqr());
-		sum += amp * shaped * damp;
+		const double n = noise(q);
+		const double smooth = 0.5 * (n + 1.0);
+		const double roundRidge = Clamp((1.0 - std::sqrt(n * n + 0.08)) / kPeak, 0.0, 1.0);
+		const double ridgeBlend = Clamp(0.55 - 0.45 * erosionDamp, 0.12, 0.55);
+		const double shaped = smooth * (1.0 - ridgeBlend) + roundRidge * ridgeBlend;
+		const double weight = Clamp(0.35 + 0.65 * prev, 0.25, 1.0);
+		sum += amp * shaped * weight;
 		norm += amp;
+		prev = shaped;
 		amp *= 0.52;
-		f *= 2.06;
+		q = RotateLayer(q, 1) * 2.06;
 	}
 	return (norm > 1e-9) ? Clamp(sum / norm, 0.0, 1.0) : 0.5;
 }
 
-// Asymmetric cuesta / hogback wave in [0..1] (gentle dip slope, steep scarp face)
-inline double EvalCuestaWave(double phase)
+inline double PhysicalCraterDepth(double freq, double maxHeight, double targetDepthToRadius, double maxFracOfMaxH)
 {
-	const double f = phase - std::floor(phase);
-	if (f < 0.78) {
-		const double t = f / 0.78;
-		return t * t * (3.0 - 2.0 * t);
-	}
-	const double t = (1.0 - f) / 0.22;
-	return t * t * (3.0 - 2.0 * t);
+	// Average cellular crater angular radius is ~0.28 / freq; scale depth physically by radius,
+	// capped at maxFracOfMaxH * maxHeight so huge low-frequency basins stay within terrain bounds.
+	const double physDepth = targetDepthToRadius * (0.28 / std::max(freq, 0.5));
+	return std::min(physDepth, maxFracOfMaxH * maxHeight);
 }
 
-inline double CapCraterDepth(double desiredFrac, double freq)
+inline double PhysicalFreqFromDiameter(double planetR, double diamM)
 {
-	// Average cellular crater angular radius is ~0.28 / freq; keep d/r <= 0.26 (d/D <= 0.13)
-	return std::min(desiredFrac, 0.26 * (0.28 / std::max(freq, 0.5)));
+	// cellular_crater_layer_ex average crater radius is ~0.32 / freq -> diameter ~0.64 * R / freq
+	return (0.64 * planetR) / std::max(diamM, 50.0);
+}
+
+inline double PikeCraterDepthFrac(double diamM, double planetR, double maxHeight, double bomb, double iceRelax, double maxFracOfMaxH)
+{
+	// Simple-to-complex transition at ~10 km diameter (Pike's Law)
+	const double baseM = (diamM <= 10000.0)
+		? (0.10 * diamM)
+		: (0.10 * 10000.0 * std::pow(diamM / 10000.0, 0.34));
+	const double physDepthFrac = (baseM * bomb * iceRelax) / std::max(planetR, 100.0);
+	return std::min(physDepthFrac, maxFracOfMaxH * maxHeight);
 }
 
 // Evaluate signed height fraction in planet-radius units (GetHeights clamps >= 0; GetShoreField keeps < 0)
@@ -87,10 +153,9 @@ double EvaluateGeologicalSignedHeight(const PlanetaryGeology &geo, const vector3
 		static constexpr double kAstDepth[4] = { 0.13, 0.068, 0.034, 0.017 };
 		static constexpr double kAstDens[4] = { 0.65, 0.72, 0.78, 0.80 };
 		for (int i = 0; i < 4; ++i) {
-			const vector3d offP(p.x + 0.17 * i, p.y - 0.23 * i, p.z + 0.31 * i);
-			const double d = CapCraterDepth(kAstDepth[i] * maxHeight * iceRelax, kAstFreq[i]);
-			h += cellular_crater_layer_ex(offP, kAstFreq[i], kAstDens[i],
-				d, 0.26, (i == 0) ? 0.12 : 0.0,
+			const double d = PhysicalCraterDepth(kAstFreq[i], maxHeight * iceRelax, 0.20 * iceRelax, kAstDepth[i]);
+			h += cellular_crater_layer_ex(RotateLayer(p, i), kAstFreq[i], kAstDens[i],
+				d, 0.34, (i == 0) ? 0.12 : 0.0,
 				(seed ^ 0xA57Eu) + uint32_t(i) * 997u, rimRough, 0.10, nullptr);
 		}
 		h = smooth_basin_floor(h, 0.006 * maxHeight, 0.016 * maxHeight);
@@ -110,124 +175,232 @@ double EvaluateGeologicalSignedHeight(const PlanetaryGeology &geo, const vector3
 		const double volc = geo.GetVolcanicity();
 		const bool isAirless = geo.IsAirless();
 		const bool isHotDense = (!hasSea && (geo.HasLava() || atmosP >= 1.2 || tempK > 420 || volc > 0.60));
-		const double rimRough = octavenoise(3, 0.50, 2.1, p * 68.0) - 0.5;
 		const double bomb = geo.GetBombardmentIndex();
+		const double planetR = geo.GetPlanetRadius();
+		const double rimFreq = Clamp(planetR / 55000.0, 36.0, 220.0);
+		const double rimRough = octavenoise(3, 0.50, 2.1, p * rimFreq) - 0.5;
+		const double maxCraterFreq = std::max(28.0, planetR / 3800.0);
+		const double cordFreq = Clamp(planetR / 160000.0, 6.0, 72.0);
+		const double horizonFreq = Clamp(planetR / 22000.0, 20.0, 520.0);
+		const double horizonMaxFrac = std::min(1200.0 / planetR, 0.22 * maxHeight);
 
 		if (isAirless) {
 			// Regime 1: Airless / Lunar / Mercury — pre-mare cratered highlands flooded by flat Mare + crisp post-mare craters
 			const double iceRelax = 1.0 - 0.25 * geo.GetIcyness();
-			const double breccia = ((octavenoise(5, 0.50, 2.05, p * 14.0) - 0.5) * 0.060
-				+ (ridged_octavenoise(4, 0.50, 2.08, p * 26.0) - 0.35) * 0.042) * (1.0 - 0.50 * geo.GetIcyness());
+			const vector3d brecciaWarp(
+				noise(p * 8.0 + vector3d(2.1, 5.7, 3.3)),
+				noise(p * 8.0 + vector3d(7.4, 1.2, 8.9)),
+				noise(p * 8.0 + vector3d(4.6, 6.8, 1.5)));
+			const double breccia = ((octavenoise(5, 0.50, 2.05, p * 14.0 + brecciaWarp * 0.35) - 0.5) * 0.068) * (1.0 - 0.50 * geo.GetIcyness());
 			double hHigh = baseH + breccia * detailMaxH * (1.0 - 0.85 * ms.mareMask);
 
-			static constexpr double kPreFreq[3] = { 5.5, 12.0, 26.0 };
-			static constexpr double kPreDepth[3] = { 0.14, 0.072, 0.038 };
-			static constexpr double kPreDens[3] = { 0.72, 0.78, 0.82 };
-			for (int i = 0; i < 3; ++i) {
-				const vector3d offP(p.x + 0.17 * i, p.y - 0.23 * i, p.z + 0.31 * i);
-				double atten = 1.0;
-				const double cr = cellular_crater_layer_ex(offP, kPreFreq[i], kPreDens[i],
-					CapCraterDepth(kPreDepth[i] * maxHeight * bomb * iceRelax, kPreFreq[i]),
-					0.28, (i == 0) ? 0.24 : 0.0,
-					(seed ^ 0xD4AFu) + uint32_t(i) * 997u, rimRough, 0.25, &atten);
-				hHigh = hHigh * (0.45 + 0.55 * atten) + cr;
+			if (planetR > 900000.0) {
+				const double airlessMassifMask = Clamp(ms.uplift * 1.15, 0.0, 1.0) * (1.0 - ms.mareMask);
+				if (airlessMassifMask > 0.04) {
+					hHigh += (EvalNaturalTerrainFbm(p, horizonFreq, 4, 0.18) - 0.42) * std::min(750.0 / planetR, 0.18 * maxHeight) * airlessMassifMask;
+				}
+
+				static constexpr double kPreDiamM[3] = { 220000.0, 95000.0, 40000.0 };
+				static constexpr double kPreMaxFrac[3] = { 0.16, 0.095, 0.055 };
+				static constexpr double kPreDens[3] = { 0.72, 0.78, 0.82 };
+				for (int i = 0; i < 3; ++i) {
+					if (kPreDiamM[i] > 0.35 * planetR)
+						continue;
+					double atten = 1.0;
+					const double freq = PhysicalFreqFromDiameter(planetR, kPreDiamM[i]);
+					const double depth = PikeCraterDepthFrac(kPreDiamM[i], planetR, maxHeight, bomb, iceRelax, kPreMaxFrac[i]);
+					const double cr = cellular_crater_layer_ex(RotateLayer(p, i), freq, kPreDens[i],
+						depth, 0.44, (i == 0) ? 0.24 : 0.0,
+						(seed ^ 0xD4AFu) + uint32_t(i) * 997u, rimRough, 0.25, &atten);
+					hHigh = hHigh * (0.45 + 0.55 * atten) + cr;
+				}
+			} else {
+				static constexpr double kPreFreq[3] = { 5.5, 12.0, 26.0 };
+				static constexpr double kPreMaxFrac[3] = { 0.16, 0.090, 0.052 };
+				static constexpr double kPreDens[3] = { 0.72, 0.78, 0.82 };
+				for (int i = 0; i < 3; ++i) {
+					double atten = 1.0;
+					const double cr = cellular_crater_layer_ex(RotateLayer(p, i), kPreFreq[i], kPreDens[i],
+						PhysicalCraterDepth(kPreFreq[i], maxHeight * bomb * iceRelax, 0.16 * bomb * iceRelax, kPreMaxFrac[i]),
+						0.44, (i == 0) ? 0.24 : 0.0,
+						(seed ^ 0xD4AFu) + uint32_t(i) * 997u, rimRough, 0.25, &atten);
+					hHigh = hHigh * (0.45 + 0.55 * atten) + cr;
+				}
 			}
 
-			double postGate = 1.0;
-			if (geo.HasBasalticMaria()) {
+			const bool hasMaria = geo.HasBasalticMaria();
+			if (hasMaria) {
 				// Hard-capped smooth basaltic Mare flooding
 				const double mareLvl = (0.10 + 0.26 * 0.62) * maxHeight;
-				const double wrinkle = (ridged_octavenoise(3, 0.50, 2.05, p * 18.0) - 0.35) * 0.012 * detailMaxH;
+				const double wrinkle = (octavenoise(3, 0.48, 2.02, p * 16.0) - 0.5) * 0.010 * detailMaxH;
 				const double smoothK = (0.022 + 0.018 * geo.GetIcyness()) * maxHeight;
 				h = smooth_basin_floor(hHigh, mareLvl + wrinkle, smoothK);
-				const double mareFlood = QuinticSmooth(mareLvl + 0.055 * maxHeight, mareLvl - 0.01 * maxHeight, hHigh);
-				postGate = 1.0 - 0.76 * mareFlood;
 			} else {
 				h = hHigh;
 			}
 
-			// Post-mare young sharp craters (sparse on Mare, dense on Highlands)
-			static constexpr double kPostFreq[4] = { 22.0, 48.0, 105.0, 230.0 };
-			static constexpr double kPostDepth[4] = { 0.058, 0.030, 0.015, 0.0075 };
-			static constexpr double kPostDens[4] = { 0.42, 0.58, 0.72, 0.80 };
-			for (int i = 0; i < 4; ++i) {
-				const vector3d offP(p.x - 0.13 * i, p.y + 0.29 * i, p.z - 0.19 * i);
-				double atten = 1.0;
-				const double cr = cellular_crater_layer_ex(offP, kPostFreq[i], kPostDens[i] * postGate,
-					CapCraterDepth(kPostDepth[i] * maxHeight * bomb * iceRelax, kPostFreq[i]),
-					0.30, (i == 0) ? 0.22 : 0.0,
-					(seed ^ 0x51A9u) + uint32_t(i) * 997u, rimRough, 0.0, &atten);
-				h = h * (0.65 + 0.35 * atten) + cr;
+			if (planetR > 900000.0) {
+				// Post-mare young sharp craters (6 physical diameter bands from orbital to rover scale, center-masked on Maria)
+				static constexpr double kPostDiamM[6] = { 65000.0, 24000.0, 9500.0, 4200.0, 2000.0, 1100.0 };
+				static constexpr double kPostMaxFrac[6] = { 0.095, 0.068, 0.048, 0.036, 0.026, 0.018 };
+				static constexpr double kPostDens[6] = { 0.56, 0.66, 0.76, 0.78, 0.72, 0.66 };
+				for (int i = 0; i < 6; ++i) {
+					if (kPostDiamM[i] > 0.28 * planetR)
+						continue;
+					const int layerIdx = (i + 3) & 7;
+					CraterMaskCtx maskCtx{ &geo, layerIdx };
+					const double freq = PhysicalFreqFromDiameter(planetR, kPostDiamM[i]);
+					const double depth = PikeCraterDepthFrac(kPostDiamM[i], planetR, maxHeight, bomb, iceRelax, kPostMaxFrac[i]);
+					h += cellular_crater_layer_ex(RotateLayer(p, layerIdx), freq, kPostDens[i],
+						depth, 0.48, (i == 0) ? 0.22 : 0.0,
+						(seed ^ 0x51A9u) + uint32_t(i) * 997u, rimRough, 0.0, nullptr,
+						hasMaria ? AirlessPostMareCenterMask : nullptr, hasMaria ? &maskCtx : nullptr);
+				}
+			} else {
+				// Post-mare young sharp craters (small moons)
+				static constexpr double kPostFreq[4] = { 22.0, 48.0, 105.0, 230.0 };
+				static constexpr double kPostMaxFrac[4] = { 0.085, 0.060, 0.045, 0.035 };
+				static constexpr double kPostDens[4] = { 0.56, 0.68, 0.78, 0.84 };
+				for (int i = 0; i < 4; ++i) {
+					if (kPostFreq[i] > maxCraterFreq)
+						continue;
+					const int layerIdx = (i + 3) & 7;
+					CraterMaskCtx maskCtx{ &geo, layerIdx };
+					h += cellular_crater_layer_ex(RotateLayer(p, layerIdx), kPostFreq[i], kPostDens[i],
+						PhysicalCraterDepth(kPostFreq[i], maxHeight * bomb * iceRelax, 0.18 * bomb * iceRelax, kPostMaxFrac[i]),
+						0.48, (i == 0) ? 0.22 : 0.0,
+						(seed ^ 0x51A9u) + uint32_t(i) * 997u, rimRough, 0.0, nullptr,
+						hasMaria ? AirlessPostMareCenterMask : nullptr, hasMaria ? &maskCtx : nullptr);
+				}
 			}
 		} else {
 			double detail = 0.0;
 			const double erosionDamp = 0.20 + 0.65 * geo.GetFluvialStrength();
 
 			if (!hasSea && !isHotDense) {
-				// Regime 2: Mars-like thin atmosphere — flat northern lowlands, rugged southern highlands, 5 crater layers
-				const double alpine = EvalErosionFbm(p, 11.0, 8, erosionDamp);
-				const double amp = (0.035 + 0.28 * ms.highlandMask + 0.42 * std::abs(ms.uplift)) * detailMaxH;
-				detail += (alpine - 0.32) * amp;
+				// Regime 2: Mars-like thin atmosphere — flat northern lowlands, rugged southern highlands, physical-scale craters & massifs
+				const double alpine = EvalNaturalTerrainFbm(p, cordFreq, 5, erosionDamp);
+				const double amp = (0.025 + 0.30 * ms.highlandMask + 0.48 * std::abs(ms.uplift)) * detailMaxH;
+				detail += (alpine - 0.38) * amp;
 
-				static constexpr double kMarsFreq[5] = { 8.0, 18.0, 40.0, 88.0, 195.0 };
-				static constexpr double kMarsDepth[5] = { 0.095, 0.050, 0.026, 0.013, 0.0065 };
-				static constexpr double kMarsDens[5] = { 0.52, 0.62, 0.70, 0.76, 0.80 };
-				const double densMod = 0.18 + 0.82 * ms.highlandMask;
-				for (int i = 0; i < 5; ++i) {
-					const vector3d offP(p.x + 0.21 * i, p.y + 0.11 * i, p.z - 0.17 * i);
-					detail += cellular_crater_layer_ex(offP, kMarsFreq[i], kMarsDens[i] * densMod,
-						CapCraterDepth(kMarsDepth[i] * maxHeight * bomb, kMarsFreq[i]), 0.26, (i <= 1) ? 0.18 : 0.0,
-						(seed ^ 0x9E37u) + uint32_t(i) * 997u, rimRough, 0.0, nullptr);
+				const double horizonMask = Clamp(
+					std::abs(ms.uplift) * 1.15 + ms.hogback * 0.85 + ms.riverFlow * 0.90 + ms.volcanicAlt * 0.65 + QuinticSmooth(0.35, 0.85, ms.highlandMask) * 0.42,
+					0.0, 1.0);
+				if (horizonMask > 0.02) {
+					detail += (EvalNaturalTerrainFbm(p, horizonFreq, 4, erosionDamp * 0.70) - 0.42) * horizonMaxFrac * horizonMask;
+				}
+
+				if (planetR > 900000.0) {
+					static constexpr double kMarsDiamM[6] = { 140000.0, 50000.0, 18000.0, 6200.0, 2200.0, 780.0 };
+					static constexpr double kMarsMaxFrac[6] = { 0.12, 0.080, 0.056, 0.040, 0.028, 0.020 };
+					static constexpr double kMarsDens[6] = { 0.56, 0.66, 0.74, 0.76, 0.70, 0.62 };
+					for (int i = 0; i < 6; ++i) {
+						if (kMarsDiamM[i] > 0.32 * planetR)
+							continue;
+						const int layerIdx = i & 7;
+						CraterMaskCtx maskCtx{ &geo, layerIdx };
+						const double freq = PhysicalFreqFromDiameter(planetR, kMarsDiamM[i]);
+						const double depth = PikeCraterDepthFrac(kMarsDiamM[i], planetR, maxHeight, bomb, 1.0, kMarsMaxFrac[i]);
+						detail += cellular_crater_layer_ex(RotateLayer(p, layerIdx), freq, kMarsDens[i],
+							depth, 0.42, (i <= 1) ? 0.18 : 0.0,
+							(seed ^ 0x9E37u) + uint32_t(i) * 997u, rimRough, 0.0, nullptr,
+							MarsHighlandCenterMask, &maskCtx);
+					}
+				} else {
+					static constexpr double kMarsFreq[5] = { 8.0, 18.0, 40.0, 88.0, 195.0 };
+					static constexpr double kMarsMaxFrac[5] = { 0.11, 0.070, 0.050, 0.038, 0.028 };
+					static constexpr double kMarsDens[5] = { 0.56, 0.66, 0.74, 0.78, 0.82 };
+					for (int i = 0; i < 5; ++i) {
+						if (kMarsFreq[i] > maxCraterFreq)
+							continue;
+						const int layerIdx = i & 7;
+						CraterMaskCtx maskCtx{ &geo, layerIdx };
+						detail += cellular_crater_layer_ex(RotateLayer(p, layerIdx), kMarsFreq[i], kMarsDens[i],
+							PhysicalCraterDepth(kMarsFreq[i], maxHeight * bomb, 0.16 * bomb, kMarsMaxFrac[i]),
+							0.42, (i <= 1) ? 0.18 : 0.0,
+							(seed ^ 0x9E37u) + uint32_t(i) * 997u, rimRough, 0.0, nullptr,
+							MarsHighlandCenterMask, &maskCtx);
+					}
 				}
 			} else if (isHotDense) {
 				// Regime 3: Hot dense / Venusian / Volcanic — 80% smooth basaltic plains + discrete fractured tessera ridges
 				const double plainMicro = (octavenoise(4, 0.48, 2.05, p * 10.0) - 0.5) * 0.035 * detailMaxH;
-				const double tess = EvalErosionFbm(p, 9.5, 8, 0.25);
+				const double tess = EvalNaturalTerrainFbm(p, cordFreq, 5, 0.25);
 				const double tessAmp = (0.04 + 0.55 * ms.highlandMask + 0.40 * std::abs(ms.uplift)) * detailMaxH;
-				detail += plainMicro + (tess - 0.32) * tessAmp;
+				detail += plainMicro + (tess - 0.38) * tessAmp;
 
-				static constexpr double kVenFreq[3] = { 4.2, 9.0, 19.0 };
-				static constexpr double kVenDepth[3] = { 0.060, 0.030, 0.015 };
-				for (int i = 0; i < 3; ++i) {
-					const vector3d offP(p.x + 0.19 * i, p.y - 0.15 * i, p.z + 0.23 * i);
-					detail += cellular_crater_layer_ex(offP, kVenFreq[i], 0.42,
-						CapCraterDepth(kVenDepth[i] * maxHeight * bomb, kVenFreq[i]), 0.24, (i == 0) ? 0.14 : 0.0,
-						(seed ^ 0x7F4Au) + uint32_t(i) * 997u, rimRough, 0.15, nullptr);
+				const double horizonMask = Clamp(
+					std::abs(ms.uplift) * 1.10 + ms.highlandMask * 0.72 + ms.riverFlow * 0.80 + ms.volcanicAlt * 0.55,
+					0.0, 1.0);
+				if (horizonMask > 0.02) {
+					detail += (EvalNaturalTerrainFbm(p, horizonFreq, 4, 0.25) - 0.42) * horizonMaxFrac * horizonMask;
+				}
+
+				if (planetR > 900000.0) {
+					static constexpr double kVenDiamM[3] = { 160000.0, 55000.0, 20000.0 };
+					static constexpr double kVenMaxFrac[3] = { 0.075, 0.045, 0.028 };
+					for (int i = 0; i < 3; ++i) {
+						if (kVenDiamM[i] > 0.32 * planetR)
+							continue;
+						const double freq = PhysicalFreqFromDiameter(planetR, kVenDiamM[i]);
+						const double depth = PikeCraterDepthFrac(kVenDiamM[i], planetR, maxHeight, bomb, 1.0, kVenMaxFrac[i]);
+						detail += cellular_crater_layer_ex(RotateLayer(p, i), freq, 0.42,
+							depth, 0.38, (i == 0) ? 0.14 : 0.0,
+							(seed ^ 0x7F4Au) + uint32_t(i) * 997u, rimRough, 0.15, nullptr);
+					}
+				} else {
+					static constexpr double kVenFreq[3] = { 4.2, 9.0, 19.0 };
+					static constexpr double kVenMaxFrac[3] = { 0.065, 0.038, 0.022 };
+					for (int i = 0; i < 3; ++i) {
+						if (kVenFreq[i] > maxCraterFreq)
+							continue;
+						detail += cellular_crater_layer_ex(RotateLayer(p, i), kVenFreq[i], 0.42,
+							PhysicalCraterDepth(kVenFreq[i], maxHeight * bomb, 0.13 * bomb, kVenMaxFrac[i]),
+							0.38, (i == 0) ? 0.14 : 0.0,
+							(seed ^ 0x7F4Au) + uint32_t(i) * 997u, rimRough, 0.15, nullptr);
+					}
 				}
 			} else {
 				// Regime 4: Ocean / Biosphere — flat alluvial plains + narrow sharp orogenic mountain chains
-				const double alpine = EvalErosionFbm(p, 10.5, 9, erosionDamp);
+				const double alpine = EvalNaturalTerrainFbm(p, cordFreq, 5, erosionDamp);
 				const double amp = (0.025 + 0.62 * std::abs(ms.uplift)) * detailMaxH;
-				detail += (alpine - 0.32) * amp;
+				detail += (alpine - 0.38) * amp;
+
+				const double horizonMask = Clamp(
+					std::abs(ms.uplift) * 1.25 + ms.hogback * 0.70 + ms.riverFlow * 0.85,
+					0.0, 1.0);
+				if (horizonMask > 0.02) {
+					detail += (EvalNaturalTerrainFbm(p, horizonFreq, 4, erosionDamp * 0.65) - 0.42) * horizonMaxFrac * horizonMask;
+				}
 
 				const double microAmp = bomb * (1.0 - 0.75 * Clamp(ms.riverFlow + ms.talus, 0.0, 1.0));
-				if (microAmp > 0.08) {
-					detail += cellular_crater_layer_ex(p, 16.0, 0.42 * microAmp,
-						CapCraterDepth(0.032 * microAmp * maxHeight, 16.0), 0.22, 0.10,
+				const double microW = QuinticSmooth(0.08, 0.25, microAmp);
+				if (microW > 1e-4) {
+					const double crFreq = (planetR > 900000.0) ? PhysicalFreqFromDiameter(planetR, 45000.0) : 16.0;
+					const double crDepth = (planetR > 900000.0)
+						? PikeCraterDepthFrac(45000.0, planetR, maxHeight, microAmp, 1.0, 0.032)
+						: PhysicalCraterDepth(16.0, maxHeight * microAmp, 0.12 * microAmp, 0.032);
+					detail += cellular_crater_layer_ex(p, crFreq, 0.40,
+						crDepth * microW, 0.32, 0.10,
 						seed ^ 0x31C2u, rimRough, 0.20, nullptr);
 				}
 			}
 
-			// Stepped canyon walls & cuesta hogbacks (multi-octave only, zero single-octave contours)
-			if (ms.riverFlow > 0.05) {
-				const double wallN = octavenoise(5, 0.52, 2.1, p * 65.0);
+			// Stepped canyon walls (multi-octave only, smooth-faded, zero periodic stripes)
+			const double rfW = QuinticSmooth(0.05, 0.18, ms.riverFlow);
+			if (rfW > 1e-4) {
+				const double wallFreq = Clamp(planetR / 50000.0, 32.0, 240.0);
+				const double wallN = octavenoise(5, 0.52, 2.1, p * wallFreq);
 				const double bench = smooth_terrace(wallN, 0.16, 0.65) - wallN;
-				detail += bench * ms.riverFlow * detailMaxH * 0.085;
-			}
-			if (ms.hogback > 0.05) {
-				vector3d east, north;
-				PlanetaryGeology::GetTangentBasis(p, east, north);
-				const vector3d dipDir = east * ms.dipEast + north * ms.dipNorth;
-				const double dipFreq = std::max(60.0, geo.GetPlanetRadius() / 750.0);
-				const double phase = p.Dot(dipDir) * dipFreq + octavenoise(3, 0.5, 2.0, p * 22.0) * 0.45;
-				const double cuesta = EvalCuestaWave(phase);
-				detail += (cuesta - 0.35) * ms.hogback * detailMaxH * 0.075;
+				detail += bench * ms.riverFlow * rfW * detailMaxH * 0.085;
 			}
 
-			// Discrete sphere-projected volcanic cinder cones (replaces macaroni noise)
+			// Discrete sphere-projected volcanic cinder cones (smooth-faded, constant cell density)
 			const double volcWeight = Clamp(volc * 0.30 + ms.volcanicAlt * 0.85, 0.0, 1.0);
-			if (volcWeight > 0.25) {
-				detail += cellular_cinder_cones(p, 48.0, 0.35 * volcWeight, 0.045 * volcWeight * detailMaxH, seed ^ 0xC1D3u);
+			const double vw = QuinticSmooth(0.25, 0.55, volcWeight);
+			if (vw > 1e-4) {
+				const double coneFreq = Clamp(planetR / 70000.0, 28.0, 180.0);
+				detail += cellular_cinder_cones(p, coneFreq, 0.32, 0.045 * volcWeight * vw * detailMaxH, seed ^ 0xC1D3u);
 			}
 
 			h += detail * landGate;

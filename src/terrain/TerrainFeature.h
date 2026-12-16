@@ -29,9 +29,10 @@ namespace TerrainFeature {
 	double river_function(const fracdef_t &def, const vector3d &p, int style = 0);
 
 	// True spherical 3D cellular impact craters (parabolic/flat-floor bowl, raised rim, ejecta apron, optional central peak)
+	using CenterMaskFn = double (*)(const vector3d &unitCenter, const void *userData);
 	double cellular_crater_layer(const vector3d &p, double frequency, double density, double depth, double rimHeight, double centralPeak = 0.0, uint32_t seedOffset = 0);
-	double cellular_crater_layer_ex(const vector3d &p, double frequency, double density, double depth, double rimRatio, double centralPeak, uint32_t seedOffset, double rimRoughness, double ageBias, double *outExcavAtten = nullptr);
-	double cellular_cinder_cones(const vector3d &p, double frequency, double density, double height, uint32_t seedOffset);
+	double cellular_crater_layer_ex(const vector3d &p, double frequency, double density, double depth, double rimRatio, double centralPeak, uint32_t seedOffset, double rimRoughness, double ageBias, double *outExcavAtten = nullptr, CenterMaskFn centerDensityMask = nullptr, const void *maskUserData = nullptr);
+	double cellular_cinder_cones(const vector3d &p, double frequency, double density, double height, uint32_t seedOffset, CenterMaskFn centerDensityMask = nullptr, const void *maskUserData = nullptr);
 	double multi_scale_craters(const vector3d &p, double baseFreq, int layers, double baseDepth, double density, double centralPeakScale = 0.0, uint32_t seedOffset = 0);
 
 	// C1-smooth basin/plain floor shaping for realistic landable & drivable terrain

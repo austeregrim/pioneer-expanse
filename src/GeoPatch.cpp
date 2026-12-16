@@ -91,7 +91,7 @@ GeoPatch::GeoPatch(const RefCountedPtr<GeoPatchContext> &ctx_, GeoSphere *gs,
 	if (m_geosphere->GetSystemBody()->GetType() < SystemBody::TYPE_PLANET_ASTEROID) {
 		distMult = 14.5 / Clamp(m_depth, 1, 10);
 	} else {
-		distMult = 5.0 / Clamp(m_depth, 1, 5);
+		distMult = 4.2 / Clamp(m_depth, 1, 5);
 	}
 	m_splitLength = GEOPATCH_SUBDIVIDE_AT_CAMDIST / pow(2.0, m_depth) * distMult;
 	m_detailFreq = pow(2.0f, float(m_geosphere->GetMaxDepth()) - float(m_depth));
@@ -298,6 +298,13 @@ void GeoPatch::UpdateVBOs(Graphics::Renderer *renderer)
 
 		// use the new vertex buffer and the shared index buffer
 		m_patchVBOData->m_patchMesh.reset(renderer->CreateMeshObject(vbd, vtxBuffer, m_ctx->GetIndexBuffer()));
+		if (m_depth == 0) {
+			for (int lvl = 0; lvl < 2; ++lvl) {
+				if (Graphics::IndexBuffer *cIdx = m_ctx->GetCoarseIndexBuffer(lvl)) {
+					m_patchVBOData->m_coarseMesh[lvl].reset(renderer->CreateMeshObject(vbd, vtxBuffer, cIdx));
+				}
+			}
+		}
 
 		// Don't need this anymore so throw it away
 		//m_patchVBOData->m_heights.reset();
@@ -343,7 +350,9 @@ void GeoPatch::Render(Graphics::Renderer *renderer, const vector3d &campos, cons
 #endif // DEBUG_PATCHES
 
 	const int forcedMax = GeoSphere::GetForceMaxDepth();
-	if (m_kids[0] && (forcedMax < 0 || m_depth < forcedMax)) {
+	const int progMax = m_geosphere->GetProgressiveMaxDepth();
+	const int effMax = (forcedMax >= 0 && progMax >= 0) ? std::min(forcedMax, progMax) : std::max(forcedMax, progMax);
+	if (m_kids[0] && (effMax < 0 || m_depth < effMax)) {
 		for (int i = 0; i < NUM_KIDS; i++)
 			m_kids[i]->Render(renderer, campos, modelView, frustum);
 	} else if (HasHeightData()) {
@@ -363,13 +372,21 @@ void GeoPatch::RenderImmediate(Graphics::Renderer *renderer, const vector3d &cam
 		const vector3d relpos = m_clipCentroid - campos;
 		renderer->SetTransform(matrix4x4f(modelView * matrix4x4d::Translation(relpos)));
 
-		Pi::statSceneTris += (m_ctx->GetNumTris());
+		const int cLvl = (m_depth == 0) ? m_geosphere->GetProgressiveCoarseLevel() : -1;
+		Graphics::MeshObject *meshToDraw = ((cLvl == 0 || cLvl == 1) && m_patchVBOData->m_coarseMesh[cLvl])
+			? m_patchVBOData->m_coarseMesh[cLvl].get()
+			: m_patchVBOData->m_patchMesh.get();
+		const int trisToDraw = ((cLvl == 0 || cLvl == 1) && m_patchVBOData->m_coarseMesh[cLvl])
+			? m_ctx->GetCoarseNumTris(cLvl)
+			: m_ctx->GetNumTris();
+
+		Pi::statSceneTris += trisToDraw;
 		++Pi::statNumPatches;
 
 		m_geosphere->GetSurfaceMaterial()->SetPushConstant("PatchDetailFrequency"_hash, m_detailFreq);
 		m_geosphere->GetSurfaceMaterial()->SetPushConstant("PatchTileOffset"_hash, m_tileOffset);
 		m_geosphere->GetSurfaceMaterial()->SetPushConstant("PatchMacroOffset"_hash, m_macroOffset);
-		renderer->DrawMesh(m_patchVBOData->m_patchMesh.get(), m_geosphere->GetSurfaceMaterial().Get());
+		renderer->DrawMesh(meshToDraw, m_geosphere->GetSurfaceMaterial().Get());
 
 #if DEBUG_CENTROIDS
 		renderer->SetTransform(matrix4x4f(modelView * matrix4x4d::Translation(m_clipCentroid - campos) * matrix4x4d::ScaleMatrix(0.2 / pow(2.0f, m_depth))));
@@ -397,7 +414,9 @@ void GeoPatch::GatherRenderablePatches(std::vector<std::pair<double, GeoPatch *>
 		return;
 
 	const int forcedMax = GeoSphere::GetForceMaxDepth();
-	if (m_kids[0] && (forcedMax < 0 || m_depth < forcedMax)) {
+	const int progMax = m_geosphere->GetProgressiveMaxDepth();
+	const int effMax = (forcedMax >= 0 && progMax >= 0) ? std::min(forcedMax, progMax) : std::max(forcedMax, progMax);
+	if (m_kids[0] && (effMax < 0 || m_depth < effMax)) {
 		for (int i = 0; i < NUM_KIDS; i++)
 			m_kids[i]->GatherRenderablePatches(visiblePatches, renderer, campos, frustum);
 	} else if (m_patchVBOData->m_heights) {

@@ -52,6 +52,7 @@ public:
 	RefCountedPtr<Graphics::Material> GetSurfaceMaterial() const { return m_surfaceMaterial; }
 	virtual bool IsReadyToRender() const { return true; }
 	virtual bool HasFallbackVisual() const { return IsReadyToRender(); }
+	virtual int GetSurfaceLoadStage() const { return 0; }
 
 	static void SetSuppressAtmosphere(bool suppress);
 	static bool IsAtmosphereSuppressed();

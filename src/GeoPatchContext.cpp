@@ -14,52 +14,50 @@
 #include <cstddef>
 #include <deque>
 
-// static instances
-int GeoPatchContext::m_edgeLen = 0;
-int GeoPatchContext::m_numTris = 0;
-double GeoPatchContext::m_frac = 0.0;
-RefCountedPtr<Graphics::IndexBuffer> GeoPatchContext::m_indices;
-int GeoPatchContext::m_prevEdgeLen = 0;
-
-//static
 void GeoPatchContext::GenerateIndices()
 {
-	if (m_prevEdgeLen == m_edgeLen)
-		return;
+	const int numQuads = (m_edgeLen - 1) * (m_edgeLen - 1);
+	const int tri_count = numQuads * 2;
+	std::vector<Uint32> pl_short(size_t(tri_count) * 3, 0);
 
-	std::vector<Uint32> pl_short;
+	Output("GenerateIndices: edgeLen = %i, triangles count = %i, mid indexes = %i, hi edges = %i\n", m_edgeLen, tri_count, VBO_COUNT_MID_IDX(), VBO_COUNT_HI_EDGE());
 
-	int tri_count = 0;
-	// calculate how many tri's there are
-	tri_count = (VBO_COUNT_MID_IDX() / 3);
-	for (int i = 0; i < 4; ++i) {
-		tri_count += (VBO_COUNT_HI_EDGE() / 3);
-	}
-
-	// pre-allocate and fill enough space
-	pl_short.assign(tri_count + VBO_COUNT_MID_IDX() + VBO_COUNT_HI_EDGE() * 4, 0);
-
-	Output("GenerateIndices: triangles count = %i, mid indexes = %i, hi edges = %i\n", tri_count, VBO_COUNT_MID_IDX(), VBO_COUNT_HI_EDGE());
-
-	// want vtx indices for tris
+	// Checkerboard alternating quad diagonals eliminate directional sawtooth bias on circular crater rims and ridges.
 	Uint32 *idx = &pl_short[0];
 	for (int x = 0; x < m_edgeLen - 1; x++) {
 		for (int y = 0; y < m_edgeLen - 1; y++) {
-			// 1st tri
-			idx[0] = x + m_edgeLen * y;
-			idx[1] = x + 1 + m_edgeLen * y;
-			idx[2] = x + m_edgeLen * (y + 1);
-			idx += 3;
+			const Uint32 v00 = Uint32(x + m_edgeLen * y);
+			const Uint32 v10 = Uint32((x + 1) + m_edgeLen * y);
+			const Uint32 v01 = Uint32(x + m_edgeLen * (y + 1));
+			const Uint32 v11 = Uint32((x + 1) + m_edgeLen * (y + 1));
+			if (((x + y) & 1) == 0) {
+				// 1st tri
+				idx[0] = v00;
+				idx[1] = v10;
+				idx[2] = v01;
+				idx += 3;
 
-			// 2nd tri
-			idx[0] = x + 1 + m_edgeLen * y;
-			idx[1] = x + 1 + m_edgeLen * (y + 1);
-			idx[2] = x + m_edgeLen * (y + 1);
-			idx += 3;
+				// 2nd tri
+				idx[0] = v10;
+				idx[1] = v11;
+				idx[2] = v01;
+				idx += 3;
+			} else {
+				// 1st tri
+				idx[0] = v00;
+				idx[1] = v10;
+				idx[2] = v11;
+				idx += 3;
+
+				// 2nd tri
+				idx[0] = v00;
+				idx[1] = v11;
+				idx[2] = v01;
+				idx += 3;
+			}
 		}
 	}
-	// populate the N indices lists from the arrays built during InitTerrainIndices()
-	// iterate over each index list and optimize it
+	// Optimize vertex cache ordering and upload to GPU index buffer
 	{
 		VertexCacheOptimizerUInt vco;
 #ifndef NDEBUG
@@ -77,7 +75,41 @@ void GeoPatchContext::GenerateIndices()
 		m_indices->Unmap();
 	}
 
-	m_prevEdgeLen = m_edgeLen;
+	// Build two water-tight coarse interior grids (4x4 and 8x8 quads per cube face) for progressive low-poly load-in
+	const int inner = m_edgeLen - 3;
+	static constexpr int kCoarseDivs[2] = { 4, 8 };
+	for (int lvl = 0; lvl < 2; ++lvl) {
+		const int divs = std::min(kCoarseDivs[lvl], std::max(1, inner));
+		const int step = std::max(1, inner / divs);
+		const int effDivs = std::max(1, inner / step);
+		const int cTris = effDivs * effDivs * 2;
+		std::vector<Uint32> cIdx(size_t(cTris) * 3, 0);
+		Uint32 *dst = cIdx.data();
+		for (int gx = 0; gx < effDivs; ++gx) {
+			const int x0 = 1 + gx * step;
+			const int x1 = (gx + 1 == effDivs) ? (m_edgeLen - 2) : (x0 + step);
+			for (int gy = 0; gy < effDivs; ++gy) {
+				const int y0 = 1 + gy * step;
+				const int y1 = (gy + 1 == effDivs) ? (m_edgeLen - 2) : (y0 + step);
+				const Uint32 v00 = Uint32(x0 + m_edgeLen * y0);
+				const Uint32 v10 = Uint32(x1 + m_edgeLen * y0);
+				const Uint32 v01 = Uint32(x0 + m_edgeLen * y1);
+				const Uint32 v11 = Uint32(x1 + m_edgeLen * y1);
+				if (((gx + gy) & 1) == 0) {
+					dst[0] = v00; dst[1] = v10; dst[2] = v01; dst += 3;
+					dst[0] = v10; dst[1] = v11; dst[2] = v01; dst += 3;
+				} else {
+					dst[0] = v00; dst[1] = v10; dst[2] = v11; dst += 3;
+					dst[0] = v00; dst[1] = v11; dst[2] = v01; dst += 3;
+				}
+			}
+		}
+		m_coarseNumTris[lvl] = cTris;
+		m_coarseIndices[lvl].Reset(Pi::renderer->CreateIndexBuffer(cIdx.size(), Graphics::BUFFER_USAGE_STATIC));
+		Uint32 *cPtr = m_coarseIndices[lvl]->Map(Graphics::BUFFER_MAP_WRITE);
+		std::copy(cIdx.begin(), cIdx.end(), cPtr);
+		m_coarseIndices[lvl]->Unmap();
+	}
 }
 
 void GeoPatchContext::Init()

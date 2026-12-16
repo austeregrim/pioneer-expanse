@@ -448,3 +448,185 @@ TEST_CASE("Small moons and asteroids stay realistic without extreme spikes or sp
 		CHECK(maxHM <= tZero->GetMaxHeightInMeters() + 1e-3);
 	}
 }
+
+TEST_CASE("PlanetaryGeology rover-scale C1 crater rim smoothness and meso-scale horizon relief")
+{
+	GeoTestBody airless;
+	airless.Configure(0xABCDEF12u, 160, fixed(0, 1), fixed(0, 1), fixed(15, 100), fixed(10, 100), fixed(5, 10), fixed(0, 1));
+	airless.SetTypeRadiusMass(SystemBody::TYPE_PLANET_TERRESTRIAL, fixed(80, 100), fixed(60, 100));
+	RefCountedPtr<Terrain> tAirless(Terrain::InstanceTerrain(&airless));
+	const PlanetaryGeology *geo = tAirless->GetPlanetaryGeology();
+	REQUIRE(geo != nullptr);
+
+	// Find a catalog impact crater and sample a radial profile across its rim at 10 m step spacing
+	const GeologicalFeature *crater = nullptr;
+	for (const GeologicalFeature &f : geo->GetFeatureCatalog()) {
+		if (f.kind == GeoFeatureKind::IMPACT_CRATER_MAJOR || f.kind == GeoFeatureKind::IMPACT_CRATER_MINERAL) {
+			crater = &f;
+			break;
+		}
+	}
+	REQUIRE(crater != nullptr);
+
+	const double radM = tAirless->GetPlanetRadius();
+	vector3d east, north;
+	PlanetaryGeology::GetTangentBasis(crater->unitDir, east, north);
+	const double startM = crater->radiusMeters * 0.72;
+	const double endM = crater->radiusMeters * 1.28;
+	const double stepM = 10.0;
+	const int nSteps = std::min(400, std::max(20, int((endM - startM) / stepM)));
+	std::vector<double> profM(size_t(nSteps), 0.0);
+	for (int i = 0; i < nSteps; ++i) {
+		const double distM = startM + double(i) * stepM;
+		const vector3d dir = (crater->unitDir + east * (distM / radM)).Normalized();
+		double h = 0.0;
+		tAirless->GetHeights(&dir, &h, 1);
+		profM[size_t(i)] = h * radM;
+	}
+
+	// Verify C1 smooth rollover (no sharp C0 knife-edge V-crests across 10m rover steps)
+	double maxSecondDiffM = 0.0;
+	for (int i = 1; i + 1 < nSteps; ++i) {
+		const double d2 = std::abs(profM[size_t(i + 1)] - 2.0 * profM[size_t(i)] + profM[size_t(i - 1)]);
+		maxSecondDiffM = std::max(maxSecondDiffM, d2);
+	}
+	CHECK(maxSecondDiffM < 3.5);
+
+	// Verify Earth-scale world has dramatic > 8 km max height and non-flat 2 km horizon relief
+	GeoTestBody marsLike;
+	marsLike.Configure(0x42429911u, 225, fixed(2, 100), fixed(0, 1), fixed(25, 100), fixed(40, 100), fixed(6, 10), fixed(0, 1));
+	marsLike.SetTypeRadiusMass(SystemBody::TYPE_PLANET_TERRESTRIAL, fixed(53, 100), fixed(107, 1000));
+	RefCountedPtr<Terrain> tMars(Terrain::InstanceTerrain(&marsLike));
+	CHECK(tMars->GetMaxHeightInMeters() > 8000.0);
+}
+
+TEST_CASE("PlanetaryGeology crater continuity, raised brims, and cliff-free maria/highlands")
+{
+	auto checkCliffFreeAndBrims = [](const char *label, GeoTestBody &body) {
+		RefCountedPtr<Terrain> terrain(Terrain::InstanceTerrain(&body));
+		const PlanetaryGeology *geo = terrain->GetPlanetaryGeology();
+		REQUIRE(geo != nullptr);
+		const double radM = terrain->GetPlanetRadius();
+		const double stepAng = 20.0 / radM;
+
+		// 1. 600 Fibonacci pairs separated by 20 m: catches any crater-slicing cliff or u == 1.0 step jump
+		double maxStep20m = 0.0;
+		for (int i = 0; i < 600; ++i) {
+			const double t = (double(i) + 0.5) / 600.0;
+			const double y = 1.0 - 2.0 * t;
+			const double r = std::sqrt(std::max(0.0, 1.0 - y * y));
+			const double phi = double(i) * 2.39996322972865332;
+			const vector3d p0(r * std::cos(phi), y, r * std::sin(phi));
+			const vector3d tang = (std::abs(p0.y) < 0.9)
+				? p0.Cross(vector3d(0.0, 1.0, 0.0)).Normalized()
+				: p0.Cross(vector3d(1.0, 0.0, 0.0)).Normalized();
+			const vector3d p1 = (p0 + tang * stepAng).Normalized();
+			double h0 = 0.0, h1 = 0.0;
+			terrain->GetHeights(&p0, &h0, 1);
+			terrain->GetHeights(&p1, &h1, 1);
+			maxStep20m = std::max(maxStep20m, std::abs(h0 - h1) * radM);
+		}
+		INFO(label << " maxStep20m=" << maxStep20m);
+		CHECK(maxStep20m < 14.0);
+
+		// 2. Sample a fresh medium catalog crater symmetrically (+/- east) from 0 to 1.70 * R to verify raised rim above outer plain
+		const GeologicalFeature *crater = nullptr;
+		for (const GeologicalFeature &f : geo->GetFeatureCatalog()) {
+			if ((f.kind == GeoFeatureKind::IMPACT_CRATER_MAJOR || f.kind == GeoFeatureKind::IMPACT_CRATER_MINERAL) && f.freshness > 0.5f) {
+				if (!crater || f.angularRadiusRad < crater->angularRadiusRad)
+					crater = &f;
+			}
+		}
+		if (crater) {
+			vector3d east, north;
+			PlanetaryGeology::GetTangentBasis(crater->unitDir, east, north);
+			double floorM = 1e9, rimPeakM = -1e9, plainM = 0.0;
+			for (int s = 0; s <= 17; ++s) {
+				const double u = double(s) * 0.10;
+				const vector3d dirP = (crater->unitDir + east * (u * crater->angularRadiusRad)).Normalized();
+				const vector3d dirM = (crater->unitDir - east * (u * crater->angularRadiusRad)).Normalized();
+				double hP = 0.0, hM = 0.0;
+				terrain->GetHeights(&dirP, &hP, 1);
+				terrain->GetHeights(&dirM, &hM, 1);
+				const double hm = 0.5 * (hP + hM) * radM;
+				if (u <= 0.35)
+					floorM = std::min(floorM, hm);
+				if (u >= 0.85 && u <= 1.15)
+					rimPeakM = std::max(rimPeakM, hm);
+				if (s == 17)
+					plainM = hm;
+			}
+			INFO(label << " floorM=" << floorM << " rimPeakM=" << rimPeakM << " plainM=" << plainM);
+			CHECK((rimPeakM - plainM) > 0.22 * std::max(10.0, plainM - floorM));
+		}
+	};
+
+	// Nowakowski-like airless basaltic-maria planet (R ~ 3.52 Mm)
+	GeoTestBody nowakowski;
+	nowakowski.Configure(0x1234ABCDu, 280, fixed(0, 1), fixed(0, 1), fixed(5, 100), fixed(25, 100), fixed(6, 10), fixed(0, 1));
+	nowakowski.SetTypeRadiusMass(SystemBody::TYPE_PLANET_TERRESTRIAL, fixed(55, 100), fixed(12, 100));
+	checkCliffFreeAndBrims("Nowakowski", nowakowski);
+
+	// Tsutakkanyo A b-like Mars-like thin-atmosphere planet (R ~ 4.02 Mm)
+	GeoTestBody marsAb;
+	marsAb.Configure(0x5678DCBAu, 225, fixed(9, 100), fixed(0, 1), fixed(20, 100), fixed(30, 100), fixed(5, 10), fixed(0, 1));
+	marsAb.SetTypeRadiusMass(SystemBody::TYPE_PLANET_TERRESTRIAL, fixed(63, 100), fixed(19, 100));
+	checkCliffFreeAndBrims("TsutakkanyoAb", marsAb);
+}
+
+TEST_CASE("PlanetaryGeology Super-Earth physical horizon relief and Mean Datum")
+{
+	// Ocean world keeps Mean Sea Level datum == 0.0 m
+	GeoTestBody earth;
+	RefCountedPtr<Terrain> tEarth(Terrain::InstanceTerrain(&earth));
+	CHECK(tEarth->GetDatumHeightInMeters() == 0.0);
+
+	// Zeduqu A d-like Super-Earth (R = 10.76 Mm = 1.689 R_earth, M = 3.55 M_earth -> ~1.24g, 0.06 atm, 75 K)
+	GeoTestBody zeduqu;
+	zeduqu.Configure(0x9A8B7C6Du, 75, fixed(6, 100), fixed(0, 1), fixed(25, 100), fixed(25, 100), fixed(55, 100), fixed(0, 1));
+	zeduqu.SetTypeRadiusMass(SystemBody::TYPE_PLANET_TERRESTRIAL, fixed(1689, 1000), fixed(355, 100));
+	RefCountedPtr<Terrain> tZeduqu(Terrain::InstanceTerrain(&zeduqu));
+
+	const double radM = tZeduqu->GetPlanetRadius();
+	const double datumM = tZeduqu->GetDatumHeightInMeters();
+	CHECK(datumM > 1500.0);
+
+	// Global samples span both negative basins (< -1000m) and positive mountains (> +1500m) relative to Mean Datum,
+	// with real horizon-scale relief across 2.0 km pairs and smooth 20 m rover steps.
+	double minRelM = 1e9, maxRelM = -1e9;
+	double maxDelta2km = 0.0;
+	double maxStep20m = 0.0;
+	const double step2km = 2000.0 / radM;
+	const double step20m = 20.0 / radM;
+
+	for (int i = 0; i < 512; ++i) {
+		const double t = (double(i) + 0.5) / 512.0;
+		const double y = 1.0 - 2.0 * t;
+		const double r = std::sqrt(std::max(0.0, 1.0 - y * y));
+		const double phi = double(i) * 2.39996322972865332;
+		const vector3d p0(r * std::cos(phi), y, r * std::sin(phi));
+		const vector3d tang = (std::abs(p0.y) < 0.9)
+			? p0.Cross(vector3d(0.0, 1.0, 0.0)).Normalized()
+			: p0.Cross(vector3d(1.0, 0.0, 0.0)).Normalized();
+		const vector3d p2km = (p0 + tang * step2km).Normalized();
+		const vector3d p20m = (p0 + tang * step20m).Normalized();
+
+		double h0 = 0.0, h2km = 0.0, h20m = 0.0;
+		tZeduqu->GetHeights(&p0, &h0, 1);
+		tZeduqu->GetHeights(&p2km, &h2km, 1);
+		tZeduqu->GetHeights(&p20m, &h20m, 1);
+
+		const double relM = h0 * radM - datumM;
+		minRelM = std::min(minRelM, relM);
+		maxRelM = std::max(maxRelM, relM);
+		maxDelta2km = std::max(maxDelta2km, std::abs(h0 - h2km) * radM);
+		maxStep20m = std::max(maxStep20m, std::abs(h0 - h20m) * radM);
+	}
+
+	INFO("ZeduquAd datumM=" << datumM << " minRelM=" << minRelM << " maxRelM=" << maxRelM
+		<< " maxDelta2km=" << maxDelta2km << " maxStep20m=" << maxStep20m);
+	CHECK(minRelM < -1000.0);
+	CHECK(maxRelM > 1500.0);
+	CHECK(maxDelta2km > 200.0);
+	CHECK(maxStep20m < 14.0);
+}

@@ -1,7 +1,7 @@
 # Technical Implementation Plan: Progressive Planetary Discovery, Surface Mapping, POIs & Living Biospheres
 
-**Document Version**: 1.3  
-**Status**: In Progress (Milestone 1 & Milestone 2 Implemented; Milestone 3A/3B Planned)  
+**Document Version**: 1.4  
+**Status**: In Progress (Milestones 1, 2, 3A & 3B Completed; Milestone 4 Planned)  
 **Priority Tier**: Plan O (Code-First M1–M3 & M4A/B/C)  
 **Parent Roadmap**: [`01_EXPANSE_LONG_TERM_ROADMAP.md`](./01_EXPANSE_LONG_TERM_ROADMAP.md)  
 **Complements**: **Plan G** (Universal Cartographics, Discovery Scanner, `ScanManager`, VIP sightseeing & outer-sector aliens), **Plan E** (`GeoSphere`, `SurfaceScatter`, `WeatherSystem`, PBR/oceans/volcanoes), **Plan C** (engineering material salvage), **Plan B** (future SRV ground exploration), and **Plan K/I** (frontier outposts & smuggling caches)  

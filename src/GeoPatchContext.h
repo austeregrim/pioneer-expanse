@@ -13,7 +13,7 @@
 #include <deque>
 
 // maximumpatch depth
-#define GEOPATCH_MAX_DEPTH 15
+#define GEOPATCH_MAX_DEPTH 18
 
 class GeoPatchContext : public RefCounted {
 public:
@@ -30,44 +30,41 @@ public:
 
 	static Graphics::VertexFormatDesc GetVertexFormatDesc();
 
-	GeoPatchContext(const int _edgeLen)
-	{
-		m_edgeLen = _edgeLen + 2; // +2 for the skirt
-		Init();
-	}
-
-	static void Refresh()
+	GeoPatchContext(const int _edgeLen) :
+		m_edgeLen(_edgeLen + 2), // +2 for the skirt
+		m_numTris(0),
+		m_frac(0.0)
 	{
 		Init();
 	}
 
-	static void Init();
+	void Init();
 
-	static inline Graphics::IndexBuffer *GetIndexBuffer() { return m_indices.Get(); }
+	inline Graphics::IndexBuffer *GetIndexBuffer() const { return m_indices.Get(); }
+	inline Graphics::IndexBuffer *GetCoarseIndexBuffer(int lvl) const { return (lvl >= 0 && lvl < 2) ? m_coarseIndices[lvl].Get() : nullptr; }
 
-	static inline int NUMVERTICES() { return m_edgeLen * m_edgeLen; }
+	inline int NUMVERTICES() const { return m_edgeLen * m_edgeLen; }
 
-	static inline int GetEdgeLen() { return m_edgeLen; }
-	static inline int GetNumTris() { return m_numTris; }
-	static inline double GetFrac() { return m_frac; }
+	inline int GetEdgeLen() const { return m_edgeLen; }
+	inline int GetNumTris() const { return m_numTris; }
+	inline int GetCoarseNumTris(int lvl) const { return (lvl >= 0 && lvl < 2) ? m_coarseNumTris[lvl] : m_numTris; }
+	inline double GetFrac() const { return m_frac; }
 
 private:
-	static int m_edgeLen;
-	static int m_numTris;
+	int m_edgeLen;
+	int m_numTris;
+	int m_coarseNumTris[2] = { 0, 0 };
 
-	static double m_frac;
+	double m_frac;
 
-	static inline int VBO_COUNT_HI_EDGE() { return 3 * (m_edgeLen - 1); }
-	static inline int VBO_COUNT_MID_IDX() { return (4 * 3 * (m_edgeLen - 3)) + 2 * (m_edgeLen - 3) * (m_edgeLen - 3) * 3; }
+	inline int VBO_COUNT_HI_EDGE() const { return 3 * (m_edgeLen - 1); }
+	inline int VBO_COUNT_MID_IDX() const { return (4 * 3 * (m_edgeLen - 3)) + 2 * (m_edgeLen - 3) * (m_edgeLen - 3) * 3; }
 	//                                            ^^ serrated teeth bit  ^^^ square inner bit
 
-	static inline int IDX_VBO_LO_OFFSET(const int i) { return i * sizeof(Uint32) * 3 * (m_edgeLen / 2); }
-	static inline int IDX_VBO_HI_OFFSET(const int i) { return (i * sizeof(Uint32) * VBO_COUNT_HI_EDGE()) + IDX_VBO_LO_OFFSET(4); }
+	RefCountedPtr<Graphics::IndexBuffer> m_indices;
+	RefCountedPtr<Graphics::IndexBuffer> m_coarseIndices[2];
 
-	static RefCountedPtr<Graphics::IndexBuffer> m_indices;
-	static int m_prevEdgeLen;
-
-	static void GenerateIndices();
+	void GenerateIndices();
 };
 
 #endif /* _GEOPATCHCONTEXT_H */

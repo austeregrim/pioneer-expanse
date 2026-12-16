@@ -313,12 +313,13 @@ namespace TerrainFeature {
 		}
 	} // namespace
 
-	double cellular_crater_layer_ex(const vector3d &p, double frequency, double density, double depth, double rimRatio, double centralPeak, uint32_t seedOffset, double rimRoughness, double ageBias, double *outExcavAtten)
+	double cellular_crater_layer_ex(const vector3d &p, double frequency, double density, double depth, double rimRatio, double centralPeak, uint32_t seedOffset, double rimRoughness, double ageBias, double *outExcavAtten, CenterMaskFn centerDensityMask, const void *maskUserData)
 	{
 		const vector3d q = p * frequency;
 		const int32_t ix = static_cast<int32_t>(floor(q.x));
 		const int32_t iy = static_cast<int32_t>(floor(q.y));
 		const int32_t iz = static_cast<int32_t>(floor(q.z));
+		const double invFreq = 1.0 / std::max(frequency, 1e-9);
 
 		double total = 0.0;
 		double excav = 1.0;
@@ -331,19 +332,20 @@ namespace TerrainFeature {
 					const int32_t cx = ix + dx;
 
 					const uint32_t h0 = cell_hash(cx, cy, cz, seedOffset);
-					if (hash_to_unit(h0) > density)
+					const double h0Unit = hash_to_unit(h0);
+					if (h0Unit > density)
 						continue;
 
 					const uint32_t h1 = cell_hash(cx, cy, cz, seedOffset + 101u);
 					const uint32_t h2 = cell_hash(cx, cy, cz, seedOffset + 211u);
 					const uint32_t h3 = cell_hash(cx, cy, cz, seedOffset + 307u);
 
-					// Jittered crater center inside cell [0.15, 0.85], fast-rejected if not on the sphere shell
-					const double jx = static_cast<double>(cx) + 0.15 + 0.70 * hash_to_unit(h1);
-					const double jy = static_cast<double>(cy) + 0.15 + 0.70 * hash_to_unit(h2);
-					const double jz = static_cast<double>(cz) + 0.15 + 0.70 * hash_to_unit(h3);
+					// Jittered crater center inside cell [0.20, 0.80], fast-rejected if not on the sphere shell
+					const double jx = static_cast<double>(cx) + 0.20 + 0.60 * hash_to_unit(h1);
+					const double jy = static_cast<double>(cy) + 0.20 + 0.60 * hash_to_unit(h2);
+					const double jz = static_cast<double>(cz) + 0.20 + 0.60 * hash_to_unit(h3);
 					const double cLen = sqrt(jx * jx + jy * jy + jz * jz);
-					if (std::abs(cLen - frequency) > 0.56)
+					if (std::abs(cLen - frequency) > 0.42)
 						continue;
 
 					// Project center onto the sphere of radius `frequency`
@@ -358,10 +360,17 @@ namespace TerrainFeature {
 					const double d2 = rx * rx + ry * ry + rz * rz;
 
 					const uint32_t h4 = cell_hash(cx, cy, cz, seedOffset + 409u);
-					// Power-law skewed radius in [0.16, 0.44]
-					const double r = 0.16 + 0.28 * pow(hash_to_unit(h4), 1.45);
-					const double outerR = r * 1.70;
+					// Power-law skewed radius in [0.15, 0.39]
+					const double r = 0.15 + 0.24 * pow(hash_to_unit(h4), 1.35);
+					const double outerR = r * 1.72;
 					if (d2 >= outerR * outerR)
+						continue;
+
+					double effDensity = density;
+					if (centerDensityMask) {
+						effDensity *= Clamp(centerDensityMask(vector3d(sx * invFreq, sy * invFreq, sz * invFreq), maskUserData), 0.0, 1.0);
+					}
+					if (h0Unit > effDensity)
 						continue;
 
 					const uint32_t h5 = cell_hash(cx, cy, cz, seedOffset + 521u);
@@ -370,39 +379,51 @@ namespace TerrainFeature {
 					const double fresh = 1.0 - age;
 
 					// Tight NASA-calibrated rim roughness (fades cleanly to 0 at outer boundary)
-					const double bfade = Clamp((1.70 - uRaw) / 0.35, 0.0, 1.0);
-					const double u = std::max(0.0, uRaw + rimRoughness * (0.024 + 0.032 * age) * bfade);
+					const double bfade = Clamp((1.72 - uRaw) / 0.30, 0.0, 1.0);
+					const double u = std::max(0.0, uRaw + rimRoughness * (0.020 + 0.026 * age) * bfade);
 
-					const double sizeScale = r / 0.34;
-					const double cDepth = depth * sizeScale * (0.20 + 0.80 * fresh * fresh);
-					const double cRim = cDepth * rimRatio * (0.18 + 0.82 * fresh);
+					const double sizeScale = r / 0.32;
+					const double cDepth = depth * sizeScale * (0.28 + 0.72 * fresh * fresh);
+					const double cRim = cDepth * rimRatio * (0.38 + 0.62 * fresh) * (1.0 + 0.10 * rimRoughness);
 
 					double dh = 0.0;
+					const double u2 = u * u;
 					if (u < 1.0) {
-						const double floorLvl = -0.68 + 0.28 * age;
-						const double k = 0.18 + 0.16 * age;
-						const double bowlRaw = pow(u, 2.1) - 1.0;
+						const double floorLvl = (centralPeak > 0.0)
+							? (-0.84 + 0.18 * age)
+							: (-0.95 + 0.16 * age);
+						const double k = (centralPeak > 0.0)
+							? (0.12 + 0.10 * age)
+							: (0.10 + 0.08 * age);
+						const double bowlRaw = -std::pow(std::max(0.0, 1.0 - u2), 1.60);
 						const double diff = bowlRaw - floorLvl;
 						const double bowlAtRim = 0.5 * (floorLvl + sqrt(floorLvl * floorLvl + k * k)) - 0.5 * k;
 						const double bowl = (0.5 * (bowlRaw + floorLvl + sqrt(diff * diff + k * k)) - 0.5 * k) - bowlAtRim;
-
-						const double u2 = u * u;
-						const double u4 = u2 * u2;
-						const double rim = cRim * u4 * sqrt(u2 * u); // u^5.5
 
 						double peak = 0.0;
 						if (centralPeak > 0.0 && fresh > 0.35 && u < 0.45) {
 							const double peakFresh = (fresh - 0.35) / 0.65;
 							const double ur = u / 0.18;
-							peak = centralPeak * cDepth * peakFresh * exp(-(ur * ur));
+							const double tp = Clamp((0.45 - u) / 0.15, 0.0, 1.0);
+							const double pFade = tp * tp * (3.0 - 2.0 * tp);
+							peak = centralPeak * cDepth * peakFresh * exp(-(ur * ur)) * pFade;
 						}
 
-						dh = bowl * cDepth + rim + peak;
+						dh += bowl * cDepth + peak;
 						const double tAtt = 1.0 - u2;
 						excav = std::min(excav, 1.0 - 0.50 * fresh * (tAtt * tAtt));
-					} else if (u < 1.70) {
-						const double t = (1.70 - u) / 0.70;
-						dh = cRim * pow(t, 2.6) * (1.0 + 0.14 * rimRoughness);
+					}
+
+					// Smooth C2 rounded rim crest peaking at u = 1.0 (d/du == 0 at crest, continuous across u = 1.0)
+					if (u >= 0.52 && u < 1.0) {
+						const double tIn = (u - 0.52) / 0.48;
+						const double sIn = tIn * tIn * tIn * (tIn * (tIn * 6.0 - 15.0) + 10.0);
+						dh += cRim * sIn;
+					} else if (u >= 1.0 && u < 1.68) {
+						const double tOut = (1.68 - u) / 0.68;
+						const double sOut = tOut * tOut * (3.0 - 2.0 * tOut);
+						const double apron = 0.60 * std::pow(sOut, 2.0) + 0.40 * sOut * sOut;
+						dh += cRim * apron;
 					}
 
 					total += dh;
@@ -422,7 +443,7 @@ namespace TerrainFeature {
 		return cellular_crater_layer_ex(p, frequency, density, depth, rimRatio, centralPeak, seedOffset, rimRoughness, 0.0, nullptr);
 	}
 
-	double cellular_cinder_cones(const vector3d &p, double frequency, double density, double height, uint32_t seedOffset)
+	double cellular_cinder_cones(const vector3d &p, double frequency, double density, double height, uint32_t seedOffset, CenterMaskFn centerDensityMask, const void *maskUserData)
 	{
 		if (density <= 1e-5 || height <= 0.0)
 			return 0.0;
@@ -431,6 +452,7 @@ namespace TerrainFeature {
 		const int32_t ix = static_cast<int32_t>(floor(q.x));
 		const int32_t iy = static_cast<int32_t>(floor(q.y));
 		const int32_t iz = static_cast<int32_t>(floor(q.z));
+		const double invFreq = 1.0 / std::max(frequency, 1e-9);
 
 		double total = 0.0;
 		for (int32_t dz = -1; dz <= 1; ++dz) {
@@ -441,29 +463,40 @@ namespace TerrainFeature {
 					const int32_t cx = ix + dx;
 
 					const uint32_t h0 = cell_hash(cx, cy, cz, seedOffset);
-					if (hash_to_unit(h0) > density)
+					const double h0Unit = hash_to_unit(h0);
+					if (h0Unit > density)
 						continue;
 
 					const uint32_t h1 = cell_hash(cx, cy, cz, seedOffset + 101u);
 					const uint32_t h2 = cell_hash(cx, cy, cz, seedOffset + 211u);
 					const uint32_t h3 = cell_hash(cx, cy, cz, seedOffset + 307u);
 
-					const double jx = static_cast<double>(cx) + 0.15 + 0.70 * hash_to_unit(h1);
-					const double jy = static_cast<double>(cy) + 0.15 + 0.70 * hash_to_unit(h2);
-					const double jz = static_cast<double>(cz) + 0.15 + 0.70 * hash_to_unit(h3);
+					const double jx = static_cast<double>(cx) + 0.20 + 0.60 * hash_to_unit(h1);
+					const double jy = static_cast<double>(cy) + 0.20 + 0.60 * hash_to_unit(h2);
+					const double jz = static_cast<double>(cz) + 0.20 + 0.60 * hash_to_unit(h3);
 					const double cLen = sqrt(jx * jx + jy * jy + jz * jz);
-					if (std::abs(cLen - frequency) > 0.56)
+					if (std::abs(cLen - frequency) > 0.42)
 						continue;
 
 					const double invC = frequency / std::max(cLen, 1e-9);
-					const double rx = q.x - jx * invC;
-					const double ry = q.y - jy * invC;
-					const double rz = q.z - jz * invC;
+					const double sx = jx * invC;
+					const double sy = jy * invC;
+					const double sz = jz * invC;
+					const double rx = q.x - sx;
+					const double ry = q.y - sy;
+					const double rz = q.z - sz;
 					const double d2 = rx * rx + ry * ry + rz * rz;
 
 					const uint32_t h4 = cell_hash(cx, cy, cz, seedOffset + 409u);
 					const double r = 0.14 + 0.22 * hash_to_unit(h4);
 					if (d2 >= r * r)
+						continue;
+
+					double effDensity = density;
+					if (centerDensityMask) {
+						effDensity *= Clamp(centerDensityMask(vector3d(sx * invFreq, sy * invFreq, sz * invFreq), maskUserData), 0.0, 1.0);
+					}
+					if (h0Unit > effDensity)
 						continue;
 
 					const double u = sqrt(d2) / r;

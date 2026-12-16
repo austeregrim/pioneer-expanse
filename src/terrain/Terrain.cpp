@@ -235,17 +235,22 @@ Terrain::Terrain(const SystemBody *body) :
 	} else {
 		// max mountain height for earth-like planet (same mass, radius)
 		const double safeMass = std::max(body->GetMass(), 1.0);
-		m_maxHeightInMeters = std::max(100.0, (9000.0 * rad * rad * (m_volcanic + 0.5)) / (safeMass * 6.64e-12));
+		const double radKm = rad * 0.001;
+		const double boostU = Clamp((radKm - 1100.0) / (3200.0 - 1100.0), 0.0, 1.0);
+		const double boostS = boostU * boostU * boostU * (boostU * (boostU * 6.0 - 15.0) + 10.0);
+		const double planetBoost = 1.0 + 0.95 * boostS;
+		m_maxHeightInMeters = std::max(100.0, ((9000.0 * rad * rad * (m_volcanic + 0.5 + 0.18 * boostS)) / (safeMass * 6.64e-12)) * planetBoost);
 
 		// Physically-calibrated radius-dependent hydrostatic relief ceiling:
 		// Hydrostatic bodies (R >= 380 km) scale smoothly from ~3.6% at 380 km to ~1.2% at Earth-scale,
+		// with Mars/Earth-scale planetary relief boost (1.1k..3.2k km) for dramatic cordilleras & rifts,
 		// while sub-hydrostatic potato asteroids (R < 380 km) transition smoothly up to 36%.
-		const double radKm = rad * 0.001;
 		const double iceRelax = 1.0 - 0.30 * Clamp((m_icyness - 0.35) / 0.65, 0.0, 1.0);
 		double maxAllowedFrac = 0.36;
 		if (radKm >= 380.0) {
 			double hydroFrac = 0.012 + 0.024 * std::pow(380.0 / radKm, 0.85);
 			hydroFrac *= (1.0 + 0.35 * m_volcanic);
+			hydroFrac *= (1.0 + 0.45 * boostS);
 			hydroFrac *= iceRelax;
 			maxAllowedFrac = hydroFrac;
 		} else {
@@ -460,4 +465,9 @@ Terrain::MinBodyData::MinBodyData(const SystemBody *body)
 	m_aspectRatio = body->GetAspectRatio();
 	m_path = body->GetPath();
 	m_name = body->GetName();
+}
+
+double Terrain::GetDatumHeightInMeters() const
+{
+	return m_geology ? m_geology->GetDatumHeightMeters() : 0.0;
 }

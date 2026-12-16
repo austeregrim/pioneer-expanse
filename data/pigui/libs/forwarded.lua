@@ -78,6 +78,7 @@ ui.addCircleFilled = pigui.AddCircleFilled ---@type fun(center: Vector2, radius:
 ui.addRect = pigui.AddRect ---@type fun(a: Vector2, b: Vector2, col: Color, rounding: number, draw_flags: integer, thickness: number)
 ui.addRectFilled = pigui.AddRectFilled ---@type fun(a: Vector2, b: Vector2, col: Color, rounding: number, draw_flags: integer)
 ui.addRectFaded = pigui.AddRectFaded ---@type fun(a: Vector2, b: Vector2, col: Color, fadeToAlpha: number, draw_flags: integer)
+ui.addGaussianGlow = pigui.AddGaussianGlow ---@type fun(a: Vector2, b: Vector2, col: Color, blurX: number, blurY: number?, falloff: number?)
 ui.addLine = pigui.AddLine ---@type fun(a: Vector2, b: Vector2, col: Color, thickness: number)
 ui.addTriangleFilled = pigui.AddTriangleFilled ---@type fun(a: Vector2, b: Vector2, c: Vector2, col: Color)
 ui.addText = pigui.AddText ---@type fun(pos: Vector2, col: Color, text: string, wrapWidth: number?)

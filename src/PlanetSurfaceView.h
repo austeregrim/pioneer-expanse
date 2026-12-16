@@ -43,6 +43,8 @@ public:
 		double latDeg = 0.0;
 		double lonDeg = 0.0;
 		double elevationM = 0.0;
+		double datumElevationM = 0.0;
+		double datumHeightM = 0.0;
 		double slopeDeg = 0.0;
 		double pressureAtm = 0.0;
 		double tempK = 0.0;
@@ -107,6 +109,9 @@ public:
 	double GetShipPinAltM() const { return m_shipPinAltM; }
 	const vector2f &GetShipPinScreen() const { return m_shipPinScreen; }
 	bool IsShipPinFrontFacing() const { return m_shipPinFront; }
+
+	bool IsPlanetLoading() const { return m_isPlanetLoading; }
+	const std::string &GetLoadingStage() const { return m_loadingStage; }
 
 	// Pure geometry & classification helpers (unit-testable)
 	static vector3d LatLonToUnitDir(double latDeg, double lonDeg);
@@ -190,6 +195,8 @@ private:
 	int m_lastWinW = 1280;
 	int m_lastWinH = 720;
 	int m_remoteWaitFrames = 0;
+	bool m_isPlanetLoading = false;
+	std::string m_loadingStage;
 
 	SurfaceSample m_hoverSample;
 	SurfaceSample m_selectedPin;

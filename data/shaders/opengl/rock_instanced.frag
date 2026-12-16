@@ -193,7 +193,7 @@ void main(void)
 			}
 			vec3 lightDiff = toLinear(lightDiffSRGB);
 			vec3 lightSpec = toLinear(clamp(uLight[i].specular.rgb, 0.0, 1.0));
-			vec3 radiance = lightDiff * intensity[i] * 2.55;
+			vec3 radiance = lightDiff * intensity[i] * mix(2.55, 4.15, isSurface);
 
 			float NDF = DistributionGGX(N, H, roughness);
 			float G = GeometrySmith(NdotV, NdotL, roughness);

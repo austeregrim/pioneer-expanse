@@ -314,6 +314,15 @@ Space::Space(Game *game, RefCountedPtr<Galaxy> galaxy, const Json &jsonObj, doub
 	for (Body *b : m_bodies)
 		b->PostLoadFixup(this);
 
+	// Heal saved rotating frame radii if terrain feature height exceeds the persisted frame envelope.
+	for (Body *b : m_bodies) {
+		if (!b || !b->IsType(ObjectType::TERRAINBODY))
+			continue;
+		Frame *rf = Frame::GetFrame(b->GetFrame());
+		if (rf && rf->IsRotFrame() && rf->GetRadius() < b->GetPhysRadius())
+			rf->SetRadius(b->GetPhysRadius());
+	}
+
 	// Synthesize physical Body and Frame for any SystemBody added to the galaxy generator
 	// after an older savefile was created (e.g., expanded contextual starports).
 	bool addedMissingBodies = false;
@@ -1388,12 +1397,15 @@ static void CollideWithTerrain(Body *body, float timeStep)
 		// Never pull bodies from outside rotFrame->GetRadius() (which is already >= GetMaxFeatureRadius() + 1000):
 		// Body::UpdateFrame() immediately ejects bodies outside rotFrame->GetRadius(), causing an infinite
 		// frame ping-pong that prevents entering low-orbit space station frames below 2 * planetRadius.
-		const Frame *rotFrame = Frame::GetFrame(terrain->GetFrame());
+		Frame *rotFrame = Frame::GetFrame(terrain->GetFrame());
 		if (!rotFrame)
 			return;
+		const double effRotRadius = std::max(rotFrame->GetRadius(), terrain->GetPhysRadius());
 		const vector3d posInRot = body->GetPositionRelTo(terrain->GetFrame());
-		if (posInRot.Length() >= rotFrame->GetRadius())
+		if (posInRot.Length() >= effRotRadius)
 			return;
+		if (rotFrame->GetRadius() < effRotRadius)
+			rotFrame->SetRadius(effRotRadius);
 		body->SwitchToFrame(terrain->GetFrame());
 		f = Frame::GetFrame(body->GetFrame());
 		if (!f || f->GetId() != terrain->GetFrame())

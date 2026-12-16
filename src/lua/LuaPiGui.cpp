@@ -41,6 +41,7 @@
 #include "sound/Sound.h"
 #include "utils.h"
 
+#include <cmath>
 #include <iterator>
 #include <numeric>
 
@@ -1939,6 +1940,94 @@ static int l_pigui_add_rect_faded(lua_State *l)
 		vertices[2].col = color_b;
 	if (draw_flags & ImDrawFlags_RoundCornersBottomLeft)
 		vertices[3].col = color_b;
+
+	return 0;
+}
+
+// Smooth Gaussian blur gradient around a rounded-stadium core (used for soft HUD glow/scrims).
+static int l_pigui_add_gaussian_glow(lua_State *l)
+{
+	PROFILE_SCOPED()
+	ImDrawList *draw_list = ImGui::GetWindowDrawList();
+	const ImVec2 a = LuaPull<ImVec2>(l, 1);
+	const ImVec2 b = LuaPull<ImVec2>(l, 2);
+	const ImColor col = LuaPull<ImColor>(l, 3);
+	const float blurX = std::max(0.0f, LuaPull<float>(l, 4));
+	const float blurY = std::max(0.0f, LuaPull<float>(l, 5, blurX));
+	const float falloff = Clamp(LuaPull<float>(l, 6, 3.8f), 0.5f, 12.0f);
+
+	if (col.Value.w <= 0.001f)
+		return 0;
+
+	const float x0 = std::min(a.x, b.x);
+	const float x1 = std::max(a.x, b.x);
+	const float y0 = std::min(a.y, b.y);
+	const float y1 = std::max(a.y, b.y);
+	const float cx = 0.5f * (x0 + x1);
+	const float cy = 0.5f * (y0 + y1);
+	const float hx = 0.5f * (x1 - x0);
+	const float hy = 0.5f * (y1 - y0);
+	const float sx = std::max(0.0f, hx - hy);
+	const float baseRx = (hx >= hy) ? hy : hx;
+	const float baseRy = hy;
+
+	constexpr int R_STEPS = 12;
+	constexpr int ARC_SEGS = 12;
+	constexpr int N_PERIM = 2 * (ARC_SEGS + 1);
+	constexpr float kPi = 3.14159265358979323846f;
+
+	const int numVtx = 1 + (R_STEPS + 1) * N_PERIM;
+	const int numIdx = 3 * N_PERIM + R_STEPS * 6 * N_PERIM;
+	const ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
+
+	draw_list->PrimReserve(numIdx, numVtx);
+	const ImDrawIdx baseIdx = static_cast<ImDrawIdx>(draw_list->_VtxCurrentIdx);
+	const ImU32 centerCol = ImGui::GetColorU32(col.Value);
+	draw_list->PrimWriteVtx(ImVec2(cx, cy), uv, centerCol);
+
+	const float eMin = std::exp(-falloff);
+	for (int r = 0; r <= R_STEPS; ++r) {
+		const float u = float(r) / float(R_STEPS);
+		const float g = (r == R_STEPS) ? 0.0f : Clamp((std::exp(-falloff * u * u) - eMin) / (1.0f - eMin), 0.0f, 1.0f);
+		ImColor ringCol = col;
+		ringCol.Value.w = col.Value.w * g;
+		const ImU32 ucol = ImGui::GetColorU32(ringCol.Value);
+
+		const float rx = baseRx + u * blurX;
+		const float ry = baseRy + u * blurY;
+
+		for (int i = 0; i <= ARC_SEGS; ++i) {
+			const float ang = -0.5f * kPi + kPi * float(i) / float(ARC_SEGS);
+			draw_list->PrimWriteVtx(ImVec2(cx + sx + std::cos(ang) * rx, cy + std::sin(ang) * ry), uv, ucol);
+		}
+		for (int i = 0; i <= ARC_SEGS; ++i) {
+			const float ang = 0.5f * kPi + kPi * float(i) / float(ARC_SEGS);
+			draw_list->PrimWriteVtx(ImVec2(cx - sx + std::cos(ang) * rx, cy + std::sin(ang) * ry), uv, ucol);
+		}
+	}
+
+	const ImDrawIdx ring0 = static_cast<ImDrawIdx>(baseIdx + 1);
+	for (int i = 0; i < N_PERIM; ++i) {
+		const int nextI = (i + 1) % N_PERIM;
+		draw_list->PrimWriteIdx(baseIdx);
+		draw_list->PrimWriteIdx(static_cast<ImDrawIdx>(ring0 + i));
+		draw_list->PrimWriteIdx(static_cast<ImDrawIdx>(ring0 + nextI));
+	}
+
+	for (int r = 0; r < R_STEPS; ++r) {
+		const ImDrawIdx rA = static_cast<ImDrawIdx>(baseIdx + 1 + r * N_PERIM);
+		const ImDrawIdx rB = static_cast<ImDrawIdx>(rA + N_PERIM);
+		for (int i = 0; i < N_PERIM; ++i) {
+			const int nextI = (i + 1) % N_PERIM;
+			draw_list->PrimWriteIdx(static_cast<ImDrawIdx>(rA + i));
+			draw_list->PrimWriteIdx(static_cast<ImDrawIdx>(rB + i));
+			draw_list->PrimWriteIdx(static_cast<ImDrawIdx>(rB + nextI));
+
+			draw_list->PrimWriteIdx(static_cast<ImDrawIdx>(rA + i));
+			draw_list->PrimWriteIdx(static_cast<ImDrawIdx>(rB + nextI));
+			draw_list->PrimWriteIdx(static_cast<ImDrawIdx>(rA + nextI));
+		}
+	}
 
 	return 0;
 }
@@ -4249,6 +4338,7 @@ void LuaObject<PiGui::Instance>::RegisterClass()
 		{ "AddRect", l_pigui_add_rect },
 		{ "AddRectFilled", l_pigui_add_rect_filled },
 		{ "AddRectFaded", l_pigui_add_rect_faded },
+		{ "AddGaussianGlow", l_pigui_add_gaussian_glow },
 		{ "AddImage", l_pigui_add_image },
 		{ "AddImageQuad", l_pigui_add_image_quad },
 		{ "AddBezierCurve", l_pigui_add_bezier_curve },
