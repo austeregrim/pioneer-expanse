@@ -19,6 +19,7 @@
 #include "graphics/VertexBuffer.h"
 #include "perlin.h"
 #include "planet/RingField.h"
+#include "planet/SurfacePOIRenderer.h"
 #include "planet/SurfaceScatter.h"
 #include "profiler/Profiler.h"
 
@@ -64,8 +65,10 @@ void Planet::InitParams(const SystemBody *sbody)
 
 	if (sbody->GetSuperType() == SystemBody::SUPERTYPE_ROCKY_PLANET) {
 		m_surfaceScatter.reset(new SurfaceScatter(this));
+		m_poiRenderer.reset(new SurfacePOIRenderer(this));
 	} else {
 		m_surfaceScatter.reset();
+		m_poiRenderer.reset();
 	}
 }
 
@@ -74,6 +77,8 @@ void Planet::TimeStepUpdate(const float timeStep)
 	TerrainBody::TimeStepUpdate(timeStep);
 	if (m_ringField)
 		m_ringField->TimeStepUpdate(timeStep);
+	if (m_poiRenderer)
+		m_poiRenderer->TimeStepUpdate(timeStep);
 }
 
 bool Planet::TraceRingRay(FrameId rayFrameId, const vector3d &startPos, const vector3d &dir, double maxLen, bool isMining, double &outHitDist)
@@ -278,6 +283,9 @@ void Planet::SubRender(Renderer *r, const matrix4x4d &viewTran, const vector3d &
 	if (m_surfaceScatter) {
 		Graphics::ScopedPerfPass pass(r, Graphics::PerfPass::SURFACE_SCATTER);
 		m_surfaceScatter->Render(r, viewTran, camPos);
+	}
+	if (m_poiRenderer) {
+		m_poiRenderer->Render(r, viewTran, camPos);
 	}
 	if (GetSystemBody()->HasRings()) {
 		Graphics::ScopedPerfPass pass(r, Graphics::PerfPass::RINGS_BELTS);

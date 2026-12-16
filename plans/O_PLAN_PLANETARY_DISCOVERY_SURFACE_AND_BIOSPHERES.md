@@ -1,7 +1,7 @@
 # Technical Implementation Plan: Progressive Planetary Discovery, Surface Mapping, POIs & Living Biospheres
 
-**Document Version**: 1.2  
-**Status**: In Progress (Milestone 1 & Milestone 2 Implemented)  
+**Document Version**: 1.3  
+**Status**: In Progress (Milestone 1 & Milestone 2 Implemented; Milestone 3A/3B Planned)  
 **Priority Tier**: Plan O (Code-First M1–M3 & M4A/B/C)  
 **Parent Roadmap**: [`01_EXPANSE_LONG_TERM_ROADMAP.md`](./01_EXPANSE_LONG_TERM_ROADMAP.md)  
 **Complements**: **Plan G** (Universal Cartographics, Discovery Scanner, `ScanManager`, VIP sightseeing & outer-sector aliens), **Plan E** (`GeoSphere`, `SurfaceScatter`, `WeatherSystem`, PBR/oceans/volcanoes), **Plan C** (engineering material salvage), **Plan B** (future SRV ground exploration), and **Plan K/I** (frontier outposts & smuggling caches)  
@@ -11,12 +11,16 @@
 * `src/ship/SupercruiseController.cpp`, `src/Player.cpp` *(shared gravity-strain proximity body discovery evaluated regardless of flight state)*
 * `src/WorldView.cpp` *(`WorldView::DrawSupercruiseOverlays()` gating orbital trajectory lines on discovery state)*
 * `src/SystemView.h`, `src/SystemView.cpp` *(Orrery/Atlas discovery gating, uniform Atlas body scaling in `get_body_radius` / `LayoutSystemBody`, procedural gridded orb placeholder, removal of static `bodyicons` textures in `RenderAtlasBody`, and Surface View integration)*
-* `src/planet/PlanetGlobeRenderer.h`, `src/planet/PlanetGlobeRenderer.cpp` *(NEW — shared standalone planet/star renderer refactored from `ObjectViewerView.cpp` for both offscreen Atlas thumbnails and the interactive rotatable Planetary Surface View)*
-* `src/planet/AtlasThumbnailCache.h`, `src/planet/AtlasThumbnailCache.cpp` *(NEW — amortized offscreen `RenderTarget` thumbnail generator & LRU cache)*
-* `src/planet/SurfaceFeatureGenerator.h`, `src/planet/SurfaceFeatureGenerator.cpp`, `src/planet/SurfacePOIRenderer.h`, `src/planet/SurfacePOIRenderer.cpp` *(NEW — M3 deterministic surface features, landmarks, wrecks & POIs)*
+* `src/planet/PlanetGlobeRenderer.h`, `src/planet/PlanetGlobeRenderer.cpp` *(shared standalone planet/star renderer refactored from `ObjectViewerView.cpp` for both offscreen Atlas thumbnails and the interactive rotatable Planetary Surface View)*
+* `src/planet/AtlasThumbnailCache.h`, `src/planet/AtlasThumbnailCache.cpp` *(amortized offscreen `RenderTarget` thumbnail generator & LRU cache)*
+* `src/perlin.h`, `src/perlin.cpp` *(analytical 3D simplex derivatives `noise_with_deriv` for Jordan/Swiss erosion FBM)*
+* `src/terrain/PlanetaryGeology.h`, `src/terrain/PlanetaryGeology.cpp`, `src/terrain/TerrainGeological.cpp` *(NEW — M3A lazy thread-safe cubed-sphere macro-geology, tectonic plates, Priority-Flood + Stream-Power erosion, `GeologicalFeatureCatalog`, stratigraphic LUT & unified `TerrainHeightGeological` / `TerrainColorGeological`)*
+* `src/GeoPatchContext.h`, `src/GeoPatchContext.cpp`, `src/GeoPatchJobs.h`, `src/GeoPatchJobs.cpp`, `src/GeoPatch.h`, `src/GeoPatch.cpp`, `src/GeoSphere.h`, `src/GeoSphere.cpp`, `data/shaders/opengl/geosphere_terrain.*`, `data/shaders/opengl/rayleigh_geosphere_terrain.*` *(M3A VBO provenance channels, `strataLutTex` tilted bedding & geological weathering shaders)*
+* `src/planet/SurfaceScatter.h`, `src/planet/SurfaceScatter.cpp` *(M3A Tier-0 procedural 3D Mega-Outcrop meshes — Vasquez hogback slabs, Antelope slot ribs, basalt pillars, crater monoliths — with rotating-frame `GeomTree` ship collision)*
+* `src/planet/SurfaceFeatureGenerator.h`, `src/planet/SurfaceFeatureGenerator.cpp`, `src/planet/SurfacePOIRenderer.h`, `src/planet/SurfacePOIRenderer.cpp` *(NEW — M3B deterministic surface features, landmarks, plumes, mineral deposits, wrecks & POIs)*
 * `src/planet/BiomeClassifier.h`, `src/planet/BiomeClassifier.cpp`, `src/planet/HydrologySystem.h`, `src/planet/HydrologySystem.cpp`, `src/planet/SurfaceFlora.h`, `src/planet/SurfaceFlora.cpp`, `src/planet/ExobiologyFauna.h`, `src/planet/ExobiologyFauna.cpp` *(NEW — M4 realistic surfaces, rivers/waterfalls, procedural instanced forests/flora & cladistic procedural alien fauna)*
-* `data/modules/Cartography/Cartography.lua`, `data/modules/Scout/ScanManager.lua` *(syncing `ORBITAL_SCANNED` & `SURFACE_SCANNED` flags, proximity discovery comms, POI & Exobiology payouts)*
-* `data/pigui/modules/system-view-ui.lua`, `data/pigui/modules/planet-surface-ui.lua` *(NEW — Planetary Surface View launched from Orrery/Tree View with Back/ESC return, lat/lon telemetry, POI pin targeting, Exobiology Codex)*
+* `data/modules/Cartography/Cartography.lua`, `data/modules/Scout/ScanManager.lua`, `data/modules/Sightseeing/Sightseeing.lua` *(syncing `ORBITAL_SCANNED` & `SURFACE_SCANNED` flags, proximity discovery comms, POI & Exobiology payouts, round-trip Passenger Cabin BBS Sightseeing Charters)*
+* `data/pigui/modules/system-view-ui.lua`, `data/pigui/modules/planet-surface-ui.lua` *(Planetary Surface View launched from Orrery/Tree View with Back/ESC return, lat/lon telemetry, two-tier POI pin targeting, Exobiology Codex)*
 
 ---
 
@@ -128,24 +132,40 @@ A dedicated full-screen **Planetary Surface View** launched directly for a selec
 
 ---
 
-## 4. Milestone 3: Surface Features, Landmarks & Planetary POIs
+## 4. Milestone 3: Geological Realism, Surface Features, Landmarks & Planetary POIs
 
-Once a planet is **Surface Scanned** (or in a Known System), deterministic procedural **Surface Points of Interest (POIs)** are generated and pinned on the Milestone 2 Surface View globe and the Flight HUD compass.
+Milestone 3 is split into **Phase 3A (Unified Procedural Geology, Erosion, Stratigraphy & 3D Mega-Outcrops)** and **Phase 3B (Geology-Driven POIs, Two-Tier Visual Prospecting, Active Plumes, Surface Mineral Mining & BBS Sightseeing Charters)**.
 
-### 4.1 Deterministic Generation & Persistence (`SurfaceFeatureGenerator`)
-* Seeded deterministically from `SystemBody::GetSeed()` + `SystemPath`, generating `0–12` POIs per landable body based on volcanicity, icyness, atmosphere, life, and proximity to inhabited bubbles.
-* Each POI's `(lat, lon)` is snapped to exact `GeoSphere` terrain height and filtered for physically appropriate slope/elevation (e.g., craters on plains, geysers in volcanic/cryo basins, vistas on ridges).
-* Only lightweight delta flags (`discovered`, `scanned`, `salvaged`) are stored in save JSON.
+### 4.1 Phase 3A — Unified Procedural Geology, Erosion & 3D Mega-Outcrops (`PlanetaryGeology`, `TerrainGeological`)
+* **Unified Physics-Driven Pipeline**: Replace all ~20 legacy procedural landable `TerrainHeight*` / `TerrainColor*` combinations in `Terrain::InstanceTerrain()` with `TerrainHeightGeological` + `TerrainColorGeological`, keeping Sol/custom NASA `.hmap` bodies, gas giants, and stars intact.
+* **Lazy Thread-Safe Cubed-Sphere Macro-Simulation (`PlanetaryGeology`)**:
+  * Constructed with zero jump-in cost and lazily initialized (`std::call_once`, ~2–4 ms) on first terrain evaluation using `N = 64` + `PAD = 10` overlapping cubed-sphere faces (`C2` quintic partition-of-unity cross-edge blending — zero cube-edge seams).
+  * **Spherical Voronoi Tectonic Plates (`12–24`)**: Convergent alpine uplift belts (New Zealand Southern Alps), divergent rift grabens, and transform/thrust foreland `hogbackMask` + tangent dip vectors (`dipEast`, `dipNorth`) tilting strata `30°–62°` (Vasquez Rocks / Red Rock Canyon).
+  * **Deterministic Feature Catalog (`GeologicalFeatureCatalog`)**: Stamps `IMPACT_CRATER_MAJOR`, `IMPACT_CRATER_MINERAL`, `VOLCANIC_SHIELD_CALDERA`, `GEYSER_FUMAROLE_BASIN`, `HOGBACK_ESCARPMENT`, `ENTRENCHED_CANYON`, `SLOT_CANYON_GORGE`, `ALPINE_SUMMIT`, `ABYSSAL_TRENCH`, and `ASTRONOMICAL_VISTA`.
+  * **Priority-Flood + D8 Stream-Power Erosion & Talus Relaxation**: Globally draining downhill river/canyon incision (Grand Canyon tiered benches, Antelope sinuous slot canyons) and slope-limited talus scree aprons.
+* **Analytical Micro-Detail & Stratigraphic Shaders**:
+  * `noise_with_deriv` Jordan/Swiss erosion FBM, asymmetric hogback cuestas, terraced canyons, volcanic cinder-cone pimples, and atmosphere-filtered cellular micro-craters.
+  * Per-planet `256x4` mipmapped `strataLutTex` tilted by 3D tectonic dip (`vStrataCoordM`) + CPU vertex provenance channels (`vGeoProv`: `talusScree`, `impactEjecta`, `fluvialSilt`, `volcanicAlt`) with zero extra GPU 3D FBM loops.
+* **Tier-0 3D Mega-Outcrops (`SurfaceScatter`)**:
+  * Procedural overhanging 3D meshes (`MEGA_HOGBACK_SLAB`, `MEGA_SLOT_CANYON_RIB`, `MEGA_BASALT_PILLAR_CLUSTER`, `MEGA_CRATER_MONOLITH`) with quantized meter-scale `GeomTree` + `Geom` rotating-frame ship collision (`< 3.5 km` active bubble).
 
-### 4.2 Brainstormed Surface POI & Feature Taxonomy
+### 4.2 Phase 3B — Deterministic POI Generation, Unified Reveal, Search Areas & Persistence (`SurfaceFeatureGenerator`)
+* Seeded deterministically from `PlanetaryGeology::GetFeatureCatalog()` + `SystemBody::GetSeed()` + `SystemPath`, generating `4–14` POIs per landable body snapped to exact `GeoSphere` terrain height.
+* **Unified Surface Scan Reveal + Search Area Resolution**:
+  * A Surface Scan immediately reveals **100% of POIs** on `PlanetSurfaceView` and the Flight HUD (including craters and triangulated distress signals from crashed ships).
+  * **Macro Formations** (`HOGBACK_FORMATION`, `SLOT_CANYON`, `BASALT_PILLARS`, `VOLCANIC_CALDERA`, `CRATER_MONOLITH`) pin directly to their exact landmark coordinates (`searchRadiusM = 0`).
+  * **Localized Sites** (`CRASHED_WRECK` distress signals, `DIAMOND_CRATER`, `PRECIOUS_METAL_CRATER`, `GEYSER_PLUME`, `FUMAROLE_VENT`) appear as a **Search Area** circle (`searchRadiusM`) around a deterministically offset center until the player flies within `< 3.5 km` of the site to pinpoint its exact coordinates (`scanned = true`) and claim the Universal Cartographics survey bonus.
+* Only lightweight delta flags (`discovered`, `scanned`, `mission_known`) are stored in save JSON.
+
+### 4.3 Surface POI & Feature Taxonomy
 1. **Geological & Geothermal Formations**:
-   * *Active Cryo-Geysers & Ice Plumes*: Periodic particle jets on icy moons/dwarf planets, visible from low orbit and producing minor vertical updrafts.
-   * *Volcanic Fumaroles, Sulfur Vents & Magma Calderas*: Glowing fissures with localized heat/weather haze on high-volcanicity worlds.
-   * *Impact Crater Central Peaks & Shatter-Cone Monoliths*: High-grade mineral veins yielding **Plan C** raw materials when sampled.
-   * *Columnar Basalt Cliffs, Evaporite Salt Flats & Crystal Terraces*: Distinct geological formations on desert and terrestrial worlds.
+   * *Active Cryo-Geysers & Ice Plumes*: Periodic particle jets on icy moons/dwarf planets, visible from low orbit, producing physical thermal updrafts.
+   * *Volcanic Fumaroles, Sulfur Vents & Magma Calderas*: Glowing fissures and caldera plumes with localized thermal updrafts on high-volcanicity worlds.
+   * *Impact Crater Central Peaks, Icy Monoliths & Diamond/Precious-Metal Clusters*: Visual high-grade mineral crystal and metallic ore clusters in crater basins (pure POIs; physical extraction awaits **Plan B** SRV rovers).
+   * *Hogback Escarpments (Vasquez Rocks / Red Rock), Columnar Basalt Cliffs & Slot Canyons (Antelope Canyon)*: Dramatic overhanging 3D rock formations and terraced canyon vistas.
    * *Tectonic Mega-Rifts & Glacial Crevasses*: Deep canyon landmarks with dramatic terrain relief.
-2. **Wrecks, Salvage & Frontier Remnants**:
-   * *Crashed Starships*: Procedural impact scar/trench, tilted hull, flickering distress beacon, scannable flight recorder (lore/bounty/mission hooks), and scoopable **Plan C** materials or cargo canisters.
+2. **Wrecks & Frontier Remnants**:
+   * *Crashed Starships*: Procedural impact scar/trench, tilted hull with rotating-frame `GeomTree` collision, flickering distress beacon, and visual emergency life pods beside the hull (pure POI; physical pod recovery awaits **Plan B** SRVs).
    * *Orbital Re-Entry Debris Trails*: Scattered hull plating and heat-shield fragments along a ballistic ground track.
    * *Abandoned Frontier Outposts, Mining Rigs & Derelict Relay Towers*: Collapsed habitats and communication masts with datalink logs tying into **Plan K** (expansion history) and **Plan N** (regional news/politics).
    * *Hidden Smuggler / Pirate Stash Caches*: Low-signature ground containers on uninhabited moons (**Plan I** synergy).
@@ -154,16 +174,12 @@ Once a planet is **Surface Scanned** (or in a Known System), deterministic proce
    * *Fossilized Microbial / Stromatolite Beds*: Ancient biological traces on arid or cooling worlds (narrative bridge to Milestone 4).
    * *Subterranean Sinkholes & Lava-Tube Skylights*: Deep circular pits with distinct thermal signatures.
    * *Outer-Sector Non-Human Debris (`> 250 ly`)*: Dormant crystalline shards or bio-chitin husks tying directly into **Plan G (M4)** Alien Civilizations.
-4. **Sightseeing & Extreme Geography**:
-   * *Highest Planetary Summit & Deepest Trench/Basin*: Automatically identified extreme elevation landmarks.
-   * *Astronomical Vista Ridges*: Coordinates chosen for dramatic views of planetary rings arching overhead, binary-star eclipses, or polar aurora overlooks—integrating directly with **Plan G** VIP Sightseeing contracts.
+4. **Sightseeing, Extreme Geography & BBS Charters (`Sightseeing.lua`)**:
+   * *Highest Planetary Summit, Deepest Trench/Basin & Astronomical Vista Ridges*: Coordinates chosen for dramatic views of planetary rings arching overhead, binary-star eclipses, or canyon overlooks.
+   * *Round-Trip Passenger Cabin BBS Sightseeing Charters*: Requires `Equipment.CabinType` berths; board **Tourist**, **Photojournalist**, or **Planetary Geologist** clients, fly to `1–3` real geological landmark POIs for a low-altitude scenic observation hold (`10s` within `2.5 km`), and return to origin starport (with bonus payouts for zero hull damage or tight proximity passes).
 
-### 4.3 Close-Range Interaction Loop
-* Flying within `< 5 km` (or landing / deploying a **Plan B** SRV) resolves the POI on the HUD, awards first-discovery Cartography bonuses, allows short-range composition scanning, and enables scooping/salvaging **Plan C** materials.
-
-### 4.4 Phased Rollout Order
-1. **Pass 1 (Simplest Procedural Features First)**: Geological formations, cryo-geysers/volcanic vents (procedural meshes + particles), crashed Pioneer-hull starship wrecks (reusing existing ship hull assets + impact decal/trench), and auto-detected extreme-geography summit/trench vistas.
-2. **Pass 2 (Bespoke Generated Objects & Structures)**: Abandoned frontier mining rigs, derelict relay towers, smuggler caches, crater monoliths, and outer-sector non-human debris.
+### 4.4 Close-Range Interaction Loop
+* Flying within `< 3.5 km` of a Search Area POI (or `< 4.5 km` of a macro landmark) pinpoints the exact coordinates on `PlanetSurfaceView` and the Flight HUD, snaps any active surface nav target to the exact site, and logs Universal Cartographics survey bonuses. Physical surface pod/cache retrieval will integrate with **Plan B** SRV rovers.
 
 ---
 
@@ -229,10 +245,18 @@ To avoid the "goofy random part-mashup" pitfall, procedural fauna is driven by *
 * [x] Gate full surface render on `HasSurfaceGlobe()` (showing rotatable holographic gridded globe + `"SURFACE SCAN REQUIRED"` otherwise).
 * **Verification**: Inspect a Known System planet from Orrery/Tree View and verify full 3D rotation, zoom, lat/lon cursor readout, and Back/`ESC` return; inspect an unexplored planet before and after a Surface Scan to verify the gated transition from gridded orb to full surface globe.
 
-### Milestone 3: Surface Features & Planetary POIs
-* [ ] Implement `SurfaceFeatureGenerator` and `SurfacePOIRenderer` with deterministic terrain-snapped POIs across Geological, Wreck/Salvage, Anomaly, and Sightseeing categories (starting with Pass 1 procedural geysers/vents, crashed Pioneer wrecks, and extreme-geography vistas).
-* [ ] Render clickable POI pins on the Planetary Surface View and compass beacons in Flight View; integrate close-range scanning and Plan C material salvage.
-* **Verification**: Surface-scan a volcanic moon and a terrestrial world; confirm POIs pin accurately on the Surface View globe, target them in Flight View, fly down to the exact coordinates, and verify terrain alignment + scan/salvage completion.
+### Milestone 3A: Unified Procedural Geology, Erosion, Stratigraphy & 3D Mega-Outcrops
+* [x] Implement `noise_with_deriv` analytical 3D simplex derivatives (`src/perlin.h/.cpp`).
+* [x] Implement lazy thread-safe `PlanetaryGeology` cubed-sphere macro-simulation (tectonic plates, multi-age craters, volcanic edifices, Priority-Flood + Stream-Power river/canyon erosion, talus relaxation, `GeologicalFeatureCatalog`, and `256x4` stratigraphic column LUT).
+* [x] Implement `TerrainHeightGeological` + `TerrainColorGeological` and route all procedural landable bodies in `Terrain::InstanceTerrain()` through the unified geological pipeline (keeping Sol/custom `.hmap` bodies, gas giants, and stars intact).
+* [x] Extend `GeoPatchContext` / `GeoPatchJobs` / `GeoPatch` / `GeoSphere` and both terrain shaders (`geosphere_terrain.*`, `rayleigh_geosphere_terrain.*`) with vertex provenance (`talusScree`, `impactEjecta`, `fluvialSilt`, `volcanicAlt`, `strataCoordM`) and `strataLutTex`.
+* [x] Extend `SurfaceScatter` with Tier-0 overhanging 3D Mega-Outcrop meshes (tilted Vasquez hogback slabs, Antelope slot ribs, basalt pillars, crater monoliths) + rotating-frame `GeomTree` ship collision.
+* **Verification**: Unit tests verify `noise_with_deriv`, cube-edge seam continuity (`< 8 m` step), shoreline C1 continuity (`< 0.60 m` 20m grid error), thread safety, physical differentiation, and CPU throughput; `pioneer`, `build-data`, and `unittest` build and pass cleanly.
+
+### Milestone 3B: Surface Features, Plumes, Search Areas & BBS Sightseeing Charters
+* [x] Implement `SurfaceFeatureGenerator` and `SurfacePOIRenderer` driven by `PlanetaryGeology::GetFeatureCatalog()` (geysers/fumaroles with thermal updrafts, diamond/precious-metal crater clusters, crashed Pioneer wrecks with visual emergency life pods, vistas/summits/trenches).
+* [x] Implement Unified Surface Scan Reveal + Search Area Pinpointing (`< 3.5 km` search zone resolution for craters/vents/distress signals, `< 4.5 km` survey bonus for macro landmarks), Universal Cartographics POI payouts, and `Sightseeing.lua` round-trip Passenger Cabin BBS charters.
+* **Verification**: Surface-scan a volcanic moon and a terrestrial world; confirm 100% of POIs appear on the Surface View globe (with Search Area rings on craters/vents/distress signals), pinpoint a Search Area `< 3.5 km`, and complete a multi-stop BBS Sightseeing charter.
 
 ### Milestone 4: Realistic Surfaces, Hydrology, Flora & Alien Fauna
 * [ ] **4A**: Implement `BiomeClassifier`, downhill river/waterfall generation (`HydrologySystem`), and shoreline/cliff micro-detail.
@@ -246,4 +270,8 @@ To avoid the "goofy random part-mashup" pitfall, procedural fauna is driven by *
 
 1. **Arrival Star & Flight-State-Independent Grav-Strain Discovery**: Upon jumping into an unexplored system, the primary star is automatically discovered via its gravity well (appearing as a gridded orb in Tree View and still requiring an Orbital Scan for details/image). Grav-strain proximity discovery works identically in both Supercruise and sub-light flight; a System Discovery Scan reveals all system bodies as gridded orbs.
 2. **Planetary Surface View Navigation**: Opened directly from a selected body in Orrery or Tree View (via "Inspect Surface" or double-click) with a Back/`ESC` return, rather than adding a standalone top-bar function-key button.
-3. **Milestone 3 Phasing**: Start with the simplest procedural features first (geological vents/geysers, crashed Pioneer-hull wrecks, extreme-geography vistas), followed by bespoke generated structures/objects.
+3. **Milestone 3A/3B Geology, Outcrops, Mining & Sightseeing**:
+   * *Unified Geology*: Replace legacy procedural landable `TerrainHeight*` / `TerrainColor*` generators with a lazy thread-safe cubed-sphere macro-simulation (`PlanetaryGeology`) + analytical derivative micro-detail (`TerrainGeological`), keeping Sol/custom NASA `.hmap` bodies, gas giants, and stars intact.
+   * *Hybrid 3D Mega-Outcrops*: Combine heightfield cuestas/canyons with overhanging procedural 3D Mega-Outcrop meshes in `SurfaceScatter` (with quantized rotating-frame `GeomTree` ship collision).
+   * *Stratigraphy & Provenance Shaders*: Use a per-planet `256x4` `strataLutTex` tilted by local tectonic dip + CPU vertex provenance channels (`talusScree`, `impactEjecta`, `fluvialSilt`, `volcanicAlt`) to minimize GPU fragment cost.
+   * *Unified Surface Scan Reveal, Search Areas & Sightseeing*: Surface scans reveal 100% of POIs immediately; localized craters, vents, and distress signals appear as Search Areas until pinpointed within `< 3.5 km` for Cartography bonuses; surface features are pure POIs (awaiting **Plan B** SRVs for physical pod/cache collection); `Sightseeing.lua` provides `1–3` stop Passenger Cabin round-trip charters.

@@ -19,6 +19,7 @@
 #include "lua/LuaEvent.h"
 #include "lua/LuaSerializer.h"
 #include "pigui/LuaPiGui.h"
+#include "planet/SurfaceFeatureGenerator.h"
 #if WITH_OBJECTVIEWER
 #include "ObjectViewerView.h"
 #endif
@@ -57,6 +58,7 @@ Game::Game(const SystemPath &path, const double startDateTime, const char *shipT
 {
 	PROFILE_SCOPED()
 	Ship::ClearBlackBoxLog();
+	SurfaceFeatureGenerator::ClearDeltas();
 	// Now that we have a Galaxy, check the starting location
 	if (!path.IsBodyPath())
 		throw InvalidGameStartLocation("SystemPath is not a body path");
@@ -160,6 +162,7 @@ Game::Game(const Json &jsonObj) :
 {
 	PROFILE_SCOPED()
 	Ship::ClearBlackBoxLog();
+	SurfaceFeatureGenerator::ClearDeltas();
 	try {
 		int version = jsonObj["version"];
 		Output("savefile version: %d\n", version);
@@ -178,6 +181,7 @@ Game::Game(const Json &jsonObj) :
 	Pi::luaSerializer->LoadPersistent(jsonObj);
 
 	GalacticEconomy::LoadFromJson(jsonObj);
+	SurfaceFeatureGenerator::LoadFromJson(jsonObj);
 
 	// galaxy generator
 	m_galaxy = Galaxy::LoadFromJson(jsonObj);
@@ -257,6 +261,7 @@ void Game::ToJson(Json &jsonObj)
 	m_galaxy->ToJson(jsonObj);
 
 	GalacticEconomy::SaveToJson(jsonObj);
+	SurfaceFeatureGenerator::SaveToJson(jsonObj);
 
 	// game state
 	jsonObj["time"] = m_time;
