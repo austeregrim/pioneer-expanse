@@ -40,17 +40,11 @@
 RefCountedPtr<GeoPatchContext> GeoSphere::s_patchContext;
 RefCountedPtr<GeoPatchContext> GeoSphere::s_thumbPatchContext;
 
-// must be odd numbers
 static const int detail_edgeLen[5] = {
-	//7, 15, 25, 35, 55 -- old non power-of-2+1 values
-	// some detail settings duplicated intentionally
-	// in real terms provides only 3 settings
-	// however this value is still used for gas giants
-	// with 5 distinct settings elsewhere
-	9, 17, 17, 33, 33
+	9, 9, 17, 17, 17
 };
 
-static const double detail_targetTriLength[5] = { 80.0, 50.0, 32.0, 22.0, 14.0 };
+static const double detail_targetTriLength[5] = { 80.0, 48.0, 24.0, 12.0, 6.0 };
 static std::vector<GeoSphere *> s_allGeospheres;
 static std::atomic<uint64_t> s_nextGeoSphereId{ 1 };
 static Uint32 s_debugFlags = GeoSphere::DebugFlags::DEBUG_NONE;
@@ -154,7 +148,7 @@ static void PackDemHeightGridToRGBA8(
 	std::sort(grads.begin(), grads.end());
 	const double gradP95 = grads.empty() ? 0.20 : grads[std::min(grads.size() - 1, grads.size() * 95 / 100)];
 	const double slopeGain = isProcedural
-		? Clamp(0.80 / std::max(gradP95, 0.016), 2.2, 10.0)
+		? Clamp(0.55 / std::max(gradP95, 0.14), 1.15, 2.8)
 		: Clamp(0.82 / std::max(gradP95, 0.015), 2.2, 11.0);
 
 	outPixels.resize(size_t(outW * outH * 4));
@@ -467,6 +461,7 @@ static bool s_suppressLODCapture = false;
 static double s_lodBias = 1.0;
 static int s_forceMaxDepth = -1;
 static bool s_thumbnailBakeMode = false;
+static bool s_surfaceScanRevealEnabled = false;
 
 void GeoSphere::SetSuppressLODCapture(bool suppress)
 {
@@ -501,6 +496,16 @@ void GeoSphere::SetThumbnailBakeMode(bool enabled)
 bool GeoSphere::IsThumbnailBakeMode()
 {
 	return s_thumbnailBakeMode;
+}
+
+void GeoSphere::SetSurfaceScanRevealEnabled(bool enabled)
+{
+	s_surfaceScanRevealEnabled = enabled;
+}
+
+bool GeoSphere::IsSurfaceScanRevealEnabled()
+{
+	return s_surfaceScanRevealEnabled;
 }
 
 // static
@@ -657,6 +662,13 @@ void GeoSphere::Reset()
 	m_hasDemDetail = false;
 	m_demStage = 0;
 	m_pendingDemStage = 0;
+	m_curDemH = 64;
+	m_progressiveCoarseLevel = -1;
+	m_pixRevealStep = 0;
+	m_pixStepTimer = 0.0f;
+	m_scanSweepLat = 1.045f;
+	m_sweepBasePixSteps = 108.0f;
+	m_activeScanStage = 0;
 	if (m_surfaceMaterial.Valid()) {
 		m_surfaceMaterial->SetTexture("demDetailTex"_hash, GetOrCreateDummyDemTexture(Pi::renderer));
 	}
@@ -816,11 +828,10 @@ void GeoSphere::CalculateMaxPatchDepth()
 	m_maxDepth = 0;
 	if (m_isThumbnailOnly)
 		return;
+	const int quadsPerPatch = std::max(1, s_patchContext ? (s_patchContext->GetEdgeLen() - 3) : 32);
 	const double targetTriLength = detail_targetTriLength[Clamp<int>(Pi::detail.planets, 0, 4)];
 	const double circumference = 2.0 * M_PI * m_sbody->GetRadius();
-	// calculate length of each edge segment (quad) times 4 due to that being the number around the sphere (1 per side, 4 sides for Root).
-	double edgeMetres = circumference / double(s_patchContext->GetEdgeLen() * 8);
-	// find out what depth we reach the desired resolution
+	double edgeMetres = circumference / double(quadsPerPatch * 4);
 	while (edgeMetres > targetTriLength && m_maxDepth < GEOPATCH_MAX_DEPTH) {
 		edgeMetres *= 0.5;
 		++m_maxDepth;
@@ -1182,7 +1193,9 @@ void GeoSphere::Render(Graphics::Renderer *renderer, const matrix4x4d &modelView
 		m_surfaceMaterial->SetPushConstant(s_terrainQualityHash, terrainQuality);
 
 		UploadPendingDem(renderer);
-		if (m_demStage < 3 && !m_demJobPending && !isThumbMode && !m_isThumbnailOnly && camLenD < 45.0) {
+		const double radKm = m_sbody ? (m_sbody->GetRadius() * 0.001) : 6371.0;
+		const int maxDemStage = ((Pi::detail.planets >= 4 && camLenD < 10.0) || (Pi::detail.planets >= 3 && radKm >= 5500.0 && camLenD < 10.0)) ? 4 : 3;
+		if (m_demStage < maxDemStage && !m_demJobPending && !isThumbMode && !m_isThumbnailOnly && camLenD < 45.0) {
 			RequestProceduralDem();
 		}
 		if (m_hasDemDetail && m_demFadeIn < 1.0f) {
@@ -1192,18 +1205,76 @@ void GeoSphere::Render(Graphics::Renderer *renderer, const matrix4x4d &modelView
 		static const size_t s_demParamsHash = "DemParams"_hash;
 		m_surfaceMaterial->SetPushConstant(
 			s_demParamsHash,
-			vector3f(m_hasDemDetail ? 1.0f : 0.0f, 0.92f * m_demFadeIn, 0.30f * m_demFadeIn),
+			vector3f(m_hasDemDetail ? 1.0f : 0.0f, 0.72f * m_demFadeIn, 0.20f * m_demFadeIn),
 			m_demTexelRad);
 
-		float demPixelSteps = 0.0f;
-		if (!isThumbMode && !m_isThumbnailOnly && !isStarOrBH && m_demStage < 3 &&
-			Pi::detail.planets >= 1 && camLenD >= 1.18 && m_terrain) {
-			if (m_demStage == 0) demPixelSteps = 32.0f;
-			else if (m_demStage == 1) demPixelSteps = 64.0f;
-			else demPixelSteps = 144.0f;
+		static constexpr float kPixStepVals[7] = { 10.0f, 16.0f, 26.0f, 42.0f, 68.0f, 108.0f, 156.0f };
+		static constexpr float kPixStepDwell[7] = { 0.28f, 0.28f, 0.30f, 0.32f, 0.34f, 0.36f, 0.36f };
+		static constexpr int kPixStepMinDem[7] = { 0, 1, 1, 2, 2, 3, 3 };
+		static constexpr int kPixStepCoarse[7] = { 0, 0, 0, 1, 1, 2, 2 };
+
+		const bool scanEligible = s_surfaceScanRevealEnabled && !isThumbMode && !m_isThumbnailOnly && !isStarOrBH &&
+			Pi::detail.planets >= 1 && m_terrain;
+		if (scanEligible && m_pixRevealStep < 8) {
+			const float dt = Clamp(Pi::GetFrameTime(), 0.0f, 0.05f);
+			if (m_pixRevealStep < 5) {
+				m_pixStepTimer += dt;
+				if (m_pixStepTimer >= kPixStepDwell[m_pixRevealStep] && m_demStage >= kPixStepMinDem[m_pixRevealStep]) {
+					++m_pixRevealStep;
+					m_pixStepTimer = 0.0f;
+				}
+			} else if (m_pixRevealStep == 5) {
+				m_pixStepTimer += dt;
+				if (m_pixStepTimer >= kPixStepDwell[5]) {
+					if (m_demStage >= 3) {
+						m_sweepBasePixSteps = kPixStepVals[5];
+						m_pixRevealStep = 7;
+						m_pixStepTimer = 0.0f;
+						m_scanSweepLat = 1.045f;
+					} else {
+						m_pixRevealStep = 6;
+						m_pixStepTimer = 0.0f;
+					}
+				}
+			} else if (m_pixRevealStep == 6) {
+				m_pixStepTimer += dt;
+				if (m_pixStepTimer >= kPixStepDwell[6] && m_demStage >= 3) {
+					m_sweepBasePixSteps = kPixStepVals[6];
+					m_pixRevealStep = 7;
+					m_pixStepTimer = 0.0f;
+					m_scanSweepLat = 1.045f;
+				}
+			} else if (m_pixRevealStep == 7) {
+				m_scanSweepLat -= dt * (2.315f / 2.80f);
+				if (m_scanSweepLat <= -1.27f) {
+					m_pixRevealStep = 8;
+				}
+			}
 		}
-		static const size_t s_demPixelStepsHash = "DemPixelSteps"_hash;
-		m_surfaceMaterial->SetPushConstant(s_demPixelStepsHash, demPixelSteps);
+
+		if (scanEligible && m_pixRevealStep < 8) {
+			m_activeScanStage = (m_pixRevealStep <= 6) ? 1 : 2;
+		} else {
+			m_activeScanStage = 0;
+		}
+
+		float pixSteps = 0.0f;
+		float scanLat = -1.3f;
+		float scanActive = 0.0f;
+		m_progressiveCoarseLevel = -1;
+		if (scanEligible && camLenD >= 1.04 && m_pixRevealStep < 8) {
+			if (m_pixRevealStep <= 6) {
+				pixSteps = kPixStepVals[m_pixRevealStep];
+				m_progressiveCoarseLevel = kPixStepCoarse[m_pixRevealStep];
+			} else {
+				pixSteps = m_sweepBasePixSteps;
+				scanLat = m_scanSweepLat;
+				scanActive = 1.0f;
+				m_progressiveCoarseLevel = -1;
+			}
+		}
+		static const size_t s_demScanParamsHash = "DemScanParams"_hash;
+		m_surfaceMaterial->SetPushConstant(s_demScanParamsHash, vector3f(pixSteps, scanLat, scanActive), float(m_curDemH));
 	}
 
 	renderer->SetTransform(matrix4x4f(modelView));
@@ -1213,32 +1284,21 @@ void GeoSphere::Render(Graphics::Renderer *renderer, const matrix4x4d &modelView
 
 	{
 		Graphics::ScopedPerfPass pass(renderer, Graphics::PerfPass::TERRAIN);
-		if (s_debugFlags & GeoSphere::DebugFlags::DEBUG_SORTGEOPATCHES) {
-			// Gather the patches that could be rendered
-			for (int i = 0; i < NUM_PATCHES; i++) {
-				m_patches[i]->GatherRenderablePatches(m_visiblePatches, renderer, campos, frustum);
-			}
-
-			// distance sort the patches
-			std::sort(m_visiblePatches.begin(), m_visiblePatches.end(), [&, campos](const std::pair<double, GeoPatch *> &a, const std::pair<double, GeoPatch *> &b) {
-				return (a.first) < (b.first);
-			});
-
-			// cull occluded patches somehow?
-			// create frustum from corner points, something vertical, and the campos??? Cull anything within that frustum?
-
-			// render the sorted patches
-			for (std::pair<double, GeoPatch *> &pPatch : m_visiblePatches) {
-				pPatch.second->RenderImmediate(renderer, campos, modelView);
-			}
-
-			// must clear this after each render otherwise it just accumulates every patch ever drawn!
-			m_visiblePatches.clear();
-		} else {
-			for (int i = 0; i < NUM_PATCHES; i++) {
-				m_patches[i]->Render(renderer, campos, modelView, frustum);
-			}
+		// Always render patches front-to-back so hardware Early-Z rejects occluded terrain before running the fragment shader
+		m_visiblePatches.reserve(512);
+		for (int i = 0; i < NUM_PATCHES; i++) {
+			m_patches[i]->GatherRenderablePatches(m_visiblePatches, renderer, campos, frustum);
 		}
+
+		std::sort(m_visiblePatches.begin(), m_visiblePatches.end(), [](const std::pair<double, GeoPatch *> &a, const std::pair<double, GeoPatch *> &b) {
+			return a.first < b.first;
+		});
+
+		for (std::pair<double, GeoPatch *> &pPatch : m_visiblePatches) {
+			pPatch.second->RenderImmediate(renderer, campos, modelView);
+		}
+
+		m_visiblePatches.clear();
 	}
 
 	if (s_debugFlags & GeoSphere::DebugFlags::DEBUG_WIREFRAME)
@@ -1603,16 +1663,18 @@ void GeoSphere::SetUpMaterials()
 
 void GeoSphere::RequestProceduralDem()
 {
-	if (m_isThumbnailOnly || m_demStage >= 3 || m_demJobPending || !m_terrain || !m_sbody)
+	const double radKm = m_sbody ? (m_sbody->GetRadius() * 0.001) : 6371.0;
+	const int maxDemStage = (Pi::detail.planets >= 4 || (Pi::detail.planets >= 3 && radKm >= 5500.0)) ? 4 : 3;
+	if (m_isThumbnailOnly || m_demStage >= maxDemStage || m_demJobPending || !m_terrain || !m_sbody)
 		return;
 	if (m_sbody->IsBlackHole() ||
 		m_sbody->GetSuperType() == SystemBody::SUPERTYPE_STAR ||
 		m_sbody->GetType() == SystemBody::TYPE_BROWN_DWARF) {
-		m_demStage = 3;
+		m_demStage = maxDemStage;
 		return;
 	}
 	if (Pi::detail.planets < 1) {
-		m_demStage = 3;
+		m_demStage = maxDemStage;
 		return;
 	}
 	if (s_activeDemJobs.load(std::memory_order_relaxed) >= 2)
@@ -1624,9 +1686,26 @@ void GeoSphere::RequestProceduralDem()
 	if (nextStage == 2) {
 		width = 512;
 		height = 256;
-	} else if (nextStage >= 3) {
-		width = (Pi::detail.planets >= 2) ? 2048 : 1024;
-		height = (Pi::detail.planets >= 2) ? 1024 : 512;
+	} else if (nextStage == 3) {
+		if (radKm < 1500.0) {
+			width = 1024;
+			height = 512;
+		} else {
+			width = (Pi::detail.planets >= 2) ? 2048 : 1024;
+			height = (Pi::detail.planets >= 2) ? 1024 : 512;
+		}
+	} else if (nextStage >= 4) {
+		if (m_terrain->HasHeightMap() && m_terrain->GetHeightMapWidth() <= 2048) {
+			m_demStage = maxDemStage;
+			return;
+		}
+		if (radKm < 1500.0) {
+			width = 2048;
+			height = 1024;
+		} else {
+			width = 4096;
+			height = 2048;
+		}
 	}
 	if (m_terrain->HasHeightMap()) {
 		width = std::max(1, std::min(width, m_terrain->GetHeightMapWidth()));
@@ -1646,16 +1725,17 @@ void GeoSphere::UploadPendingDem(Graphics::Renderer *renderer)
 	const bool useMipmaps = (m_pendingDemStage >= 3);
 	const vector3f texSize{ static_cast<float>(m_pendingDemW), static_cast<float>(m_pendingDemH), 0.0f };
 	const Graphics::TextureDescriptor desc(
-		Graphics::TEXTURE_RGBA_8888, texSize, Graphics::LINEAR_REPEAT,
-		useMipmaps, false, false, 0, Graphics::TEXTURE_2D);
+		Graphics::TEXTURE_RGBA_8888, texSize, useMipmaps ? Graphics::LINEAR_REPEAT : Graphics::NEAREST_REPEAT,
+		true, false, false, 0, Graphics::TEXTURE_2D);
 	RefCountedPtr<Graphics::Texture> tex(renderer->CreateTexture(desc));
 	if (tex.Valid()) {
 		tex->Update(m_pendingDemPixels.data(), texSize, Graphics::TEXTURE_RGBA_8888);
 		m_texDemDetail = tex;
 		m_hasDemDetail = true;
 		m_demStage = std::max(m_demStage, m_pendingDemStage);
+		m_curDemH = std::max(m_pendingDemH, 1);
 		m_demTexelRad = float(M_PI / double(std::max(m_pendingDemH, 1)));
-		m_demFadeIn = (m_pendingDemStage < 3) ? 1.0f : std::max(m_demFadeIn, 0.65f);
+		m_demFadeIn = 1.0f;
 		m_surfaceMaterial->SetTexture("demDetailTex"_hash, m_texDemDetail.Get());
 	}
 	m_pendingDemPixels.clear();

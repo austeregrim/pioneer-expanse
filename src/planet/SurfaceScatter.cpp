@@ -36,7 +36,6 @@
 
 namespace {
 
-constexpr double EMBED_FRAC = 0.20;
 constexpr int MAX_HULL_VERTS = 48;
 constexpr double kMegaBucketScales[4] = { 18.0, 32.0, 56.0, 90.0 };
 
@@ -533,16 +532,19 @@ std::unique_ptr<Graphics::MeshObject> SurfaceScatter::BuildMegaOutcropMesh(
 	};
 
 	if (archetype == MEGA_HOGBACK_SLAB) {
-		// Vasquez Rocks style tilted overhanging sandstone fin (sheared +Z by +0.62 * y)
-		const int ySegs = 5;
+		// Vasquez Rocks style tilted overhanging sandstone fin (sheared +Z by +0.62 * y, deep -0.45 foundation)
+		const int ySegs = 6;
 		const float wX = 0.85f;
+		const float yMin = -0.45f;
 		const float hY = 1.15f;
 		const float thickZ = 0.28f;
 		for (int iy = 0; iy < ySegs; ++iy) {
-			const float t0 = float(iy) / float(ySegs);
-			const float t1 = float(iy + 1) / float(ySegs);
-			const float y0 = t0 * hY;
-			const float y1 = t1 * hY;
+			const float u0 = float(iy) / float(ySegs);
+			const float u1 = float(iy + 1) / float(ySegs);
+			const float y0 = yMin + u0 * (hY - yMin);
+			const float y1 = yMin + u1 * (hY - yMin);
+			const float t0 = Clamp(y0 / hY, 0.0f, 1.0f);
+			const float t1 = Clamp(y1 / hY, 0.0f, 1.0f);
 			const float x0 = wX * (1.0f - 0.32f * t0);
 			const float x1 = wX * (1.0f - 0.32f * t1);
 			const float zOff0 = 0.62f * y0;
@@ -559,20 +561,26 @@ std::unique_ptr<Graphics::MeshObject> SurfaceScatter::BuildMegaOutcropMesh(
 			pushQuad({ x0, y0, zB0 }, { -x0, y0, zB0 }, { -x1, y1, zB1 }, { x1, y1, zB1 }, c0, c0, c1, c1);
 			pushQuad({ x0, y0, zF0 }, { x0, y0, zB0 }, { x1, y1, zB1 }, { x1, y1, zF1 }, c0, c0, c1, c1);
 			pushQuad({ -x0, y0, zB0 }, { -x0, y0, zF0 }, { -x1, y1, zF1 }, { -x1, y1, zB1 }, c0, c0, c1, c1);
+			if (iy == 0) {
+				pushQuad({ -x0, y0, zB0 }, { x0, y0, zB0 }, { x0, y0, zF0 }, { -x0, y0, zF0 }, c0, c0, c0, c0);
+			}
 			if (iy == ySegs - 1) {
 				pushQuad({ -x1, y1, zF1 }, { x1, y1, zF1 }, { x1, y1, zB1 }, { -x1, y1, zB1 }, c1, c1, c1, c1);
 			}
 		}
 	} else if (archetype == MEGA_SLOT_CANYON_RIB) {
-		// Antelope Canyon curved, undercut overhanging sandstone buttress
-		const int ySegs = 6;
+		// Antelope Canyon curved, undercut overhanging sandstone buttress (deep -0.45 foundation)
+		const int ySegs = 7;
 		const float wX = 0.72f;
+		const float yMin = -0.45f;
 		const float hY = 1.10f;
 		for (int iy = 0; iy < ySegs; ++iy) {
-			const float t0 = float(iy) / float(ySegs);
-			const float t1 = float(iy + 1) / float(ySegs);
-			const float y0 = t0 * hY;
-			const float y1 = t1 * hY;
+			const float u0 = float(iy) / float(ySegs);
+			const float u1 = float(iy + 1) / float(ySegs);
+			const float y0 = yMin + u0 * (hY - yMin);
+			const float y1 = yMin + u1 * (hY - yMin);
+			const float t0 = Clamp(y0 / hY, 0.0f, 1.0f);
+			const float t1 = Clamp(y1 / hY, 0.0f, 1.0f);
 			const float overhang0 = 0.42f * std::sin(t0 * float(M_PI) * 0.85f);
 			const float overhang1 = 0.42f * std::sin(t1 * float(M_PI) * 0.85f);
 			const float thick0 = 0.22f + 0.16f * std::sin(t0 * float(M_PI));
@@ -585,12 +593,15 @@ std::unique_ptr<Graphics::MeshObject> SurfaceScatter::BuildMegaOutcropMesh(
 			pushQuad({ x0, y0, overhang0 - thick0 }, { -x0, y0, overhang0 - thick0 }, { -x1, y1, overhang1 - thick1 }, { x1, y1, overhang1 - thick1 }, c0, c0, c1, c1);
 			pushQuad({ x0, y0, overhang0 + thick0 }, { x0, y0, overhang0 - thick0 }, { x1, y1, overhang1 - thick1 }, { x1, y1, overhang1 + thick1 }, c0, c0, c1, c1);
 			pushQuad({ -x0, y0, overhang0 - thick0 }, { -x0, y0, overhang0 + thick0 }, { -x1, y1, overhang1 + thick1 }, { -x1, y1, overhang1 - thick1 }, c0, c0, c1, c1);
+			if (iy == 0) {
+				pushQuad({ -x0, y0, overhang0 - thick0 }, { x0, y0, overhang0 - thick0 }, { x0, y0, overhang0 + thick0 }, { -x0, y0, overhang0 + thick0 }, c0, c0, c0, c0);
+			}
 			if (iy == ySegs - 1) {
 				pushQuad({ -x1, y1, overhang1 + thick1 }, { x1, y1, overhang1 + thick1 }, { x1, y1, overhang1 - thick1 }, { -x1, y1, overhang1 - thick1 }, c1, c1, c1, c1);
 			}
 		}
 	} else if (archetype == MEGA_BASALT_PILLAR_CLUSTER) {
-		// 6 hexagonal basalt columns of staggered heights
+		// 6 hexagonal basalt columns of staggered heights (deep -0.45 foundation)
 		struct ColSpec { float ox, oz, rad, h; };
 		static constexpr ColSpec kCols[6] = {
 			{  0.00f,  0.00f, 0.28f, 1.15f },
@@ -608,8 +619,8 @@ std::unique_ptr<Graphics::MeshObject> SurfaceScatter::BuildMegaOutcropMesh(
 			for (int s = 0; s < 6; ++s) {
 				const float a0 = float(s) * (2.0f * float(M_PI) / 6.0f);
 				const float a1 = float(s + 1) * (2.0f * float(M_PI) / 6.0f);
-				const vector3f b0(cs.ox + cs.rad * std::cos(a0), 0.0f, cs.oz + cs.rad * std::sin(a0));
-				const vector3f b1(cs.ox + cs.rad * std::cos(a1), 0.0f, cs.oz + cs.rad * std::sin(a1));
+				const vector3f b0(cs.ox + cs.rad * std::cos(a0), -0.45f, cs.oz + cs.rad * std::sin(a0));
+				const vector3f b1(cs.ox + cs.rad * std::cos(a1), -0.45f, cs.oz + cs.rad * std::sin(a1));
 				const vector3f t0(b0.x, cs.h, b0.z);
 				const vector3f t1(b1.x, cs.h, b1.z);
 				pushQuad(b0, b1, t1, t0, cBot, cBot, cTop, cTop);
@@ -617,9 +628,9 @@ std::unique_ptr<Graphics::MeshObject> SurfaceScatter::BuildMegaOutcropMesh(
 			}
 		}
 	} else {
-		// MEGA_CRATER_MONOLITH: tall angular shatter-cone / cryo-ice spire
+		// MEGA_CRATER_MONOLITH: tall angular shatter-cone / cryo-ice spire (deep -0.45 foundation)
 		const int sides = 6;
-		const float rBase = 0.42f;
+		const float rBase = 0.48f;
 		const float rMid = 0.52f;
 		const float yMid = 0.55f;
 		const float yTop = 1.32f;
@@ -632,8 +643,8 @@ std::unique_ptr<Graphics::MeshObject> SurfaceScatter::BuildMegaOutcropMesh(
 			const float a1 = float(s + 1) * (2.0f * float(M_PI) / float(sides));
 			const float j0 = 1.0f + 0.16f * std::sin(float(s) * 2.7f);
 			const float j1 = 1.0f + 0.16f * std::sin(float(s + 1) * 2.7f);
-			const vector3f b0(rBase * j0 * std::cos(a0), 0.0f, rBase * j0 * std::sin(a0));
-			const vector3f b1(rBase * j1 * std::cos(a1), 0.0f, rBase * j1 * std::sin(a1));
+			const vector3f b0(rBase * j0 * std::cos(a0), -0.45f, rBase * j0 * std::sin(a0));
+			const vector3f b1(rBase * j1 * std::cos(a1), -0.45f, rBase * j1 * std::sin(a1));
 			const vector3f m0(rMid * j0 * std::cos(a0 + 0.12f), yMid, rMid * j0 * std::sin(a0 + 0.12f));
 			const vector3f m1(rMid * j1 * std::cos(a1 + 0.12f), yMid, rMid * j1 * std::sin(a1 + 0.12f));
 			pushQuad(b0, b1, m1, m0, cBase, cBase, cMid, cMid);
@@ -799,7 +810,7 @@ std::unique_ptr<Graphics::MeshObject> SurfaceScatter::BuildRockMesh(Graphics::Re
 
 	auto rockColorFn = [&](const vector3f &vp, const vector3f &) -> Color {
 		const float hWeight = Clamp((vp.y / std::max(0.1f, axisScale.y) + 0.42f) / 1.05f, 0.0f, 1.0f);
-		const int ao = Clamp(int((145.0 + 97.0 * hWeight) + 12.0 * noise(vector3d(vp) * 2.8 + noiseOff)), 135, 248);
+		const int ao = Clamp(int((192.0 + 60.0 * hWeight) + 10.0 * noise(vector3d(vp) * 2.8 + noiseOff)), 184, 252);
 		return Color(uint8_t(ao), uint8_t(ao), uint8_t(ao), 255);
 	};
 
@@ -971,31 +982,54 @@ SurfaceScatter::CachedCell *SurfaceScatter::GetOrBuildCell(int face, uint8_t tie
 		if (m_hasLava && h0 <= m_planetRadius + 18.0)
 			continue;
 
-		// Unbiased 4-point central-difference local tangent frame for terrain slope & normal alignment
+		// Unbiased 4-point central-difference local tangent frame for terrain slope & chord-aware seating
 		const vector3d refAxis = (std::abs(unitDir.y) < 0.92) ? vector3d(0.0, 1.0, 0.0) : vector3d(1.0, 0.0, 0.0);
 		const vector3d east = refAxis.Cross(unitDir).Normalized();
 		const vector3d north = unitDir.Cross(east).Normalized();
 
-		const double epsRad = (tier == 2 ? 4.0 : 1.5) * m_invPlanetRadius;
+		const double epsM = (tier == 2) ? 18.0 : ((tier == 0) ? 4.0 : 1.8);
+		const double epsRad = epsM * m_invPlanetRadius;
 		const vector3d uE = (unitDir + east * epsRad).Normalized();
-		const vector3d uW = (unitDir - east * epsRad).Normalized();
 		const vector3d uN = (unitDir + north * epsRad).Normalized();
-		const vector3d uS = (unitDir - north * epsRad).Normalized();
 
-		const vector3d pE = uE * m_planet->GetTerrainHeight(uE);
-		const vector3d pW = uW * m_planet->GetTerrainHeight(uW);
-		const vector3d pN = uN * m_planet->GetTerrainHeight(uN);
-		const vector3d pS = uS * m_planet->GetTerrainHeight(uS);
+		const double hE = m_planet->GetTerrainHeight(uE);
+		const double hN = m_planet->GetTerrainHeight(uN);
+		const vector3d p0 = unitDir * h0;
+		const vector3d pE = uE * hE;
+		const vector3d pN = uN * hN;
 
-		vector3d surfNormal = (pE - pW).Cross(pN - pS).NormalizedSafe();
+		vector3d surfNormal;
+		double hSeated = h0;
+		if (tier == 1) {
+			const double maxStep = std::max(std::abs(hE - h0), std::abs(hN - h0));
+			if (maxStep > epsM * 1.45)
+				continue;
+			surfNormal = (pE - p0).Cross(pN - p0).NormalizedSafe();
+			hSeated = std::min(h0, (h0 + hE + hN) * (1.0 / 3.0));
+		} else {
+			const vector3d uW = (unitDir - east * epsRad).Normalized();
+			const vector3d uS = (unitDir - north * epsRad).Normalized();
+			const double hW = m_planet->GetTerrainHeight(uW);
+			const double hS = m_planet->GetTerrainHeight(uS);
+			const double maxStep = std::max({ std::abs(hE - h0), std::abs(hW - h0), std::abs(hN - h0), std::abs(hS - h0) });
+			if (maxStep > epsM * 1.45)
+				continue;
+			const vector3d pW = uW * hW;
+			const vector3d pS = uS * hS;
+			surfNormal = (pE - pW).Cross(pN - pS).NormalizedSafe();
+			const double hAvg4 = 0.25 * (hE + hW + hN + hS);
+			const double hMinAxis = 0.5 * (std::min(hE, hW) + std::min(hN, hS));
+			hSeated = std::min(h0, 0.5 * (hAvg4 + hMinAxis));
+		}
 		if (surfNormal.Dot(unitDir) < 0.0)
 			surfNormal = -surfNormal;
 
 		const double cosSlope = Clamp(surfNormal.Dot(unitDir), 0.0, 1.0);
 		const double slope = 1.0 - cosSlope;
 
-		// Skip vertical cliffs so boulders don't jut sideways
-		if (slope > 0.65)
+		// Skip steep cliffs for loose scatter so boulders never jut sideways or hover
+		const double maxAllowedSlope = (tier == 2) ? 0.65 : 0.42;
+		if (slope > maxAllowedSlope)
 			continue;
 
 		// Sample local terrain biome color and evaluate exact GPU iceMask
@@ -1045,7 +1079,7 @@ SurfaceScatter::CachedCell *SurfaceScatter::GetOrBuildCell(int face, uint8_t tie
 			inst.sizeBucket = uint8_t(int(NextRand01(state) * double(NUM_MEGA_BUCKETS)) % NUM_MEGA_BUCKETS);
 			inst.scale = kMegaBucketScales[inst.sizeBucket];
 			inst.maxDist = 5200.0;
-			inst.groundPosRotM = unitDir * h0;
+			inst.groundPosRotM = unitDir * hSeated;
 			inst.unitDir = unitDir;
 			inst.surfNormal = surfNormal;
 			inst.slope = slope;
@@ -1101,25 +1135,26 @@ SurfaceScatter::CachedCell *SurfaceScatter::GetOrBuildCell(int face, uint8_t tie
 			inst.variant = uint8_t(4 + int(NextRand01(state) * 2.0) % 2);
 		}
 
-		inst.groundPosRotM = unitDir * h0;
+		inst.groundPosRotM = unitDir * hSeated;
 		inst.unitDir = unitDir;
 		inst.surfNormal = surfNormal;
 		inst.slope = slope;
 		inst.isIce = isIceChunk;
 
-		// Align +Y to local terrain normal with slight radial blend & random yaw/tilt
-		const vector3d upDir = (surfNormal * 0.72 + unitDir * 0.28).Normalized();
+		// Align +Y to local terrain normal with slight radial blend & slope-damped yaw/tilt
+		const vector3d upDir = (surfNormal * 0.88 + unitDir * 0.12).Normalized();
 		const vector3d yawRef = (std::abs(upDir.y) < 0.92) ? vector3d(0.0, 1.0, 0.0) : vector3d(1.0, 0.0, 0.0);
 		const vector3d bX0 = yawRef.Cross(upDir).Normalized();
 		const vector3d bZ0 = bX0.Cross(upDir).Normalized();
 		const double yaw = NextRand01(state) * 2.0 * M_PI;
-		const double tilt = (NextRand01(state) - 0.5) * 0.18;
+		const double tiltDamp = 1.0 - Clamp(slope * 2.0, 0.0, 0.75);
+		const double tilt = (NextRand01(state) - 0.5) * 0.14 * tiltDamp;
 		const matrix3x3d localRot = matrix3x3d::RotateY(yaw) * matrix3x3d::RotateX(tilt);
 		const matrix3x3d basis = matrix3x3d::FromVectors(bX0, upDir, bZ0);
 		inst.orient = basis * localRot;
 
 		// Biome mineral tinting (no forced icy blue wash on stone!)
-		const double toneShift = 0.78 + 0.38 * NextRand01(state);
+		const double toneShift = 0.88 + 0.30 * NextRand01(state);
 		if (isIceChunk) {
 			const double iceLumMod = Clamp(lum * 1.15, 0.72, 1.05);
 			const double rI = (220.0 + 24.0 * NextRand01(state)) * iceLumMod;
@@ -1135,14 +1170,14 @@ SurfaceScatter::CachedCell *SurfaceScatter::GetOrBuildCell(int face, uint8_t tie
 			const double gG = Clamp(groundCol.y, 0.04, 1.0) * 255.0;
 			const double gB = Clamp(groundCol.z, 0.04, 1.0) * 255.0;
 
-			const double stoneR = 162.0;
-			const double stoneG = 158.0;
-			const double stoneB = 152.0;
+			const double stoneR = 182.0;
+			const double stoneG = 178.0;
+			const double stoneB = 172.0;
 			const double mineralVar = 1.0 + (NextRand01(state) - 0.5) * 0.16;
 
-			double rC = MathUtil::mix(stoneR, gR, 0.58) * toneShift * mineralVar;
-			double gC = MathUtil::mix(stoneG, gG, 0.58) * toneShift;
-			double bC = MathUtil::mix(stoneB, gB, 0.58) * toneShift * (2.0 - mineralVar);
+			double rC = MathUtil::mix(stoneR, gR, 0.72) * toneShift * mineralVar;
+			double gC = MathUtil::mix(stoneG, gG, 0.72) * toneShift;
+			double bC = MathUtil::mix(stoneB, gB, 0.72) * toneShift * (2.0 - mineralVar);
 
 			if (m_volcanicity > 0.65) {
 				const double basaltMix = (m_volcanicity - 0.65) / 0.35;
@@ -1152,9 +1187,9 @@ SurfaceScatter::CachedCell *SurfaceScatter::GetOrBuildCell(int face, uint8_t tie
 			}
 
 			inst.color = Color(
-				uint8_t(Clamp(rC, 42.0, 232.0)),
-				uint8_t(Clamp(gC, 42.0, 232.0)),
-				uint8_t(Clamp(bC, 42.0, 232.0)),
+				uint8_t(Clamp(rC, 58.0, 244.0)),
+				uint8_t(Clamp(gC, 58.0, 244.0)),
+				uint8_t(Clamp(bC, 58.0, 244.0)),
 				255);
 		}
 
@@ -1168,7 +1203,7 @@ SurfaceScatter::CachedCell *SurfaceScatter::GetOrBuildCell(int face, uint8_t tie
 	CachedCell entry;
 	entry.rocks = std::move(rocks);
 	entry.lruIt = m_lruList.begin();
-	entry.centerPosRotM = cellCenterUnit * (cellCenterH + 2.0);
+	entry.centerPosRotM = cellCenterUnit * (cellCenterH + 8.0);
 	return &m_cellCache.emplace(key, std::move(entry)).first->second;
 }
 
@@ -1252,8 +1287,9 @@ void SurfaceScatter::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, c
 	const double cloudDiffuse = weather.hasAtmosphere
 		? Clamp(1.0 - weather.lowerCloudCover * 0.18 - weather.stormIntensity * 0.10, 0.72, 1.0)
 		: 1.0;
+	const float airlessBoost = (!m_hasAtmosphere && !weather.hasAtmosphere) ? 1.85f : 1.0f;
 	for (uint32_t li = 0; li < numLights; ++li)
-		lightScale[li] *= float(cloudAtten);
+		lightScale[li] *= float(cloudAtten) * airlessBoost;
 
 	// Planetary sky + ground hemisphere linear bounce (replaces space-environment purple band)
 	float starR = SrgbToLinear(Clamp(primaryLightCol.r, 0.0f, 1.0f));
@@ -1275,7 +1311,7 @@ void SurfaceScatter::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, c
 		const float skyR = MathUtil::mix(SrgbToLinear(dustC.r), SrgbToLinear(atmC.r), 0.55f);
 		const float skyG = MathUtil::mix(SrgbToLinear(dustC.g), SrgbToLinear(atmC.g), 0.55f);
 		const float skyB = MathUtil::mix(SrgbToLinear(dustC.b), SrgbToLinear(atmC.b), 0.55f);
-		const float fill = float(0.075 * dayFactor * (0.45 + 0.55 * cloudAtten) + 0.006 * Smoothstep(-0.18, 0.02, sunElev));
+		const float fill = float(0.14 * dayFactor * (0.50 + 0.50 * cloudAtten) + 0.010 * Smoothstep(-0.18, 0.02, sunElev));
 		surfaceEnv.r = skyR * starR * fill;
 		surfaceEnv.g = skyG * starG * fill;
 		surfaceEnv.b = skyB * starB * fill;
@@ -1284,7 +1320,7 @@ void SurfaceScatter::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, c
 		const float regR = MathUtil::mix(0.45f, SrgbToLinear(dustC.r), 0.55f);
 		const float regG = MathUtil::mix(0.45f, SrgbToLinear(dustC.g), 0.55f);
 		const float regB = MathUtil::mix(0.45f, SrgbToLinear(dustC.b), 0.55f);
-		const float fill = float(0.024 * dayFactor) + 0.002f;
+		const float fill = float(0.065 * dayFactor) + 0.004f;
 		surfaceEnv.r = regR * starR * fill;
 		surfaceEnv.g = regG * starG * fill;
 		surfaceEnv.b = regB * starB * fill;
@@ -1417,6 +1453,7 @@ void SurfaceScatter::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, c
 	};
 
 	int newCellsBuilt = 0;
+	int rayVisUpdates = 0;
 	auto renderTier = [&](uint8_t tier, double cellSize, int range, double tierFade, int budget, double keepProb) {
 		if (tierFade <= 0.01 || rendered >= maxTotalRocks || budget <= 0 || keepProb <= 0.0)
 			return;
@@ -1448,7 +1485,8 @@ void SurfaceScatter::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, c
 			} else if (sunElev <= 0.35) {
 				const bool stale = (std::abs(gameTime - cell.sunVisGameTime) > 1.0) ||
 					(cell.sunVisStarDir.Dot(starDirRot) < 0.99998);
-				if (stale) {
+				if (stale && rayVisUpdates < 8) {
+					++rayVisUpdates;
 					cell.cachedSunVis = WeatherSystem::ComputeTerrainRayVisibility(
 						cell.centerPosRotM, starDirRot, 1.0e11,
 						m_planetRadius, maxFeatureRadiusM, 0.0045,
@@ -1456,7 +1494,8 @@ void SurfaceScatter::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, c
 					cell.sunVisGameTime = gameTime;
 					cell.sunVisStarDir = starDirRot;
 				}
-				cellSunVis = cell.cachedSunVis;
+				const float sunlitFloor = float(Smoothstep(0.05, 0.24, sunElev) * 0.78);
+				cellSunVis = std::max(cell.cachedSunVis, sunlitFloor);
 			}
 			const double effDay = dayFactor * (0.35 + 0.65 * double(cellSunVis));
 
@@ -1493,8 +1532,13 @@ void SurfaceScatter::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, c
 				if (s <= 0.04)
 					continue;
 
-				// Anchor embedded base to live scale so distance fade shrinks into the ground without detaching
-				const vector3d posRotM = inst.groundPosRotM - inst.unitDir * (s * EMBED_FRAC);
+				// Anchor embedded base to live scale with slope-proportional sinkage along surface normal
+				const double cosS = Clamp(1.0 - inst.slope, 0.0, 1.0);
+				const double sinSlope = std::sqrt(std::max(0.0, 1.0 - cosS * cosS));
+				const double sinkM = inst.isMega
+					? (s * (0.24 + 0.42 * sinSlope))
+					: (s * (0.12 + 0.30 * sinSlope));
+				const vector3d posRotM = inst.groundPosRotM - inst.surfNormal * sinkM;
 				if (inst.isMega && dist <= 3600.0) {
 					megaCollisionCandidates.push_back({ &inst, posRotM, dist });
 				}
@@ -1550,69 +1594,115 @@ void SurfaceScatter::Render(Graphics::Renderer *r, const matrix4x4d &viewTran, c
 							shDir = inst.orient.VectorX();
 						const vector3d shSide = inst.surfNormal.Cross(shDir).NormalizedSafe();
 
-						const double zBias = Clamp(0.035 + inst.slope * 0.10 + dist * 0.0014, 0.035, 0.22);
-						const vector3f shOriginView(viewRotInvR * (inst.groundPosRotM + inst.surfNormal * zBias - camRotM));
-						const vector3f dirView(viewRotInvR * shDir);
-						const vector3f sideView(viewRotInvR * shSide);
-
 						const std::vector<vector3f> &hullProxy = inst.isMega
 							? m_megaShadowHulls[inst.variant]
 							: (inst.isIce ? m_iceShadowHulls[inst.variant] : m_rockShadowHulls[inst.variant]);
 						const int nPts = std::min<int>(int(hullProxy.size()), MAX_HULL_VERTS);
 
-						vector2f basePts[MAX_HULL_VERTS];
-						vector2f castPts[MAX_HULL_VERTS];
-						vector2f hullOut[MAX_HULL_VERTS];
+						double uArr[MAX_HULL_VERTS];
+						double vArr[MAX_HULL_VERTS];
+						double hArr[MAX_HULL_VERTS];
 
 						const matrix3x3d scaledOrient = inst.orient * matrix3x3d::Scale(s);
-						const vector3d embedVec = inst.unitDir * (s * EMBED_FRAC);
-						const double localSunElev = inst.surfNormal.Dot(starDirRot);
-						const bool emitCast = (numLights > 0 && cellSunVis > 0.04f && localSunElev > 0.025 && sunElev > 0.02);
-						const double cotElev = emitCast
-							? Clamp(std::sqrt(std::max(0.0, 1.0 - localSunElev * localSunElev)) / std::max(localSunElev, 0.24), 0.0, 2.5)
-							: 0.0;
+						const vector3d sinkVec = inst.surfNormal * sinkM;
+
+						double maxH = -1e30;
+						double cU = 0.0, cV = 0.0, cH = 0.0;
+						int aboveCount = 0;
 
 						for (int k = 0; k < nPts; ++k) {
-							const vector3d pRel = scaledOrient * vector3d(hullProxy[k]) - embedVec;
+							const vector3d pRel = scaledOrient * vector3d(hullProxy[k]) - sinkVec;
 							const double u = pRel.Dot(shDir);
 							const double v = pRel.Dot(shSide);
 							const double h = pRel.Dot(inst.surfNormal);
-							basePts[k] = vector2f(float(u), float(v));
+							uArr[k] = u;
+							vArr[k] = v;
+							hArr[k] = h;
+							if (h > maxH)
+								maxH = h;
+							if (h > 0.0) {
+								cU += u;
+								cV += v;
+								cH += h;
+								++aboveCount;
+							}
+						}
+
+						if (aboveCount > 0 && maxH > 0.03 * s) {
+							const double invAbove = 1.0 / double(aboveCount);
+							cU *= invAbove;
+							cV *= invAbove;
+							cH *= invAbove;
+
+							const double zBias = Clamp(
+								std::min(s * 0.035, 0.035) + inst.slope * std::min(s * 0.04, 0.06) + dist * 0.0010,
+								0.008, 0.16);
+							const vector3f shOriginView(viewRotInvR * (inst.groundPosRotM + inst.surfNormal * zBias - camRotM));
+							const vector3f dirView(viewRotInvR * shDir);
+							const vector3f sideView(viewRotInvR * shSide);
+
+							vector2f basePts[MAX_HULL_VERTS];
+							vector2f castPts[2 * MAX_HULL_VERTS];
+							vector2f hullOut[2 * MAX_HULL_VERTS];
+
+							const double localSunElev = inst.surfNormal.Dot(starDirRot);
+							const bool emitCast = (numLights > 0 && cellSunVis > 0.04f && localSunElev > 0.025 && sunElev > 0.02);
+							const double cotElev = emitCast
+								? Clamp(std::sqrt(std::max(0.0, 1.0 - localSunElev * localSunElev)) / std::max(localSunElev, 0.24), 0.0, 2.0)
+								: 0.0;
+
+							int castN = 0;
+							for (int k = 0; k < nPts; ++k) {
+								if (hArr[k] >= 0.0) {
+									basePts[k] = vector2f(float(uArr[k]), float(vArr[k]));
+								} else {
+									const double t = Clamp(-hArr[k] / std::max(cH - hArr[k], 1e-4), 0.0, 1.0);
+									basePts[k] = vector2f(
+										float(uArr[k] + (cU - uArr[k]) * t),
+										float(vArr[k] + (cV - vArr[k]) * t));
+								}
+								if (emitCast) {
+									castPts[castN++] = basePts[k];
+								}
+							}
 							if (emitCast) {
-								const double uProj = (h > 0.0) ? (u + h * cotElev) : u;
-								castPts[k] = vector2f(float(uProj), float(v));
+								for (int k = 0; k < nPts; ++k) {
+									if (hArr[k] > 0.0) {
+										castPts[castN++] = vector2f(float(uArr[k] + hArr[k] * cotElev), float(vArr[k]));
+									}
+								}
 							}
-						}
 
-						// Tight contact AO skirt directly beneath the rock footprint
-						if (dayFactor > 0.03) {
-							const uint8_t aoAlpha = uint8_t(Clamp(88.0 * effDay * shFade, 0.0, 100.0));
-							if (aoAlpha > 2) {
-								const int aoCount = BuildConvexHull2D(basePts, nPts, hullOut);
-								emitHullPolygon(
-									shOriginView, dirView, sideView,
-									hullOut, aoCount, 0.88f, 1.12f,
-									Color(shR, shG, shB, aoAlpha), Color(shR, shG, shB, 0));
+							// Tight contact AO skirt directly beneath the rock footprint
+							if (dayFactor > 0.03) {
+								const uint8_t aoAlpha = uint8_t(Clamp(52.0 * effDay * shFade, 0.0, 60.0));
+								if (aoAlpha > 2) {
+									const int aoCount = BuildConvexHull2D(basePts, nPts, hullOut);
+									emitHullPolygon(
+										shOriginView, dirView, sideView,
+										hullOut, aoCount, 0.78f, 1.06f,
+										Color(shR, shG, shB, aoAlpha), Color(shR, shG, shB, 0));
+								}
 							}
-						}
 
-						// Directional cast shadow projected strictly away from the primary star
-						if (emitCast) {
-							const double sunElevFade = Smoothstep(0.008, 0.07, localSunElev) * Smoothstep(0.0, 0.05, sunElev);
-							const double overcastShadowAtten = Clamp(0.32 + 0.68 * cloudAtten, 0.32, 1.0);
-							const double maxAlpha = weather.hasAtmosphere ? 138.0 : 172.0;
-							const uint8_t castAlpha = uint8_t(Clamp(
-								maxAlpha * sunElevFade * double(cellSunVis) * overcastShadowAtten * shFade,
-								0.0, 175.0));
-							if (castAlpha > 3) {
-								const float umbraFrac = weather.hasAtmosphere
-									? float(Clamp(0.88 - weather.lowerCloudCover * 0.20, 0.68, 0.88))
-									: 0.90f;
-								const int castCount = BuildConvexHull2D(castPts, nPts, hullOut);
-								emitHullPolygon(
-									shOriginView, dirView, sideView,
-									hullOut, castCount, umbraFrac, 1.0f,
-									Color(shR, shG, shB, castAlpha), Color(shR, shG, shB, 0));
+							// Directional cast shadow projected strictly away from the primary star
+							if (emitCast && castN >= 3) {
+								const double sunElevFade = Smoothstep(0.008, 0.07, localSunElev) * Smoothstep(0.0, 0.05, sunElev);
+								const double overcastShadowAtten = Clamp(0.32 + 0.68 * cloudAtten, 0.32, 1.0);
+								const double maxAlpha = weather.hasAtmosphere ? 118.0 : 148.0;
+								const uint8_t castAlpha = uint8_t(Clamp(
+									maxAlpha * sunElevFade * double(cellSunVis) * overcastShadowAtten * shFade,
+									0.0, 150.0));
+								if (castAlpha > 3) {
+									const float umbraFrac = weather.hasAtmosphere
+										? float(Clamp(0.80 - weather.lowerCloudCover * 0.22, 0.58, 0.80))
+										: 0.84f;
+									const int castCount = BuildConvexHull2D(castPts, castN, hullOut);
+									emitHullPolygon(
+										shOriginView, dirView, sideView,
+										hullOut, castCount, umbraFrac, 1.04f,
+										Color(shR, shG, shB, castAlpha), Color(shR, shG, shB, 0));
+								}
 							}
 						}
 					}

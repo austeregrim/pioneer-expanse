@@ -3874,16 +3874,26 @@ bool AICmdLand::TimeStepUpdate()
 
 	// eLandDescend
 	m_prop->SuspendAISequentialThrusters();
-	ship->SetWheelState(true);
 	m_prop->SetFuelReserve(0.0);
 
 	if (m_dBody->GetFrame() != rotFrameId) {
-		const double surfRad = m_target->GetTerrainHeight(m_landDir);
-		const double entryAlt = std::max(300.0, m_dBody->GetPhysRadius() * 5.0);
-		m_child.reset(new AICmdFlyTo(m_dBody, rotFrameId, m_landDir * (surfRad + entryAlt), 0.0, false));
-		ProcessChild();
-		return false;
+		Frame *rotFrame = Frame::GetFrame(rotFrameId);
+		if (rotFrame && m_dBody->GetPositionRelTo(rotFrameId).Length() < rotFrame->GetRadius()) {
+			m_dBody->SwitchToFrame(rotFrameId);
+		} else {
+			const double surfRad = m_target->GetTerrainHeight(m_landDir);
+			double entryAlt = std::max(300.0, m_dBody->GetPhysRadius() * 5.0);
+			if (rotFrame) {
+				const double maxEntryAlt = std::max(50.0, rotFrame->GetRadius() - surfRad - 150.0);
+				entryAlt = std::min(entryAlt, maxEntryAlt);
+			}
+			m_child.reset(new AICmdFlyTo(m_dBody, rotFrameId, m_landDir * (surfRad + entryAlt), 0.0, false));
+			ProcessChild();
+			return false;
+		}
 	}
+
+	ship->SetWheelState(true);
 
 	const vector3d up = m_dBody->GetPosition().NormalizedSafe();
 	const double groundRad = m_target->GetTerrainHeight(up);

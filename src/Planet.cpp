@@ -52,7 +52,7 @@ void Planet::InitParams(const SystemBody *sbody)
 	m_surfaceGravity_g = sbody->CalcSurfaceGravity();
 	m_atmosphereRadius = sbody->GetAtmRadius() + sbody->GetRadius();
 
-	SetPhysRadius(std::max(m_atmosphereRadius, GetMaxFeatureRadius() + 1000));
+	SetPhysRadius(std::max(m_atmosphereRadius, GetMaxFeatureRadius() + 5000.0));
 	// NB: Below abandoned due to docking problems with low altitude orbiting space stations
 	// SetPhysRadius(std::max(m_atmosphereRadius, std::max(GetMaxFeatureRadius() * 2.0 + 2000, sbody->GetRadius() * 1.05)));
 	if (sbody->HasRings()) {

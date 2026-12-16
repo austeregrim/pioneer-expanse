@@ -56,7 +56,7 @@ uniform float starWhiteBalance;
 uniform float spectralScanMode;
 uniform vec4 DemParams;
 uniform vec4 StrataParams;
-uniform float DemPixelSteps;
+uniform vec4 DemScanParams;
 
 #define detailScaleHi (PatchDetailFrequency * 4.0)
 #define detailScaleLo (PatchDetailFrequency * 0.5)
@@ -117,7 +117,7 @@ float rgeoPeriodicNoise3D(vec3 p, float period)
 {
 	vec3 fp = floor(p);
 	vec3 f = p - fp;
-	f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+	f = f * f * (3.0 - 2.0 * f);
 
 	float per = max(period, 1.0);
 	float invPer = 1.0 / per;
@@ -181,19 +181,25 @@ vec4 sampleTexNoTile(sampler2D tex, vec2 uv, vec2 duvdx, vec2 duvdy, float tileP
 	} else if (w.z > w.y) {
 		vkB = v2; wB = w.z;
 	}
-	bool useB = (wB >= 0.18 * wA);
+	bool useB = (wB >= 0.28 * wA);
 	float invWSum = 1.0 / max(useB ? (wA + wB) : wA, 1e-5);
 	wA *= invWSum;
 	wB *= invWSum;
 
+	const vec2 kRot8[8] = vec2[8](
+		vec2(1.0, 0.0), vec2(0.70710678, 0.70710678),
+		vec2(0.0, 1.0), vec2(-0.70710678, 0.70710678),
+		vec2(-1.0, 0.0), vec2(-0.70710678, -0.70710678),
+		vec2(0.0, -1.0), vec2(0.70710678, -0.70710678)
+	);
+
 	vec2 vidA = mod(vkA, tilePeriod);
 	float h0A = rgeoHash31(vec3(vidA, 17.3));
-	float h1A = rgeoHash31(vec3(vidA, 53.7));
-	float h2A = rgeoHash31(vec3(vidA, 91.1));
-	float angA = h0A * 6.2831853;
-	float cA = cos(angA), sA = sin(angA);
+	vec2 offA = fract(vec2(h0A * 17.371, h0A * 53.917));
+	vec2 csA = kRot8[int(clamp(floor(h0A * 8.0), 0.0, 7.0))];
+	float cA = csA.x, sA = csA.y;
 	mat2 rotA = mat2(cA, -sA, sA, cA);
-	vec2 ruvA = rotA * (uv - vkA) + vec2(h1A, h2A);
+	vec2 ruvA = rotA * (uv - vkA) + offA;
 	vec4 smpA = textureGrad(tex, ruvA, rotA * duvdx, rotA * duvdy);
 	vec2 nTexA = smpA.rg * 2.0 - 1.0;
 	vec2 nAcc = vec2(cA * nTexA.x - sA * nTexA.y, sA * nTexA.x + cA * nTexA.y) * wA;
@@ -202,12 +208,11 @@ vec4 sampleTexNoTile(sampler2D tex, vec2 uv, vec2 duvdx, vec2 duvdy, float tileP
 	if (useB) {
 		vec2 vidB = mod(vkB, tilePeriod);
 		float h0B = rgeoHash31(vec3(vidB, 17.3));
-		float h1B = rgeoHash31(vec3(vidB, 53.7));
-		float h2B = rgeoHash31(vec3(vidB, 91.1));
-		float angB = h0B * 6.2831853;
-		float cB = cos(angB), sB = sin(angB);
+		vec2 offB = fract(vec2(h0B * 17.371, h0B * 53.917));
+		vec2 csB = kRot8[int(clamp(floor(h0B * 8.0), 0.0, 7.0))];
+		float cB = csB.x, sB = csB.y;
 		mat2 rotB = mat2(cB, -sB, sB, cB);
-		vec2 ruvB = rotB * (uv - vkB) + vec2(h1B, h2B);
+		vec2 ruvB = rotB * (uv - vkB) + offB;
 		vec4 smpB = textureGrad(tex, ruvB, rotB * duvdx, rotB * duvdy);
 		vec2 nTexB = smpB.rg * 2.0 - 1.0;
 		nAcc += vec2(cB * nTexB.x - sB * nTexB.y, sB * nTexB.x + cB * nTexB.y) * wB;
@@ -669,6 +674,13 @@ void main(void)
 	final = ambient + final * 2.0;
 #endif
 
+	float pixCellMod = 1.0;
+	float pixGridTint = 0.0;
+	bool isPixelated = false;
+	float scanOverlayLat = 0.0;
+	float scanOverlayLon = 0.0;
+	float scanOverlayFootprint = 0.0;
+	float scanOverlayContour = 0.0;
 	if (enhanced) {
 		vec3 tnorm = normalize(varyingNormal);
 		vec3 eyenorm = normalize(varyingEyepos);
@@ -684,26 +696,54 @@ void main(void)
 		vec3 dWdx = dFdx(worldM);
 		vec3 dWdy = dFdy(worldM);
 		float pxMeters = max(max(length(dWdx), length(dWdy)), distMeters * 0.0012);
-		vec3 pSphere = normalize(vec3(
+		vec3 smoothNorm = tnorm;
+		vec3 pSphereRaw = normalize(vec3(
 			dot(radialUp, varyingObjX),
 			dot(radialUp, varyingObjY),
 			dot(radialUp, varyingObjZ)));
-		float pSphereFootprint = length(fwidth(pSphere));
-		vec3 dSdx = dFdx(pSphere);
-		vec3 dSdy = dFdy(pSphere);
-		float pixSteps = (DemPixelSteps > 0.5) ? DemPixelSteps : 0.0;
+		float pSphereFootprint = length(fwidth(pSphereRaw));
+		scanOverlayFootprint = pSphereFootprint;
+		vec3 dSdx = dFdx(pSphereRaw);
+		vec3 dSdy = dFdy(pSphereRaw);
+		float pixSteps = 0.0;
+		vec3 pSphere = pSphereRaw;
 		float uPix = 0.0;
 		float vPix = 0.0;
-		if (pixSteps > 0.5) {
-			float uRaw = (atan(pSphere.x, pSphere.z) + 3.14159265) / 6.28318530;
-			float vRaw = (-asin(clamp(pSphere.y, -1.0, 1.0)) + 1.57079632) / 3.14159265;
-			uPix = (floor(uRaw * (2.0 * pixSteps)) + 0.5) / (2.0 * pixSteps);
-			vPix = (floor(vRaw * pixSteps) + 0.5) / pixSteps;
-			float lonPix = uPix * 6.28318530 - 3.14159265;
-			float latPix = 1.57079632 - vPix * 3.14159265;
-			float cLatPix = cos(latPix);
-			pSphere = vec3(cLatPix * sin(lonPix), sin(latPix), cLatPix * cos(lonPix));
-			tnorm = normalize(varyingObjX * pSphere.x + varyingObjY * pSphere.y + varyingObjZ * pSphere.z);
+		if (DemScanParams.x > 0.5 || DemScanParams.z > 0.5) {
+			vec3 rawFlat = cross(dFdx(varyingEyepos), dFdy(varyingEyepos));
+			float flatLen = length(rawFlat);
+			float fragLatNorm = asin(clamp(pSphereRaw.y, -1.0, 1.0)) * 0.63661977;
+			scanOverlayLat = fragLatNorm;
+			scanOverlayLon = atan(pSphereRaw.x, pSphereRaw.z);
+			float scanPixSteps = (DemScanParams.x > 0.5) ? DemScanParams.x : 0.0;
+			float scanLat = DemScanParams.y;
+			float scanActive = DemScanParams.z;
+			isPixelated = (scanPixSteps > 0.5) && ((scanActive < 0.5) || (fragLatNorm <= scanLat));
+			pixSteps = isPixelated ? scanPixSteps : 0.0;
+			if (pixSteps > 0.5) {
+				float uRaw = (atan(pSphereRaw.x, pSphereRaw.z) + 3.14159265) / 6.28318530;
+				float vRaw = (-asin(clamp(pSphereRaw.y, -1.0, 1.0)) + 1.57079632) / 3.14159265;
+				uPix = (floor(uRaw * (2.0 * pixSteps)) + 0.5) / (2.0 * pixSteps);
+				vPix = (floor(vRaw * pixSteps) + 0.5) / pixSteps;
+				float lonPix = uPix * 6.28318530 - 3.14159265;
+				float latPix = 1.57079632 - vPix * 3.14159265;
+				float cLatPix = cos(latPix);
+				pSphere = vec3(cLatPix * sin(lonPix), sin(latPix), cLatPix * cos(lonPix));
+				tnorm = normalize(varyingObjX * pSphere.x + varyingObjY * pSphere.y + varyingObjZ * pSphere.z);
+				if (flatLen > 1e-9) {
+					vec3 flatN = rawFlat / flatLen;
+					if (dot(flatN, tnorm) < 0.0) flatN = -flatN;
+					float facetW = (pixSteps < 36.0) ? 0.85 : ((pixSteps < 80.0) ? 0.50 : 0.22);
+					tnorm = normalize(mix(tnorm, flatN, facetW));
+				}
+				vec2 cellId = floor(vec2(uRaw * (2.0 * pixSteps), vRaw * pixSteps));
+				float cellRnd = rgeoHash31(vec3(cellId, pixSteps));
+				float stepWeight = clamp(1.0 - (pixSteps - 10.0) / 180.0, 0.22, 1.0);
+				pixCellMod = 1.0 + (cellRnd - 0.5) * 0.16 * stepWeight;
+				vec2 cellFrac = fract(vec2(uRaw * (2.0 * pixSteps), vRaw * pixSteps));
+				float edgeD = min(min(cellFrac.x, 1.0 - cellFrac.x), min(cellFrac.y, 1.0 - cellFrac.y));
+				pixGridTint = (1.0 - smoothstep(0.0, 0.085, edgeD)) * 0.22 * stepWeight;
+			}
 		}
 		vec3 aDir = sDir * sDir;
 		vec3 triW = aDir * aDir;
@@ -779,13 +819,14 @@ void main(void)
 
 		// Skip expensive 3D FBM & tri-planar land lookups on pure open-ocean pixels
 		if (!pureDeepOcean) {
-			if (hasDem) {
+			if (hasDem && (pixSteps > 0.5 || distMeters > 3400.0)) {
 				float cosLatDem = max(sqrt(max(1.0 - pSphere.y * pSphere.y, 0.0)), 0.04);
 				eastObjDem = normalize(vec3(pSphere.z, 0.0, -pSphere.x + 1e-6));
 				northObjDem = cross(pSphere, eastObjDem);
 				vec4 demSmp;
 				if (pixSteps > 0.5) {
-					demSmp = textureLod(demDetailTex, vec2(uPix, clamp(vPix, 0.001, 0.999)), 0.0);
+					float pixLod = max(0.0, log2(max(DemScanParams.w, 64.0) / max(pixSteps, 8.0)));
+					demSmp = textureLod(demDetailTex, vec2(uPix, clamp(vPix, 0.001, 0.999)), pixLod);
 					demNormFade = smoothstep(0.03, 0.14, cosLatDem);
 				} else {
 					float uDem = (atan(pSphere.x, pSphere.z) + 3.14159265) / 6.28318530;
@@ -800,13 +841,14 @@ void main(void)
 				demSlope = (demSmp.rg * 2.0 - 1.0) * DemParams.y * demNormFade;
 				demRim = (demSmp.a - 0.5) * 2.0 * demNormFade;
 				demElev = (demSmp.b - 0.5) * 2.0 * demNormFade * clamp(DemParams.y / 0.78, 0.0, 1.0);
+				scanOverlayContour = clamp(length(demSlope) * 1.4 + abs(demRim) * 0.6, 0.0, 1.0);
 			}
 
 			macroGrad = hasDem ? 0.5 : rgeoFbm3D(pSphere * 9.0);
 			microDetail = hasDem ? 0.5 : rgeoFbm3D(pSphere * 36.0 + vec3(macroGrad * 1.4));
 
 			float orbBumpLocal = 0.0;
-			float orbitalWeight = hasDem ? 0.0 : smoothstep(45000.0, 140000.0, distMeters);
+			float orbitalWeight = (hasDem || isPixelated) ? 0.0 : smoothstep(45000.0, 140000.0, distMeters);
 			if (orbitalWeight > 0.005) {
 				float wOrb90 = (1.0 - smoothstep(0.06, 0.16, pSphereFootprint * 90.0)) * orbitalWeight;
 				float o90 = (wOrb90 > 0.005) ? (rgeoFbm3D(pSphere * 90.0 + vec3(macroGrad * 0.7)) * 2.0 - 1.0) : 0.0;
@@ -816,20 +858,15 @@ void main(void)
 				orbBumpLocal = o90 * 140.0 * wOrb90 + o280 * 50.0 * wOrb280;
 			}
 
-			// Distance-gated 5-scale 3D periodic quintic FBM geological detail (tiered by TerrainQuality)
+			// Distance-gated 4-scale 3D periodic cubic geological detail (tiered by TerrainQuality & screen footprint)
 			int terrQual = int(TerrainQuality + 0.5);
-			triMacro = (macroFade > 0.001) ? (rgeoPeriodicFbm3D(worldM * (6.0 / 4096.0), 6.0) * 2.0 - 1.0) : 0.0;
-			if (midFade > 0.001)
-				triMid = rgeoPeriodicFbm3D(worldM * (25.0 / 4096.0) + vec3(triMacro * 0.65), 25.0) * 2.0 - 1.0;
-			if (terrQual >= 2 && closeFade > 0.001) {
-				triClose = ((terrQual >= 3)
-					? rgeoPeriodicFbm3D(worldM * (146.0 / 4096.0) + vec3(triMid * 0.65), 146.0)
-					: rgeoPeriodicNoise3D(worldM * (146.0 / 4096.0) + vec3(triMid * 0.65), 146.0)) * 2.0 - 1.0;
-			}
-			if (terrQual >= 3 && microFade > 0.001)
-				triMicro = rgeoPeriodicFbm3D(worldM * (744.0 / 4096.0) + vec3(triClose * 0.75), 744.0) * 2.0 - 1.0;
-			if (terrQual >= 4 && fineFade > 0.001)
-				triFine = rgeoPeriodicFbm3D(worldM * (3560.0 / 4096.0) + vec3(triMicro * 0.85), 3560.0) * 2.0 - 1.0;
+			triMacro = (!isPixelated && macroFade > 0.015) ? (rgeoPeriodicNoise3D(worldM * (6.0 / 4096.0), 6.0) * 2.0 - 1.0) : 0.0;
+			if (!isPixelated && midFade > 0.025)
+				triMid = rgeoPeriodicNoise3D(worldM * (25.0 / 4096.0) + vec3(triMacro * 0.65), 25.0) * 2.0 - 1.0;
+			if (!isPixelated && terrQual >= 2 && closeFade > 0.04 && pxMeters < 6.5)
+				triClose = rgeoPeriodicNoise3D(worldM * (146.0 / 4096.0) + vec3(triMid * 0.65), 146.0) * 2.0 - 1.0;
+			if (!isPixelated && terrQual >= 3 && microFade > 0.06 && pxMeters < 1.35)
+				triMicro = rgeoPeriodicNoise3D(worldM * (744.0 / 4096.0) + vec3(triClose * 0.75), 744.0) * 2.0 - 1.0;
 
 			// Physical surface slope & tri-planar multi-splat weights (cliffs, scree/talus, flat regolith)
 			float slope = 1.0 - clamp(dot(tnorm, radialUp), 0.0, 1.0);
@@ -858,15 +895,17 @@ void main(void)
 			screeMask = smoothstep(0.03, 0.14, slope) * (1.0 - cliffMask) * (1.0 - waterMask);
 
 			// Detect icy / snowy terrain from raw vertex albedo (gated by IceParams.x so hot/dry rocks stay matte)
-			float cMax = max(max(rawAlbedo.r, rawAlbedo.g), rawAlbedo.b);
-			float cMin = min(min(rawAlbedo.r, rawAlbedo.g), rawAlbedo.b);
-			float sat = (cMax > 0.001) ? (cMax - cMin) / cMax : 0.0;
-			float lum = dot(rawAlbedo, vec3(0.2126, 0.7152, 0.0722));
-			float coolBias = clamp((rawAlbedo.b - rawAlbedo.r) * 2.5 + 0.5, 0.0, 1.0);
-			float lumLo = mix(0.46, 0.28, iceWorldBias);
-			float lumHi = mix(0.76, 0.62, iceWorldBias);
-			float satHi = mix(0.36, 0.48, iceWorldBias);
-			iceMask = smoothstep(lumLo, lumHi, lum) * (1.0 - smoothstep(0.16, satHi, sat)) * (0.80 + 0.20 * coolBias) * iceSupport * (1.0 - waterMask);
+			if (iceSupport > 0.001) {
+				float cMax = max(max(rawAlbedo.r, rawAlbedo.g), rawAlbedo.b);
+				float cMin = min(min(rawAlbedo.r, rawAlbedo.g), rawAlbedo.b);
+				float sat = (cMax > 0.001) ? (cMax - cMin) / cMax : 0.0;
+				float lum = dot(rawAlbedo, vec3(0.2126, 0.7152, 0.0722));
+				float coolBias = clamp((rawAlbedo.b - rawAlbedo.r) * 2.5 + 0.5, 0.0, 1.0);
+				float lumLo = mix(0.46, 0.28, iceWorldBias);
+				float lumHi = mix(0.76, 0.62, iceWorldBias);
+				float satHi = mix(0.36, 0.48, iceWorldBias);
+				iceMask = smoothstep(lumLo, lumHi, lum) * (1.0 - smoothstep(0.16, satHi, sat)) * (0.80 + 0.20 * coolBias) * iceSupport * (1.0 - waterMask);
+			}
 
 			float strata = clamp(0.5 + triMacro * 0.25 + triMid * 0.25 + (macroGrad - 0.5) * 0.35, 0.0, 1.0);
 			float rockRidge = 1.0 - abs(triClose) * 1.4;
@@ -877,43 +916,50 @@ void main(void)
 			vec4 texMacro = kDefaultTriTex;
 			vec4 texMid = kDefaultTriTex;
 			vec4 texNear = kDefaultTriTex;
-			bool doRock = (rockBias > 0.08);
-			bool doRegolith = (iceMask < 0.95) && (rockBias < 0.92);
-			if (iceMask < 0.95 && terrQual >= 3 && midFade > 0.001) {
-				if (terrQual >= 4) {
-					texMacro = (rockBias >= 0.5)
-						? sampleTriPlanarNoTile(terrainCliffTex, worldM, dWdx, dWdy, triW, 1.0 / 64.0, 64.0)
-						: sampleTriPlanarNoTile(terrainRegolithTex, worldM, dWdx, dWdy, triW, 1.0 / 64.0, 64.0);
+			bool doRock = (rockBias > 0.22);
+			bool doRegolith = (iceMask < 0.95) && (rockBias < 0.78);
+			float macroTexW = midFade * (1.0 - smoothstep(12.0, 22.0, pxMeters));
+			float midTexW = closeFade * (1.0 - smoothstep(2.0, 4.0, pxMeters));
+			float nearTexW = microFade * (1.0 - smoothstep(0.45, 0.90, pxMeters));
+			if (!isPixelated && iceMask < 0.95 && terrQual >= 3 && macroTexW > 0.02) {
+				texMacro = (rockBias >= 0.5)
+					? sampleDomAxisNoTile(terrainCliffTex, worldM, dWdx, dWdy, triW, 1.0 / 64.0, 64.0)
+					: sampleDomAxisNoTile(terrainRegolithTex, worldM, dWdx, dWdy, triW, 1.0 / 64.0, 64.0);
+			}
+			if (!isPixelated && iceMask < 0.95 && midTexW > 0.02) {
+				if (doRegolith && doRock && distMeters < 900.0) {
+					vec4 regMid = (terrQual >= 3)
+						? sampleTriPlanarNoTile(terrainRegolithTex, worldM, dWdx, dWdy, triW, 1.0 / 16.0, 256.0)
+						: sampleDomAxisNoTile(terrainRegolithTex, worldM, dWdx, dWdy, triW, 1.0 / 16.0, 256.0);
+					vec4 cliffMid = (terrQual >= 3)
+						? sampleTriPlanarNoTile(terrainCliffTex, worldM, dWdx, dWdy, triW, 1.0 / 16.0, 256.0)
+						: sampleDomAxisNoTile(terrainCliffTex, worldM, dWdx, dWdy, triW, 1.0 / 16.0, 256.0);
+					texMid = mix(regMid, cliffMid, rockBias);
+				} else if (rockBias >= 0.5) {
+					texMid = (terrQual >= 3 && distMeters < 900.0)
+						? sampleTriPlanarNoTile(terrainCliffTex, worldM, dWdx, dWdy, triW, 1.0 / 16.0, 256.0)
+						: sampleDomAxisNoTile(terrainCliffTex, worldM, dWdx, dWdy, triW, 1.0 / 16.0, 256.0);
 				} else {
-					texMacro = (rockBias >= 0.5)
-						? sampleDomAxisNoTile(terrainCliffTex, worldM, dWdx, dWdy, triW, 1.0 / 64.0, 64.0)
-						: sampleDomAxisNoTile(terrainRegolithTex, worldM, dWdx, dWdy, triW, 1.0 / 64.0, 64.0);
+					texMid = (terrQual >= 3 && distMeters < 900.0)
+						? sampleTriPlanarNoTile(terrainRegolithTex, worldM, dWdx, dWdy, triW, 1.0 / 16.0, 256.0)
+						: sampleDomAxisNoTile(terrainRegolithTex, worldM, dWdx, dWdy, triW, 1.0 / 16.0, 256.0);
 				}
 			}
-			if (iceMask < 0.95 && closeFade > 0.001) {
-				vec4 regMid = doRegolith ? sampleTriPlanarNoTile(terrainRegolithTex, worldM, dWdx, dWdy, triW, 1.0 / 16.0, 256.0) : kDefaultTriTex;
-				vec4 cliffMid = doRock ? sampleTriPlanarNoTile(terrainCliffTex, worldM, dWdx, dWdy, triW, 1.0 / 16.0, 256.0) : regMid;
-				texMid = (doRegolith && doRock) ? mix(regMid, cliffMid, rockBias) : (doRock ? cliffMid : regMid);
+			if (!isPixelated && iceMask < 0.95 && terrQual >= 2 && nearTexW > 0.02) {
+				texNear = (rockBias >= 0.5)
+					? sampleDomAxisNoTile(terrainCliffTex, worldM, dWdx, dWdy, triW, 1.0 / 4.0, 1024.0)
+					: sampleDomAxisNoTile(terrainRegolithTex, worldM, dWdx, dWdy, triW, 1.0 / 4.0, 1024.0);
 			}
-			if (iceMask < 0.95 && terrQual >= 2 && microFade > 0.001) {
-				if (terrQual >= 3) {
-					texNear = (rockBias >= 0.5)
-						? sampleTriPlanarNoTile(terrainCliffTex, worldM, dWdx, dWdy, triW, 1.0 / 4.0, 1024.0)
-						: sampleTriPlanarNoTile(terrainRegolithTex, worldM, dWdx, dWdy, triW, 1.0 / 4.0, 1024.0);
-				} else {
-					texNear = (rockBias >= 0.5)
-						? sampleDomAxisNoTile(terrainCliffTex, worldM, dWdx, dWdy, triW, 1.0 / 4.0, 1024.0)
-						: sampleDomAxisNoTile(terrainRegolithTex, worldM, dWdx, dWdy, triW, 1.0 / 4.0, 1024.0);
-				}
-			}
+			if (!isPixelated && terrQual >= 4 && fineFade > 0.030)
+				triFine = (texNear.b - 0.5) * 1.8;
 			texMidB = texMid.b;
-			texLandN = (texMacro.rg * 2.0 - 1.0) * 0.22 * midFade
-				+ (texMid.rg * 2.0 - 1.0) * 0.72 * closeFade
-				+ (texNear.rg * 2.0 - 1.0) * 0.85 * microFade;
-			float texDetail = (texMacro.b - 0.5) * 0.30 * midFade
-				+ (texMid.b - 0.5) * 0.78 * closeFade
-				+ (texNear.b - 0.5) * 0.65 * microFade;
-			texCavity = mix(0.65, mix(mix(texMacro.a, texMid.a, closeFade * 0.65), texNear.a, microFade * 0.55), midFade);
+			texLandN = (texMacro.rg * 2.0 - 1.0) * 0.22 * macroTexW
+				+ (texMid.rg * 2.0 - 1.0) * 0.72 * midTexW
+				+ (texNear.rg * 2.0 - 1.0) * 0.85 * nearTexW;
+			float texDetail = (texMacro.b - 0.5) * 0.30 * macroTexW
+				+ (texMid.b - 0.5) * 0.78 * midTexW
+				+ (texNear.b - 0.5) * 0.65 * nearTexW;
+			texCavity = mix(0.65, mix(mix(texMacro.a, texMid.a, midTexW * 0.65), texNear.a, nearTexW * 0.55), max(macroTexW, midTexW));
 
 			bumpMeters = (triMacro * 12.0 * macroFade + triMid * 3.6 * midFade + triClose * 1.10 * closeFade + triMicro * 0.32 * microFade + triFine * 0.09 * fineFade) *
 				(0.82 + 0.55 * screeMask + 0.85 * cliffMask) +
@@ -1281,9 +1327,9 @@ void main(void)
 		vec3 mineralTint = mix(vec3(0.94, 0.97, 1.03), vec3(1.04, 0.98, 0.93), macroGrad) * triTint;
 		vec3 icyLift = mix(vec3(1.0), vec3(0.90, 0.98, 1.12), iceMask * 0.55);
 		vec3 landColor = final.rgb * contrastMod * mineralTint * icyLift;
-		if (pixSteps > 0.5) {
-			float qTone = clamp(pixSteps * 0.25, 10.0, 40.0);
-			landColor = floor(landColor * qTone + 0.5) / qTone;
+		if (isPixelated) {
+			landColor *= pixCellMod;
+			landColor = mix(landColor, landColor * 0.82 + vec3(0.004, 0.022, 0.012), pixGridTint);
 		}
 		if (hasDem && demNormFade > 0.001) {
 			landColor *= clamp(1.0 + demRim * DemParams.z + demElev * 0.14, 0.68, 1.38);
@@ -1304,7 +1350,7 @@ void main(void)
 #if (NUM_LIGHTS > 0)
 		// Per-pixel directional micro-relief shading on sunlit land
 		vec3 L0 = normalize(uLight[0].position.xyz);
-		float nBase = max(dot(tnorm, L0), 0.0);
+		float nBase = max(dot(smoothNorm, L0), 0.0);
 		float nSurf = max(dot(landNorm, L0), 0.0);
 		float microBias = hasDem ? mix(0.04, 0.02, demNormFade) : 0.04;
 		float microMin = hasDem ? mix(0.35, 0.20, demNormFade) : 0.35;
@@ -1779,6 +1825,48 @@ void main(void)
 			frag_color.b * 0.95 + frag_color.g * 0.30,
 			frag_color.r * 0.40 + frag_color.b * 0.75);
 		frag_color.rgb = max(mix(vec3(luma), falseCol * 1.15, 0.75), vec3(0.0));
+	}
+	if (enhanced && DemScanParams.z > 0.5) {
+		float latDeg = scanOverlayLat * 90.0;
+		float scanLatDeg = DemScanParams.y * 90.0;
+		float dBehindDeg = latDeg - scanLatDeg;
+		if (dBehindDeg > -0.35 && dBehindDeg < 22.5) {
+			float lonDeg = scanOverlayLon * 57.2957795;
+			float cosLat = max(cos(radians(latDeg)), 0.12);
+			float degPerPxLat = max(scanOverlayFootprint * 57.2957795, 0.03);
+			float degPerPxLon = max(degPerPxLat / cosLat, 0.03);
+			float contour = scanOverlayContour;
+
+			float leadEdge = exp(-pow(dBehindDeg / 0.24, 2.0));
+			vec3 leadCol = mix(vec3(0.58, 1.00, 0.76), vec3(0.96, 1.00, 0.94), contour);
+
+			float ribbonFade = (dBehindDeg >= 0.0 && dBehindDeg <= 6.2)
+				? pow(clamp(1.0 - dBehindDeg / 6.2, 0.0, 1.0), 1.85)
+				: 0.0;
+			vec3 ribbonCol = mix(vec3(0.16, 0.96, 0.50), vec3(0.72, 1.00, 0.84), contour);
+
+			float wakeGrid = (dBehindDeg >= 0.0 && dBehindDeg <= 22.0)
+				? pow(clamp(1.0 - dBehindDeg / 22.0, 0.0, 1.0), 1.65)
+				: 0.0;
+			float dLat1 = abs(fract(latDeg + 0.5) - 0.5);
+			float dLat5 = abs(fract(latDeg * 0.2 + 0.5) - 0.5) * 5.0;
+			float dLon1 = abs(fract(lonDeg + 0.5) - 0.5);
+			float dLon5 = abs(fract(lonDeg * 0.2 + 0.5) - 0.5) * 5.0;
+			float poleMeridianFade = smoothstep(85.0, 74.0, abs(latDeg));
+			float latLine1 = 1.0 - smoothstep(0.0, max(degPerPxLat * 1.4, 0.055), dLat1);
+			float latLine5 = 1.0 - smoothstep(0.0, max(degPerPxLat * 1.7, 0.085), dLat5);
+			float lonLine1 = (1.0 - smoothstep(0.0, max(degPerPxLon * 1.4, 0.055), dLon1)) * poleMeridianFade;
+			float lonLine5 = (1.0 - smoothstep(0.0, max(degPerPxLon * 1.7, 0.085), dLon5)) * poleMeridianFade;
+			float minorGrid = max(latLine1, lonLine1);
+			float majorGrid = max(latLine5, lonLine5);
+			float gridIntensity = max(minorGrid * 0.42, majorGrid * 0.82) * wakeGrid * (0.65 + 0.85 * contour);
+			vec3 gridCol = mix(vec3(0.12, 0.88, 0.45), vec3(0.65, 1.00, 0.82), contour);
+
+			vec3 surveyHolo = leadCol * leadEdge * 1.15
+				+ ribbonCol * ribbonFade * (0.34 + 0.26 * contour)
+				+ gridCol * gridIntensity;
+			frag_color.rgb += surveyHolo;
+		}
 	}
 	frag_color.rgb *= max(sceneExposure, 0.01);
 	frag_color = toSRGB(1 - exp(-frag_color));

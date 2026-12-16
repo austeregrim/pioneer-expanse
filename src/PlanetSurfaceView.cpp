@@ -84,6 +84,8 @@ void PlanetSurfaceView::ClearTargetBody()
 	m_liveBody = nullptr;
 	m_ownedRemoteBody.reset();
 	m_remoteWaitFrames = 0;
+	m_isPlanetLoading = false;
+	m_loadingStage.clear();
 	m_graticuleCacheBody = nullptr;
 	m_graticuleCacheUnlocked = false;
 	m_graticuleCache.clear();
@@ -216,6 +218,8 @@ void PlanetSurfaceView::OnSwitchFrom()
 	m_dragAccumPx = 0.0f;
 	m_ownedRemoteBody.reset();
 	m_remoteWaitFrames = 0;
+	m_isPlanetLoading = false;
+	m_loadingStage.clear();
 	GeoSphere::SetLODBias(1.0);
 }
 
@@ -318,8 +322,10 @@ std::string PlanetSurfaceView::ClassifySurfaceBiome(const SystemBody *sbody, dou
 		return (tempK < 268.0 || absLat > 72.0) ? "Frozen Sea Ice" : "Liquid Ocean";
 	if (absLat > 68.0 && (icy > 0.10 || hydro > 0.10 || tempK < 275.0))
 		return "Polar Ice Cap";
-	if (elevationM > 4500.0)
+	if (elevationM > 3500.0)
 		return (icy > 0.2 || tempK < 275.0) ? "Alpine Glacier Peak" : "Highland Massif";
+	if (elevationM < -1800.0 && hydro <= 0.15)
+		return "Impact / Rift Basin";
 	if (life > 0.25 && atmo > 0.15 && hydro > 0.15) {
 		if (absLat < 22.0)
 			return "Equatorial Biosphere";
@@ -365,6 +371,8 @@ Body *PlanetSurfaceView::ResolveActiveBody()
 		m_ownedRemoteBody.reset(new Planet(m_sbody));
 		m_ownedRemoteBody->SetLabel(m_sbody->GetName());
 		m_remoteWaitFrames = 0;
+	m_isPlanetLoading = false;
+	m_loadingStage.clear();
 	}
 	return m_ownedRemoteBody.get();
 }
@@ -1253,11 +1261,25 @@ void PlanetSurfaceView::Draw3D()
 		const int effViewMode = (m_viewMode == ViewMode::SPECTRAL && m_lightMode != LightMode::SURVEY) ? 0 : int(m_viewMode);
 		m_renderer->SetSpectralScanMode(unlocked ? effViewMode : 0);
 
+		GeoSphere::SetSurfaceScanRevealEnabled(true);
 		TerrainBody::SetPreserveShrunkDepth(true);
 		activeBody->Render(m_renderer, nullptr, vector3d(0.0, 0.0, -camDist), matrix4x4d(bodyToCam));
 		m_renderer->FlushCommandBuffers();
 		m_lastRenderScale = tb ? TerrainBody::GetLastRenderScale() : 1.0;
 		TerrainBody::SetPreserveShrunkDepth(false);
+		GeoSphere::SetSurfaceScanRevealEnabled(false);
+
+		const int scanStage = (tb && tb->GetBaseSphere()) ? tb->GetBaseSphere()->GetSurfaceLoadStage() : 0;
+		if (scanStage == 1) {
+			m_isPlanetLoading = true;
+			m_loadingStage = "SYNTHESIZING";
+		} else if (scanStage == 2) {
+			m_isPlanetLoading = true;
+			m_loadingStage = "SWEEP";
+		} else {
+			m_isPlanetLoading = false;
+			m_loadingStage.clear();
+		}
 
 		m_renderer->SetSpectralScanMode(0);
 		m_renderer->SetSceneExposure(prevExposure);
@@ -1285,6 +1307,13 @@ void PlanetSurfaceView::Draw3D()
 	} else {
 		m_lastRenderScale = 1.0;
 		DrawWireframeGlobe(bodyToCam, planetRadius, true);
+		if (unlocked && activeBody && !bodyReady) {
+			m_isPlanetLoading = true;
+			m_loadingStage = IsGasGiant() ? "ATMOSPHERE" : "INIT";
+		} else {
+			m_isPlanetLoading = false;
+			m_loadingStage.clear();
+		}
 	}
 
 	UpdateHoverAndPins(activeBody, primarySunDirBody);
@@ -1368,12 +1397,16 @@ void PlanetSurfaceView::UpdateHoverAndPins(Body *activeBody, const vector3d &pri
 			double latDeg = 0.0, lonDeg = 0.0;
 			UnitDirToLatLon(dir, latDeg, lonDeg);
 
-			double elevationM = std::max(0.0, surfR - m_lastPlanetRadius);
+			const double rawElevM = std::max(0.0, surfR - m_lastPlanetRadius);
+			const double datumM = (unlocked && isRocky && tb && tb->GetBaseSphere() && tb->GetBaseSphere()->GetTerrain())
+				? tb->GetBaseSphere()->GetTerrain()->GetDatumHeightInMeters()
+				: 0.0;
+			const double datumElevM = (surfR - m_lastPlanetRadius) - datumM;
 			double slopeDeg = 0.0;
 			if (unlocked && isRocky && tb) {
 				vector3d east, north, enuUp;
 				WeatherSystem::BuildLocalENU(dir, east, north, enuUp);
-				constexpr double eps = 0.0004;
+				const double eps = Clamp(250.0 / std::max(m_lastPlanetRadius, 100.0), 1e-6, 0.002);
 				const double hE = tb->GetTerrainHeight((dir + east * eps).Normalized());
 				const double hW = tb->GetTerrainHeight((dir - east * eps).Normalized());
 				const double hN = tb->GetTerrainHeight((dir + north * eps).Normalized());
@@ -1387,12 +1420,14 @@ void PlanetSurfaceView::UpdateHoverAndPins(Body *activeBody, const vector3d &pri
 			m_hoverSample.valid = true;
 			m_hoverSample.latDeg = latDeg;
 			m_hoverSample.lonDeg = lonDeg;
-			m_hoverSample.elevationM = elevationM;
+			m_hoverSample.elevationM = rawElevM;
+			m_hoverSample.datumElevationM = datumElevM;
+			m_hoverSample.datumHeightM = datumM;
 			m_hoverSample.slopeDeg = slopeDeg;
-			m_hoverSample.pressureAtm = m_sbody->GetAtmPressure(elevationM);
-			m_hoverSample.tempK = std::max(2.7, double(m_sbody->GetAverageTemp()) - (elevationM * 0.0045) - std::abs(latDeg) * 0.28);
+			m_hoverSample.pressureAtm = m_sbody->GetAtmPressure(rawElevM);
+			m_hoverSample.tempK = std::max(2.7, double(m_sbody->GetAverageTemp()) - (datumElevM * 0.0045) - std::abs(latDeg) * 0.28);
 			m_hoverSample.isDaylight = (dir.Dot(primarySunDirBody) > 0.0);
-			m_hoverSample.biome = ClassifySurfaceBiome(m_sbody, latDeg, elevationM, slopeDeg);
+			m_hoverSample.biome = ClassifySurfaceBiome(m_sbody, latDeg, datumElevM, slopeDeg);
 			m_hoverSample.unitDir = dir;
 			m_hoverSample.localOffsetM = dir * (std::max(surfR, m_lastPlanetRadius) + 50.0);
 			m_hoverSample.screenPos = vector2f(mp.x, mp.y);

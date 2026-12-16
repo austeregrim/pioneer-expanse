@@ -107,6 +107,7 @@ TEST_CASE("SurfaceFeatureGenerator deterministic POIs, unified reveal, and searc
 			const double dot = std::clamp(p.unitDir.Dot(p.searchUnitDir), -1.0, 1.0);
 			const double arcDistM = std::acos(dot) * planetR;
 			CHECK(arcDistM < p.searchRadiusM);
+			CHECK(arcDistM < 3000.0);
 		} else {
 			CHECK(p.searchRadiusM == 0.0);
 			CHECK(p.unitDir.Dot(p.searchUnitDir) > 0.999999);

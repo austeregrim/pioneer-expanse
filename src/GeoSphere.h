@@ -79,6 +79,8 @@ public:
 	static int GetForceMaxDepth();
 	static void SetThumbnailBakeMode(bool enabled);
 	static bool IsThumbnailBakeMode();
+	static void SetSurfaceScanRevealEnabled(bool enabled);
+	static bool IsSurfaceScanRevealEnabled();
 
 	// in sbody radii
 	double GetMaxFeatureHeight() const final { return m_terrain->GetMaxHeight(); }
@@ -89,8 +91,18 @@ public:
 
 	void Reset() override;
 	bool IsReadyToRender() const override { return m_initStage >= eDefaultUpdateState; }
+	int GetSurfaceLoadStage() const override { return m_activeScanStage; }
 
 	inline Sint32 GetMaxDepth() const { return m_maxDepth; }
+	inline int GetProgressiveCoarseLevel() const { return m_progressiveCoarseLevel; }
+	inline int GetProgressiveMaxDepth() const
+	{
+		if (m_progressiveCoarseLevel == 0 || m_progressiveCoarseLevel == 1)
+			return 0;
+		if (m_progressiveCoarseLevel == 2)
+			return 1;
+		return -1;
+	}
 	bool IsPreloadActive() const { return m_preloadActive; }
 	const vector3d &GetPreloadCampos() const { return m_preloadCampos; }
 
@@ -186,6 +198,13 @@ private:
 	float m_demFadeIn = 1.0f;
 	int m_demStage = 0; // 0=none, 1=128x64, 2=512x256, 3=final
 	int m_pendingDemStage = 0;
+	int m_curDemH = 64;
+	int m_progressiveCoarseLevel = -1;
+	int m_pixRevealStep = 0;       // 0..6 = discrete pixel steps (10..156), 7 = N->S survey holo sweep, 8 = complete
+	float m_pixStepTimer = 0.0f;
+	float m_scanSweepLat = 1.045f; // normalized latitude [+1.045 North Pole .. -1.27 South Pole]
+	float m_sweepBasePixSteps = 108.0f;
+	int m_activeScanStage = 0;
 	bool m_demJobPending = false;
 	Job::Handle m_demJob;
 	std::vector<uint8_t> m_pendingDemPixels;

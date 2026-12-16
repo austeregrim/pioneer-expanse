@@ -1162,11 +1162,22 @@ void ObjectViewerView::Update()
 				const vector3d horizRight = horizFwd.Cross(localUpBody).NormalizedSafe();
 				const vector3d moveTangent = (horizFwd * nFwd + horizRight * nRight).NormalizedSafe();
 
-				const vector3d newUp = (localUpBody * std::cos(dAng) + moveTangent * std::sin(dAng)).NormalizedSafe();
-				m_latDeg = Clamp(RAD2DEG(std::asin(Clamp(newUp.y, -1.0, 1.0))), -89.999, 89.999);
-				if (newUp.x * newUp.x + newUp.z * newUp.z > 1e-12) {
-					m_lonDeg = RAD2DEG(std::atan2(newUp.z, newUp.x));
+				vector3d newUp = (localUpBody * std::cos(dAng) + moveTangent * std::sin(dAng)).NormalizedSafe();
+				if (newUp.x * newUp.x + newUp.z * newUp.z < 1e-10) {
+					newUp = (newUp + moveTangent * 1e-4).NormalizedSafe();
 				}
+
+				const double cPara = horizFwd.Dot(moveTangent);
+				const vector3d moveTangentNew = (moveTangent * std::cos(dAng) - localUpBody * std::sin(dAng)).NormalizedSafe();
+				const vector3d newFwd = (horizFwd + (moveTangentNew - moveTangent) * cPara).NormalizedSafe();
+
+				vector3d newEast, newNorth, newEnuUp;
+				WeatherSystem::BuildLocalENU(newUp, newEast, newNorth, newEnuUp);
+				const double newHdg = RAD2DEG(std::atan2(newFwd.Dot(newEast), newFwd.Dot(newNorth)));
+				m_headingDeg = float(std::fmod(newHdg + 360.0, 360.0));
+
+				m_latDeg = Clamp(RAD2DEG(std::asin(Clamp(newUp.y, -1.0, 1.0))), -89.999, 89.999);
+				m_lonDeg = RAD2DEG(std::atan2(newUp.z, newUp.x));
 			}
 		} else {
 			const double orbRate = 0.65 * double(rotMult) * dt;

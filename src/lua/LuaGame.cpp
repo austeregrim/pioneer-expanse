@@ -1290,6 +1290,10 @@ static void PushSurfaceSampleToLua(lua_State *l, const PlanetSurfaceView::Surfac
 	lua_setfield(l, -2, "lon");
 	lua_pushnumber(l, s.elevationM);
 	lua_setfield(l, -2, "elevationM");
+	lua_pushnumber(l, s.datumElevationM);
+	lua_setfield(l, -2, "datumElevationM");
+	lua_pushnumber(l, s.datumHeightM);
+	lua_setfield(l, -2, "datumHeightM");
 	lua_pushnumber(l, s.slopeDeg);
 	lua_setfield(l, -2, "slopeDeg");
 	lua_pushnumber(l, s.pressureAtm);
@@ -1394,6 +1398,10 @@ static int l_game_get_planet_surface_view_state(lua_State *l)
 	lua_setfield(l, -2, "hasAtmosphere");
 	lua_pushnumber(l, psv->GetZoomRadii());
 	lua_setfield(l, -2, "zoomRadii");
+	lua_pushboolean(l, psv->IsPlanetLoading());
+	lua_setfield(l, -2, "isLoading");
+	LuaPush(l, psv->GetLoadingStage());
+	lua_setfield(l, -2, "loadingStage");
 
 	PushSurfaceSampleToLua(l, psv->GetHoverSample());
 	lua_setfield(l, -2, "hover");

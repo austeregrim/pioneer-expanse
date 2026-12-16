@@ -27,6 +27,31 @@ inline double QuinticSmoothstep(double edge0, double edge1, double x)
 	return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
 }
 
+inline double SmoothWarpedRidgeFbm(const vector3d &p, int octaves, double persistence, double lacunarity)
+{
+	const vector3d warp(
+		TerrainNoise::octavenoise(2, 0.5, 2.0, p * 0.45 + vector3d(3.7, 9.1, 2.3)) - 0.5,
+		TerrainNoise::octavenoise(2, 0.5, 2.0, p * 0.45 + vector3d(8.3, 1.9, 6.7)) - 0.5,
+		TerrainNoise::octavenoise(2, 0.5, 2.0, p * 0.45 + vector3d(5.1, 4.3, 7.9)) - 0.5);
+	vector3d q = p + warp * 0.14;
+	double sum = 0.0;
+	double amp = persistence;
+	double norm = 0.0;
+	constexpr double kPeak = 1.0 - 0.244948974278; // 1.0 - sqrt(0.06)
+	for (int i = 0; i < octaves; ++i) {
+		const double n = noise(q);
+		const double r = Clamp((1.0 - std::sqrt(n * n + 0.06)) / kPeak, 0.0, 1.0);
+		sum += amp * (r * r);
+		norm += amp;
+		amp *= persistence;
+		q = vector3d(
+			 0.80 * q.x - 0.48 * q.y + 0.36 * q.z,
+			 0.60 * q.x + 0.64 * q.y - 0.48 * q.z,
+			 0.00 * q.x + 0.60 * q.y + 0.80 * q.z) * lacunarity;
+	}
+	return (norm > 1e-9) ? Clamp(sum / norm, 0.0, 1.0) : 0.5;
+}
+
 inline int DirToPrimaryFace(const vector3d &d, double &outU, double &outV)
 {
 	const double ax = std::abs(d.x);
@@ -249,6 +274,7 @@ void PlanetaryGeology::GenerateInternal() const
 				m_faceFeatureBuckets[f].push_back(idx);
 			}
 		}
+		m_datumHeightM = 0.42 * m_maxHeightM;
 		return;
 	}
 
@@ -272,8 +298,9 @@ void PlanetaryGeology::GenerateInternal() const
 				arc.startDir = startDir;
 				arc.endDir = endDir;
 				arc.planeNorm = pNorm;
-				arc.halfWidthRad = rng.Double(0.012, 0.026);
-				arc.depthFrac = rng.Double(0.24, 0.38);
+				const double physHalfWM = rng.Double(22000.0, 78000.0);
+				arc.halfWidthRad = Clamp(physHalfWM / m_planetRadiusM, 0.0025, 0.028);
+				arc.depthFrac = rng.Double(0.28, 0.44);
 				arc.arcLenRad = arcLen;
 				m_rifts.push_back(arc);
 			}
@@ -284,7 +311,8 @@ void PlanetaryGeology::GenerateInternal() const
 	const int numVolc = int(std::round(2.0 + 10.0 * m_volcanicity + (m_icyness > 0.45 ? 3.0 : 0.0)));
 	for (int vi = 0; vi < numVolc; ++vi) {
 		const vector3d vDir = RandomUnitVec(rng);
-		const double angR = rng.Double(0.018, 0.065);
+		const double physRadM = rng.Double(35000.0, 180000.0);
+		const double angR = Clamp(physRadM / m_planetRadiusM, 0.006, 0.065);
 		const bool isGeyser = (m_icyness > 0.40 && rng.Double() < 0.55) || (vi >= numVolc / 2);
 
 		GeologicalFeature feat;
@@ -309,9 +337,12 @@ void PlanetaryGeology::GenerateInternal() const
 	for (int ci = 0; ci < numCraters; ++ci) {
 		const vector3d cDir = RandomUnitVec(rng);
 		const bool isAncientBasin = (ci < 3);
+		const double physRadM = isAncientBasin
+			? rng.Double(140000.0, 420000.0)
+			: rng.Double(22000.0, 95000.0);
 		const double angR = isAncientBasin
-			? rng.Double(0.060, 0.135)
-			: rng.Double(0.012, 0.055);
+			? Clamp(physRadM / m_planetRadiusM, 0.022, 0.130)
+			: Clamp(physRadM / m_planetRadiusM, 0.0035, 0.055);
 		const float freshness = isAncientBasin
 			? float(rng.Double(0.15, 0.45))
 			: float(rng.Double(0.45, 1.0));
@@ -339,21 +370,23 @@ void PlanetaryGeology::GenerateInternal() const
 		pushFeature(feat);
 	}
 
-	// 3. Sample 96 candidate directions to pick real extreme geography & canyon/hogback landmarks
+	// 3. Sample 384 candidate directions to pick real extreme geography & canyon/hogback landmarks
 	vector3d maxDir(0.0, 1.0, 0.0), minDir(0.0, -1.0, 0.0);
 	vector3d hogDir(0.0), canDir(0.0), slotDir(0.0);
-	double maxElev = -1e9, minElev = 1e9, bestHog = 0.25, bestCan = 0.25, bestSlot = 0.25;
+	double maxElev = -1e9, minElev = 1e9, bestHog = 0.25, bestCan = 0.25, bestSlot = 0.20;
 	double hogDipE = 1.0, hogDipN = 0.0;
 	bool hasHog = false, hasCan = false, hasSlot = false;
 
-	for (int i = 0; i < 96; ++i) {
-		const double t = (double(i) + 0.5) / 96.0;
+	double hSumNorm = 0.0;
+	for (int i = 0; i < 384; ++i) {
+		const double t = (double(i) + 0.5) / 384.0;
 		const double y = 1.0 - 2.0 * t;
 		const double r = std::sqrt(std::max(0.0, 1.0 - y * y));
 		const double phi = double(i) * 2.39996322972865332;
 		const vector3d dir(r * std::cos(phi), y, r * std::sin(phi));
 		const MacroSample ms = EvaluateContinuousMacro(dir);
 		const double hNorm = ms.heightFrac / std::max(m_maxHeightFrac, 1e-9);
+		hSumNorm += Clamp(hNorm, 0.0, 1.0);
 
 		if (hNorm > maxElev) {
 			maxElev = hNorm;
@@ -412,6 +445,8 @@ void PlanetaryGeology::GenerateInternal() const
 	}
 	if (hasSlot) addLandmark(slotDir, GeoFeatureKind::SLOT_CANYON_GORGE, 2600.0, 0.3, 1.0, 0.0, false);
 
+	m_datumHeightM = m_hasLiquidSea ? 0.0 : ((hSumNorm / 384.0) * m_maxHeightM);
+
 	if (m_hasRings || maxElev > 0.35) {
 		vector3d vDir = maxDir;
 		if (m_hasRings) {
@@ -443,8 +478,10 @@ MacroSample PlanetaryGeology::EvaluateContinuousMacro(const vector3d &unitDir) c
 			if (sDot < 0.25 && eDot < 0.25)
 				continue;
 			const double perpDist = std::abs(p.Dot(arc.planeNorm));
-			const double meander = (TerrainNoise::octavenoise(4, 0.50, 2.05, p * 14.0 + arc.planeNorm * 2.0) - 0.5) * arc.halfWidthRad * 0.9;
-			const double wScale = 0.72 + 0.50 * TerrainNoise::octavenoise(3, 0.50, 2.0, p * 24.0);
+			const double riftMeanderFreq = Clamp(m_planetRadiusM / 240000.0, 10.0, 48.0);
+			const double riftWidthFreq = Clamp(m_planetRadiusM / 150000.0, 16.0, 72.0);
+			const double meander = (TerrainNoise::octavenoise(4, 0.50, 2.05, p * riftMeanderFreq + arc.planeNorm * 2.0) - 0.5) * arc.halfWidthRad * 0.9;
+			const double wScale = 0.72 + 0.50 * TerrainNoise::octavenoise(3, 0.50, 2.0, p * riftWidthFreq);
 			const double effHalfW = arc.halfWidthRad * wScale;
 			if (perpDist > effHalfW * 2.5 + std::abs(meander))
 				continue;
@@ -458,8 +495,9 @@ MacroSample PlanetaryGeology::EvaluateContinuousMacro(const vector3d &unitDir) c
 
 			const double d = std::abs(p.Dot(arc.planeNorm) + meander) / std::max(effHalfW, 1e-5);
 			if (d < 1.35) {
-				const double wall = 1.0 - QuinticSmoothstep(0.45, 1.05, d);
-				const double scallop = TerrainNoise::ridged_octavenoise(3, 0.50, 2.1, p * 65.0) * 0.22;
+				const double wall = 1.0 - QuinticSmoothstep(0.58, 1.02, d);
+				const double scallopFreq = Clamp(m_planetRadiusM / 55000.0, 40.0, 220.0);
+				const double scallop = TerrainNoise::ridged_octavenoise(3, 0.50, 2.1, p * scallopFreq) * 0.22;
 				const double riftCut = wall * alongGate * (1.0 - scallop * (1.0 - wall));
 				h -= riftCut * arc.depthFrac;
 				riverFlow = std::max(riverFlow, riftCut * 0.85);
@@ -499,7 +537,7 @@ MacroSample PlanetaryGeology::EvaluateContinuousMacro(const vector3d &unitDir) c
 		if (m_icyness > 0.42) {
 			const double regMask = Clamp((TerrainNoise::octavenoise(5, 0.48, 2.0, p * 2.2 + m_warpOffB * 0.1) - 0.55) * 3.4, 0.0, 1.0);
 			if (regMask > 0.01) {
-				const double rift = TerrainNoise::ridged_octavenoise(7, 0.48, 2.05, p * 4.2 + m_warpOffB * 0.1);
+				const double rift = SmoothWarpedRidgeFbm(p * 4.2 + m_warpOffB * 0.1, 7, 0.48, 2.05);
 				if (rift > 0.78) {
 					const double t = (rift - 0.78) / 0.22;
 					const double iceW = Clamp((m_icyness - 0.42) / 0.45, 0.0, 1.0);
@@ -516,7 +554,7 @@ MacroSample PlanetaryGeology::EvaluateContinuousMacro(const vector3d &unitDir) c
 		const double basinVar = TerrainNoise::octavenoise(5, 0.48, 2.02, p * 2.6 + m_warpOffB) - 0.5;
 		h = 0.14 + highlandMask * 0.34 + basinVar * (0.08 + 0.10 * highlandMask);
 
-		const double ridgeN = TerrainNoise::ridged_octavenoise(6, 0.52, 2.06, p * 3.8 + m_warpOffC);
+		const double ridgeN = SmoothWarpedRidgeFbm(p * 3.8 + m_warpOffC, 6, 0.52, 2.06);
 		uplift = Clamp(highlandMask * QuinticSmoothstep(0.42, 0.85, ridgeN), 0.0, 1.0);
 		h += uplift * 0.22;
 
@@ -532,7 +570,7 @@ MacroSample PlanetaryGeology::EvaluateContinuousMacro(const vector3d &unitDir) c
 		h = 0.18 + plainN * 0.08;
 		const double tess = QuinticSmoothstep(0.55, 0.72, TerrainNoise::octavenoise(5, 0.50, 2.02, p * 1.85 - m_warpOffB));
 		highlandMask = tess;
-		const double tessRidge = std::pow(TerrainNoise::ridged_octavenoise(6, 0.52, 2.06, p * 4.5 + m_warpOffC), 1.4);
+		const double tessRidge = std::pow(SmoothWarpedRidgeFbm(p * 4.5 + m_warpOffC, 6, 0.52, 2.06), 1.4);
 		uplift = Clamp(tess * tessRidge, 0.0, 1.0);
 		h += tess * 0.36 + uplift * 0.24;
 		evalRiftChasmata();
@@ -550,11 +588,11 @@ MacroSample PlanetaryGeology::EvaluateContinuousMacro(const vector3d &unitDir) c
 		if (coastZone > 0.02) {
 			rawH += (noise(p * 320.0 + m_warpOffC) * 0.010 + noise(p * 680.0 - m_warpOffA) * 0.005) * coastZone;
 		}
-		h = (rawH > 0.0) ? (std::pow(rawH, 1.35) * 0.52) : rawH;
+		h = (rawH > 0.0) ? (0.92 * rawH + 0.08 * std::pow(rawH, 1.25)) : rawH;
 
 		// Narrow crisp orogenic mountain chains (~15% of land)
 		const double mtnReg = TerrainNoise::octavenoise(5, 0.50, 2.05, pw * 2.3 - m_warpOffB);
-		const double mtnSpine = TerrainNoise::ridged_octavenoise(7, 0.53, 2.07, pw * 3.1 + m_warpOffC);
+		const double mtnSpine = SmoothWarpedRidgeFbm(pw * 3.1 + m_warpOffC, 7, 0.53, 2.07);
 		const double belt = QuinticSmoothstep(0.56, 0.80, mtnReg) * std::pow(mtnSpine, 1.85);
 		const double contGate = QuinticSmoothstep(0.005, 0.055, rawH);
 		uplift = Clamp(belt * contGate * 1.45, 0.0, 1.0);
@@ -569,7 +607,7 @@ MacroSample PlanetaryGeology::EvaluateContinuousMacro(const vector3d &unitDir) c
 
 		if (m_fluvialStrength > 0.02) {
 			const double plateauMask = QuinticSmoothstep(0.44, 0.72, TerrainNoise::octavenoise(5, 0.50, 2.0, p * 2.5 - m_warpOffC));
-			const double canN = TerrainNoise::ridged_octavenoise(7, 0.55, 2.06, pw * 3.8 + m_warpOffB);
+			const double canN = SmoothWarpedRidgeFbm(pw * 3.8 + m_warpOffB, 7, 0.55, 2.06);
 			const double canyonCut = QuinticSmoothstep(0.68, 0.88, canN) * plateauMask * m_fluvialStrength;
 			const double aboveSea = QuinticSmoothstep(0.010, 0.06, h);
 			riverFlow = Clamp(canyonCut * aboveSea * 1.35, 0.0, 1.0);
@@ -588,42 +626,58 @@ MacroSample PlanetaryGeology::EvaluateContinuousMacro(const vector3d &unitDir) c
 			continue;
 
 		if (feat.kind == GeoFeatureKind::IMPACT_CRATER_MAJOR || feat.kind == GeoFeatureKind::IMPACT_CRATER_MINERAL) {
-			if (m_hasLiquidSea && h < -0.05)
+			const double seaGate = m_hasLiquidSea ? QuinticSmoothstep(-0.12, 0.02, h) : 1.0;
+			if (seaGate <= 1e-4)
 				continue;
-			const double rimPerturb = (TerrainNoise::octavenoise(4, 0.52, 2.1, p * 24.0 + feat.unitDir * 3.0) - 0.5) * 0.045;
+			const double rimFreq = Clamp(m_planetRadiusM / 140000.0, 14.0, 96.0);
+			const double rimPerturb = (TerrainNoise::octavenoise(4, 0.52, 2.1, p * rimFreq + feat.unitDir * 3.0) - 0.5) * 0.045;
 			const double angR_eff = feat.angularRadiusRad * (1.0 + rimPerturb);
 			const double ang = std::acos(Clamp(dotP, -1.0, 1.0));
 			const double q = ang / std::max(angR_eff, 1e-5);
 			const double weather = 1.0 - 0.55 * m_fluvialStrength * (1.0 - double(feat.freshness));
-			const double rawDepthFrac = feat.angularRadiusRad * (1.6 + 1.3 * double(feat.freshness)) * (1.0 - 0.30 * m_icyness) * weather;
-			const double maxDepthInHUnits = (0.26 * feat.angularRadiusRad) / std::max(m_maxHeightFrac, 1e-6);
-			const double depthFrac = std::min(rawDepthFrac, maxDepthInHUnits);
+			const double radM = feat.angularRadiusRad * m_planetRadiusM;
+			const double simpleDepthM = 0.22 * radM;
+			const double complexDepthM = 0.22 * 7500.0 * std::pow(std::max(radM, 7500.0) / 7500.0, 0.34);
+			const double physDepthM = ((radM <= 7500.0) ? simpleDepthM : complexDepthM)
+				* (0.65 + 0.55 * double(feat.freshness)) * (1.0 - 0.30 * m_icyness) * weather;
+			const double depthFrac = Clamp(physDepthM / std::max(m_maxHeightM, 100.0), 0.04, 0.42);
 
-			if (q < 1.0) {
-				const double floorLvl = -0.72 + 0.24 * (1.0 - double(feat.freshness));
-				const double wallRaw = std::pow(q, 2.2) - 1.0;
-				const double k = 0.16;
-				const double diff = wallRaw - floorLvl;
-				const double wallAtRim = 0.5 * (floorLvl + std::sqrt(floorLvl * floorLvl + k * k)) - 0.5 * k;
-				const double bowl = ((0.5 * (wallRaw + floorLvl + std::sqrt(diff * diff + k * k)) - 0.5 * k) - wallAtRim) * depthFrac;
+			if (q < 1.68) {
 				const double q2 = q * q;
-				const double rim = depthFrac * 0.28 * double(feat.freshness) * (q2 * q2 * std::sqrt(q2 * q)); // q^5.5
-				const double peak = (feat.freshness > 0.45f && q < 0.22)
-					? (depthFrac * 0.24 * double(feat.freshness) * std::exp(-q2 * 38.0))
-					: 0.0;
-				h += bowl + rim + peak;
-				if ((m_isAirless || m_isAsteroid) && feat.freshness > 0.65f) {
-					const double rimGlow = 0.14 + 0.20 * q2;
-					ejecta = std::max(ejecta, rimGlow * double(feat.freshness));
+				double crDh = 0.0;
+				if (q < 1.0) {
+					const double floorLvl = -0.84 + 0.18 * (1.0 - double(feat.freshness));
+					const double wallRaw = -std::pow(std::max(0.0, 1.0 - q2), 1.50);
+					const double k = 0.12;
+					const double diff = wallRaw - floorLvl;
+					const double wallAtRim = 0.5 * (floorLvl + std::sqrt(floorLvl * floorLvl + k * k)) - 0.5 * k;
+					const double bowl = ((0.5 * (wallRaw + floorLvl + std::sqrt(diff * diff + k * k)) - 0.5 * k) - wallAtRim) * depthFrac;
+					const double tp = Clamp((0.45 - q) / 0.15, 0.0, 1.0);
+					const double pFade = tp * tp * (3.0 - 2.0 * tp);
+					const double peak = (feat.freshness > 0.45f && q < 0.45)
+						? (depthFrac * 0.24 * double(feat.freshness) * std::exp(-q2 * 38.0) * pFade)
+						: 0.0;
+					crDh += bowl + peak;
 				}
-			} else if (q < 1.75) {
-				const double t = (1.75 - q) / 0.75;
-				const double apron = depthFrac * 0.22 * double(feat.freshness) * std::pow(t, 2.6);
-				h += apron;
-				if ((m_isAirless || m_isAsteroid) && feat.freshness > 0.65f && q < 1.35) {
-					const double halo = (1.35 - q) / 0.35;
-					const double rockPatch = 0.55 + 0.45 * TerrainNoise::octavenoise(3, 0.5, 2.1, p * 42.0);
-					ejecta = std::max(ejecta, 0.32 * double(feat.freshness) * halo * halo * rockPatch);
+				const double rimAmp = depthFrac * 0.46 * (0.38 + 0.62 * double(feat.freshness));
+				if (q >= 0.58 && q < 1.0) {
+					const double tIn = (q - 0.58) / 0.42;
+					crDh += rimAmp * QuinticSmoothstep(0.0, 1.0, tIn);
+				} else if (q >= 1.0 && q < 1.68) {
+					const double tOut = (1.68 - q) / 0.68;
+					const double sOut = tOut * tOut * (3.0 - 2.0 * tOut);
+					crDh += rimAmp * (0.60 * std::pow(sOut, 2.0) + 0.40 * sOut * sOut);
+				}
+				h += crDh * seaGate;
+				if ((m_isAirless || m_isAsteroid) && feat.freshness > 0.65f) {
+					if (q < 1.0) {
+						const double rimGlow = 0.14 + 0.18 * q2;
+						ejecta = std::max(ejecta, rimGlow * double(feat.freshness) * seaGate);
+					} else if (q < 1.35) {
+						const double halo = (1.35 - q) / 0.35;
+						const double rockPatch = 0.55 + 0.45 * TerrainNoise::octavenoise(3, 0.5, 2.1, p * 42.0);
+						ejecta = std::max(ejecta, 0.32 * double(feat.freshness) * halo * halo * rockPatch * seaGate);
+					}
 				}
 			}
 		} else if (feat.kind == GeoFeatureKind::VOLCANIC_SHIELD_CALDERA) {
@@ -632,7 +686,8 @@ MacroSample PlanetaryGeology::EvaluateContinuousMacro(const vector3d &unitDir) c
 			const double q = ang / std::max(feat.angularRadiusRad * (1.0 + flankPerturb), 1e-5);
 			if (q < 1.65) {
 				const double coneH = 0.34 + 0.42 * m_volcanicity;
-				const double shield = coneH * std::exp(-q * q * 1.9);
+				const double outerFade = QuinticSmoothstep(1.65, 1.05, q);
+				const double shield = coneH * std::exp(-q * q * 1.9) * outerFade;
 				const double caldera = (q < 0.22) ? (-coneH * 0.48 * std::cos(q / 0.22 * kPi * 0.5)) : 0.0;
 				h += shield + caldera;
 				if (q < 1.15) {
@@ -664,6 +719,27 @@ MacroSample PlanetaryGeology::SampleMacro(const vector3d &unitDir) const
 {
 	EnsureGenerated();
 	return EvaluateContinuousMacro(unitDir);
+}
+
+double PlanetaryGeology::SampleMareMaskFast(const vector3d &unitDir) const
+{
+	EnsureGenerated();
+	if (!m_isAirless || !m_hasBasalticMaria)
+		return 0.0;
+	const double macro = TerrainNoise::octavenoise(4, 0.45, 2.0, unitDir * 1.9 + m_warpOffA * 0.1);
+	const double h = 0.10 + macro * 0.62;
+	return QuinticSmoothstep(m_mareLevel + 0.06, m_mareLevel - 0.02, h);
+}
+
+double PlanetaryGeology::SampleHighlandMaskFast(const vector3d &unitDir) const
+{
+	EnsureGenerated();
+	if (m_isAirless)
+		return 1.0 - SampleMareMaskFast(unitDir);
+	const double dich = unitDir.Dot(m_dichotomyAxis)
+		+ (TerrainNoise::octavenoise(5, 0.50, 2.04, unitDir * 2.2 + m_warpOffA) - 0.5) * 0.52
+		+ (TerrainNoise::octavenoise(3, 0.50, 2.1, unitDir * 8.5 - m_warpOffB) - 0.5) * 0.09;
+	return QuinticSmoothstep(-0.10, 0.10, dich);
 }
 
 void PlanetaryGeology::GetFeaturesNear(const vector3d &unitDir, double maxAngularDistRad, std::vector<const GeologicalFeature *> &out) const

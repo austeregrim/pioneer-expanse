@@ -68,6 +68,8 @@ public:
 
 	// C2 seamless cubed-sphere evaluation
 	MacroSample SampleMacro(const vector3d &unitDir) const;
+	double SampleMareMaskFast(const vector3d &unitDir) const;
+	double SampleHighlandMaskFast(const vector3d &unitDir) const;
 
 	// Feature catalog access (for Phase 3A mega-outcrops & Phase 3B POIs)
 	const std::vector<GeologicalFeature> &GetFeatureCatalog() const
@@ -87,6 +89,11 @@ public:
 	uint32_t GetSeed() const { return m_seed; }
 	double GetPlanetRadius() const { return m_planetRadiusM; }
 	double GetMaxHeightMeters() const { return m_maxHeightM; }
+	double GetDatumHeightMeters() const
+	{
+		EnsureGenerated();
+		return m_datumHeightM;
+	}
 	double GetMaxHeightFrac() const { return m_maxHeightFrac; }
 	double GetGravityG() const { return m_gravityG; }
 	double GetAtmosPressure() const { return m_atmosPressure; }
@@ -148,6 +155,7 @@ private:
 	mutable vector3d m_warpOffC = vector3d(0.0);
 	mutable double m_sealevelOffset = 0.0;
 	mutable double m_mareLevel = 0.28;
+	mutable double m_datumHeightM = 0.0;
 	mutable vector3d m_dichotomyAxis = vector3d(0.0, 1.0, 0.0);
 	mutable std::vector<TectonicRiftArc> m_rifts;
 	mutable std::vector<GeologicalFeature> m_features;

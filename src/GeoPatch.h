@@ -143,6 +143,8 @@ private:
 			m_shoreDists.reset();
 			m_provenance.reset();
 			m_patchMesh.reset();
+			m_coarseMesh[0].reset();
+			m_coarseMesh[1].reset();
 		}
 		std::unique_ptr<double[]> m_heights;
 		std::unique_ptr<vector3f[]> m_normals;
@@ -150,6 +152,7 @@ private:
 		std::unique_ptr<float[]> m_shoreDists;
 		std::unique_ptr<TerrainVertexProvenance[]> m_provenance;
 		std::unique_ptr<Graphics::MeshObject> m_patchMesh;
+		std::unique_ptr<Graphics::MeshObject> m_coarseMesh[2];
 	};
 
 	std::unique_ptr<Corners> m_corners;

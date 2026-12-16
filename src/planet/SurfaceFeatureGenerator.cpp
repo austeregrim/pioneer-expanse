@@ -62,7 +62,7 @@ void PopulatePOIProperties(SurfacePOI &poi, Random &rng, const SystemBody *body,
 		poi.orbitalClass = "vent";
 		poi.unidentifiedDescription = "Orbital sensors detect active outgassing within this zone. Exact vent location and plume composition are unknown — approach within 3.5 km to locate and analyze.";
 		poi.radiusM = 140.0;
-		poi.searchRadiusM = rng.Double(1500.0, 2800.0);
+		poi.searchRadiusM = rng.Double(1400.0, 2600.0);
 		poi.plumeHeightM = rng.Double(140.0, 320.0) / std::clamp(gravG, 0.25, 2.5);
 		poi.plumeTempK = std::max(avgTempK + 95.0, 290.0);
 		poi.biomeHint = "Cryo-Volcanic / Subsurface Aquifer";
@@ -75,7 +75,7 @@ void PopulatePOIProperties(SurfacePOI &poi, Random &rng, const SystemBody *body,
 		poi.orbitalClass = "vent";
 		poi.unidentifiedDescription = "Orbital sensors detect active outgassing within this zone. Exact vent location and plume composition are unknown — approach within 3.5 km to locate and analyze.";
 		poi.radiusM = 120.0;
-		poi.searchRadiusM = rng.Double(1500.0, 2800.0);
+		poi.searchRadiusM = rng.Double(1400.0, 2600.0);
 		poi.plumeHeightM = rng.Double(90.0, 210.0);
 		poi.plumeTempK = std::max(avgTempK + 280.0, 520.0);
 		poi.biomeHint = "Geothermal / Sulfurous Rift";
@@ -88,7 +88,7 @@ void PopulatePOIProperties(SurfacePOI &poi, Random &rng, const SystemBody *body,
 		poi.orbitalClass = "crater";
 		poi.unidentifiedDescription = "Orbital survey flagged an anomalous impact basin. Interior mineral composition is unknown — search within the crater zone (< 3.5 km) to inspect.";
 		poi.radiusM = 180.0;
-		poi.searchRadiusM = rng.Double(2200.0, 3800.0);
+		poi.searchRadiusM = rng.Double(1600.0, 2600.0);
 		poi.biomeHint = "High-Pressure Impact Breccia";
 		poi.cartographyBonusCr = 1600.0;
 		poi.description = "Shock-metamorphosed impact crater containing a concentrated kimberlitic diamond deposit within the blast basin.";
@@ -99,7 +99,7 @@ void PopulatePOIProperties(SurfacePOI &poi, Random &rng, const SystemBody *body,
 		poi.orbitalClass = "crater";
 		poi.unidentifiedDescription = "Orbital survey flagged an anomalous impact basin. Interior mineral composition is unknown — search within the crater zone (< 3.5 km) to inspect.";
 		poi.radiusM = 180.0;
-		poi.searchRadiusM = rng.Double(2200.0, 3800.0);
+		poi.searchRadiusM = rng.Double(1600.0, 2600.0);
 		poi.biomeHint = "Metallic Impactor Remnant";
 		poi.cartographyBonusCr = 1500.0;
 		poi.description = "Metallic impact crater containing a dense platinum-group and precious-metal lode within the crater floor.";
@@ -169,7 +169,7 @@ void PopulatePOIProperties(SurfacePOI &poi, Random &rng, const SystemBody *body,
 		poi.orbitalClass = "beacon";
 		poi.unidentifiedDescription = "Triangulated emergency ship transponder beacon. Exact wreck location and vessel identity are unknown — search within the zone (< 3.5 km) to locate.";
 		poi.radiusM = 160.0;
-		poi.searchRadiusM = rng.Double(4000.0, 6200.0);
+		poi.searchRadiusM = rng.Double(1800.0, 3200.0);
 		poi.biomeHint = "Impact Trench / Distress Signal";
 		poi.cartographyBonusCr = 2400.0;
 		poi.description = "Downed Pioneer-class starship and emergency life pods resting at the end of a fresh impact trench. Surface recovery vehicle (SRV) required for pod retrieval.";
@@ -190,7 +190,7 @@ void ComputeSearchAreaCenter(SurfacePOI &poi, Random &rng, const SystemBody *bod
 	}
 	const double planetR = std::max(1000.0, body ? body->GetRadius() : 1000000.0);
 	const double ang = rng.Double(0.0, 2.0 * M_PI);
-	const double offsetMeters = poi.searchRadiusM * rng.Double(0.35, 0.75);
+	const double offsetMeters = poi.searchRadiusM * rng.Double(0.30, 0.62);
 	vector3d east, north;
 	PlanetaryGeology::GetTangentBasis(poi.unitDir, east, north);
 	poi.searchUnitDir = (poi.unitDir + (east * std::cos(ang) + north * std::sin(ang)) * (offsetMeters / planetR)).Normalized();
@@ -252,7 +252,7 @@ bool IsSubmergedOrInvalid(const Terrain *terrain, const vector3d &unitDir, doubl
 	double hFrac = 0.0;
 	terrain->GetHeights(&pos, &hFrac, 1);
 	outElevationM = hFrac * terrain->GetPlanetRadius();
-	if ((terrain->GetSurfaceEffects() & (Terrain::EFFECT_WATER | Terrain::EFFECT_LAVA)) && hFrac <= 0.0)
+	if ((terrain->GetSurfaceEffects() & (Terrain::EFFECT_WATER | Terrain::EFFECT_LAVA)) && outElevationM <= 8.0)
 		return true;
 	return false;
 }

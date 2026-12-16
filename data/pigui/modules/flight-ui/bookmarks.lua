@@ -136,13 +136,17 @@ gameView.registerModule("position-bookmarks", {
 					local sb = inspectBody:GetSystemBody()
 					if sb then
 						local pois = Game.GetSurfacePOIs(sb) or {}
+						local activeId = active and active.id or nil
 						for _, poi in ipairs(pois) do
-							local res = Engine.pigui.ProjectBodyOffsetToScreen(inspectBody, poi.offsetX or 0, poi.offsetY or 0, poi.offsetZ or 0, true)
-							if res and res.onScreen and (res.distance or 0) <= 350000 then
-								local lbl = poi.isSearchArea
-									and string.format("%s [Search ~%.1f km]", poi.name or "Signature", (poi.searchRadiusM or 0) / 1000)
-									or (poi.name or "Surface POI")
-								drawWaypointMarker(lbl, res, false)
+							local isActivePoi = (activeId == ("surface_poi_" .. tostring(poi.id)))
+							if not isActivePoi then
+								local res = Engine.pigui.ProjectBodyOffsetToScreen(inspectBody, poi.offsetX or 0, poi.offsetY or 0, poi.offsetZ or 0, true)
+								if res and res.onScreen and (res.distance or 0) <= 350000 then
+									local lbl = poi.isSearchArea
+										and string.format("%s [Search ~%.1f km]", poi.name or "Signature", (poi.searchRadiusM or 0) / 1000)
+										or (poi.name or "Surface POI")
+									drawWaypointMarker(lbl, res, false)
+								end
 							end
 						end
 					end

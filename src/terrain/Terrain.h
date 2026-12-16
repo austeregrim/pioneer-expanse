@@ -64,6 +64,7 @@ public:
 
 	double GetMaxHeight() const { return m_maxHeight; }
 	double GetMaxHeightInMeters() const { return m_maxHeightInMeters; }
+	double GetDatumHeightInMeters() const;
 	double GetPlanetRadius() const { return m_planetRadius; }
 
 	bool HasHeightMapU16() const { return m_heightMapU16 != nullptr && m_heightMapSizeX > 0 && m_heightMapSizeY > 0; }

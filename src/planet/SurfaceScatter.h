@@ -89,7 +89,7 @@ private:
 	static constexpr int NUM_MEGA_BUCKETS = 4;
 	static constexpr int MAX_VISIBLE_ROCKS = 1400;
 	static constexpr size_t MAX_CACHED_CELLS = 4096;
-	static constexpr int MAX_NEW_CELLS_PER_FRAME = 24;
+	static constexpr int MAX_NEW_CELLS_PER_FRAME = 8;
 	static constexpr double CELL_LARGE = 64.0;
 	static constexpr double CELL_SMALL = 24.0;
 	static constexpr double CELL_MEGA = 256.0;
