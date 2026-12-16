@@ -88,7 +88,8 @@ private:
 	static constexpr int NUM_MEGA_ARCHETYPES = 4;
 	static constexpr int NUM_MEGA_BUCKETS = 4;
 	static constexpr int MAX_VISIBLE_ROCKS = 1400;
-	static constexpr size_t MAX_CACHED_CELLS = 1024;
+	static constexpr size_t MAX_CACHED_CELLS = 4096;
+	static constexpr int MAX_NEW_CELLS_PER_FRAME = 24;
 	static constexpr double CELL_LARGE = 64.0;
 	static constexpr double CELL_SMALL = 24.0;
 	static constexpr double CELL_MEGA = 256.0;
@@ -107,7 +108,7 @@ private:
 	void ClearActiveCollisionGeoms();
 	void UpdateMegaCollision(const vector3d &camRotM, uint64_t frameTick);
 	vector3d CubeMetersToUnit(int face, double uM, double vM) const;
-	CachedCell &GetOrBuildCell(int face, uint8_t tier, int64_t gx, int64_t gz);
+	CachedCell *GetOrBuildCell(int face, uint8_t tier, int64_t gx, int64_t gz, int &newCellsBuilt);
 
 	Planet *m_planet;
 	double m_planetRadius;
