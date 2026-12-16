@@ -36,6 +36,7 @@ PushConstant float starWhiteBalance
 PushConstant float spectralScanMode
 PushConstant vec4 DemParams
 PushConstant vec4 StrataParams
+PushConstant float DemPixelSteps
 
 Vertex "rayleigh_geosphere_terrain.vert"
 Fragment "rayleigh_geosphere_terrain.frag"

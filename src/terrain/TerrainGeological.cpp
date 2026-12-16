@@ -61,21 +61,41 @@ inline double EvalCuestaWave(double phase)
 	return t * t * (3.0 - 2.0 * t);
 }
 
+inline double CapCraterDepth(double desiredFrac, double freq)
+{
+	// Average cellular crater angular radius is ~0.28 / freq; keep d/r <= 0.26 (d/D <= 0.13)
+	return std::min(desiredFrac, 0.26 * (0.28 / std::max(freq, 0.5)));
+}
+
 // Evaluate signed height fraction in planet-radius units (GetHeights clamps >= 0; GetShoreField keeps < 0)
 double EvaluateGeologicalSignedHeight(const PlanetaryGeology &geo, const vector3d &p, double maxHeight, uint32_t seed, MacroSample *outMacro = nullptr)
 {
-	if (geo.IsAsteroid()) {
-		const double triax = 0.14 * (p.x * p.x - 0.5 * p.y * p.y - 0.5 * p.z * p.z)
-			+ 0.08 * std::sin(p.x * 3.1 + p.z * 2.4);
-		const double ridge = EvalErosionFbm(p, 2.2, 4, 0.15);
-		const double craters = multi_scale_craters(p, 3.2, 4, 0.16, 0.65, 0.15, seed ^ 0xA57Eu);
-		const double h = (0.28 + triax + ridge * 0.42 + craters) * maxHeight;
-		return Clamp(h, 0.0, maxHeight);
-	}
-
+	const double detailMaxH = std::min(maxHeight, 0.022);
 	const MacroSample ms = geo.SampleMacro(p);
 	if (outMacro)
 		*outMacro = ms;
+
+	if (geo.IsAsteroid()) {
+		double h = ms.heightFrac;
+		const double regolith = (octavenoise(4, 0.46, 2.05, p * 5.5) - 0.5) * 0.14 * detailMaxH
+			+ (octavenoise(3, 0.45, 2.05, p * 16.0) - 0.5) * 0.05 * detailMaxH;
+		h += regolith;
+
+		const double rimRough = octavenoise(3, 0.50, 2.1, p * 48.0) - 0.5;
+		const double iceRelax = 1.0 - 0.20 * geo.GetIcyness();
+		static constexpr double kAstFreq[4] = { 3.5, 8.0, 18.0, 42.0 };
+		static constexpr double kAstDepth[4] = { 0.13, 0.068, 0.034, 0.017 };
+		static constexpr double kAstDens[4] = { 0.65, 0.72, 0.78, 0.80 };
+		for (int i = 0; i < 4; ++i) {
+			const vector3d offP(p.x + 0.17 * i, p.y - 0.23 * i, p.z + 0.31 * i);
+			const double d = CapCraterDepth(kAstDepth[i] * maxHeight * iceRelax, kAstFreq[i]);
+			h += cellular_crater_layer_ex(offP, kAstFreq[i], kAstDens[i],
+				d, 0.26, (i == 0) ? 0.12 : 0.0,
+				(seed ^ 0xA57Eu) + uint32_t(i) * 997u, rimRough, 0.10, nullptr);
+		}
+		h = smooth_basin_floor(h, 0.006 * maxHeight, 0.016 * maxHeight);
+		return Clamp(h, 0.0, maxHeight);
+	}
 
 	const double baseH = ms.heightFrac;
 	const bool hasSea = geo.HasLiquidSea();
@@ -88,16 +108,17 @@ double EvaluateGeologicalSignedHeight(const PlanetaryGeology &geo, const vector3
 		const double atmosP = geo.GetAtmosPressure();
 		const int tempK = geo.GetAvgTempK();
 		const double volc = geo.GetVolcanicity();
-		const bool isAirless = (atmosP < 0.03 && !hasSea);
-		const bool isHotDense = (!hasSea && (atmosP >= 1.2 || tempK > 420 || volc > 0.60));
+		const bool isAirless = geo.IsAirless();
+		const bool isHotDense = (!hasSea && (geo.HasLava() || atmosP >= 1.2 || tempK > 420 || volc > 0.60));
 		const double rimRough = octavenoise(3, 0.50, 2.1, p * 68.0) - 0.5;
 		const double bomb = geo.GetBombardmentIndex();
 
 		if (isAirless) {
 			// Regime 1: Airless / Lunar / Mercury — pre-mare cratered highlands flooded by flat Mare + crisp post-mare craters
-			const double breccia = (octavenoise(5, 0.50, 2.05, p * 14.0) - 0.5) * 0.060
-				+ (ridged_octavenoise(4, 0.50, 2.08, p * 26.0) - 0.35) * 0.042;
-			double hHigh = baseH + breccia * maxHeight * (1.0 - 0.85 * ms.mareMask);
+			const double iceRelax = 1.0 - 0.25 * geo.GetIcyness();
+			const double breccia = ((octavenoise(5, 0.50, 2.05, p * 14.0) - 0.5) * 0.060
+				+ (ridged_octavenoise(4, 0.50, 2.08, p * 26.0) - 0.35) * 0.042) * (1.0 - 0.50 * geo.GetIcyness());
+			double hHigh = baseH + breccia * detailMaxH * (1.0 - 0.85 * ms.mareMask);
 
 			static constexpr double kPreFreq[3] = { 5.5, 12.0, 26.0 };
 			static constexpr double kPreDepth[3] = { 0.14, 0.072, 0.038 };
@@ -106,28 +127,35 @@ double EvaluateGeologicalSignedHeight(const PlanetaryGeology &geo, const vector3
 				const vector3d offP(p.x + 0.17 * i, p.y - 0.23 * i, p.z + 0.31 * i);
 				double atten = 1.0;
 				const double cr = cellular_crater_layer_ex(offP, kPreFreq[i], kPreDens[i],
-					kPreDepth[i] * maxHeight * bomb, 0.28, (i == 0) ? 0.24 : 0.0,
+					CapCraterDepth(kPreDepth[i] * maxHeight * bomb * iceRelax, kPreFreq[i]),
+					0.28, (i == 0) ? 0.24 : 0.0,
 					(seed ^ 0xD4AFu) + uint32_t(i) * 997u, rimRough, 0.25, &atten);
 				hHigh = hHigh * (0.45 + 0.55 * atten) + cr;
 			}
 
-			// Hard-capped smooth basaltic Mare flooding
-			const double mareLvl = (0.10 + 0.26 * 0.62) * maxHeight;
-			const double wrinkle = (ridged_octavenoise(3, 0.50, 2.05, p * 18.0) - 0.35) * 0.012 * maxHeight;
-			const double smoothK = (0.022 + 0.018 * geo.GetIcyness()) * maxHeight;
-			h = smooth_basin_floor(hHigh, mareLvl + wrinkle, smoothK);
-			const double mareFlood = QuinticSmooth(mareLvl + 0.055 * maxHeight, mareLvl - 0.01 * maxHeight, hHigh);
+			double postGate = 1.0;
+			if (geo.HasBasalticMaria()) {
+				// Hard-capped smooth basaltic Mare flooding
+				const double mareLvl = (0.10 + 0.26 * 0.62) * maxHeight;
+				const double wrinkle = (ridged_octavenoise(3, 0.50, 2.05, p * 18.0) - 0.35) * 0.012 * detailMaxH;
+				const double smoothK = (0.022 + 0.018 * geo.GetIcyness()) * maxHeight;
+				h = smooth_basin_floor(hHigh, mareLvl + wrinkle, smoothK);
+				const double mareFlood = QuinticSmooth(mareLvl + 0.055 * maxHeight, mareLvl - 0.01 * maxHeight, hHigh);
+				postGate = 1.0 - 0.76 * mareFlood;
+			} else {
+				h = hHigh;
+			}
 
 			// Post-mare young sharp craters (sparse on Mare, dense on Highlands)
 			static constexpr double kPostFreq[4] = { 22.0, 48.0, 105.0, 230.0 };
 			static constexpr double kPostDepth[4] = { 0.058, 0.030, 0.015, 0.0075 };
 			static constexpr double kPostDens[4] = { 0.42, 0.58, 0.72, 0.80 };
-			const double postGate = 1.0 - 0.76 * mareFlood;
 			for (int i = 0; i < 4; ++i) {
 				const vector3d offP(p.x - 0.13 * i, p.y + 0.29 * i, p.z - 0.19 * i);
 				double atten = 1.0;
 				const double cr = cellular_crater_layer_ex(offP, kPostFreq[i], kPostDens[i] * postGate,
-					kPostDepth[i] * maxHeight * bomb, 0.30, (i == 0) ? 0.22 : 0.0,
+					CapCraterDepth(kPostDepth[i] * maxHeight * bomb * iceRelax, kPostFreq[i]),
+					0.30, (i == 0) ? 0.22 : 0.0,
 					(seed ^ 0x51A9u) + uint32_t(i) * 997u, rimRough, 0.0, &atten);
 				h = h * (0.65 + 0.35 * atten) + cr;
 			}
@@ -138,7 +166,7 @@ double EvaluateGeologicalSignedHeight(const PlanetaryGeology &geo, const vector3
 			if (!hasSea && !isHotDense) {
 				// Regime 2: Mars-like thin atmosphere — flat northern lowlands, rugged southern highlands, 5 crater layers
 				const double alpine = EvalErosionFbm(p, 11.0, 8, erosionDamp);
-				const double amp = (0.035 + 0.28 * ms.highlandMask + 0.42 * std::abs(ms.uplift)) * maxHeight;
+				const double amp = (0.035 + 0.28 * ms.highlandMask + 0.42 * std::abs(ms.uplift)) * detailMaxH;
 				detail += (alpine - 0.32) * amp;
 
 				static constexpr double kMarsFreq[5] = { 8.0, 18.0, 40.0, 88.0, 195.0 };
@@ -148,14 +176,14 @@ double EvaluateGeologicalSignedHeight(const PlanetaryGeology &geo, const vector3
 				for (int i = 0; i < 5; ++i) {
 					const vector3d offP(p.x + 0.21 * i, p.y + 0.11 * i, p.z - 0.17 * i);
 					detail += cellular_crater_layer_ex(offP, kMarsFreq[i], kMarsDens[i] * densMod,
-						kMarsDepth[i] * maxHeight * bomb, 0.26, (i <= 1) ? 0.18 : 0.0,
+						CapCraterDepth(kMarsDepth[i] * maxHeight * bomb, kMarsFreq[i]), 0.26, (i <= 1) ? 0.18 : 0.0,
 						(seed ^ 0x9E37u) + uint32_t(i) * 997u, rimRough, 0.0, nullptr);
 				}
 			} else if (isHotDense) {
 				// Regime 3: Hot dense / Venusian / Volcanic — 80% smooth basaltic plains + discrete fractured tessera ridges
-				const double plainMicro = (octavenoise(4, 0.48, 2.05, p * 10.0) - 0.5) * 0.035 * maxHeight;
+				const double plainMicro = (octavenoise(4, 0.48, 2.05, p * 10.0) - 0.5) * 0.035 * detailMaxH;
 				const double tess = EvalErosionFbm(p, 9.5, 8, 0.25);
-				const double tessAmp = (0.04 + 0.55 * ms.highlandMask + 0.40 * std::abs(ms.uplift)) * maxHeight;
+				const double tessAmp = (0.04 + 0.55 * ms.highlandMask + 0.40 * std::abs(ms.uplift)) * detailMaxH;
 				detail += plainMicro + (tess - 0.32) * tessAmp;
 
 				static constexpr double kVenFreq[3] = { 4.2, 9.0, 19.0 };
@@ -163,19 +191,19 @@ double EvaluateGeologicalSignedHeight(const PlanetaryGeology &geo, const vector3
 				for (int i = 0; i < 3; ++i) {
 					const vector3d offP(p.x + 0.19 * i, p.y - 0.15 * i, p.z + 0.23 * i);
 					detail += cellular_crater_layer_ex(offP, kVenFreq[i], 0.42,
-						kVenDepth[i] * maxHeight * bomb, 0.24, (i == 0) ? 0.14 : 0.0,
+						CapCraterDepth(kVenDepth[i] * maxHeight * bomb, kVenFreq[i]), 0.24, (i == 0) ? 0.14 : 0.0,
 						(seed ^ 0x7F4Au) + uint32_t(i) * 997u, rimRough, 0.15, nullptr);
 				}
 			} else {
 				// Regime 4: Ocean / Biosphere — flat alluvial plains + narrow sharp orogenic mountain chains
 				const double alpine = EvalErosionFbm(p, 10.5, 9, erosionDamp);
-				const double amp = (0.025 + 0.62 * std::abs(ms.uplift)) * maxHeight;
+				const double amp = (0.025 + 0.62 * std::abs(ms.uplift)) * detailMaxH;
 				detail += (alpine - 0.32) * amp;
 
 				const double microAmp = bomb * (1.0 - 0.75 * Clamp(ms.riverFlow + ms.talus, 0.0, 1.0));
 				if (microAmp > 0.08) {
 					detail += cellular_crater_layer_ex(p, 16.0, 0.42 * microAmp,
-						0.032 * microAmp * maxHeight, 0.22, 0.10,
+						CapCraterDepth(0.032 * microAmp * maxHeight, 16.0), 0.22, 0.10,
 						seed ^ 0x31C2u, rimRough, 0.20, nullptr);
 				}
 			}
@@ -184,7 +212,7 @@ double EvaluateGeologicalSignedHeight(const PlanetaryGeology &geo, const vector3
 			if (ms.riverFlow > 0.05) {
 				const double wallN = octavenoise(5, 0.52, 2.1, p * 65.0);
 				const double bench = smooth_terrace(wallN, 0.16, 0.65) - wallN;
-				detail += bench * ms.riverFlow * maxHeight * 0.085;
+				detail += bench * ms.riverFlow * detailMaxH * 0.085;
 			}
 			if (ms.hogback > 0.05) {
 				vector3d east, north;
@@ -193,13 +221,13 @@ double EvaluateGeologicalSignedHeight(const PlanetaryGeology &geo, const vector3
 				const double dipFreq = std::max(60.0, geo.GetPlanetRadius() / 750.0);
 				const double phase = p.Dot(dipDir) * dipFreq + octavenoise(3, 0.5, 2.0, p * 22.0) * 0.45;
 				const double cuesta = EvalCuestaWave(phase);
-				detail += (cuesta - 0.35) * ms.hogback * maxHeight * 0.075;
+				detail += (cuesta - 0.35) * ms.hogback * detailMaxH * 0.075;
 			}
 
 			// Discrete sphere-projected volcanic cinder cones (replaces macaroni noise)
 			const double volcWeight = Clamp(volc * 0.30 + ms.volcanicAlt * 0.85, 0.0, 1.0);
 			if (volcWeight > 0.25) {
-				detail += cellular_cinder_cones(p, 48.0, 0.35 * volcWeight, 0.045 * volcWeight * maxHeight, seed ^ 0xC1D3u);
+				detail += cellular_cinder_cones(p, 48.0, 0.35 * volcWeight, 0.045 * volcWeight * detailMaxH, seed ^ 0xC1D3u);
 			}
 
 			h += detail * landGate;
@@ -282,7 +310,8 @@ vector3d TerrainColorFractal<TerrainColorGeological>::GetColor(const vector3d &p
 	const double polarFactor = icy * 0.48 + std::fabs(p.y * p.y * p.y * 0.40);
 	const double alpineFactor = n * (0.45 + 0.55 * icy) + polarFactor;
 	const double coldBias = Clamp((265.0 - double(tempK)) / 90.0, 0.0, 1.0);
-	const double iceMask = QuinticSmooth(0.56, 0.84, alpineFactor + coldBias * 0.25 + (regional - 0.5) * 0.08);
+	const double icePresent = QuinticSmooth(0.02, 0.12, icy);
+	const double iceMask = icePresent * QuinticSmooth(0.56, 0.84, alpineFactor + coldBias * 0.25 + (regional - 0.5) * 0.08);
 
 	// 1. Liquid Sea / Polar Pack Ice Contract (rawCol.x < 0.15 for liquid, > 0.75 for sea ice)
 	if ((m_surfaceEffects & Terrain::EFFECT_WATER) && height <= 0.0) {
@@ -313,7 +342,7 @@ vector3d TerrainColorFractal<TerrainColorGeological>::GetColor(const vector3d &p
 	vector3d rockBase(0.35, 0.32, 0.28);
 	vector3d cliffCol(0.28, 0.26, 0.25);
 
-	if (isLavaWorld || volc > 0.52 || (!hasSea && (atmosP >= 1.2 || tempK > 420))) {
+	if (!geo.IsAsteroid() && (isLavaWorld || volc > 0.52 || (!hasSea && (atmosP >= 1.2 || tempK > 420)))) {
 		// Venusian / Hot Dense / Volcanic: Magellan charcoal-basalt plains vs oxidized bronze/sienna tessera plateaus
 		const vector3d basaltPlain = interpolate_color(detail, vector3d(0.16, 0.14, 0.13), vector3d(0.24, 0.19, 0.16)) + warmth * 0.5;
 		const vector3d tessPlateau = interpolate_color(regional, vector3d(0.38, 0.26, 0.18), vector3d(0.48, 0.33, 0.22)) + warmth;
@@ -327,22 +356,44 @@ vector3d TerrainColorFractal<TerrainColorGeological>::GetColor(const vector3d &p
 			rockBase = interpolate_color(sulfurW * 0.72, rockBase, sulfur);
 		}
 	} else if (icy >= 0.45 && tempK < 245) {
-		// Cryo-Ice world (Europa / Enceladus): bright ice plains, pale-blue resurfaced basins, craggy multi-fractal tholin lineae
-		const vector3d icePlain = interpolate_color(regional, vector3d(0.76, 0.82, 0.88), vector3d(0.91, 0.94, 0.97));
-		const vector3d iceBasin = interpolate_color(detail, vector3d(0.56, 0.68, 0.78), vector3d(0.72, 0.80, 0.88));
-		rockBase = interpolate_color(QuinticSmooth(0.10, 0.45, n), iceBasin, icePlain);
-		const double linN = ridged_octavenoise(6, 0.50, 2.05, p * 5.5);
-		const double lineae = QuinticSmooth(0.72, 0.94, linN);
-		const vector3d tholin = interpolate_color(detail, vector3d(0.46, 0.28, 0.18), vector3d(0.62, 0.42, 0.28));
-		rockBase = interpolate_color(lineae * 0.72, rockBase, tholin);
-		cliffCol = vector3d(0.62, 0.70, 0.78);
-	} else if (atmosP < 0.03 && !hasSea) {
-		// Airless rocky / cratered world (Moon / Mercury): dark basaltic Maria vs lighter anorthositic highlands
-		const vector3d mareCol = interpolate_color(detail, vector3d(0.17, 0.17, 0.18), vector3d(0.23, 0.22, 0.22)) + warmth * 0.25;
-		const vector3d highlandCol = interpolate_color(regional, vector3d(0.38, 0.37, 0.36), vector3d(0.48, 0.47, 0.45)) + warmth * 0.4;
-		const double highlandMix = Clamp(1.0 - ms.mareMask * 0.85 - (1.0 - QuinticSmooth(0.18, 0.45, n)) * 0.15, 0.0, 1.0);
-		rockBase = interpolate_color(highlandMix, mareCol, highlandCol);
-		cliffCol = interpolate_color(detail, vector3d(0.24, 0.24, 0.25), vector3d(0.30, 0.30, 0.31));
+		if (geo.GetSealevel() > 0.15 || volc > 0.15) {
+			// Cryo-Ice world (Europa / Enceladus): bright ice plains, pale-blue resurfaced basins, craggy multi-fractal tholin lineae
+			const vector3d icePlain = interpolate_color(regional, vector3d(0.76, 0.82, 0.88), vector3d(0.91, 0.94, 0.97));
+			const vector3d iceBasin = interpolate_color(detail, vector3d(0.56, 0.68, 0.78), vector3d(0.72, 0.80, 0.88));
+			rockBase = interpolate_color(QuinticSmooth(0.10, 0.45, n), iceBasin, icePlain);
+			const double linN = ridged_octavenoise(6, 0.50, 2.05, p * 5.5);
+			const double lineae = QuinticSmooth(0.72, 0.94, linN);
+			const vector3d tholin = interpolate_color(detail, vector3d(0.46, 0.28, 0.18), vector3d(0.62, 0.42, 0.28));
+			rockBase = interpolate_color(lineae * 0.72, rockBase, tholin);
+			cliffCol = vector3d(0.62, 0.70, 0.78);
+		} else {
+			// Ancient cratered icy moon (Rhea / Tethys / Dione / Ariel / Titania / Oberon):
+			// Neutral silver-grey / frosty white cratered water ice with bright wisps
+			const vector3d iceLow = interpolate_color(detail, vector3d(0.58, 0.59, 0.61), vector3d(0.68, 0.69, 0.71));
+			const vector3d iceHigh = interpolate_color(regional, vector3d(0.76, 0.77, 0.79), vector3d(0.88, 0.89, 0.91));
+			rockBase = interpolate_color(QuinticSmooth(0.15, 0.70, n), iceLow, iceHigh);
+			const double wispN = ridged_octavenoise(5, 0.50, 2.05, p * 4.5);
+			const double wisps = QuinticSmooth(0.76, 0.95, wispN);
+			const vector3d frost = interpolate_color(detail, vector3d(0.90, 0.91, 0.93), vector3d(0.94, 0.95, 0.96));
+			rockBase = interpolate_color(wisps * 0.45, rockBase, frost);
+			cliffCol = vector3d(0.72, 0.74, 0.77);
+		}
+	} else if (geo.IsAirless() || geo.IsAsteroid()) {
+		if (geo.HasBasalticMaria()) {
+			// Airless rocky / cratered world (Moon / Mercury): dark basaltic Maria vs lighter anorthositic highlands
+			const vector3d mareCol = interpolate_color(detail, vector3d(0.17, 0.17, 0.18), vector3d(0.23, 0.22, 0.22)) + warmth * 0.25;
+			const vector3d highlandCol = interpolate_color(regional, vector3d(0.38, 0.37, 0.36), vector3d(0.48, 0.47, 0.45)) + warmth * 0.4;
+			const double highlandMix = Clamp(1.0 - ms.mareMask * 0.85 - (1.0 - QuinticSmooth(0.18, 0.45, n)) * 0.15, 0.0, 1.0);
+			rockBase = interpolate_color(highlandMix, mareCol, highlandCol);
+			cliffCol = interpolate_color(detail, vector3d(0.24, 0.24, 0.25), vector3d(0.30, 0.30, 0.31));
+		} else {
+			// Small rocky moon / asteroid (Phoebe / Phobos / Nereid): dusty charcoal-brown regolith & brighter crater ejecta
+			const vector3d darkReg = interpolate_color(detail, vector3d(0.19, 0.18, 0.17), vector3d(0.24, 0.23, 0.22)) + warmth * 0.25;
+			const vector3d lightReg = interpolate_color(regional, vector3d(0.34, 0.33, 0.31), vector3d(0.44, 0.42, 0.40)) + warmth * 0.35;
+			const double highlandMix = QuinticSmooth(0.15, 0.75, n);
+			rockBase = interpolate_color(highlandMix, darkReg, lightReg);
+			cliffCol = interpolate_color(detail, vector3d(0.23, 0.22, 0.21), vector3d(0.29, 0.28, 0.27));
+		}
 	} else if (hasSea && life > 0.15 && tempK > 235 && tempK < 345 && atmosP > 0.05) {
 		// Living biosphere ocean world: cohesive Earth-like satellite palette
 		const double desertBelt = std::exp(-std::pow((latAbs - 0.40) / 0.22, 2.0));

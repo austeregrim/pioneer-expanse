@@ -784,62 +784,99 @@ void SystemBody::CalcAtmosphereParams(AtmosphereParameters &params) const
 
 	Output("%s: generating density model\n", GetName());
 
-	// pre-calculate density LUT based on current height and angle to horizon
-	for (int i = 0; i <= DENSITY_STEPS; ++i) {
-		double startHeight = i * atmosHeight / DENSITY_STEPS;
+	// Precompute 1D Rayleigh/Mie density profiles over [0, atmosHeight] so the
+	// 2D optical-depth raymarch does zero pow()/exp() calls in its inner loop.
+	constexpr int kLutSteps = 1024;
+	double lutR[kLutSteps + 1];
+	double lutM[kLutSteps + 1];
+	for (int s = 0; s <= kLutSteps; ++s) {
+		const double h = (double(s) / double(kLutSteps)) * double(atmosHeight);
+		double dR = GetAtmDensity(h, GetAtmPressure(h));
+		if (!std::isfinite(dR) || dR < 0.0)
+			dR = 0.0;
+		double dM = GetAtmDensity(6.66 * h, GetAtmPressure(6.66 * h));
+		if (!std::isfinite(dM) || dM < 0.0)
+			dM = 0.0;
+		lutR[s] = dR;
+		lutM[s] = dM;
+	}
 
-		for (int j = 0; j <= DENSITY_STEPS; ++j) {
-			int index = i * (DENSITY_STEPS + 1) + j;
+	const double invAtmosHeight = (atmosHeight > 1e-6f) ? (1.0 / double(atmosHeight)) : 0.0;
+	auto sampleLut = [&](const double *lut, double h) -> double {
+		const double t = Clamp(h * invAtmosHeight, 0.0, 1.0) * double(kLutSteps);
+		const int idx = int(t);
+		const int idx1 = std::min(idx + 1, kLutSteps);
+		const double f = t - double(idx);
+		return lut[idx] + (lut[idx1] - lut[idx]) * f;
+	};
 
-			// Parameterize the X coordinate as the linear angle between
-			// vertical and horizon.
-			//
-			// The X coordinate could be raw cos(theta), but that puts most of
-			// the precision near the zenith rather evenly distributed.
-			float cos_theta = cos(M_PI * float(j) / DENSITY_STEPS);
-			// dot(a, b) = a1*b1 + a2*b2 = b2
-			vector2d direction = vector2d(sqrt(1 - cos_theta * cos_theta), cos_theta);
+	// Sample the smooth 2D optical-depth integral on an exact divisor grid and
+	// bilinearly upsample to (DENSITY_STEPS + 1)^2 (GPU samples with LINEAR_CLAMP).
+	constexpr int kCoarseStep = 3;
+	static_assert(DENSITY_STEPS % kCoarseStep == 0, "DENSITY_STEPS must be divisible by kCoarseStep");
+	constexpr int kCoarseN = DENSITY_STEPS / kCoarseStep;
+	constexpr int kCoarseDim = kCoarseN + 1;
+	std::vector<double> coarseR(size_t(kCoarseDim * kCoarseDim), 0.0);
+	std::vector<double> coarseM(size_t(kCoarseDim * kCoarseDim), 0.0);
 
-			vector2d a = vector2d(0.0, 1.0); // vertical
-			vector2d tCurrent = vector2d(0.0, startHeight + radiusPlanet_in_m);
+	const double planetRadD = double(radiusPlanet_in_m);
+	const double atmosTopD = planetRadD * double(params.atmosRadius);
+
+	for (int ci = 0; ci <= kCoarseN; ++ci) {
+		const int i = ci * kCoarseStep;
+		const double startHeight = double(i) * double(atmosHeight) / double(DENSITY_STEPS);
+
+		for (int cj = 0; cj <= kCoarseN; ++cj) {
+			const int j = cj * kCoarseStep;
+			const float cos_theta = cos(M_PI * float(j) / DENSITY_STEPS);
+			const vector2d direction = vector2d(sqrt(std::max(0.0, 1.0 - double(cos_theta) * double(cos_theta))), cos_theta);
+			vector2d tCurrent = vector2d(0.0, startHeight + planetRadD);
 
 			double atm1 = 0.0, atm2 = 0.0;
-			bool atmIntersection = rayCircleIntersection(&atm1, &atm2, tCurrent, radiusPlanet_in_m * params.atmosRadius, direction);
-
-			if (!atmIntersection)
+			const bool atmIntersection = rayCircleIntersection(&atm1, &atm2, tCurrent, atmosTopD, direction);
+			if (!atmIntersection || atm2 <= 0.0)
 				continue;
 
-			double startRay = 0.0, finishRay = atm2;
-
-			int numSamples = 50;
-			double segment = (finishRay - startRay) / numSamples;
+			constexpr int numSamples = 24;
+			const double segment = atm2 / double(numSamples);
 			double rDensity = 0.0, mDensity = 0.0;
 			for (int k = 0; k < numSamples; ++k) {
-				vector2d samplePosition = tCurrent + (segment * 0.5) * direction;
-				double sampleHeight = std::max(samplePosition.Length() - radiusPlanet_in_m, 1.0);
-
-				double sampleDensityR = GetAtmDensity(sampleHeight, GetAtmPressure(sampleHeight));
-				double sampleDensityM = GetAtmDensity(6.66 * sampleHeight, GetAtmPressure(6.66 * sampleHeight));
-				if (std::isnan(sampleDensityM))
-					sampleDensityM = 0.0;
-
-				rDensity += segment * sampleDensityR;
-				mDensity += segment * sampleDensityM;
-
+				const vector2d samplePosition = tCurrent + (segment * 0.5) * direction;
+				const double sampleHeight = std::max(samplePosition.Length() - planetRadD, 1.0);
+				rDensity += segment * sampleLut(lutR, sampleHeight);
+				mDensity += segment * sampleLut(lutM, sampleHeight);
 				tCurrent += direction * segment;
 			}
 
-			double rLogDensity, mLogDensity;
+			const int cIdx = ci * kCoarseDim + cj;
+			coarseR[cIdx] = rDensity > 0.0 ? log(rDensity) : 0.0;
+			coarseM[cIdx] = mDensity > 0.0 ? log(mDensity) : 0.0;
+		}
+	}
 
-			rLogDensity = rDensity > 0.0 ? log(rDensity) : 0;
-			mLogDensity = mDensity > 0.0 ? log(mDensity) : 0;
+	for (int i = 0; i <= DENSITY_STEPS; ++i) {
+		const int ci0 = i / kCoarseStep;
+		const int ci1 = std::min(ci0 + 1, kCoarseN);
+		const double fi = double(i - ci0 * kCoarseStep) / double(kCoarseStep);
 
-			if (GetName() == "Mars") {
-				//Output("%s: calculated density for ray (height = %lf, pitch = %lf): log(r) = %lf, log(m) = %lf\n\n", GetName().c_str(), startHeight, pitch, rLogDensity, mLogDensity);
-			}
+		for (int j = 0; j <= DENSITY_STEPS; ++j) {
+			const int cj0 = j / kCoarseStep;
+			const int cj1 = std::min(cj0 + 1, kCoarseN);
+			const double fj = double(j - cj0 * kCoarseStep) / double(kCoarseStep);
 
-			params.logDensityMapR[index] = rLogDensity;
-			params.logDensityMapM[index] = mLogDensity;
+			const int idx00 = ci0 * kCoarseDim + cj0;
+			const int idx01 = ci0 * kCoarseDim + cj1;
+			const int idx10 = ci1 * kCoarseDim + cj0;
+			const int idx11 = ci1 * kCoarseDim + cj1;
+
+			const double r0 = coarseR[idx00] + (coarseR[idx01] - coarseR[idx00]) * fj;
+			const double r1 = coarseR[idx10] + (coarseR[idx11] - coarseR[idx10]) * fj;
+			const double m0 = coarseM[idx00] + (coarseM[idx01] - coarseM[idx00]) * fj;
+			const double m1 = coarseM[idx10] + (coarseM[idx11] - coarseM[idx10]) * fj;
+
+			const int index = i * (DENSITY_STEPS + 1) + j;
+			params.logDensityMapR[index] = float(r0 + (r1 - r0) * fi);
+			params.logDensityMapM[index] = float(m0 + (m1 - m0) * fi);
 		}
 	}
 }

@@ -5,12 +5,18 @@
 #include "Json.h"
 #include "PlanetSurfaceView.h"
 #include "Random.h"
+#include "galaxy/AtmosphereParameters.h"
+#include "galaxy/CustomSystem.h"
 #include "galaxy/Galaxy.h"
 #include "galaxy/GalaxyGenerator.h"
 #include "galaxy/StarSystem.h"
+#include "galaxy/StarSystemGenerator.h"
 #include "galaxy/SystemBody.h"
 #include "gameconsts.h"
 #include "ship/SupercruiseController.h"
+
+#include <chrono>
+#include <cmath>
 
 namespace {
 
@@ -232,5 +238,86 @@ TEST_CASE("PlanetSurfaceViewMath")
 
 		CHECK(PlanetSurfaceView::ClassifySurfaceBiome(planet, 0.0, 0.0, 5.0) == "Cryo-Ice Plains");
 		CHECK(PlanetSurfaceView::ClassifySurfaceBiome(planet, 0.0, 100.0, 40.0) == "Steep Escarpment");
+	}
+
+	SUBCASE("ComputeSafeMinDistRadii prevents clipping into elevated terrain")
+	{
+		// 545.58 km moon with 24.01 km elevation (surfR/R = 1.044)
+		const double moonMin = PlanetSurfaceView::ComputeSafeMinDistRadii(545580.0, 545580.0 + 24010.0, false);
+		CHECK(moonMin > (545580.0 + 24010.0) / 545580.0);
+		CHECK(moonMin < 1.06);
+
+		// Phoebe (108.4 km) with 16 km elevation (surfR/R = 1.148)
+		const double phoebeMin = PlanetSurfaceView::ComputeSafeMinDistRadii(108400.0, 108400.0 + 16000.0, false);
+		CHECK(phoebeMin > 1.15);
+
+		// Earth (6378 km) at sea level allows close orbital inspection
+		const double earthMin = PlanetSurfaceView::ComputeSafeMinDistRadii(6378135.0, 6378135.0, false);
+		CHECK(earthMin >= 1.003);
+		CHECK(earthMin <= 1.01);
+
+		// Gas Giant fixed clearance
+		CHECK(PlanetSurfaceView::ComputeSafeMinDistRadii(70000000.0, 70000000.0, true) == doctest::Approx(1.15));
+	}
+
+	SUBCASE("CalcAtmosphereParams builds finite LUTs quickly")
+	{
+		RefCountedPtr<TestGalaxy> galaxy(new TestGalaxy());
+		Random rng(13);
+		RefCountedPtr<StarSystem::GeneratorAPI> sys(new StarSystem::GeneratorAPI(SystemPath(0, 0, 0, 0), galaxy, nullptr, rng));
+
+		CustomSystem csys;
+		csys.name = "Test Sol";
+		csys.seed = 13;
+		csys.numStars = 1;
+		csys.primaryType[0] = SystemBody::TYPE_STAR_G;
+
+		CustomSystemBody *cstar = new CustomSystemBody();
+		cstar->bodyData.m_name = "Test Star";
+		cstar->bodyData.m_type = SystemBody::TYPE_STAR_G;
+		cstar->bodyData.m_mass = fixed(1, 1);
+		cstar->bodyData.m_radius = fixed(1, 1);
+		cstar->bodyData.m_averageTemp = 5778;
+
+		CustomSystemBody *cearth = new CustomSystemBody();
+		cearth->bodyData.m_name = "Test Earth";
+		cearth->bodyData.m_type = SystemBody::TYPE_PLANET_TERRESTRIAL;
+		cearth->bodyData.m_mass = fixed(1, 1);
+		cearth->bodyData.m_radius = fixed(1, 1);
+		cearth->bodyData.m_semiMajorAxis = fixed(1, 1);
+		cearth->bodyData.m_averageTemp = 288;
+		cearth->bodyData.m_volatileGas = fixed(1, 1);
+		cearth->bodyData.m_atmosOxidizing = fixed(95, 100);
+		cearth->bodyData.m_seed = 42;
+		cstar->children.push_back(cearth);
+		csys.sBody = cstar;
+		csys.bodies.push_back(cstar);
+		csys.bodies.push_back(cearth);
+
+		StarSystemCustomGenerator customGen;
+		REQUIRE(customGen.ApplyToSystem(rng, sys, &csys));
+		REQUIRE(sys->GetRootBody());
+		REQUIRE(sys->GetRootBody()->GetNumChildren() == 1);
+		SystemBody *earth = sys->GetRootBody()->GetChildren()[0];
+		REQUIRE(earth != nullptr);
+
+		AtmosphereParameters ap;
+		const auto t0 = std::chrono::steady_clock::now();
+		earth->CalcAtmosphereParams(ap);
+		const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+			std::chrono::steady_clock::now() - t0).count();
+
+		CHECK(ap.atmosDensity > 0.0f);
+		CHECK(ap.atmosRadius > 1.0f);
+		CHECK(ap.logDensityMap[0].x > ap.logDensityMap[DENSITY_STEPS].x);
+		for (int i = 0; i <= DENSITY_STEPS; ++i) {
+			CHECK(std::isfinite(ap.logDensityMap[i].x));
+			CHECK(std::isfinite(ap.logDensityMap[i].y));
+		}
+		for (int i = 0; i < (DENSITY_STEPS + 1) * (DENSITY_STEPS + 1); ++i) {
+			CHECK(std::isfinite(ap.logDensityMapR[i]));
+			CHECK(std::isfinite(ap.logDensityMapM[i]));
+		}
+		CHECK(elapsedMs < 50);
 	}
 }

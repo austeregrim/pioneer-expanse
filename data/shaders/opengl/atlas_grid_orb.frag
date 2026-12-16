@@ -5,7 +5,7 @@
 #include "lib.glsl"
 
 uniform vec4 orbColor;
-uniform vec4 orbParams; // x = time, y = unused, z = unused, w = unused
+uniform vec4 orbParams; // x = time, y/z/w = unused
 in vec2 texCoord0;
 
 out vec4 frag_color;

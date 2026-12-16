@@ -1945,7 +1945,7 @@
 			"seed": 1431129037,
 			"semiMajorAxis": "f0/8589934",
 			"type": "PLANET_TERRESTRIAL",
-			"volatileIces": "f0/0",
+			"volatileIces": "f0/3865470566",
 			"volatileLiquid": "f0/0",
 			"volcanicity": "f0/0"
 		},
@@ -1981,7 +1981,7 @@
 			"seed": 3732948941,
 			"semiMajorAxis": "f0/10823317",
 			"type": "PLANET_TERRESTRIAL",
-			"volatileIces": "f0/0",
+			"volatileIces": "f0/3221225472",
 			"volatileLiquid": "f0/0",
 			"volcanicity": "f0/0"
 		},
@@ -1990,12 +1990,12 @@
 			"argOfPeriapsis": "f5/3815187252",
 			"aspectRatio": "f1/0",
 			"atmosColor": [
-				255,
-				255,
-				255,
-				255
+				0,
+				0,
+				0,
+				0
 			],
-			"atmosDensity": "f0/431429464",
+			"atmosDensity": "f0/0",
 			"atmosOxidizing": "f0/0",
 			"averageTemp": 81,
 			"axialTilt": "f0/0",
@@ -2004,7 +2004,7 @@
 			"humanActivity": "f0/0",
 			"inclination": "f0/25861655",
 			"life": "f0/0",
-			"mass": "f0/17437",
+			"mass": "f0/1657857",
 			"metallicity": "f0/0",
 			"name": "Rhea",
 			"orbitalOffset": "f0/1248944029",
@@ -2017,7 +2017,7 @@
 			"seed": 2273638334,
 			"semiMajorAxis": "f0/15118284",
 			"type": "PLANET_TERRESTRIAL",
-			"volatileIces": "f0/0",
+			"volatileIces": "f0/3650722201",
 			"volatileLiquid": "f0/0",
 			"volcanicity": "f0/0"
 		},
@@ -2202,7 +2202,7 @@
 			"seed": 3650944653,
 			"semiMajorAxis": "f0/102220221",
 			"type": "PLANET_TERRESTRIAL",
-			"volatileIces": "f0/0",
+			"volatileIces": "f0/2147483648",
 			"volatileLiquid": "f0/0",
 			"volcanicity": "f0/0"
 		},
@@ -2324,7 +2324,7 @@
 			"seed": 1238441829,
 			"semiMajorAxis": "f0/5484673",
 			"type": "PLANET_TERRESTRIAL",
-			"volatileIces": "f0/0",
+			"volatileIces": "f0/3006477107",
 			"volatileLiquid": "f0/0",
 			"volcanicity": "f0/0"
 		},
@@ -2360,7 +2360,7 @@
 			"seed": 320162060,
 			"semiMajorAxis": "f0/7645041",
 			"type": "PLANET_TERRESTRIAL",
-			"volatileIces": "f0/0",
+			"volatileIces": "f0/1503238553",
 			"volatileLiquid": "f0/0",
 			"volcanicity": "f0/0"
 		},
@@ -2369,12 +2369,12 @@
 			"argOfPeriapsis": "f3/3222080717",
 			"aspectRatio": "f1/0",
 			"atmosColor": [
-				255,
-				255,
-				255,
-				255
+				0,
+				0,
+				0,
+				0
 			],
-			"atmosDensity": "f0/431429464",
+			"atmosDensity": "f0/0",
 			"atmosOxidizing": "f0/0",
 			"averageTemp": 70,
 			"axialTilt": "f0/0",
@@ -2396,7 +2396,7 @@
 			"seed": 3375230666,
 			"semiMajorAxis": "f0/12511239",
 			"type": "PLANET_TERRESTRIAL",
-			"volatileIces": "f0/0",
+			"volatileIces": "f0/2576980377",
 			"volatileLiquid": "f0/0",
 			"volcanicity": "f0/0"
 		},
@@ -2432,7 +2432,7 @@
 			"seed": 2123607039,
 			"semiMajorAxis": "f0/16750372",
 			"type": "PLANET_TERRESTRIAL",
-			"volatileIces": "f0/0",
+			"volatileIces": "f0/2362232012",
 			"volatileLiquid": "f0/0",
 			"volcanicity": "f0/0"
 		},
@@ -2628,7 +2628,7 @@
 			"seed": 2821626605,
 			"semiMajorAxis": "f0/158269544",
 			"type": "PLANET_ASTEROID",
-			"volatileIces": "f0/0",
+			"volatileIces": "f0/1288490188",
 			"volatileLiquid": "f0/0",
 			"volcanicity": "f0/0"
 		},

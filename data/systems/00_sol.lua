@@ -523,6 +523,7 @@ local saturn_moons = {
 		:eccentricity(f(0,1))
 		:inclination(math.deg2rad(1.12))
 		:rotation_period(f(1887,1000))
+		:ice_cover(f(90,100))
 		:rings(false),
 	CustomSystemBody:new('Dione', 'PLANET_TERRESTRIAL')
 		:seed(-562018355)
@@ -534,16 +535,17 @@ local saturn_moons = {
 		:eccentricity(f(22,10000))
 		:inclination(math.deg2rad(0.019))
 		:rotation_period(f(2737,1000))
+		:ice_cover(f(75,100))
 		:rings(false),
 	CustomSystemBody:new('Rhea', 'PLANET_TERRESTRIAL')
 		:radius(f(12,100))
-		:mass(f(406,100000000))
+		:mass(f(386,1000000))
 		:semi_major_axis(f(352,100000))
 		:rotation_period(f(452,100))
 		:temp(81)
 		:eccentricity(f(126,100000))
 		:inclination(math.deg2rad(0.345))
-		:atmos_density(f(82,1000))
+		:ice_cover(f(85,100))
 		:rings(false),
 	CustomSystemBody:new('Titan', 'PLANET_TERRESTRIAL')
 		:seed(0)
@@ -579,6 +581,7 @@ local saturn_moons = {
 		:eccentricity(f(29,1000))
 		:inclination(math.deg2rad(15.47))
 		:rotation_period(f(7932,100))
+		:ice_cover(f(50,100))
 		:rings(false),
 	CustomSystemBody:new('Phoebe', 'PLANET_TERRESTRIAL')
 		:seed(1740171277)
@@ -615,6 +618,7 @@ local uranus_moons = {
 		:eccentricity(f(12,10000))
 		:inclination(math.deg2rad(0.26))
 		:rotation_period(f(252,100))
+		:ice_cover(f(70,100))
 		:rings(false),
 	CustomSystemBody:new('Umbriel', 'PLANET_TERRESTRIAL')
 		:radius(f(92,1000))
@@ -624,6 +628,7 @@ local uranus_moons = {
 		:eccentricity(f(39,10000))
 		:inclination(math.deg2rad(0.128))
 		:rotation_period(f(4144,1000))
+		:ice_cover(f(35,100))
 		:rings(false),
 	CustomSystemBody:new('Titania', 'PLANET_TERRESTRIAL')
 		:radius(f(1235,10000))
@@ -633,7 +638,7 @@ local uranus_moons = {
 		:eccentricity(f(11,10000))
 		:inclination(math.deg2rad(0.34))
 		:rotation_period(f(87,10))
-		:atmos_density(f(82,1000))
+		:ice_cover(f(60,100))
 		:rings(false),
 	CustomSystemBody:new('Oberon', 'PLANET_TERRESTRIAL')
 		:radius(f(1194,10000))
@@ -643,6 +648,7 @@ local uranus_moons = {
 		:eccentricity(f(14,10000))
 		:inclination(math.deg2rad(0.058))
 		:rotation_period(f(135,10))
+		:ice_cover(f(55,100))
 		:rings(false),
 }
 
@@ -698,6 +704,7 @@ local neptune_moons = {
 		:eccentricity(f(75,100))
 		:inclination(math.deg2rad(32.55))
 		:rotation_period(f(115,240))
+		:ice_cover(f(30,100))
 		:rings(false),
 }
 

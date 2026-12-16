@@ -101,6 +101,8 @@ public:
 	bool HasLiquidSea() const { return m_hasLiquidSea; }
 	bool HasLava() const { return m_hasLava; }
 	bool HasRings() const { return m_hasRings; }
+	bool IsAirless() const { return m_isAirless; }
+	bool HasBasalticMaria() const { return m_hasBasalticMaria; }
 	double GetBombardmentIndex() const { return m_bombardmentIndex; }
 	double GetFluvialStrength() const { return m_fluvialStrength; }
 
@@ -135,6 +137,8 @@ private:
 	bool m_hasLiquidSea = false;
 	bool m_hasLava = false;
 	bool m_hasRings = false;
+	bool m_isAirless = false;
+	bool m_hasBasalticMaria = false;
 	double m_bombardmentIndex = 0.5;
 	double m_fluvialStrength = 0.0;
 

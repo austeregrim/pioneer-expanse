@@ -234,8 +234,27 @@ Terrain::Terrain(const SystemBody *body) :
 		m_maxHeightInMeters = std::max(100.0, 1.05 * 65535.0 * m_heightScaling);
 	} else {
 		// max mountain height for earth-like planet (same mass, radius)
-		m_maxHeightInMeters = std::max(100.0, (9000.0 * rad * rad * (m_volcanic + 0.5)) / (body->GetMass() * 6.64e-12));
-		m_maxHeightInMeters = std::min(rad, m_maxHeightInMeters); // small asteroid case
+		const double safeMass = std::max(body->GetMass(), 1.0);
+		m_maxHeightInMeters = std::max(100.0, (9000.0 * rad * rad * (m_volcanic + 0.5)) / (safeMass * 6.64e-12));
+
+		// Physically-calibrated radius-dependent hydrostatic relief ceiling:
+		// Hydrostatic bodies (R >= 380 km) scale smoothly from ~3.6% at 380 km to ~1.2% at Earth-scale,
+		// while sub-hydrostatic potato asteroids (R < 380 km) transition smoothly up to 36%.
+		const double radKm = rad * 0.001;
+		const double iceRelax = 1.0 - 0.30 * Clamp((m_icyness - 0.35) / 0.65, 0.0, 1.0);
+		double maxAllowedFrac = 0.36;
+		if (radKm >= 380.0) {
+			double hydroFrac = 0.012 + 0.024 * std::pow(380.0 / radKm, 0.85);
+			hydroFrac *= (1.0 + 0.35 * m_volcanic);
+			hydroFrac *= iceRelax;
+			maxAllowedFrac = hydroFrac;
+		} else {
+			const double u = Clamp((std::log(std::max(radKm, 1.0)) - std::log(20.0)) / (std::log(380.0) - std::log(20.0)), 0.0, 1.0);
+			const double s = u * u * u * (u * (u * 6.0 - 15.0) + 10.0);
+			const double edgeHydro = 0.036 * iceRelax;
+			maxAllowedFrac = 0.36 * (1.0 - s) + edgeHydro * s;
+		}
+		m_maxHeightInMeters = std::min(m_maxHeightInMeters, std::max(100.0, rad * maxAllowedFrac));
 	}
 	// and then in sphere normalized jizz
 	m_maxHeight = m_maxHeightInMeters / rad;

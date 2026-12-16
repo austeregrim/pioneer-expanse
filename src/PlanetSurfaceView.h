@@ -113,6 +113,7 @@ public:
 	static void UnitDirToLatLon(const vector3d &dir, double &outLatDeg, double &outLonDeg);
 	static std::string ClassifySurfaceBiome(const SystemBody *sbody, double latDeg, double elevationM, double slopeDeg);
 	static bool IntersectRaySphere(const vector3d &rayOrig, const vector3d &rayDir, double radius, double &outT);
+	static double ComputeSafeMinDistRadii(double planetRadius, double maxLocalSurfRadiusM, bool isGasGiant);
 
 private:
 	struct GraticulePoint {
@@ -141,6 +142,7 @@ private:
 
 	void ClearTargetBody();
 	Body *ResolveActiveBody();
+	double UpdateMinDistRadii(class TerrainBody *tb, const vector3d &camDirBody, double planetRadius, bool unlocked);
 	void EnsureGraticuleCache(class TerrainBody *tb, double planetRadius, bool unlocked);
 	const ScanColumn &GetOrBuildScanColumn(int lonIdx, class TerrainBody *tb, double planetRadius, bool unlocked);
 	void DrawWireframeGlobe(const matrix3x3d &bodyToCam, double radius, bool drawInteriorCore);
@@ -163,6 +165,8 @@ private:
 	double m_pitchTo = 0.25;
 	double m_distRadii = 3.35;
 	double m_distRadiiTo = 3.35;
+	double m_minDistRadii = 1.06;
+	double m_surfaceRadii = 1.0;
 
 	LightMode m_lightMode = LightMode::LIVE_SUN;
 	bool m_showGraticule = true;

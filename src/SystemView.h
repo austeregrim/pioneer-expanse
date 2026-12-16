@@ -429,6 +429,7 @@ private:
 	std::unordered_map<const SystemBody *, int> m_atlasRemoteWaitFrames;
 	double m_atlasAnimTime = 0.0;
 	int m_atlasRemoteCreatedThisFrame = 0;
+	int m_atlasMaterialInitsThisFrame = 0;
 	std::unique_ptr<Graphics::Material> m_lineMat;
 	std::unique_ptr<Graphics::Material> m_gridMat;
 	std::unique_ptr<Graphics::Material> m_beltAnnulusMat;
