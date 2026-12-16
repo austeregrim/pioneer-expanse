@@ -61,7 +61,7 @@ public:
 	static void OnChangeGeoSphereDetailLevel();
 	static bool OnAddQuadSplitResult(uint64_t instanceId, SQuadSplitResult *res);
 	static bool OnAddSingleSplitResult(uint64_t instanceId, SSingleSplitResult *res);
-	static void OnAddOrbitalDemResult(uint64_t instanceId, std::vector<uint8_t> &&pixels, int width, int height);
+	static void OnAddOrbitalDemResult(uint64_t instanceId, std::vector<uint8_t> &&pixels, int width, int height, int stage);
 	inline uint64_t GetInstanceId() const { return m_instanceId; }
 
 	enum DebugFlags : uint32_t { // <enum scope='GeoSphere' name=GeoSphereDebugFlags prefix=DEBUG_ public>
@@ -77,6 +77,8 @@ public:
 	static double GetLODBias();
 	static void SetForceMaxDepth(int maxDepth);
 	static int GetForceMaxDepth();
+	static void SetThumbnailBakeMode(bool enabled);
+	static bool IsThumbnailBakeMode();
 
 	// in sbody radii
 	double GetMaxFeatureHeight() const final { return m_terrain->GetMaxHeight(); }
@@ -130,6 +132,7 @@ private:
 	vector3d m_preloadDir;
 
 	static RefCountedPtr<GeoPatchContext> s_patchContext;
+	static RefCountedPtr<GeoPatchContext> s_thumbPatchContext;
 
 	struct DeferredCloudState {
 		bool valid = false;
@@ -178,8 +181,11 @@ private:
 	float m_strataRelief = 0.0f;
 	float m_strataEnabled = 0.0f;
 	bool m_hasDemDetail = false;
+	bool m_isThumbnailOnly = false;
 	float m_demTexelRad = 0.00307f;
 	float m_demFadeIn = 1.0f;
+	int m_demStage = 0; // 0=none, 1=128x64, 2=512x256, 3=final
+	int m_pendingDemStage = 0;
 	bool m_demJobPending = false;
 	Job::Handle m_demJob;
 	std::vector<uint8_t> m_pendingDemPixels;

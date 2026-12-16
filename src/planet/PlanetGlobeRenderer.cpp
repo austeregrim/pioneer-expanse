@@ -292,6 +292,98 @@ PlanetThumbnailRenderResult PlanetGlobeRenderer::RenderBodyThumbnail(
 	return result;
 }
 
+PlanetThumbnailRenderResult PlanetGlobeRenderer::RenderStationThumbnail(
+	Graphics::Renderer *renderer,
+	Graphics::RenderTarget *target,
+	const StarSystem *system,
+	const SystemBody *sbody)
+{
+	PlanetThumbnailRenderResult result;
+	if (!renderer || !target || !sbody)
+		return result;
+
+	const SpaceStationType *stType = nullptr;
+	const std::string &stationTypeName = sbody->GetSpaceStationType();
+	if (!stationTypeName.empty()) {
+		stType = SpaceStationType::FindByName(stationTypeName);
+	}
+	if (!stType) {
+		Random rand(sbody->GetSeed());
+		stType = SpaceStationType::RandomStationType(rand, false);
+	}
+	if (!stType)
+		return result;
+
+	SceneGraph::Model *model = Pi::FindModel(stType->ModelName(), false);
+	if (!model)
+		return result;
+
+	const Graphics::RenderTargetDesc &desc = target->GetDesc();
+	const int rtW = std::max(1, int(desc.width));
+	const int rtH = std::max(1, int(desc.height));
+
+	Graphics::RenderTarget *prevRT = renderer->GetRenderTarget();
+	const Graphics::ViewportExtents prevVP = renderer->GetViewport();
+	const matrix4x4f prevProj = renderer->GetProjection();
+	const matrix4x4f prevTrans = renderer->GetTransform();
+	const Color prevAmbient = renderer->GetAmbientColor();
+	const float prevFov = Graphics::GetFov();
+	const float prevExposure = renderer->GetSceneExposure();
+	renderer->SetSceneExposure(1.0f);
+
+	const uint32_t prevNumLights = renderer->GetNumLights();
+	Graphics::Light prevLights[4];
+	const float prevIntensities[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+	for (uint32_t i = 0; i < std::min<uint32_t>(prevNumLights, 4); ++i) {
+		prevLights[i] = renderer->GetLight(i);
+	}
+
+	renderer->SetRenderTarget(target);
+	renderer->SetViewport({ 0, 0, rtW, rtH });
+
+	constexpr float kFovY = 30.0f;
+	float znear = 0.0f;
+	float zfar = 0.0f;
+	renderer->GetNearFarRange(znear, zfar);
+
+	Graphics::SetFov(kFovY);
+	renderer->SetProjection(matrix4x4f::InfinitePerspectiveMatrix(DEG2RAD(kFovY), float(rtW) / float(rtH), znear));
+	renderer->SetTransform(matrix4x4f::Identity);
+	renderer->ClearScreen(Color::BLANK, true);
+
+	const double modelRadius = std::max(1.0, double(model->GetDrawClipRadius()));
+	const double halfFovRad = DEG2RAD(double(kFovY) * 0.5);
+	const double dist = (modelRadius * 1.45) / std::sin(halfFovRad);
+
+	SetupIsolatedFrontLitMultiStarLights(renderer, system, sbody, 0.0);
+	renderer->SetAmbientColor(Color(44, 50, 58, 255));
+
+	const matrix4x4f mv =
+		matrix4x4f::Translation(vector3f(0.0f, 0.0f, float(-dist))) *
+		matrix4x4f::RotateZMatrix(float(DEG2RAD(-14.0))) *
+		matrix4x4f::RotateXMatrix(float(DEG2RAD(24.0))) *
+		matrix4x4f::RotateYMatrix(float(DEG2RAD(35.0)));
+
+	model->Render(mv);
+	renderer->FlushCommandBuffers();
+
+	result.sphereRadiusUV = 0.37f;
+	result.rendered = true;
+
+	renderer->SetRenderTarget(prevRT);
+	renderer->SetViewport(prevVP);
+	Graphics::SetFov(prevFov);
+	renderer->SetProjection(prevProj);
+	renderer->SetTransform(prevTrans);
+	renderer->SetAmbientColor(prevAmbient);
+	renderer->SetSceneExposure(prevExposure);
+	if (prevNumLights > 0) {
+		renderer->SetLights(std::min<uint32_t>(prevNumLights, 4), prevLights);
+		renderer->SetLightIntensity(std::min<uint32_t>(prevNumLights, 4), prevIntensities);
+	}
+	return result;
+}
+
 bool PlanetGlobeRenderer::RenderAtlasBodyLive3D(
 	Graphics::Renderer *renderer,
 	const StarSystem *system,

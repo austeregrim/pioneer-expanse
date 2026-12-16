@@ -164,11 +164,15 @@ PlanetaryGeology::PlanetaryGeology(const SystemBody *body, double maxHeightInMet
 	m_hasLava = !m_isAsteroid && !m_hasLiquidSea &&
 		(m_volcanicity > 0.68 || (m_volcanicity > 0.42 && m_avgTempK > 580));
 
+	m_isAirless = !m_isAsteroid && !m_hasLiquidSea && !m_hasLava &&
+		(m_atmosPressure < 0.04 || (m_planetRadiusM < 1200000.0 && m_atmosPressure < 0.08));
+	m_hasBasalticMaria = m_isAirless && m_planetRadiusM >= 500000.0 && m_icyness < 0.45;
+
 	m_bombardmentIndex = Clamp(
 		1.0 - 0.55 * std::tanh(m_atmosPressure * 1.4) - 0.48 * m_sealevel - 0.32 * m_volcanicity,
 		0.08, 1.0);
 
-	if (m_isAsteroid || m_atmosPressure < 0.02 || (!m_hasLiquidSea && m_avgTempK > 420)) {
+	if (m_isAsteroid || m_isAirless || (!m_hasLiquidSea && m_avgTempK > 420)) {
 		m_fluvialStrength = 0.0;
 	} else if (m_hasLiquidSea || m_sealevel > 0.08) {
 		m_fluvialStrength = Clamp(0.55 + 0.45 * m_sealevel, 0.45, 1.0);
@@ -205,8 +209,13 @@ void PlanetaryGeology::GenerateInternal() const
 		}
 	};
 
+	m_dichotomyAxis = RandomUnitVec(rng);
+	m_warpOffA = vector3d(rng.Double(-20.0, 20.0), rng.Double(-20.0, 20.0), rng.Double(-20.0, 20.0));
+	m_warpOffB = vector3d(rng.Double(-20.0, 20.0), rng.Double(-20.0, 20.0), rng.Double(-20.0, 20.0));
+	m_warpOffC = vector3d(rng.Double(-20.0, 20.0), rng.Double(-20.0, 20.0), rng.Double(-20.0, 20.0));
+
 	if (m_isAsteroid) {
-		const int numCraters = rng.Int32(4, 10);
+		const int numCraters = rng.Int32(4, 8);
 		for (int i = 0; i < numCraters; ++i) {
 			GeologicalFeature feat;
 			feat.unitDir = RandomUnitVec(rng);
@@ -214,7 +223,7 @@ void PlanetaryGeology::GenerateInternal() const
 			GetTangentBasis(feat.unitDir, e, n);
 			const double ang = rng.Double(0.0, 2.0 * kPi);
 			feat.strikeDir = (e * std::cos(ang) + n * std::sin(ang)).Normalized();
-			feat.angularRadiusRad = rng.Double(0.14, 0.42);
+			feat.angularRadiusRad = rng.Double(0.10, 0.28);
 			feat.radiusMeters = feat.angularRadiusRad * m_planetRadiusM;
 			feat.reliefMeters = feat.radiusMeters * 0.18;
 			feat.freshness = float(rng.Double(0.25, 0.95));
@@ -225,20 +234,20 @@ void PlanetaryGeology::GenerateInternal() const
 			feat.hasIceMonolith = (m_icyness > 0.45 && rng.Double() < 0.5);
 			feat.featureSeed = MixHash(m_seed, uint32_t(i + 1));
 			feat.cosOuter = std::cos(std::min(kPi, feat.angularRadiusRad * 2.5));
-			pushFeature(feat);
+			const uint32_t idx = uint32_t(m_features.size());
+			m_features.push_back(feat);
+			for (int f = 0; f < 6; ++f) {
+				m_faceFeatureBuckets[f].push_back(idx);
+			}
 		}
 		return;
 	}
 
 	m_sealevelOffset = m_hasLiquidSea ? (-(m_sealevel - 0.48) * 0.42) : 0.0;
 	m_mareLevel = 0.24 + 0.08 * rng.Double();
-	m_dichotomyAxis = RandomUnitVec(rng);
-	m_warpOffA = vector3d(rng.Double(-20.0, 20.0), rng.Double(-20.0, 20.0), rng.Double(-20.0, 20.0));
-	m_warpOffB = vector3d(rng.Double(-20.0, 20.0), rng.Double(-20.0, 20.0), rng.Double(-20.0, 20.0));
-	m_warpOffC = vector3d(rng.Double(-20.0, 20.0), rng.Double(-20.0, 20.0), rng.Double(-20.0, 20.0));
 
 	// 0. Tectonic Rift Chasmata (Valles Marineris / Beta Regio scale) on dry atmospheric worlds
-	if (!m_hasLiquidSea && m_atmosPressure >= 0.02) {
+	if (!m_hasLiquidSea && !m_isAirless) {
 		const int numRifts = rng.Int32(2, 3);
 		for (int ri = 0; ri < numRifts; ++ri) {
 			const vector3d startDir = RandomUnitVec(rng);
@@ -407,9 +416,6 @@ void PlanetaryGeology::GenerateInternal() const
 MacroSample PlanetaryGeology::EvaluateContinuousMacro(const vector3d &unitDir) const
 {
 	MacroSample res{};
-	if (m_isAsteroid)
-		return res;
-
 	const vector3d p = unitDir;
 	double h = 0.0;
 	double uplift = 0.0;
@@ -452,12 +458,32 @@ MacroSample PlanetaryGeology::EvaluateContinuousMacro(const vector3d &unitDir) c
 		}
 	};
 
-	if (m_atmosPressure < 0.02 && !m_hasLiquidSea) {
-		// Case A: Airless / Trace-Atmosphere Worlds (Moon / Mercury / Pluto / Europa)
+	if (m_isAsteroid) {
+		vector3d axE, axN;
+		GetTangentBasis(m_dichotomyAxis, axE, axN);
+		const double px = p.Dot(m_dichotomyAxis);
+		const double py = p.Dot(axE);
+		const double pz = p.Dot(axN);
+		const double radKm = m_planetRadiusM * 0.001;
+		const double irreg = 1.0 - 0.65 * QuinticSmoothstep(35.0, 200.0, radKm);
+		const double triax = (0.20 * (px * px - 0.5 * py * py - 0.5 * pz * pz) + 0.07 * (py * py - pz * pz)) * irreg;
+		const double lump = (TerrainNoise::octavenoise(3, 0.45, 2.0, p * 1.45 + m_warpOffA * 0.1) - 0.5) * (0.22 + 0.20 * irreg);
+		h = 0.42 + triax + lump;
+		mareMask = 0.0;
+		highlandMask = 1.0;
+	} else if (m_isAirless) {
+		// Case A: Airless / Trace-Atmosphere Worlds (Moon / Mercury / Pluto / Europa / Rhea)
 		const double macro = TerrainNoise::octavenoise(4, 0.45, 2.0, p * 1.9 + m_warpOffA * 0.1);
-		h = 0.10 + macro * 0.62;
-		mareMask = QuinticSmoothstep(m_mareLevel + 0.06, m_mareLevel - 0.02, h);
-		highlandMask = 1.0 - mareMask;
+		if (m_hasBasalticMaria) {
+			h = 0.10 + macro * 0.62;
+			mareMask = QuinticSmoothstep(m_mareLevel + 0.06, m_mareLevel - 0.02, h);
+			highlandMask = 1.0 - mareMask;
+		} else {
+			const double macroAmp = (m_icyness >= 0.45) ? 0.34 : 0.56;
+			h = 0.24 + macro * macroAmp;
+			mareMask = 0.0;
+			highlandMask = 1.0;
+		}
 		uplift = Clamp((h - 0.28) * 1.6, -0.3, 0.8);
 
 		// Craggy multi-fractal cryovolcanic chasma rifts only on icy cryo-moons
@@ -472,7 +498,7 @@ MacroSample PlanetaryGeology::EvaluateContinuousMacro(const vector3d &unitDir) c
 				}
 			}
 		}
-	} else if (!m_hasLiquidSea && m_atmosPressure < 1.2 && m_avgTempK <= 420 && m_volcanicity <= 0.60) {
+	} else if (!m_hasLiquidSea && !m_hasLava && m_atmosPressure < 1.2 && m_avgTempK <= 420 && m_volcanicity <= 0.60) {
 		// Case B1: Mars-like Thin Atmosphere (Hemispheric dichotomy + flat lowlands + rift chasmata)
 		const double dich = p.Dot(m_dichotomyAxis)
 			+ (TerrainNoise::octavenoise(5, 0.50, 2.04, p * 2.2 + m_warpOffA) - 0.5) * 0.52
@@ -560,7 +586,9 @@ MacroSample PlanetaryGeology::EvaluateContinuousMacro(const vector3d &unitDir) c
 			const double ang = std::acos(Clamp(dotP, -1.0, 1.0));
 			const double q = ang / std::max(angR_eff, 1e-5);
 			const double weather = 1.0 - 0.55 * m_fluvialStrength * (1.0 - double(feat.freshness));
-			const double depthFrac = feat.angularRadiusRad * (1.6 + 1.3 * double(feat.freshness)) * (1.0 - 0.30 * m_icyness) * weather;
+			const double rawDepthFrac = feat.angularRadiusRad * (1.6 + 1.3 * double(feat.freshness)) * (1.0 - 0.30 * m_icyness) * weather;
+			const double maxDepthInHUnits = (0.26 * feat.angularRadiusRad) / std::max(m_maxHeightFrac, 1e-6);
+			const double depthFrac = std::min(rawDepthFrac, maxDepthInHUnits);
 
 			if (q < 1.0) {
 				const double floorLvl = -0.72 + 0.24 * (1.0 - double(feat.freshness));
@@ -575,7 +603,7 @@ MacroSample PlanetaryGeology::EvaluateContinuousMacro(const vector3d &unitDir) c
 					? (depthFrac * 0.24 * double(feat.freshness) * std::exp(-q2 * 38.0))
 					: 0.0;
 				h += bowl + rim + peak;
-				if (m_atmosPressure < 0.02 && !m_hasLiquidSea && feat.freshness > 0.65f) {
+				if ((m_isAirless || m_isAsteroid) && feat.freshness > 0.65f) {
 					const double rimGlow = 0.14 + 0.20 * q2;
 					ejecta = std::max(ejecta, rimGlow * double(feat.freshness));
 				}
@@ -583,7 +611,7 @@ MacroSample PlanetaryGeology::EvaluateContinuousMacro(const vector3d &unitDir) c
 				const double t = (1.75 - q) / 0.75;
 				const double apron = depthFrac * 0.22 * double(feat.freshness) * std::pow(t, 2.6);
 				h += apron;
-				if (m_atmosPressure < 0.02 && !m_hasLiquidSea && feat.freshness > 0.65f && q < 1.35) {
+				if ((m_isAirless || m_isAsteroid) && feat.freshness > 0.65f && q < 1.35) {
 					const double halo = (1.35 - q) / 0.35;
 					const double rockPatch = 0.55 + 0.45 * TerrainNoise::octavenoise(3, 0.5, 2.1, p * 42.0);
 					ejecta = std::max(ejecta, 0.32 * double(feat.freshness) * halo * halo * rockPatch);
@@ -651,8 +679,8 @@ void PlanetaryGeology::BuildStratigraphicColumnRGBA8(std::vector<uint8_t> &outPi
 
 	const bool isIcy = (m_icyness > 0.55 && m_avgTempK < 230);
 	const bool isVolc = (m_volcanicity > 0.55);
-	const bool isAirless = (m_atmosPressure < 0.02 && !m_hasLiquidSea);
-	const bool isAridRed = (!isIcy && !isVolc && !m_hasLiquidSea && m_atmosPressure >= 0.02) ||
+	const bool isAirless = m_isAirless;
+	const bool isAridRed = (!isIcy && !isVolc && !m_hasLiquidSea && !m_isAirless) ||
 		(!isIcy && m_sealevel < 0.35 && m_metallicity > 0.35 && rng.Double() < 0.45);
 
 	outInvPeriodM = isIcy ? 0.0045f : (isAridRed ? 0.0085f : 0.0060f);

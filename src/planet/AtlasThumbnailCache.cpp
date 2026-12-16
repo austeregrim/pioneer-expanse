@@ -5,6 +5,7 @@
 
 #include "BaseSphere.h"
 #include "Game.h"
+#include "GeoSphere.h"
 #include "Pi.h"
 #include "Planet.h"
 #include "Space.h"
@@ -75,6 +76,8 @@ AtlasThumbnailCache::LookupResult AtlasThumbnailCache::RequestOrGet(
 		out.sphereRadiusUV = cachedIt->second.sphereRadiusUV;
 		out.isBlackHole = cachedIt->second.isBlackHole;
 		out.isStar = cachedIt->second.isStar;
+		out.isStation = cachedIt->second.isStation;
+		out.bakedFrame = cachedIt->second.bakedFrame;
 		return out;
 	}
 
@@ -84,28 +87,15 @@ AtlasThumbnailCache::LookupResult AtlasThumbnailCache::RequestOrGet(
 			return out;
 	}
 
+	if (m_pending.size() >= MAX_PENDING_QUEUE)
+		return out;
+
 	PendingEntry entry;
 	entry.path = path;
 	entry.system = system;
 	entry.sbody = sbody;
+	entry.isStation = (sbody->GetSuperType() == SystemBody::SUPERTYPE_STARPORT);
 	entry.starTint = ResolveStarTint(system.Get(), sbody);
-
-	// Reuse live Space body if viewing the active system
-	if (Pi::game && Pi::game->GetSpace() && Pi::game->GetSpace()->GetStarSystem()) {
-		if (Pi::game->GetSpace()->GetStarSystem()->GetPath().IsSameSystem(system->GetPath())) {
-			entry.liveBody = Pi::game->GetSpace()->FindBodyForPath(&path);
-		}
-	}
-
-	if (!entry.liveBody) {
-		if (m_pending.size() >= MAX_CONCURRENT_WARMUP * 2)
-			return out;
-		if (sbody->GetSuperType() == SystemBody::SUPERTYPE_STAR) {
-			entry.ownedBody.reset(new Star(sbody));
-		} else {
-			entry.ownedBody.reset(new Planet(sbody));
-		}
-	}
 
 	m_pending.push_back(std::move(entry));
 	return out;
@@ -117,7 +107,14 @@ void AtlasThumbnailCache::ProcessQueue(Graphics::Renderer *renderer, int maxBake
 	if (!renderer || m_pending.empty())
 		return;
 
+	size_t activeWarmups = 0;
+	for (const PendingEntry &pe : m_pending) {
+		if (pe.started && !pe.isStation)
+			++activeWarmups;
+	}
+
 	int bakesDone = 0;
+	bool createdOwnedThisFrame = false;
 	size_t checked = 0;
 	const size_t initialCount = m_pending.size();
 
@@ -126,13 +123,70 @@ void AtlasThumbnailCache::ProcessQueue(Graphics::Renderer *renderer, int maxBake
 		PendingEntry entry = std::move(m_pending.front());
 		m_pending.pop_front();
 
+		if (entry.isStation) {
+			if (bakesDone >= maxBakesPerFrame) {
+				m_pending.push_back(std::move(entry));
+				continue;
+			}
+			EvictIfNeeded();
+			Graphics::RenderTargetDesc rtDesc(THUMB_SIZE, THUMB_SIZE, Graphics::TEXTURE_RGBA_8888, Graphics::TEXTURE_DEPTH, false, 0);
+			std::unique_ptr<Graphics::RenderTarget> rt(renderer->CreateRenderTarget(rtDesc));
+			if (rt) {
+				const PlanetThumbnailRenderResult res = PlanetGlobeRenderer::RenderStationThumbnail(
+					renderer, rt.get(), entry.system.Get(), entry.sbody);
+				if (res.rendered) {
+					CacheEntry ce;
+					ce.path = entry.path;
+					ce.renderTarget = std::move(rt);
+					ce.sphereRadiusUV = res.sphereRadiusUV;
+					ce.isBlackHole = false;
+					ce.isStar = false;
+					ce.isStation = true;
+					ce.bakedFrame = m_frameCounter;
+					ce.lastUsedFrame = m_frameCounter;
+					m_cache[entry.path] = std::move(ce);
+					++bakesDone;
+				}
+			}
+			continue;
+		}
+
+		if (!entry.started) {
+			// Reuse live Space body if viewing the active system
+			if (Pi::game && Pi::game->GetSpace() && Pi::game->GetSpace()->GetStarSystem() && entry.system) {
+				if (Pi::game->GetSpace()->GetStarSystem()->GetPath().IsSameSystem(entry.system->GetPath())) {
+					entry.liveBody = Pi::game->GetSpace()->FindBodyForPath(&entry.path);
+				}
+			}
+			if (entry.liveBody) {
+				entry.started = true;
+				++activeWarmups;
+			} else if (activeWarmups < MAX_CONCURRENT_WARMUP && !createdOwnedThisFrame) {
+				createdOwnedThisFrame = true;
+				GeoSphere::SetThumbnailBakeMode(true);
+				if (entry.sbody->GetSuperType() == SystemBody::SUPERTYPE_STAR) {
+					entry.ownedBody.reset(new Star(entry.sbody));
+				} else {
+					entry.ownedBody.reset(new Planet(entry.sbody));
+				}
+				entry.ownedBody->SetLabel(entry.sbody->GetName());
+				GeoSphere::SetThumbnailBakeMode(false);
+				entry.started = true;
+				++activeWarmups;
+			} else {
+				m_pending.push_back(std::move(entry));
+				continue;
+			}
+		}
+
 		Body *body = entry.liveBody ? entry.liveBody : entry.ownedBody.get();
 		if (!body)
 			continue;
 
 		TerrainBody *tb = body->IsType(ObjectType::TERRAINBODY) ? static_cast<TerrainBody *>(body) : nullptr;
 		if (entry.ownedBody && tb && tb->GetBaseSphere()) {
-			// Ensure remote GeoSphere/GasGiant patches advance even when Game is paused
+			// Ensure lightweight thumbnail GeoSphere/GasGiant patches advance even when Game is paused
+			tb->GetBaseSphere()->EnsureInitialized();
 			tb->GetBaseSphere()->Update();
 		}
 
@@ -158,6 +212,8 @@ void AtlasThumbnailCache::ProcessQueue(Graphics::Renderer *renderer, int maxBake
 				ce.sphereRadiusUV = res.sphereRadiusUV;
 				ce.isBlackHole = res.isBlackHole;
 				ce.isStar = res.isStar;
+				ce.isStation = false;
+				ce.bakedFrame = m_frameCounter;
 				ce.lastUsedFrame = m_frameCounter;
 				m_cache[entry.path] = std::move(ce);
 				++bakesDone;

@@ -9,6 +9,7 @@
 #include "AnimationCurves.h"
 #include "Background.h"
 #include "Game.h"
+#include "GeoSphere.h"
 #include "HyperspaceCloud.h"
 #include "Input.h"
 #include "Pi.h"
@@ -483,10 +484,8 @@ void SystemMapViewport::SetRealTime()
 
 Body *SystemMapViewport::GetCachedAtlasRemoteBody(const SystemBody *sbody) const
 {
-	if (!sbody)
-		return nullptr;
-	auto it = m_atlasRemoteBodies.find(sbody);
-	return (it != m_atlasRemoteBodies.end()) ? it->second.get() : nullptr;
+	(void)sbody;
+	return nullptr;
 }
 
 void SystemMapViewport::ResetViewpoint()
@@ -1223,11 +1222,13 @@ void SystemMapViewport::RenderAtlasBody(const AtlasBodyLayout &layout, vector3f 
 					auto it = m_atlasRemoteBodies.find(layout.body);
 					if (it != m_atlasRemoteBodies.end()) {
 						renderBody = it->second.get();
-					} else if (m_atlasRemoteCreatedThisFrame < 2) {
+					} else if (m_atlasRemoteCreatedThisFrame < 1) {
 						++m_atlasRemoteCreatedThisFrame;
+						GeoSphere::SetThumbnailBakeMode(true);
 						Body *created = (layout.body->GetSuperType() == SystemBody::SUPERTYPE_STAR)
 							? static_cast<Body *>(new Star(layout.body))
 							: static_cast<Body *>(new Planet(layout.body));
+						GeoSphere::SetThumbnailBakeMode(false);
 						created->SetLabel(layout.body->GetName());
 						m_atlasRemoteBodies.emplace(layout.body, std::unique_ptr<Body>(created));
 						m_atlasRemoteWaitFrames[layout.body] = 0;
@@ -1246,7 +1247,10 @@ void SystemMapViewport::RenderAtlasBody(const AtlasBodyLayout &layout, vector3f 
 					int &waitFrames = m_atlasRemoteWaitFrames[layout.body];
 					++waitFrames;
 					const bool ready = !tb || tb->IsBaseSphereReady() || (waitFrames >= 90 && tb->HasBaseSphereFallback());
-					if (ready) {
+					const bool needsMaterialInit = tb && tb->GetBaseSphere() && !tb->GetBaseSphere()->GetSurfaceMaterial().Valid();
+					if (ready && (!needsMaterialInit || m_atlasMaterialInitsThisFrame < 1)) {
+						if (needsMaterialInit)
+							++m_atlasMaterialInitsThisFrame;
 						AtlasBody3DParams params;
 						params.ndcCenter = ndcCenter;
 						params.pixelRadius = rPx;
@@ -1278,6 +1282,7 @@ void SystemMapViewport::RenderAtlasBody(const AtlasBodyLayout &layout, vector3f 
 void SystemMapViewport::DrawAtlasView()
 {
 	m_atlasRemoteCreatedThisFrame = 0;
+	m_atlasMaterialInitsThisFrame = 0;
 
 	// Set up the perspective projection for the background stars
 	m_renderer->SetPerspectiveProjection(CAMERA_FOV, float(m_viewportSize.w) / m_viewportSize.h, 1.f, 1500.f);

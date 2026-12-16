@@ -172,6 +172,8 @@ void PlanetSurfaceView::ResetCamera()
 {
 	m_yawTo = 0.4;
 	m_pitchTo = 0.25;
+	m_surfaceRadii = 1.0;
+	m_minDistRadii = IsGasGiant() ? 1.15 : 1.06;
 	m_distRadiiTo = (m_sbody && m_sbody->HasRings()) ? 4.20 : 3.35;
 	m_yawRad = m_yawTo;
 	m_pitchRad = m_pitchTo;
@@ -187,7 +189,9 @@ void PlanetSurfaceView::FocusLatLon(double latDeg, double lonDeg)
 
 void PlanetSurfaceView::ZoomBySteps(double steps)
 {
-	m_distRadiiTo = Clamp(m_distRadiiTo * std::pow(0.86, steps), 1.04, 6.50);
+	const double curAlt = std::max(0.002, m_distRadiiTo - m_surfaceRadii);
+	const double nextAlt = curAlt * std::pow(0.84, steps);
+	m_distRadiiTo = Clamp(m_surfaceRadii + nextAlt, m_minDistRadii, 6.50);
 }
 
 bool PlanetSurfaceView::SelectPinAtHover()
@@ -247,6 +251,48 @@ bool PlanetSurfaceView::IntersectRaySphere(const vector3d &rayOrig, const vector
 		return false;
 	outT = t;
 	return true;
+}
+
+double PlanetSurfaceView::ComputeSafeMinDistRadii(double planetRadius, double maxLocalSurfRadiusM, bool isGasGiant)
+{
+	const double safeR = std::max(planetRadius, 100.0);
+	if (isGasGiant)
+		return 1.15;
+	const double surfR = std::max(safeR, maxLocalSurfRadiusM);
+	const double clearanceM = std::max(1200.0, safeR * 0.0035);
+	return Clamp((surfR + clearanceM) / safeR, 1.005, 2.20);
+}
+
+double PlanetSurfaceView::UpdateMinDistRadii(TerrainBody *tb, const vector3d &camDirBody, double planetRadius, bool unlocked)
+{
+	if (IsGasGiant()) {
+		m_surfaceRadii = 1.0;
+		m_minDistRadii = 1.15;
+		return m_minDistRadii;
+	}
+	if (!unlocked || !tb) {
+		m_surfaceRadii = 1.0;
+		m_minDistRadii = 1.06;
+		return m_minDistRadii;
+	}
+
+	const vector3d worldUp(0.0, 1.0, 0.0);
+	vector3d right = worldUp.Cross(camDirBody).NormalizedSafe();
+	if (right.LengthSqr() < 1e-6)
+		right = vector3d(1.0, 0.0, 0.0);
+	const vector3d up = camDirBody.Cross(right).NormalizedSafe();
+
+	const double footRad = Clamp(std::max(0.012, 1800.0 / std::max(planetRadius, 100.0)), 0.012, 0.045);
+	const double h0 = tb->GetTerrainHeight(camDirBody);
+	const double h1 = tb->GetTerrainHeight((camDirBody + right * footRad).Normalized());
+	const double h2 = tb->GetTerrainHeight((camDirBody - right * footRad).Normalized());
+	const double h3 = tb->GetTerrainHeight((camDirBody + up * footRad).Normalized());
+	const double h4 = tb->GetTerrainHeight((camDirBody - up * footRad).Normalized());
+	const double maxSurfR = std::max({ planetRadius, h0, h1, h2, h3, h4 });
+
+	m_surfaceRadii = std::max(1.0, maxSurfR / std::max(planetRadius, 100.0));
+	m_minDistRadii = ComputeSafeMinDistRadii(planetRadius, maxSurfR, false);
+	return m_minDistRadii;
 }
 
 std::string PlanetSurfaceView::ClassifySurfaceBiome(const SystemBody *sbody, double latDeg, double elevationM, double slopeDeg)
@@ -369,7 +415,7 @@ void PlanetSurfaceView::Update()
 				m_dragAccumPx = 0.0f;
 			} else {
 				m_dragAccumPx += std::abs(float(m[0])) + std::abs(float(m[1]));
-				const double frontDist = std::max(0.03, m_distRadii - 1.0);
+				const double frontDist = std::max(0.01, m_distRadii - m_surfaceRadii);
 				const double pitchSens = 1.15 * 2.0 * frontDist * std::tan(DEG2RAD(double(kSurfaceFovY) * 0.5)) / double(std::max(400, m_lastWinH));
 				const double yawSens = pitchSens / std::max(0.35, std::cos(m_pitchRad));
 				m_yawTo -= double(m[0]) * yawSens;
@@ -389,10 +435,11 @@ void PlanetSurfaceView::Update()
 		m_dragAccumPx = 0.0f;
 	}
 
+	m_distRadiiTo = std::max(m_distRadiiTo, m_minDistRadii);
 	const double blend = Clamp(double(ft) * 14.0, 0.0, 1.0);
 	m_yawRad += (m_yawTo - m_yawRad) * blend;
 	m_pitchRad += (m_pitchTo - m_pitchRad) * blend;
-	m_distRadii += (m_distRadiiTo - m_distRadii) * blend;
+	m_distRadii = std::max(m_minDistRadii, m_distRadii + (m_distRadiiTo - m_distRadii) * blend);
 
 	if (m_lightMode == LightMode::SURVEY) {
 		m_surveyScanPhase = std::fmod(m_surveyScanPhase + ft * (24.0f / 360.0f), 1.0f);
@@ -1060,10 +1107,18 @@ void PlanetSurfaceView::Draw3D()
 		return;
 
 	Body *activeBody = ResolveActiveBody();
+	TerrainBody *tb = (activeBody && activeBody->IsType(ObjectType::TERRAINBODY))
+		? static_cast<TerrainBody *>(activeBody)
+		: nullptr;
+	const bool unlocked = IsFullSurfaceUnlocked();
 	const double planetRadius = std::max(m_sbody->GetRadius(), 100.0);
 	m_lastPlanetRadius = planetRadius;
 
 	const vector3d camDirBody = LatLonToUnitDir(RAD2DEG(m_pitchRad), RAD2DEG(m_yawRad));
+	UpdateMinDistRadii(tb, camDirBody, planetRadius, unlocked);
+	m_distRadiiTo = std::max(m_distRadiiTo, m_minDistRadii);
+	m_distRadii = std::max(m_distRadii, m_minDistRadii);
+
 	const double camDist = m_distRadii * planetRadius;
 	const vector3d camPosBody = camDirBody * camDist;
 
@@ -1096,11 +1151,6 @@ void PlanetSurfaceView::Draw3D()
 
 	const double simTime = m_game ? m_game->GetTime() : 0.0;
 	const vector3d primarySunDirBody = ComputePrimarySunDirBody(simTime);
-	const bool unlocked = IsFullSurfaceUnlocked();
-
-	TerrainBody *tb = (activeBody && activeBody->IsType(ObjectType::TERRAINBODY))
-		? static_cast<TerrainBody *>(activeBody)
-		: nullptr;
 
 	if (tb && tb->GetBaseSphere()) {
 		tb->GetBaseSphere()->EnsureInitialized();
@@ -1292,13 +1342,20 @@ void PlanetSurfaceView::UpdateHoverAndPins(Body *activeBody, const vector3d &pri
 		const vector3d rayBody = (m_lastBodyToCam.Transpose() * rayCam).Normalized();
 
 		double hitT = 0.0;
-		if (IntersectRaySphere(m_lastCamPosBody, rayBody, m_lastPlanetRadius, hitT)) {
+		bool hitGlobe = false;
+		if (unlocked && isRocky && tb && m_surfaceRadii > 1.0005) {
+			hitGlobe = IntersectRaySphere(m_lastCamPosBody, rayBody, m_lastPlanetRadius * m_surfaceRadii, hitT);
+		}
+		if (!hitGlobe) {
+			hitGlobe = IntersectRaySphere(m_lastCamPosBody, rayBody, m_lastPlanetRadius, hitT);
+		}
+		if (hitGlobe) {
 			vector3d dir = (m_lastCamPosBody + rayBody * hitT).NormalizedSafe();
 
 			// Refine hit against terrain height for rocky planets
 			double surfR = m_lastPlanetRadius;
 			if (unlocked && isRocky && tb) {
-				for (int iter = 0; iter < 2; ++iter) {
+				for (int iter = 0; iter < 3; ++iter) {
 					surfR = std::max(m_lastPlanetRadius, tb->GetTerrainHeight(dir));
 					double tRef = 0.0;
 					if (IntersectRaySphere(m_lastCamPosBody, rayBody, surfR, tRef)) {

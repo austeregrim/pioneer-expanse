@@ -5,15 +5,19 @@
 #include "lib.glsl"
 
 uniform sampler2D texture0;
-uniform vec4 atlasParams; // x = sphereRadiusUV, y = isBlackHole, z = isStar, w = unused
+uniform vec4 atlasParams; // x = sphereRadiusUV, y = isBlackHole, z = isStar, w = pixelSteps (0 = full crisp)
 in vec2 texCoord0;
 
 out vec4 frag_color;
 
 void main(void)
 {
-	vec4 tex = texture(texture0, texCoord0);
-	vec2 centered = texCoord0 - vec2(0.5);
+	vec2 sampleUV = texCoord0;
+	if (atlasParams.w > 0.5) {
+		sampleUV = (floor(texCoord0 * atlasParams.w) + 0.5) / atlasParams.w;
+	}
+	vec4 tex = texture(texture0, sampleUV);
+	vec2 centered = sampleUV - vec2(0.5);
 	float dist = length(centered);
 	float maxCoord = max(abs(centered.x), abs(centered.y));
 	float edgeFade = 1.0 - smoothstep(0.44, 0.50, maxCoord);

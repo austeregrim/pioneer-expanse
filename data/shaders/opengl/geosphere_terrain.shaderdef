@@ -34,6 +34,7 @@ PushConstant float sceneExposure
 PushConstant float starWhiteBalance
 PushConstant float spectralScanMode
 PushConstant vec4 StrataParams
+PushConstant float DemPixelSteps
 
 Vertex "geosphere_terrain.vert"
 Fragment "geosphere_terrain.frag"

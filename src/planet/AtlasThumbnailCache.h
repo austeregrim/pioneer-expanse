@@ -26,9 +26,10 @@ namespace Graphics {
 // Amortized offscreen RenderTarget cache for procedural Tree View (Atlas) planet/star thumbnails.
 class AtlasThumbnailCache {
 public:
-	static constexpr uint16_t THUMB_SIZE = 256;
-	static constexpr size_t MAX_CACHED = 96;
-	static constexpr size_t MAX_CONCURRENT_WARMUP = 4;
+	static constexpr uint16_t THUMB_SIZE = 192;
+	static constexpr size_t MAX_CACHED = 128;
+	static constexpr size_t MAX_CONCURRENT_WARMUP = 2;
+	static constexpr size_t MAX_PENDING_QUEUE = 128;
 
 	struct LookupResult {
 		bool ready = false;
@@ -36,14 +37,17 @@ public:
 		float sphereRadiusUV = 0.0f;
 		bool isBlackHole = false;
 		bool isStar = false;
+		bool isStation = false;
+		uint64_t bakedFrame = 0;
 	};
 
 	AtlasThumbnailCache();
 	~AtlasThumbnailCache();
 
 	LookupResult RequestOrGet(Graphics::Renderer *renderer, RefCountedPtr<StarSystem> system, SystemBody *sbody);
-	void ProcessQueue(Graphics::Renderer *renderer, int maxBakesPerFrame = 2);
+	void ProcessQueue(Graphics::Renderer *renderer, int maxBakesPerFrame = 1);
 	void Clear();
+	uint64_t GetFrameCounter() const { return m_frameCounter; }
 
 private:
 	struct CacheEntry {
@@ -52,6 +56,8 @@ private:
 		float sphereRadiusUV = 0.0f;
 		bool isBlackHole = false;
 		bool isStar = false;
+		bool isStation = false;
+		uint64_t bakedFrame = 0;
 		uint64_t lastUsedFrame = 0;
 	};
 
@@ -62,6 +68,8 @@ private:
 		Body *liveBody = nullptr;
 		std::unique_ptr<Body> ownedBody;
 		Color starTint = Color::WHITE;
+		bool isStation = false;
+		bool started = false;
 		int waitFrames = 0;
 	};
 

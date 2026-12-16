@@ -31,6 +31,7 @@ uniform vec4 IceParams;
 uniform float TerrainQuality;
 uniform vec4 DemParams;
 uniform vec4 StrataParams;
+uniform float DemPixelSteps;
 uniform float sceneExposure;
 uniform float starWhiteBalance;
 uniform float spectralScanMode;
@@ -752,6 +753,22 @@ void main(void)
 			dot(V, varyingObjY),
 			dot(V, varyingObjZ)));
 		float pSphereFootprint = length(fwidth(pSphere));
+		vec3 dSdx = dFdx(pSphere);
+		vec3 dSdy = dFdy(pSphere);
+		float pixSteps = (DemPixelSteps > 0.5) ? DemPixelSteps : 0.0;
+		float uPix = 0.0;
+		float vPix = 0.0;
+		if (pixSteps > 0.5) {
+			float uRaw = (atan(pSphere.x, pSphere.z) + 3.14159265) / 6.28318530;
+			float vRaw = (-asin(clamp(pSphere.y, -1.0, 1.0)) + 1.57079632) / 3.14159265;
+			uPix = (floor(uRaw * (2.0 * pixSteps)) + 0.5) / (2.0 * pixSteps);
+			vPix = (floor(vRaw * pixSteps) + 0.5) / pixSteps;
+			float lonPix = uPix * 6.28318530 - 3.14159265;
+			float latPix = 1.57079632 - vPix * 3.14159265;
+			float cLatPix = cos(latPix);
+			pSphere = vec3(cLatPix * sin(lonPix), sin(latPix), cLatPix * cos(lonPix));
+			tnorm = normalize(varyingObjX * pSphere.x + varyingObjY * pSphere.y + varyingObjZ * pSphere.z);
+		}
 		vec3 aDir = sDir * sDir;
 		triW = aDir * aDir;
 		triW /= max(triW.x + triW.y + triW.z, 1e-5);
@@ -771,19 +788,23 @@ void main(void)
 		// Skip expensive 3D FBM & tri-planar land lookups on pure open-ocean pixels
 		if (!pureDeepOcean) {
 			if (hasDem) {
-				float uDem = (atan(pSphere.x, pSphere.z) + 3.14159265) / 6.28318530;
-				float vDem = (-asin(clamp(pSphere.y, -1.0, 1.0)) + 1.57079632) / 3.14159265;
-				vec3 dSdx = dFdx(pSphere);
-				vec3 dSdy = dFdy(pSphere);
 				float cosLatDem = max(sqrt(max(1.0 - pSphere.y * pSphere.y, 0.0)), 0.04);
 				eastObjDem = normalize(vec3(pSphere.z, 0.0, -pSphere.x + 1e-6));
 				northObjDem = cross(pSphere, eastObjDem);
-				vec2 dDemDx = vec2(dot(dSdx, eastObjDem) / (6.28318530 * cosLatDem), -dot(dSdx, northObjDem) / 3.14159265);
-				vec2 dDemDy = vec2(dot(dSdy, eastObjDem) / (6.28318530 * cosLatDem), -dot(dSdy, northObjDem) / 3.14159265);
-				vec4 demSmp = textureGrad(demDetailTex, vec2(uDem, clamp(vDem, 0.001, 0.999)), dDemDx, dDemDy);
-				float demTexelRad = max(DemParams.w, 0.002);
-				float demTexelFade = smoothstep(demTexelRad * 0.015, demTexelRad * 0.14, pSphereFootprint);
-				demNormFade = smoothstep(3500.0, 28000.0, distMeters) * smoothstep(0.03, 0.14, cosLatDem) * demTexelFade;
+				vec4 demSmp;
+				if (pixSteps > 0.5) {
+					demSmp = textureLod(demDetailTex, vec2(uPix, clamp(vPix, 0.001, 0.999)), 0.0);
+					demNormFade = smoothstep(0.03, 0.14, cosLatDem);
+				} else {
+					float uDem = (atan(pSphere.x, pSphere.z) + 3.14159265) / 6.28318530;
+					float vDem = (-asin(clamp(pSphere.y, -1.0, 1.0)) + 1.57079632) / 3.14159265;
+					vec2 dDemDx = vec2(dot(dSdx, eastObjDem) / (6.28318530 * cosLatDem), -dot(dSdx, northObjDem) / 3.14159265);
+					vec2 dDemDy = vec2(dot(dSdy, eastObjDem) / (6.28318530 * cosLatDem), -dot(dSdy, northObjDem) / 3.14159265);
+					demSmp = textureGrad(demDetailTex, vec2(uDem, clamp(vDem, 0.001, 0.999)), dDemDx, dDemDy);
+					float demTexelRad = max(DemParams.w, 0.002);
+					float demTexelFade = smoothstep(demTexelRad * 0.015, demTexelRad * 0.14, pSphereFootprint);
+					demNormFade = smoothstep(3500.0, 28000.0, distMeters) * smoothstep(0.03, 0.14, cosLatDem) * demTexelFade;
+				}
 				demSlope = (demSmp.rg * 2.0 - 1.0) * DemParams.y * demNormFade;
 				demRim = (demSmp.a - 0.5) * 2.0 * demNormFade;
 				demElev = (demSmp.b - 0.5) * 2.0 * demNormFade * clamp(DemParams.y / 0.78, 0.0, 1.0);
@@ -1440,6 +1461,10 @@ void main(void)
 		vec3 mineralTint = mix(vec3(0.94, 0.97, 1.03), vec3(1.04, 0.98, 0.93), macroGrad) * triTint;
 		vec3 icyLift = mix(vec3(1.0), vec3(0.92, 0.98, 1.08), iceMask * 0.55);
 		vec3 landAlbedo = clamp(surfAlbedo.rgb * contrastMod * mineralTint * icyLift, 0.0, 1.25);
+		if (DemPixelSteps > 0.5) {
+			float qTone = clamp(DemPixelSteps * 0.25, 10.0, 40.0);
+			landAlbedo = floor(landAlbedo * qTone + 0.5) / qTone;
+		}
 		if (hasDem && demNormFade > 0.001) {
 			landAlbedo *= clamp(1.0 + demRim * DemParams.z + demElev * 0.14, 0.68, 1.38);
 			float demSteep = smoothstep(0.18, 0.68, length(demSlope));

@@ -39,6 +39,12 @@ public:
 		const SystemBody *sbody,
 		const Color &starTint = Color::WHITE);
 
+	static PlanetThumbnailRenderResult RenderStationThumbnail(
+		Graphics::Renderer *renderer,
+		Graphics::RenderTarget *target,
+		const StarSystem *system,
+		const SystemBody *sbody);
+
 	static bool RenderAtlasBodyLive3D(
 		Graphics::Renderer *renderer,
 		const StarSystem *system,

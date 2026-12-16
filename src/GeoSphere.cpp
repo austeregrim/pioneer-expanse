@@ -38,6 +38,7 @@
 #include <deque>
 
 RefCountedPtr<GeoPatchContext> GeoSphere::s_patchContext;
+RefCountedPtr<GeoPatchContext> GeoSphere::s_thumbPatchContext;
 
 // must be odd numbers
 static const int detail_edgeLen[5] = {
@@ -57,6 +58,7 @@ static Uint32 s_debugFlags = GeoSphere::DebugFlags::DEBUG_NONE;
 void GeoSphere::InitGeoSphere()
 {
 	s_patchContext.Reset(new GeoPatchContext(detail_edgeLen[Pi::detail.planets > 4 ? 4 : Pi::detail.planets]));
+	s_thumbPatchContext.Reset(new GeoPatchContext(9));
 }
 
 static RefCountedPtr<Graphics::Texture> s_cloudNoiseTex;
@@ -189,57 +191,19 @@ static void PackDemHeightGridToRGBA8(
 	}
 }
 
-static RefCountedPtr<Graphics::Texture> BuildHeightMapDemTexture(Graphics::Renderer *r, const Terrain *terrain, float &outTexelRad)
-{
-	if (!r || !terrain || !terrain->HasHeightMap())
-		return RefCountedPtr<Graphics::Texture>();
-
-	const int srcW = terrain->GetHeightMapWidth();
-	const int srcH = terrain->GetHeightMapHeight();
-	const int outW = std::min(2048, srcW);
-	const int outH = std::min(1024, srcH);
-	const double planetRadM = std::max(terrain->GetPlanetRadius(), 1000.0);
-	const bool hasWater = (terrain->GetSurfaceEffects() & Terrain::EFFECT_WATER) != 0;
-
-	std::vector<double> heightsM(size_t(outW * outH));
-	for (int y = 0; y < outH; ++y) {
-		const int srcY = (y * srcH) / outH;
-		for (int x = 0; x < outW; ++x) {
-			const int srcX = (x * srcW) / outW;
-			double h = terrain->GetHeightMapPixelMeters(srcX, srcY);
-			if (hasWater && h < 0.0)
-				h = 0.0;
-			heightsM[size_t(y * outW + x)] = h;
-		}
-	}
-
-	std::vector<uint8_t> pixels;
-	PackDemHeightGridToRGBA8(heightsM.data(), outW, outH, planetRadM, hasWater, pixels);
-
-	const vector3f texSize(float(outW), float(outH), 0.0f);
-	const Graphics::TextureDescriptor desc(
-		Graphics::TEXTURE_RGBA_8888, texSize, Graphics::LINEAR_REPEAT,
-		true, false, false, 0, Graphics::TEXTURE_2D);
-	RefCountedPtr<Graphics::Texture> tex(r->CreateTexture(desc));
-	if (tex.Valid()) {
-		tex->Update(pixels.data(), texSize, Graphics::TEXTURE_RGBA_8888);
-		outTexelRad = float(M_PI / double(outH));
-	}
-	return tex;
-}
-
 namespace {
 	std::atomic<int> s_activeDemJobs{ 0 };
 
 	class OrbitalDemJob : public Job {
 	public:
-		OrbitalDemJob(uint64_t instanceId, Terrain *terrain, int width, int height, double planetRadius, bool hasWater) :
+		OrbitalDemJob(uint64_t instanceId, Terrain *terrain, int width, int height, double planetRadius, bool hasWater, int stage) :
 			m_instanceId(instanceId),
 			m_terrain(terrain),
 			m_width(width),
 			m_height(height),
 			m_planetRadius(std::max(planetRadius, 1000.0)),
-			m_hasWater(hasWater)
+			m_hasWater(hasWater),
+			m_stage(stage)
 		{
 			s_activeDemJobs.fetch_add(1, std::memory_order_relaxed);
 		}
@@ -255,43 +219,68 @@ namespace {
 				return;
 
 			std::vector<double> heightsM(size_t(m_width * m_height));
-			std::vector<vector3d> rowDirs(static_cast<size_t>(m_width));
-			std::vector<double> rowHeights(static_cast<size_t>(m_width));
+			if (m_terrain->HasHeightMap()) {
+				const int srcW = m_terrain->GetHeightMapWidth();
+				const int srcH = m_terrain->GetHeightMapHeight();
+				if (srcW <= 0 || srcH <= 0)
+					return;
 
-			for (int y = 0; y < m_height; ++y) {
+				for (int y = 0; y < m_height; ++y) {
+					if (m_cancel.load(std::memory_order_relaxed))
+						return;
+					const int srcY = (y * srcH) / m_height;
+					for (int x = 0; x < m_width; ++x) {
+						const int srcX = (x * srcW) / m_width;
+						double hM = m_terrain->GetHeightMapPixelMeters(srcX, srcY);
+						if (m_hasWater && hM < 0.0)
+							hM = 0.0;
+						heightsM[size_t(y * m_width + x)] = hM;
+					}
+				}
+
 				if (m_cancel.load(std::memory_order_relaxed))
 					return;
 
-				const double v = (double(y) + 0.5) / double(m_height);
-				const double lat = v * M_PI - 0.5 * M_PI;
-				const double cosLat = std::cos(lat);
-				const double sinLat = std::sin(lat);
+				PackDemHeightGridToRGBA8(heightsM.data(), m_width, m_height, m_planetRadius, m_hasWater, m_pixels, false);
+			} else {
+				std::vector<vector3d> rowDirs(static_cast<size_t>(m_width));
+				std::vector<double> rowHeights(static_cast<size_t>(m_width));
 
-				for (int x = 0; x < m_width; ++x) {
-					const double u = (double(x) + 0.5) / double(m_width);
-					const double lon = u * 2.0 * M_PI - M_PI;
-					rowDirs[size_t(x)] = vector3d(cosLat * std::sin(lon), -sinLat, cosLat * std::cos(lon));
+				for (int y = 0; y < m_height; ++y) {
+					if (m_cancel.load(std::memory_order_relaxed))
+						return;
+
+					const double v = (double(y) + 0.5) / double(m_height);
+					const double lat = v * M_PI - 0.5 * M_PI;
+					const double cosLat = std::cos(lat);
+					const double sinLat = std::sin(lat);
+
+					for (int x = 0; x < m_width; ++x) {
+						const double u = (double(x) + 0.5) / double(m_width);
+						const double lon = u * 2.0 * M_PI - M_PI;
+						rowDirs[size_t(x)] = vector3d(cosLat * std::sin(lon), -sinLat, cosLat * std::cos(lon));
+					}
+
+					m_terrain->GetHeights(rowDirs.data(), rowHeights.data(), size_t(m_width));
+					for (int x = 0; x < m_width; ++x) {
+						double hM = rowHeights[size_t(x)] * m_planetRadius;
+						if (m_hasWater && hM < 0.0)
+							hM = 0.0;
+						heightsM[size_t(y * m_width + x)] = hM;
+					}
 				}
 
-				m_terrain->GetHeights(rowDirs.data(), rowHeights.data(), size_t(m_width));
-				for (int x = 0; x < m_width; ++x) {
-					double hM = rowHeights[size_t(x)] * m_planetRadius;
-					if (m_hasWater && hM < 0.0)
-						hM = 0.0;
-					heightsM[size_t(y * m_width + x)] = hM;
-				}
+				if (m_cancel.load(std::memory_order_relaxed))
+					return;
+
+				PackDemHeightGridToRGBA8(heightsM.data(), m_width, m_height, m_planetRadius, m_hasWater, m_pixels, true);
 			}
-
-			if (m_cancel.load(std::memory_order_relaxed))
-				return;
-
-			PackDemHeightGridToRGBA8(heightsM.data(), m_width, m_height, m_planetRadius, m_hasWater, m_pixels, true);
 		}
 
 		void OnFinish() override
 		{
 			if (!m_cancel.load(std::memory_order_relaxed) && !m_pixels.empty()) {
-				GeoSphere::OnAddOrbitalDemResult(m_instanceId, std::move(m_pixels), m_width, m_height);
+				GeoSphere::OnAddOrbitalDemResult(m_instanceId, std::move(m_pixels), m_width, m_height, m_stage);
 			}
 		}
 
@@ -307,6 +296,7 @@ namespace {
 		int m_height;
 		double m_planetRadius;
 		bool m_hasWater;
+		int m_stage;
 		std::atomic<bool> m_cancel{ false };
 		std::vector<uint8_t> m_pixels;
 	};
@@ -460,6 +450,7 @@ void GeoSphere::UninitGeoSphere()
 	s_dummyStrataTex.Reset();
 	assert(s_patchContext.Unique());
 	s_patchContext.Reset();
+	s_thumbPatchContext.Reset();
 }
 
 static void print_info(const SystemBody *sbody, const Terrain *terrain)
@@ -475,6 +466,7 @@ static void print_info(const SystemBody *sbody, const Terrain *terrain)
 static bool s_suppressLODCapture = false;
 static double s_lodBias = 1.0;
 static int s_forceMaxDepth = -1;
+static bool s_thumbnailBakeMode = false;
 
 void GeoSphere::SetSuppressLODCapture(bool suppress)
 {
@@ -499,6 +491,16 @@ void GeoSphere::SetForceMaxDepth(int maxDepth)
 int GeoSphere::GetForceMaxDepth()
 {
 	return s_forceMaxDepth;
+}
+
+void GeoSphere::SetThumbnailBakeMode(bool enabled)
+{
+	s_thumbnailBakeMode = enabled;
+}
+
+bool GeoSphere::IsThumbnailBakeMode()
+{
+	return s_thumbnailBakeMode;
 }
 
 // static
@@ -568,13 +570,14 @@ bool GeoSphere::OnAddSingleSplitResult(uint64_t instanceId, SSingleSplitResult *
 }
 
 //static
-void GeoSphere::OnAddOrbitalDemResult(uint64_t instanceId, std::vector<uint8_t> &&pixels, int width, int height)
+void GeoSphere::OnAddOrbitalDemResult(uint64_t instanceId, std::vector<uint8_t> &&pixels, int width, int height, int stage)
 {
 	for (GeoSphere *gs : s_allGeospheres) {
 		if (gs && gs->GetInstanceId() == instanceId) {
 			gs->m_pendingDemPixels = std::move(pixels);
 			gs->m_pendingDemW = width;
 			gs->m_pendingDemH = height;
+			gs->m_pendingDemStage = stage;
 			gs->m_demJobPending = false;
 			return;
 		}
@@ -645,17 +648,17 @@ void GeoSphere::Reset()
 	m_preloadActive = false;
 	m_initStage = eBuildFirstPatches;
 
-	if (!m_terrain || !m_terrain->HasHeightMap()) {
-		m_demJob = Job::Handle();
-		m_demJobPending = false;
-		m_pendingDemPixels.clear();
-		m_pendingDemW = 0;
-		m_pendingDemH = 0;
-		m_texDemDetail.Reset();
-		m_hasDemDetail = false;
-		if (m_surfaceMaterial.Valid()) {
-			m_surfaceMaterial->SetTexture("demDetailTex"_hash, GetOrCreateDummyDemTexture(Pi::renderer));
-		}
+	m_demJob = Job::Handle();
+	m_demJobPending = false;
+	m_pendingDemPixels.clear();
+	m_pendingDemW = 0;
+	m_pendingDemH = 0;
+	m_texDemDetail.Reset();
+	m_hasDemDetail = false;
+	m_demStage = 0;
+	m_pendingDemStage = 0;
+	if (m_surfaceMaterial.Valid()) {
+		m_surfaceMaterial->SetTexture("demDetailTex"_hash, GetOrCreateDummyDemTexture(Pi::renderer));
 	}
 }
 
@@ -667,6 +670,7 @@ GeoSphere::GeoSphere(const SystemBody *body) :
 	m_preloadActive(false),
 	m_preloadCampos(0.0),
 	m_preloadDir(0.0),
+	m_isThumbnailOnly(s_thumbnailBakeMode),
 	m_initStage(eBuildFirstPatches),
 	m_maxDepth(0),
 	m_instanceId(s_nextGeoSphereId.fetch_add(1, std::memory_order_relaxed))
@@ -791,13 +795,14 @@ void GeoSphere::BuildFirstPatches()
 	static const vector3d p8 = (vector3d(1, -1, -1)).Normalized();
 
 	const uint64_t maxShiftDepth = GeoPatchID::MAX_SHIFT_DEPTH;
+	const RefCountedPtr<GeoPatchContext> &ctx = (m_isThumbnailOnly && s_thumbPatchContext.Valid()) ? s_thumbPatchContext : s_patchContext;
 
-	m_patches[0].reset(new GeoPatch(s_patchContext, this, p1, p2, p3, p4, 0, (0ULL << maxShiftDepth)));
-	m_patches[1].reset(new GeoPatch(s_patchContext, this, p4, p3, p7, p8, 0, (1ULL << maxShiftDepth)));
-	m_patches[2].reset(new GeoPatch(s_patchContext, this, p1, p4, p8, p5, 0, (2ULL << maxShiftDepth)));
-	m_patches[3].reset(new GeoPatch(s_patchContext, this, p2, p1, p5, p6, 0, (3ULL << maxShiftDepth)));
-	m_patches[4].reset(new GeoPatch(s_patchContext, this, p3, p2, p6, p7, 0, (4ULL << maxShiftDepth)));
-	m_patches[5].reset(new GeoPatch(s_patchContext, this, p8, p7, p6, p5, 0, (5ULL << maxShiftDepth)));
+	m_patches[0].reset(new GeoPatch(ctx, this, p1, p2, p3, p4, 0, (0ULL << maxShiftDepth)));
+	m_patches[1].reset(new GeoPatch(ctx, this, p4, p3, p7, p8, 0, (1ULL << maxShiftDepth)));
+	m_patches[2].reset(new GeoPatch(ctx, this, p1, p4, p8, p5, 0, (2ULL << maxShiftDepth)));
+	m_patches[3].reset(new GeoPatch(ctx, this, p2, p1, p5, p6, 0, (3ULL << maxShiftDepth)));
+	m_patches[4].reset(new GeoPatch(ctx, this, p3, p2, p6, p7, 0, (4ULL << maxShiftDepth)));
+	m_patches[5].reset(new GeoPatch(ctx, this, p8, p7, p6, p5, 0, (5ULL << maxShiftDepth)));
 
 	for (int i = 0; i < NUM_PATCHES; i++) {
 		m_patches[i]->RequestSinglePatch();
@@ -809,6 +814,8 @@ void GeoSphere::BuildFirstPatches()
 void GeoSphere::CalculateMaxPatchDepth()
 {
 	m_maxDepth = 0;
+	if (m_isThumbnailOnly)
+		return;
 	const double targetTriLength = detail_targetTriLength[Clamp<int>(Pi::detail.planets, 0, 4)];
 	const double circumference = 2.0 * M_PI * m_sbody->GetRadius();
 	// calculate length of each edge segment (quad) times 4 due to that being the number around the sphere (1 per side, 4 sides for Root).
@@ -1175,7 +1182,7 @@ void GeoSphere::Render(Graphics::Renderer *renderer, const matrix4x4d &modelView
 		m_surfaceMaterial->SetPushConstant(s_terrainQualityHash, terrainQuality);
 
 		UploadPendingDem(renderer);
-		if (!m_hasDemDetail && !m_demJobPending && !isThumbMode && camLenD < 45.0) {
+		if (m_demStage < 3 && !m_demJobPending && !isThumbMode && !m_isThumbnailOnly && camLenD < 45.0) {
 			RequestProceduralDem();
 		}
 		if (m_hasDemDetail && m_demFadeIn < 1.0f) {
@@ -1187,6 +1194,16 @@ void GeoSphere::Render(Graphics::Renderer *renderer, const matrix4x4d &modelView
 			s_demParamsHash,
 			vector3f(m_hasDemDetail ? 1.0f : 0.0f, 0.92f * m_demFadeIn, 0.30f * m_demFadeIn),
 			m_demTexelRad);
+
+		float demPixelSteps = 0.0f;
+		if (!isThumbMode && !m_isThumbnailOnly && !isStarOrBH && m_demStage < 3 &&
+			Pi::detail.planets >= 1 && camLenD >= 1.18 && m_terrain) {
+			if (m_demStage == 0) demPixelSteps = 32.0f;
+			else if (m_demStage == 1) demPixelSteps = 64.0f;
+			else demPixelSteps = 144.0f;
+		}
+		static const size_t s_demPixelStepsHash = "DemPixelSteps"_hash;
+		m_surfaceMaterial->SetPushConstant(s_demPixelStepsHash, demPixelSteps);
 	}
 
 	renderer->SetTransform(matrix4x4f(modelView));
@@ -1540,14 +1557,16 @@ void GeoSphere::SetUpMaterials()
 		m_surfaceMaterial->SetTexture("terrainRegolithTex"_hash, m_texTerrainRegolith.Get());
 		m_surfaceMaterial->SetTexture("terrainCliffTex"_hash, m_texTerrainCliff.Get());
 		m_surfaceMaterial->SetTexture("terrainIceTex"_hash, m_texTerrainIce.Get());
-		if (m_terrain && m_terrain->HasHeightMap()) {
-			m_texDemDetail = BuildHeightMapDemTexture(Pi::renderer, m_terrain.Get(), m_demTexelRad);
-			m_hasDemDetail = m_texDemDetail.Valid();
-			m_demFadeIn = 1.0f;
-		} else if (m_texDemDetail.Valid()) {
+		if (m_texDemDetail.Valid()) {
 			m_hasDemDetail = true;
 		} else {
 			m_hasDemDetail = false;
+			if (!m_sbody || m_sbody->IsBlackHole() ||
+				m_sbody->GetSuperType() == SystemBody::SUPERTYPE_STAR ||
+				m_sbody->GetType() == SystemBody::TYPE_BROWN_DWARF ||
+				Pi::detail.planets < 1) {
+				m_demStage = 3;
+			}
 		}
 		m_surfaceMaterial->SetTexture("demDetailTex"_hash,
 			m_hasDemDetail ? m_texDemDetail.Get() : GetOrCreateDummyDemTexture(Pi::renderer));
@@ -1555,7 +1574,7 @@ void GeoSphere::SetUpMaterials()
 		std::vector<uint8_t> strataPixels;
 		int lutW = 0, lutH = 0;
 		float invPeriodM = 0.01f, strength = 0.0f;
-		if (m_terrain && m_terrain->BuildStratigraphicLutRGBA8(strataPixels, lutW, lutH, invPeriodM, strength)) {
+		if (!m_isThumbnailOnly && m_terrain && m_terrain->BuildStratigraphicLutRGBA8(strataPixels, lutW, lutH, invPeriodM, strength)) {
 			const vector3f sz(float(lutW), float(lutH), 0.0f);
 			const Graphics::TextureDescriptor desc(
 				Graphics::TEXTURE_RGBA_8888, sz, Graphics::LINEAR_REPEAT,
@@ -1584,21 +1603,39 @@ void GeoSphere::SetUpMaterials()
 
 void GeoSphere::RequestProceduralDem()
 {
-	if (m_hasDemDetail || m_demJobPending || !m_terrain || m_terrain->HasHeightMap() || !m_sbody)
+	if (m_isThumbnailOnly || m_demStage >= 3 || m_demJobPending || !m_terrain || !m_sbody)
 		return;
 	if (m_sbody->IsBlackHole() ||
 		m_sbody->GetSuperType() == SystemBody::SUPERTYPE_STAR ||
-		m_sbody->GetType() == SystemBody::TYPE_BROWN_DWARF)
+		m_sbody->GetType() == SystemBody::TYPE_BROWN_DWARF) {
+		m_demStage = 3;
 		return;
-	if (Pi::detail.planets < 1 || s_activeDemJobs.load(std::memory_order_relaxed) >= 2)
+	}
+	if (Pi::detail.planets < 1) {
+		m_demStage = 3;
+		return;
+	}
+	if (s_activeDemJobs.load(std::memory_order_relaxed) >= 2)
 		return;
 
-	const int width = (Pi::detail.planets >= 2) ? 2048 : 1024;
-	const int height = (Pi::detail.planets >= 2) ? 1024 : 512;
+	const int nextStage = m_demStage + 1;
+	int width = 128;
+	int height = 64;
+	if (nextStage == 2) {
+		width = 512;
+		height = 256;
+	} else if (nextStage >= 3) {
+		width = (Pi::detail.planets >= 2) ? 2048 : 1024;
+		height = (Pi::detail.planets >= 2) ? 1024 : 512;
+	}
+	if (m_terrain->HasHeightMap()) {
+		width = std::max(1, std::min(width, m_terrain->GetHeightMapWidth()));
+		height = std::max(1, std::min(height, m_terrain->GetHeightMapHeight()));
+	}
 	const bool hasWater = (m_terrain->GetSurfaceEffects() & Terrain::EFFECT_WATER) != 0;
 	m_demJobPending = true;
 	m_demJob = Pi::GetAsyncJobQueue()->Queue(new OrbitalDemJob(
-		m_instanceId, m_terrain.Get(), width, height, m_sbody->GetRadius(), hasWater));
+		m_instanceId, m_terrain.Get(), width, height, m_sbody->GetRadius(), hasWater, nextStage));
 }
 
 void GeoSphere::UploadPendingDem(Graphics::Renderer *renderer)
@@ -1606,22 +1643,25 @@ void GeoSphere::UploadPendingDem(Graphics::Renderer *renderer)
 	if (m_pendingDemPixels.empty() || !renderer || !m_surfaceMaterial.Valid())
 		return;
 
+	const bool useMipmaps = (m_pendingDemStage >= 3);
 	const vector3f texSize(float(m_pendingDemW), float(m_pendingDemH), 0.0f);
 	const Graphics::TextureDescriptor desc(
 		Graphics::TEXTURE_RGBA_8888, texSize, Graphics::LINEAR_REPEAT,
-		true, false, false, 0, Graphics::TEXTURE_2D);
+		useMipmaps, false, false, 0, Graphics::TEXTURE_2D);
 	RefCountedPtr<Graphics::Texture> tex(renderer->CreateTexture(desc));
 	if (tex.Valid()) {
 		tex->Update(m_pendingDemPixels.data(), texSize, Graphics::TEXTURE_RGBA_8888);
 		m_texDemDetail = tex;
 		m_hasDemDetail = true;
+		m_demStage = std::max(m_demStage, m_pendingDemStage);
 		m_demTexelRad = float(M_PI / double(std::max(m_pendingDemH, 1)));
-		m_demFadeIn = 0.0f;
+		m_demFadeIn = (m_pendingDemStage < 3) ? 1.0f : std::max(m_demFadeIn, 0.65f);
 		m_surfaceMaterial->SetTexture("demDetailTex"_hash, m_texDemDetail.Get());
 	}
 	m_pendingDemPixels.clear();
 	m_pendingDemW = 0;
 	m_pendingDemH = 0;
+	m_pendingDemStage = 0;
 }
 
 void GeoSphere::CreateAtmosphereMaterial()
