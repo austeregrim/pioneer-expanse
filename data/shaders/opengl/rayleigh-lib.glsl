@@ -1,4 +1,4 @@
-int _iSamples = 16;
+int _iSamples = 10;
 int _oSamples = 8;
 
 vec3 getAtmosBetaR()

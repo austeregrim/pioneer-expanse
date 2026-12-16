@@ -180,7 +180,7 @@ vec4 sampleTexNoTile(sampler2D tex, vec2 uv, vec2 duvdx, vec2 duvdy, float tileP
 	} else if (w.z > w.y) {
 		vkB = v2; wB = w.z;
 	}
-	bool useB = (wB >= 0.08 * wA);
+	bool useB = (wB >= 0.18 * wA);
 	float invWSum = 1.0 / max(useB ? (wA + wB) : wA, 1e-5);
 	wA *= invWSum;
 	wB *= invWSum;
@@ -245,7 +245,7 @@ vec4 sampleTriPlanarNoTile(sampler2D tex, vec3 wPos, vec3 dWdx, vec3 dWdy, vec3 
 	vec2 dxA = ((axisA == 0) ? dWdx.yz : ((axisA == 1) ? dWdx.xz : dWdx.xy)) * invScale;
 	vec2 dyA = ((axisA == 0) ? dWdy.yz : ((axisA == 1) ? dWdy.xz : dWdy.xy)) * invScale;
 	vec4 acc = sampleTexNoTile(tex, uvA, dxA, dyA, tilePeriod);
-	if (wB >= 0.14 * wA) {
+	if (wB >= 0.22 * wA) {
 		vec2 uvB = ((axisB == 0) ? wPos.yz : ((axisB == 1) ? wPos.xz : wPos.xy)) * invScale;
 		vec2 dxB = ((axisB == 0) ? dWdx.yz : ((axisB == 1) ? dWdx.xz : dWdx.xy)) * invScale;
 		vec2 dyB = ((axisB == 0) ? dWdy.yz : ((axisB == 1) ? dWdy.xz : dWdy.xy)) * invScale;
@@ -800,8 +800,11 @@ void main(void)
 			triMacro = (macroFade > 0.001) ? (rgeoPeriodicFbm3D(worldM * (6.0 / 4096.0), 6.0) * 2.0 - 1.0) : 0.0;
 			if (midFade > 0.001)
 				triMid = rgeoPeriodicFbm3D(worldM * (25.0 / 4096.0) + vec3(triMacro * 0.65), 25.0) * 2.0 - 1.0;
-			if (terrQual >= 2 && closeFade > 0.001)
-				triClose = rgeoPeriodicFbm3D(worldM * (146.0 / 4096.0) + vec3(triMid * 0.65), 146.0) * 2.0 - 1.0;
+			if (terrQual >= 2 && closeFade > 0.001) {
+				triClose = ((terrQual >= 3)
+					? rgeoPeriodicFbm3D(worldM * (146.0 / 4096.0) + vec3(triMid * 0.65), 146.0)
+					: rgeoPeriodicNoise3D(worldM * (146.0 / 4096.0) + vec3(triMid * 0.65), 146.0)) * 2.0 - 1.0;
+			}
 			if (terrQual >= 3 && microFade > 0.001)
 				triMicro = rgeoPeriodicFbm3D(worldM * (744.0 / 4096.0) + vec3(triClose * 0.75), 744.0) * 2.0 - 1.0;
 			if (terrQual >= 4 && fineFade > 0.001)
@@ -872,9 +875,15 @@ void main(void)
 				texMid = (doRegolith && doRock) ? mix(regMid, cliffMid, rockBias) : (doRock ? cliffMid : regMid);
 			}
 			if (iceMask < 0.95 && terrQual >= 2 && microFade > 0.001) {
-				vec4 regNear = doRegolith ? sampleTriPlanarNoTile(terrainRegolithTex, worldM, dWdx, dWdy, triW, 1.0 / 4.0, 1024.0) : kDefaultTriTex;
-				vec4 cliffNear = doRock ? sampleTriPlanarNoTile(terrainCliffTex, worldM, dWdx, dWdy, triW, 1.0 / 4.0, 1024.0) : regNear;
-				texNear = (doRegolith && doRock) ? mix(regNear, cliffNear, rockBias) : (doRock ? cliffNear : regNear);
+				if (terrQual >= 3) {
+					texNear = (rockBias >= 0.5)
+						? sampleTriPlanarNoTile(terrainCliffTex, worldM, dWdx, dWdy, triW, 1.0 / 4.0, 1024.0)
+						: sampleTriPlanarNoTile(terrainRegolithTex, worldM, dWdx, dWdy, triW, 1.0 / 4.0, 1024.0);
+				} else {
+					texNear = (rockBias >= 0.5)
+						? sampleDomAxisNoTile(terrainCliffTex, worldM, dWdx, dWdy, triW, 1.0 / 4.0, 1024.0)
+						: sampleDomAxisNoTile(terrainRegolithTex, worldM, dWdx, dWdy, triW, 1.0 / 4.0, 1024.0);
+				}
 			}
 			texMidB = texMid.b;
 			texLandN = (texMacro.rg * 2.0 - 1.0) * 0.22 * midFade
@@ -1392,21 +1401,23 @@ void main(void)
 
 		// Hemispherical sky-dome diffuse bounce so snow stays crisp white under overcast skies while staying dark at night
 		vec3 skyHemiLit = vec3(0.0);
+		if (snowMask > 0.01 || (iceQual > 0 && iceWorldBias > 0.45 && macroFade > 0.01)) {
 #if (NUM_LIGHTS > 0)
-		for (int i = 0; i < NUM_LIGHTS; ++i) {
-			vec3 lightPosAU = uLight[i].position.xyz / 149598000000.0;
-			if (i > 0 && dot(lightPosAU, lightPosAU) > 2000.0)
-				continue;
-			vec3 L = normalize(uLight[i].position.xyz);
-			float sunElev = dot(radialUp, L);
-			float unecl = clamp(calcUneclipsed(eclipse, NumShadows, radialUp, L), 0.0, 1.0);
-			float dayGate = smoothstep(-0.10, 0.22, sunElev) * (0.18 + 0.82 * pow(max(sunElev, 0.0), 0.70));
-			float surfInt = 1.0 / max(length(lightPosAU), 1e-4);
-			skyHemiLit += toLinear(uLight[i].diffuse.rgb) * dayGate * surfInt * unecl;
-		}
+			for (int i = 0; i < NUM_LIGHTS; ++i) {
+				vec3 lightPosAU = uLight[i].position.xyz / 149598000000.0;
+				if (i > 0 && dot(lightPosAU, lightPosAU) > 2000.0)
+					continue;
+				vec3 L = normalize(uLight[i].position.xyz);
+				float sunElev = dot(radialUp, L);
+				float unecl = clamp(calcUneclipsed(eclipse, NumShadows, radialUp, L), 0.0, 1.0);
+				float dayGate = smoothstep(-0.10, 0.22, sunElev) * (0.18 + 0.82 * pow(max(sunElev, 0.0), 0.70));
+				float surfInt = 1.0 / max(length(lightPosAU), 1e-4);
+				skyHemiLit += toLinear(uLight[i].diffuse.rgb) * dayGate * surfInt * unecl;
+			}
 #else
-		skyHemiLit = vec3(0.18);
+			skyHemiLit = vec3(0.18);
 #endif
+		}
 
 		// Snow surface polish: crisp clean white snow (direct + hemispherical sky diffuse), cool blue hollow shadows & frost rim
 		if (snowMask > 0.01) {
@@ -1650,11 +1661,12 @@ void main(void)
 			}
 
 			// Crisp glittering ocean sun sparkle + whitecap illumination (attenuated under overcast clouds and sunset transmittance)
-#ifdef ATMOSPHERE
-			vec3 pSpecSurf = radialUp * max(length(eyeposScaled - geosphereCenter), 1.0001);
-			vec3 specAtmosTrans = calculateRayTransmittance(pSpecSurf, L, scatterLUT);
-#else
 			vec3 specAtmosTrans = vec3(1.0);
+#ifdef ATMOSPHERE
+			if (waterMask > 0.005) {
+				vec3 pSpecSurf = radialUp * max(length(eyeposScaled - geosphereCenter), 1.0001);
+				specAtmosTrans = calculateRayTransmittance(pSpecSurf, L, scatterLUT);
+			}
 #endif
 			float directCloudTrans = clamp(1.0 - cloudShade * 0.92 - stormShade * 0.08, 0.04, 1.0);
 			float iceCloudSpec = clamp(1.0 - cloudShade * 0.55 - stormShade * 0.25, 0.28, 1.0);
