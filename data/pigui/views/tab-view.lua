@@ -16,13 +16,13 @@ local logWarning = _G.logWarning
 
 local colors = ui.theme.colors
 
-local rescaleVector = ui.isMobile and Vector2(1, 1) or ui.rescaleUI(Vector2(1, 1), Vector2(1920, 1080), true)
-local bigButtonSize = ui.isMobile and Vector2(36, 36) or ui.rescaleUI(Vector2(36, 36))
-local bigButtonFramePadding = ui.isMobile and Vector2(4, 4) or ui.rescaleUI(Vector2(3, 3))
-local bigButtonWindowPadding = ui.isMobile and Vector2(4, 4) or ui.rescaleUI(Vector2(4, 4))
-local bigButtonItemSpacing = ui.isMobile and Vector2(4, 4) or ui.rescaleUI(Vector2(4, 4))
+local rescaleVector = ui.isMobile and ui.rescaleUI(Vector2(1, 1), Vector2(1200, 720), true) or ui.rescaleUI(Vector2(1, 1), Vector2(1920, 1080), true)
+local bigButtonSize = ui.isMobile and ui.rescaleUI(Vector2(36, 36), Vector2(1200, 720)) or ui.rescaleUI(Vector2(36, 36))
+local bigButtonFramePadding = ui.isMobile and ui.rescaleUI(Vector2(4, 4), Vector2(1200, 720)) or ui.rescaleUI(Vector2(3, 3))
+local bigButtonWindowPadding = ui.isMobile and ui.rescaleUI(Vector2(4, 4), Vector2(1200, 720)) or ui.rescaleUI(Vector2(4, 4))
+local bigButtonItemSpacing = ui.isMobile and ui.rescaleUI(Vector2(4, 4), Vector2(1200, 720)) or ui.rescaleUI(Vector2(4, 4))
 local bottomUiMargin = require 'pigui.modules.time-window'.window_height
-local viewWindowPadding = ui.isMobile and Vector2(4, 4) or ui.rescaleUI(Vector2(4, 6))
+local viewWindowPadding = ui.isMobile and ui.rescaleUI(Vector2(4, 4), Vector2(1200, 720)) or ui.rescaleUI(Vector2(4, 6))
 
 local PiGuiTabView = {}
 

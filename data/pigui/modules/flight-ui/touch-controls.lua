@@ -55,10 +55,12 @@ local function applyCurve(v, deadzone, power)
 	return (v < 0) and -curved or curved
 end
 
-local function drawPill(pos, size, label, bgCol, borderCol, textCol, font)
+local function drawPill(pos, size, label, bgCol, borderCol, textCol, font, rounding, borderThickness)
 	local p1 = pos + size
-	ui.addRectFilled(pos, p1, bgCol, 8, ui.RoundCornersAll)
-	ui.addRect(pos, p1, borderCol, 8, ui.RoundCornersAll, 1.5)
+	local r = rounding or 8
+	local bt = borderThickness or 1.5
+	ui.addRectFilled(pos, p1, bgCol, r, ui.RoundCornersAll)
+	ui.addRect(pos, p1, borderCol, r, ui.RoundCornersAll, bt)
 	ui.addStyledText(pos + size * 0.5, ui.anchor.center, ui.anchor.center, label, textCol, font or pionillium.small)
 end
 
@@ -165,6 +167,10 @@ local function drawTouchControls()
 
 	local screenW = ui.screenWidth
 	local screenH = ui.screenHeight
+	local s = math.max(1.0, screenH / 720.0)
+	local btnFont = (s >= 1.5) and pionillium.medlarge or pionillium.small
+	local rPill = 8.0 * s
+	local bThick = 1.5 * s
 	local touches = (ui.getActiveTouches and ui.getActiveTouches()) or {}
 
 	-- Build fast lookup of current touches & detect just-pressed / just-released fingers
@@ -184,15 +190,15 @@ local function drawTouchControls()
 	end
 
 	-- Compact mode toggle pill (top-right below toolbar, clear of top-left comms/status line)
-	local modePos = Vector2(screenW - 90, 68)
-	local modeSize = Vector2(78, 30)
+	local modePos = Vector2(screenW - 90 * s, 68 * s)
+	local modeSize = Vector2(78 * s, 30 * s)
 	local showZones = shouldShowFlightZones()
 	local modeLabel = (state.mode == MODE_AUTO and (showZones and "TCH:A" or "PAD:A"))
 		or (state.mode == MODE_ON and "TCH:ON")
 		or "TCH:OFF"
 	local modeBg = showZones and Color(22, 48, 76, 175) or Color(22, 28, 38, 150)
 	local modeBorder = showZones and Color(90, 175, 255, 210) or Color(120, 130, 150, 160)
-	drawPill(modePos, modeSize, modeLabel, modeBg, modeBorder, Color(235, 245, 255, 240))
+	drawPill(modePos, modeSize, modeLabel, modeBg, modeBorder, Color(235, 245, 255, 240), btnFont, rPill, bThick)
 
 	local handledIds = {}
 	for _, t in ipairs(justDown) do
@@ -217,38 +223,39 @@ local function drawTouchControls()
 	local gearDown = (player.GetWheelState and player:GetWheelState() >= 0.05) or false
 	local showStrafe = (not inSupercruise) and (gearDown or flightState == "LANDED" or state.strafeForced)
 
-	-- Layout rectangles (keep clear of top toolbar y<100 and bottom bars y>screenH-130)
-	local railX0, railX1 = 12, 56
-	local railY0, railY1 = 118, screenH - 138
-	local railH = math.max(120, railY1 - railY0)
+	-- Layout rectangles (keep clear of top toolbar and scaled bottom bars on phones & tablets)
+	local railX0, railX1 = 12 * s, 56 * s
+	local railY0, railY1 = 122 * s, screenH - 148 * s
+	local railH = math.max(120 * s, railY1 - railY0)
 
-	local strfPillPos = Vector2(screenW - 174, 68)
-	local strfPillSize = Vector2(78, 30)
+	local strfPillPos = Vector2(screenW - 174 * s, 68 * s)
+	local strfPillSize = Vector2(78 * s, 30 * s)
 	if not inSupercruise then
 		drawPill(
 			strfPillPos, strfPillSize,
 			"STRF",
 			showStrafe and Color(32, 82, 108, 195) or Color(22, 28, 38, 150),
 			showStrafe and Color(110, 220, 255, 220) or Color(110, 125, 145, 140),
-			Color(235, 245, 255, 240)
+			Color(235, 245, 255, 240),
+			btnFont, rPill, bThick
 		)
 	end
 
 	-- Right-thumb button rectangles
-	local colR1X = screenW - 90
-	local colR2X = screenW - 174
-	local fsdRect  = { x0 = colR1X, y0 = 122, w = 78, h = 54 }
-	local autoRect = { x0 = colR2X, y0 = 122, w = 78, h = 42 }
-	local sysRect  = { x0 = colR1X, y0 = 190, w = 78, h = 48 }
-	local fireRect = { x0 = colR1X, y0 = screenH - 200, w = 78, h = 56 }
-	local bstRect  = { x0 = colR2X, y0 = screenH - 190, w = 78, h = 46 }
-	local mslRect  = { x0 = colR2X, y0 = screenH - 246, w = 64, h = 40 }
+	local colR1X = screenW - 92 * s
+	local colR2X = screenW - 178 * s
+	local fsdRect  = { x0 = colR1X, y0 = 122 * s, w = 78 * s, h = 54 * s }
+	local autoRect = { x0 = colR2X, y0 = 122 * s, w = 78 * s, h = 42 * s }
+	local sysRect  = { x0 = colR1X, y0 = 190 * s, w = 78 * s, h = 48 * s }
+	local fireRect = { x0 = colR1X, y0 = screenH - 210 * s, w = 78 * s, h = 56 * s }
+	local bstRect  = { x0 = colR2X, y0 = screenH - 200 * s, w = 78 * s, h = 46 * s }
+	local mslRect  = { x0 = colR2X, y0 = screenH - 256 * s, w = 64 * s, h = 40 * s }
 
 	-- Strafe pad buttons (when gear down / landed / toggled)
-	local sBtn = 42
-	local sGap = 6
-	local sBaseX = 76
-	local sBaseY = screenH - 242
+	local sBtn = 42 * s
+	local sGap = 6 * s
+	local sBaseX = 76 * s
+	local sBaseY = screenH - 256 * s
 	local strfUp = { x0 = sBaseX + sBtn + sGap, y0 = sBaseY, w = sBtn, h = sBtn }
 	local strfDn = { x0 = sBaseX + sBtn + sGap, y0 = sBaseY + sBtn + sGap, w = sBtn, h = sBtn }
 	local strfLt = { x0 = sBaseX, y0 = sBaseY + sBtn + sGap, w = sBtn, h = sBtn }
@@ -272,7 +279,7 @@ local function drawTouchControls()
 				handledIds[t.id] = true
 			elseif inRect(t.startX, t.startY, sysRect.x0, sysRect.y0, sysRect.x0 + sysRect.w, sysRect.y0 + sysRect.h) then
 				state.sysFinger = t.id
-				state.sysCenter = Vector2(sysRect.x0 - 20, sysRect.y0 + sysRect.h + 44)
+				state.sysCenter = Vector2(sysRect.x0 - 20 * s, sysRect.y0 + sysRect.h + 44 * s)
 				state.sysHoverIdx = nil
 				handledIds[t.id] = true
 			elseif (not inSupercruise) and inRect(t.startX, t.startY, mslRect.x0, mslRect.y0, mslRect.x0 + mslRect.w, mslRect.y0 + mslRect.h) then
@@ -286,17 +293,17 @@ local function drawTouchControls()
 			elseif (not inSupercruise) and inRect(t.startX, t.startY, bstRect.x0, bstRect.y0, bstRect.x0 + bstRect.w, bstRect.y0 + bstRect.h) then
 				state.boostFinger = t.id
 				handledIds[t.id] = true
-			elseif inRect(t.startX, t.startY, railX0 - 8, railY0 - 8, railX1 + 12, railY1 + 8) then
+			elseif inRect(t.startX, t.startY, railX0 - 8 * s, railY0 - 8 * s, railX1 + 12 * s, railY1 + 8 * s) then
 				state.throttleFinger = t.id
 				handledIds[t.id] = true
 			elseif showStrafe and inRect(t.startX, t.startY, strfLt.x0, strfUp.y0, strfRt.x0 + strfRt.w, strfDn.y0 + strfDn.h) then
 				-- Handled per-frame by active touch inside each strafe pad
 				handledIds[t.id] = true
-			elseif (not state.stickFinger) and inRect(t.startX, t.startY, 68, 108, screenW * 0.44, screenH - 120) then
+			elseif (not state.stickFinger) and inRect(t.startX, t.startY, 68 * s, 110 * s, screenW * 0.44, screenH - 135 * s) then
 				state.stickFinger = t.id
 				state.stickAnchor = Vector2(t.startX, t.startY)
 				handledIds[t.id] = true
-			elseif (not state.rollFinger) and inRect(t.startX, t.startY, screenW * 0.44, 108, screenW - 190, screenH - 138) then
+			elseif (not state.rollFinger) and inRect(t.startX, t.startY, screenW * 0.44, 110 * s, screenW - 196 * s, screenH - 148 * s) then
 				state.rollFinger = t.id
 				state.rollStartX = t.startX
 				handledIds[t.id] = true
@@ -346,30 +353,30 @@ local function drawTouchControls()
 		thrFwd = state.throttleVal
 	end
 
-	ui.addRectFilled(Vector2(railX0, railY0), Vector2(railX1, railY1), Color(12, 20, 32, 130), 8, ui.RoundCornersAll)
-	ui.addRect(Vector2(railX0, railY0), Vector2(railX1, railY1), Color(80, 125, 175, 165), 8, ui.RoundCornersAll, 1.5)
+	ui.addRectFilled(Vector2(railX0, railY0), Vector2(railX1, railY1), Color(12, 20, 32, 130), rPill, ui.RoundCornersAll)
+	ui.addRect(Vector2(railX0, railY0), Vector2(railX1, railY1), Color(80, 125, 175, 165), rPill, ui.RoundCornersAll, bThick)
 	if inSupercruise then
 		-- Prominent 75% Blue Zone detent band
 		local bzY0 = railY1 - railH * 0.80
 		local bzY1 = railY1 - railH * 0.70
-		ui.addRectFilled(Vector2(railX0 + 2, bzY0), Vector2(railX1 - 2, bzY1), Color(35, 165, 255, 110), 4, ui.RoundCornersAll)
-		ui.addLine(Vector2(railX0 - 2, railY1 - railH * 0.75), Vector2(railX1 + 2, railY1 - railH * 0.75), Color(120, 230, 255, 240), 2.0)
+		ui.addRectFilled(Vector2(railX0 + 2 * s, bzY0), Vector2(railX1 - 2 * s, bzY1), Color(35, 165, 255, 110), 4 * s, ui.RoundCornersAll)
+		ui.addLine(Vector2(railX0 - 2 * s, railY1 - railH * 0.75), Vector2(railX1 + 2 * s, railY1 - railH * 0.75), Color(120, 230, 255, 240), 2.0 * s)
 		local knobY = railY1 - railH * clamp(scThr, 0.0, 1.0)
-		ui.addRectFilled(Vector2(railX0 - 3, knobY - 9), Vector2(railX1 + 3, knobY + 9), Color(90, 200, 255, 230), 5, ui.RoundCornersAll)
-		ui.addStyledText(Vector2((railX0 + railX1) * 0.5, railY0 - 12), ui.anchor.center, ui.anchor.center, string.format("%d%%", math.floor(scThr * 100 + 0.5)), Color(140, 225, 255, 240), pionillium.small)
+		ui.addRectFilled(Vector2(railX0 - 3 * s, knobY - 9 * s), Vector2(railX1 + 3 * s, knobY + 9 * s), Color(90, 200, 255, 230), 5 * s, ui.RoundCornersAll)
+		ui.addStyledText(Vector2((railX0 + railX1) * 0.5, railY0 - 12 * s), ui.anchor.center, ui.anchor.center, string.format("%d%%", math.floor(scThr * 100 + 0.5)), Color(140, 225, 255, 240), btnFont)
 	else
 		local midY = railY0 + railH * 0.5
-		ui.addLine(Vector2(railX0 + 2, midY), Vector2(railX1 - 2, midY), Color(180, 205, 230, 170), 1.5)
+		ui.addLine(Vector2(railX0 + 2 * s, midY), Vector2(railX1 - 2 * s, midY), Color(180, 205, 230, 170), 1.5 * s)
 		local frac = (clamp(state.throttleVal, -1.0, 1.0) + 1.0) * 0.5
 		local knobY = railY1 - railH * frac
 		local knobCol = (state.throttleVal > 0.01) and Color(90, 200, 255, 220) or ((state.throttleVal < -0.01) and Color(255, 155, 80, 220) or Color(200, 215, 230, 200))
-		ui.addRectFilled(Vector2(railX0 - 3, knobY - 9), Vector2(railX1 + 3, knobY + 9), knobCol, 5, ui.RoundCornersAll)
-		ui.addStyledText(Vector2((railX0 + railX1) * 0.5, railY0 - 12), ui.anchor.center, ui.anchor.center, "THR", Color(190, 215, 240, 220), pionillium.small)
+		ui.addRectFilled(Vector2(railX0 - 3 * s, knobY - 9 * s), Vector2(railX1 + 3 * s, knobY + 9 * s), knobCol, 5 * s, ui.RoundCornersAll)
+		ui.addStyledText(Vector2((railX0 + railX1) * 0.5, railY0 - 12 * s), ui.anchor.center, ui.anchor.center, "THR", Color(190, 215, 240, 220), btnFont)
 	end
 
 	-- ── Zone 1B: Floating Virtual Flight Stick ──────────────────────────────
 	local pitch, yaw = 0.0, 0.0
-	local stickMaxR = 70.0
+	local stickMaxR = 70.0 * s
 	if state.stickFinger and curById[state.stickFinger] and state.stickAnchor then
 		local t = curById[state.stickFinger]
 		local dx = t.x - state.stickAnchor.x
@@ -385,12 +392,12 @@ local function drawTouchControls()
 		yaw   = -applyCurve(dx / stickMaxR, 0.08, 1.35)
 		pitch = -applyCurve(dy / stickMaxR, 0.08, 1.35)
 		ui.addCircleFilled(state.stickAnchor, stickMaxR, Color(20, 42, 68, 70), 32)
-		ui.addCircle(state.stickAnchor, stickMaxR, Color(100, 190, 255, 175), 32, 2.0)
-		ui.addCircleFilled(Vector2(cx, cy), 22, Color(110, 205, 255, 190), 20)
+		ui.addCircle(state.stickAnchor, stickMaxR, Color(100, 190, 255, 175), 32, 2.0 * s)
+		ui.addCircleFilled(Vector2(cx, cy), 22 * s, Color(110, 205, 255, 190), 20)
 	else
-		local idleCenter = Vector2(158, screenH * 0.54)
-		ui.addCircle(idleCenter, 54, Color(110, 170, 225, 65), 28, 1.5)
-		ui.addCircleFilled(idleCenter, 10, Color(110, 170, 225, 70), 14)
+		local idleCenter = Vector2(158 * s, screenH * 0.54)
+		ui.addCircle(idleCenter, 54 * s, Color(110, 170, 225, 65), 28, 1.5 * s)
+		ui.addCircleFilled(idleCenter, 10 * s, Color(110, 170, 225, 70), 14)
 	end
 
 	-- ── Zone 1C: Context Strafe Pad (Gear Down / Landed / STRF) ─────────────
@@ -408,7 +415,8 @@ local function drawTouchControls()
 				Vector2(r.x0, r.y0), Vector2(r.w, r.h), label,
 				held and Color(60, 165, 225, 210) or Color(18, 30, 46, 145),
 				Color(110, 200, 245, held and 245 or 140),
-				Color(235, 248, 255, 240)
+				Color(235, 248, 255, 240),
+				btnFont, rPill, bThick
 			)
 			return held
 		end
@@ -423,10 +431,10 @@ local function drawTouchControls()
 	if state.rollFinger and curById[state.rollFinger] then
 		local t = curById[state.rollFinger]
 		local dx = t.x - state.rollStartX
-		if math.abs(dx) > 16.0 then
-			roll = -clamp(dx / 90.0, -1.0, 1.0)
-			ui.addLine(Vector2(state.rollStartX, t.y), Vector2(t.x, t.y), Color(120, 205, 255, 130), 2.5)
-			ui.addCircleFilled(Vector2(t.x, t.y), 12, Color(120, 205, 255, 175), 14)
+		if math.abs(dx) > 16.0 * s then
+			roll = -clamp(dx / (90.0 * s), -1.0, 1.0)
+			ui.addLine(Vector2(state.rollStartX, t.y), Vector2(t.x, t.y), Color(120, 205, 255, 130), 2.5 * s)
+			ui.addCircleFilled(Vector2(t.x, t.y), 12 * s, Color(120, 205, 255, 175), 14)
 		end
 	end
 
@@ -435,7 +443,7 @@ local function drawTouchControls()
 	local fsdLabel = safeDrop and "SAFE DROP" or (inSupercruise and "DROP" or "SC / FSD")
 	local fsdBg = safeDrop and Color(20, 135, 175, 225) or (inSupercruise and Color(135, 85, 25, 205) or Color(28, 65, 110, 195))
 	local fsdBorder = safeDrop and Color(120, 250, 255, 255) or (inSupercruise and Color(255, 190, 95, 230) or Color(105, 185, 255, 220))
-	drawPill(Vector2(fsdRect.x0, fsdRect.y0), Vector2(fsdRect.w, fsdRect.h), fsdLabel, fsdBg, fsdBorder, Color(245, 250, 255, 250))
+	drawPill(Vector2(fsdRect.x0, fsdRect.y0), Vector2(fsdRect.w, fsdRect.h), fsdLabel, fsdBg, fsdBorder, Color(245, 250, 255, 250), btnFont, rPill, bThick)
 
 	local scAssist = player.IsSupercruiseAssistActive and player:IsSupercruiseAssistActive() or false
 	local aiActive = player.GetAICmdName and (player:GetAICmdName() ~= nil and player:GetAICmdName() ~= "") or false
@@ -447,13 +455,15 @@ local function drawTouchControls()
 	drawPill(
 		Vector2(autoRect.x0, autoRect.y0), Vector2(autoRect.w, autoRect.h), autoLabel,
 		(scAssist or aiActive) and Color(120, 48, 36, 205) or Color(24, 48, 68, 175),
-		Color(125, 195, 240, 190), Color(235, 245, 255, 240)
+		Color(125, 195, 240, 190), Color(235, 245, 255, 240),
+		btnFont, rPill, bThick
 	)
 
 	drawPill(
 		Vector2(sysRect.x0, sysRect.y0), Vector2(sysRect.w, sysRect.h), "SYS",
 		state.sysFinger and Color(48, 110, 155, 225) or Color(26, 40, 62, 180),
-		Color(120, 200, 255, 200), Color(240, 248, 255, 245)
+		Color(120, 200, 255, 200), Color(240, 248, 255, 245),
+		btnFont, rPill, bThick
 	)
 
 	local fireHeld = (state.fireFinger ~= nil and curById[state.fireFinger] ~= nil)
@@ -462,16 +472,19 @@ local function drawTouchControls()
 		drawPill(
 			Vector2(fireRect.x0, fireRect.y0), Vector2(fireRect.w, fireRect.h), "FIRE",
 			fireHeld and Color(195, 45, 45, 235) or Color(115, 28, 32, 185),
-			Color(255, 115, 105, fireHeld and 255 or 200), Color(255, 240, 240, 250)
+			Color(255, 115, 105, fireHeld and 255 or 200), Color(255, 240, 240, 250),
+			btnFont, rPill, bThick
 		)
 		drawPill(
 			Vector2(bstRect.x0, bstRect.y0), Vector2(bstRect.w, bstRect.h), "BOOST",
 			boostHeld and Color(35, 165, 215, 235) or Color(20, 75, 108, 185),
-			Color(115, 235, 255, boostHeld and 255 or 195), Color(240, 250, 255, 250)
+			Color(115, 235, 255, boostHeld and 255 or 195), Color(240, 250, 255, 250),
+			btnFont, rPill, bThick
 		)
 		drawPill(
 			Vector2(mslRect.x0, mslRect.y0), Vector2(mslRect.w, mslRect.h), "MSL",
-			Color(78, 52, 22, 175), Color(240, 175, 85, 190), Color(255, 235, 195, 245)
+			Color(78, 52, 22, 175), Color(240, 175, 85, 190), Color(255, 235, 195, 245),
+			btnFont, rPill, bThick
 		)
 	end
 
@@ -479,27 +492,27 @@ local function drawTouchControls()
 	if state.sysFinger and curById[state.sysFinger] and state.sysCenter then
 		local t = curById[state.sysFinger]
 		local c = state.sysCenter
-		local rOuter = 92.0
+		local rOuter = 92.0 * s
 		local dx = t.x - c.x
 		local dy = t.y - c.y
 		local dist = math.sqrt(dx * dx + dy * dy)
 		state.sysHoverIdx = nil
-		if dist > 22.0 then
+		if dist > 22.0 * s then
 			local ang = math.atan2(dy, dx)
 			local norm = (ang + math.pi * 2.0 + math.pi / #SYS_SECTORS) % (math.pi * 2.0)
 			state.sysHoverIdx = math.floor(norm / (math.pi * 2.0 / #SYS_SECTORS)) + 1
 		end
 		ui.addCircleFilled(c, rOuter, Color(12, 20, 32, 210), 32)
-		ui.addCircle(c, rOuter, Color(100, 195, 255, 200), 32, 2.0)
+		ui.addCircle(c, rOuter, Color(100, 195, 255, 200), 32, 2.0 * s)
 		for i, sec in ipairs(SYS_SECTORS) do
 			local a = (i - 1) * (math.pi * 2.0 / #SYS_SECTORS)
-			local lx = c.x + math.cos(a) * 62.0
-			local ly = c.y + math.sin(a) * 62.0
+			local lx = c.x + math.cos(a) * (62.0 * s)
+			local ly = c.y + math.sin(a) * (62.0 * s)
 			local active = (state.sysHoverIdx == i)
 			if active then
-				ui.addCircleFilled(Vector2(lx, ly), 24, Color(45, 145, 220, 210), 18)
+				ui.addCircleFilled(Vector2(lx, ly), 24 * s, Color(45, 145, 220, 210), 18)
 			end
-			ui.addStyledText(Vector2(lx, ly), ui.anchor.center, ui.anchor.center, sec.label, active and Color(255, 255, 255, 255) or Color(195, 220, 245, 230), pionillium.small)
+			ui.addStyledText(Vector2(lx, ly), ui.anchor.center, ui.anchor.center, sec.label, active and Color(255, 255, 255, 255) or Color(195, 220, 245, 230), btnFont)
 		end
 	end
 
