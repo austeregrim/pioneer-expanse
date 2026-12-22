@@ -87,6 +87,9 @@ local function bindNavShortcuts()
 		if Game.CurrentView() == "SystemView" then
 			Game.SetView("WorldView")
 		else
+			if Game.CurrentView() == "SectorView" then
+				Game.systemView:SetSystemSelectionMode("SELECTED_SYSTEM")
+			end
 			Game.systemView:SetDisplayMode("Orrery")
 			Game.SetView("SystemView")
 		end
@@ -407,7 +410,7 @@ local function drawHoldChordOverlay()
 	local info = Input.GetHeldChordInfo and Input.GetHeldChordInfo()
 	if not info or not info.slots or #info.slots == 0 then return end
 
-	local delay = info.delay or 0.25
+	local delay = info.delay or 2.0
 	if info.holdDuration < delay then return end
 
 	local alpha = math.clamp((info.holdDuration - delay) / 0.12, 0.0, 1.0)

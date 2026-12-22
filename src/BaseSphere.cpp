@@ -161,7 +161,7 @@ void BaseSphere::SetMaterialParameters(const matrix4x4d &trans, const float radi
 		}
 		matData.atmosWeatherParams[0] = 0.0f;
 		matData.atmosWeatherParams[1] = 0.0f;
-		matData.atmosWeatherParams[2] = enhanced ? 1.0f : 0.0f;
+		matData.atmosWeatherParams[2] = 1.0f;
 		matData.atmosWeatherParams[3] = 0.0f;
 	} else {
 		matData.atmosRayleighBeta[0] = ap.rayleighBeta.x;
@@ -212,16 +212,16 @@ void BaseSphere::SetMaterialParameters(const matrix4x4d &trans, const float radi
 		for (int i = 0; i <= DENSITY_STEPS; ++i) {
 			vector2f *row = densityBuffer.get() + i;
 
-			row->x = s_suppressAtmosphere ? 0.0f : ap.logDensityMap[i].x;
-			row->y = s_suppressAtmosphere ? 0.0f : ap.logDensityMap[i].y;
+			row->x = s_suppressAtmosphere ? -80.0f : ap.logDensityMap[i].x;
+			row->y = s_suppressAtmosphere ? -80.0f : ap.logDensityMap[i].y;
 		}
 
 		for (int i = 0; i <= DENSITY_STEPS; ++i) {
 			for (int j = 0; j <= DENSITY_STEPS; ++j) {
 				int index = i * (DENSITY_STEPS + 1) + j;
 
-				scatterBuffer.get()[index].x = s_suppressAtmosphere ? 0.0f : ap.logDensityMapR[index];
-				scatterBuffer.get()[index].y = s_suppressAtmosphere ? 0.0f : ap.logDensityMapM[index];
+				scatterBuffer.get()[index].x = s_suppressAtmosphere ? -80.0f : ap.logDensityMapR[index];
+				scatterBuffer.get()[index].y = s_suppressAtmosphere ? -80.0f : ap.logDensityMapM[index];
 			}
 		}
 

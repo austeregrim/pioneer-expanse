@@ -212,9 +212,11 @@ private:
 	void DrawOverlays3D(const matrix4x4f &modelview);
 	vector3f ResolvePathToPosLy(const SystemPath &path);
 	void PutMacroLabels(const matrix4x4f &modelview);
-	void HandleMacroClick(const ImVec2 &mpos);
+	void HandleMacroClick(const ImVec2 &mpos, bool isTouchTap = false);
+	vector3d ProjectToMapScreen(const vector3d &in) const;
 
 	void OnClickLabel(const SystemPath &path);
+	void OnTapLabel(const SystemPath &path);
 
 	void ShrinkCache();
 	void SetSelected(const SystemPath &path);
@@ -240,6 +242,18 @@ private:
 	bool m_rotateView = false;
 	bool m_zoomView = false;
 	bool m_manualMove = false;
+	bool m_touchRotateActive = false;
+	bool m_touchPinchPanActive = false;
+	bool m_touchHadMultiTouch = false;
+	bool m_touchSuppressClick = false;
+	bool m_touchPendingTap = false;
+	bool m_touchHasReleased = false;
+	long long m_touchRotateId = -1;
+	vector2f m_touchLastPos = vector2f(0.0f);
+	vector2f m_touchLastMid = vector2f(0.0f);
+	vector2f m_touchPendingTapPos = vector2f(0.0f);
+	float m_touchLastDist = 0.0f;
+	Uint32 m_touchLastReleaseTicks = 0;
 
 	bool m_drawUninhabitedLabels = false;
 	bool m_drawUnchartedOverlay = false;

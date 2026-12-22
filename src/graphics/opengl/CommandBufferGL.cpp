@@ -431,6 +431,8 @@ void CommandList::ExecuteBlitRenderTargetCmd(const BlitRenderTargetCmd &cmd)
 
 void CommandList::ExecuteTimestampCmd(const TimestampCmd &cmd)
 {
+#ifndef PIONEER_GLES
 	if (cmd.queryId != 0)
 		glQueryCounter(cmd.queryId, GL_TIMESTAMP);
+#endif
 }

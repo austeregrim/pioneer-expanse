@@ -362,7 +362,7 @@ function Sidebar:Draw()
 					self:CycleModule(tabStep)
 				elseif gn.consumeCancel() and not (ui.wasNavCancelConsumed and ui.wasNavCancelConsumed()) then
 					self:CloseAll()
-					ui.playSfx("Cancel")
+					ui.playSfx("Click")
 				end
 			end
 

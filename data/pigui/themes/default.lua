@@ -342,7 +342,8 @@ theme.colors = {
 }
 
 -- ImGui global theming styles
-theme.styles = rescaleUI {
+local pigui = require 'Engine'.pigui
+local themeStyleBase = {
 	WindowBorderSize = 0.0,
 	WindowPadding = Vector2(6, 6),
 	FramePadding = Vector2(4, 2),
@@ -361,6 +362,17 @@ theme.styles = rescaleUI {
 	ItemCardRounding = 3,
 	StyleRounding = 3,
 }
+if pigui.is_mobile then
+	themeStyleBase.FramePadding = Vector2(7, 5)
+	themeStyleBase.TabPadding = Vector2(9, 7)
+	themeStyleBase.ButtonPadding = Vector2(9, 7)
+	themeStyleBase.ItemSpacing = Vector2(7, 6)
+	themeStyleBase.MainButtonSize = Vector2(40, 40)
+	themeStyleBase.SmallButtonSize = Vector2(32, 32)
+	theme.styles = rescaleUI(themeStyleBase, Vector2(1200, 720))
+else
+	theme.styles = rescaleUI(themeStyleBase)
+end
 
 theme.icons = {
 	-- first row

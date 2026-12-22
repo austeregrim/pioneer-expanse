@@ -27,7 +27,7 @@ void main(void)
 	float brightness = map_percentage(thruster_power, 0.35);
 	// flicker should only change the brightness a small amount each frame
 	float flicker = map_percentage(random, 0.95);
-	float flicker_len = map_percentage(1 - random, 0.90);
+	float flicker_len = map_percentage(1.0 - random, 0.90);
 
 	flame_color = material.diffuse * flicker * brightness;
 	// a very light blue flickering glow around flame

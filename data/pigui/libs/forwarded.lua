@@ -16,6 +16,10 @@ setmetatable(ui, {
 			return pigui.screen_width
 		elseif key == "screenHeight" then
 			return pigui.screen_height
+		elseif key == "isMobile" then
+			return pigui.is_mobile
+		elseif key == "uiScale" then
+			return pigui.ui_scale
 		end
 		return nil
 	end
@@ -99,6 +103,11 @@ ui.isMouseClicked = pigui.IsMouseClicked
 ui.isMouseDoubleClicked = pigui.IsMouseDoubleClicked
 ui.isMouseDown = pigui.IsMouseDown
 ui.getMousePos = pigui.GetMousePos ---@type fun(): Vector2
+ui.getActiveTouches = pigui.GetActiveTouches ---@type fun(): table[]
+ui.getSafeInsets = pigui.GetSafeInsets ---@type fun(): table
+ui.isCompactMobile = function()
+	return ui.isMobile and (ui.screenWidth < 1400 or ui.screenHeight < 860)
+end
 ui.getMouseWheel = pigui.GetMouseWheel
 ui.shouldDrawUI = pigui.ShouldDrawUI
 ui.getWindowPos = pigui.GetWindowPos ---@type fun(): Vector2
@@ -153,6 +162,7 @@ ui.setColumnWidth = pigui.SetColumnWidth
 ui.getScrollY = pigui.GetScrollY
 ui.keys = Input.keys
 ui.isKeyReleased = pigui.IsKeyReleased
+ui.consumeAndroidBack = pigui.ConsumeAndroidBack
 ui.playSfx = pigui.PlaySfx
 ui.PlaySfx = pigui.PlaySfx
 ui.isItemHovered = pigui.IsItemHovered

@@ -20,6 +20,19 @@ static const char *NS_CLASSES = "PiSerializerClasses";
 static const char *NS_CALLBACKS = "PiSerializerCallbacks";
 static const char *NS_PERSISTENT = "PiSerializerPersistent";
 
+// Lua 5.2 numbers are IEEE-754 doubles (53-bit significand), so 64-bit tagged pointers
+// (e.g. Android 14 ARM64 Scudo TBI 0xb4...) lose their low 10+ bits if pushed via
+// lua_pushinteger. Key NS_REFTABLE with lossless 64-bit lightuserdata (or 8-byte binary
+// string on 32-bit platforms) so deserialization handles any 64-bit ref without collisions.
+static void PushRefKey(lua_State *l, int64_t ref)
+{
+	if constexpr (sizeof(void *) >= sizeof(int64_t)) {
+		lua_pushlightuserdata(l, reinterpret_cast<void *>(static_cast<uintptr_t>(ref)));
+	} else {
+		lua_pushlstring(l, reinterpret_cast<const char *>(&ref), sizeof(ref));
+	}
+}
+
 // every module can save one object. that will usually be a table.  we call
 // each serializer in turn and capture its return value we build a table like
 // so:
@@ -136,22 +149,29 @@ void LuaSerializer::pickle_json(lua_State *l, int to_serialize, Json &out, const
 	}
 
 	case LUA_TTABLE: {
-		lua_Integer ptr = lua_Integer(lua_topointer(l, to_serialize));
-		lua_pushinteger(l, ptr); // ptr
-
-		lua_getfield(l, LUA_REGISTRYINDEX, NS_REFTABLE); // ptr reftable
-		lua_pushvalue(l, -2);							 // ptr reftable ptr
-		lua_rawget(l, -2);								 // ptr reftable ???
-
-		out["ref"] = ptr;
+		lua_getfield(l, LUA_REGISTRYINDEX, NS_REFTABLE); // [reftable]
+		lua_pushvalue(l, to_serialize);					 // [reftable] [table]
+		lua_rawget(l, -2);								 // [reftable] [refId_or_nil]
 
 		if (!lua_isnil(l, -1)) {
-			lua_pop(l, 3); // [empty]
+			int64_t refId = static_cast<int64_t>(lua_tointeger(l, -1));
+			out["ref"] = refId;
+			lua_pop(l, 2); // [empty]
 		} else {
-			lua_pushvalue(l, -3);			// ptr reftable nil ptr
-			lua_pushvalue(l, to_serialize); // ptr reftable nil ptr table
-			lua_rawset(l, -4);				// ptr reftable nil
-			lua_pop(l, 3);					// [empty]
+			lua_pop(l, 1);		   // [reftable]
+			lua_rawgeti(l, -1, 0); // [reftable] [counter_or_nil]
+			int64_t refId = static_cast<int64_t>(lua_tointeger(l, -1)) + 1;
+			lua_pop(l, 1); // [reftable]
+
+			lua_pushinteger(l, static_cast<lua_Integer>(refId));
+			lua_rawseti(l, -2, 0); // reftable[0] = refId
+
+			lua_pushvalue(l, to_serialize);						 // [reftable] [table]
+			lua_pushinteger(l, static_cast<lua_Integer>(refId)); // [reftable] [table] [refId]
+			lua_rawset(l, -3);									 // reftable[table] = refId
+			lua_pop(l, 1);										 // [empty]
+
+			out["ref"] = refId;
 
 			Json inner = Json::array();
 
@@ -259,17 +279,17 @@ void LuaSerializer::unpickle_json(lua_State *l, const Json &value)
 			LUA_DEBUG_CHECK(l, 1);
 		} else {
 			// Object, table, or table-reference.
-			if (value["ref"].is_null()) {
+			if (!value.contains("ref") || !value["ref"].is_number_integer()) {
 				throw SavedGameCorruptException();
 			}
 
-			lua_Integer ptr = value["ref"];
+			int64_t ref = value["ref"].get<int64_t>();
 
 			if (value.count("table")) {
 				lua_newtable(l);
 
 				lua_getfield(l, LUA_REGISTRYINDEX, NS_REFTABLE); // [t] [refs]
-				lua_pushinteger(l, ptr);						 // [t] [refs] [key]
+				PushRefKey(l, ref);								 // [t] [refs] [key]
 				lua_pushvalue(l, -3);							 // [t] [refs] [key] [t]
 				lua_rawset(l, -3);								 // [t] [refs]
 				lua_pop(l, 1);									 // [t]
@@ -293,7 +313,7 @@ void LuaSerializer::unpickle_json(lua_State *l, const Json &value)
 			} else {
 				// Reference to a previously-pickled table.
 				lua_getfield(l, LUA_REGISTRYINDEX, NS_REFTABLE); // [refs]
-				lua_pushinteger(l, ptr);						 // [refs] [key]
+				PushRefKey(l, ref);								 // [refs] [key]
 				lua_rawget(l, -2);								 // [refs] [out]
 
 				if (lua_isnil(l, -1))
@@ -332,7 +352,7 @@ void LuaSerializer::unpickle_json(lua_State *l, const Json &value)
 							// NOTE: recursive references to the original table will not be affected,
 							// only references in tables deserialized later.
 							lua_getfield(l, LUA_REGISTRYINDEX, NS_REFTABLE); // [t] [refs]
-							lua_pushinteger(l, ptr);						 // [t] [refs] [key]
+							PushRefKey(l, ref);								 // [t] [refs] [key]
 							lua_pushvalue(l, -3);							 // [t] [refs] [key] [t]
 							lua_rawset(l, -3);								 // [t] [refs]
 							lua_pop(l, 1);									 // [t]
@@ -435,7 +455,11 @@ void LuaSerializer::LoadPersistent(const Json &json)
 	for (const auto &item : persist) {
 		std::string id = item["persistId"].get<std::string>();
 
-		lua_pushinteger(l, item["ref"].get<lua_Integer>());
+		if (!item.contains("ref") || !item["ref"].is_number_integer()) {
+			throw SavedGameCorruptException();
+		}
+
+		PushRefKey(l, item["ref"].get<int64_t>());
 		lua_getfield(l, idx_persist, id.c_str()); // reftable, persist, ptr, pvalue
 
 		// Serialization order is first-in first-out - because persistent objects
@@ -465,7 +489,7 @@ void LuaSerializer::LoadPersistent(const Json &json)
 		}
 
 		// All references to the prior saved value are replaced with the persistent object
-		lua_settable(l, idx_reftable);
+		lua_rawset(l, idx_reftable);
 	}
 
 	lua_pop(l, 2);

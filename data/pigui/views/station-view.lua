@@ -31,6 +31,10 @@ if not stationView then
 		height = 16 + 6 + 6 + 6
 	}, Vector2(1920, 1080))
 	stationView.style.fontSize = pionillium.body.size
+	if ui.isMobile then
+		stationView.style.inventoryPadding = Vector2(10, 6)
+		stationView.style.height = stationView.style.fontSize + stationView.style.inventoryPadding.y * 2 + 16
+	end
 
 	function stationView:renderTab(tabFn)
 		local panelStyleColors = {

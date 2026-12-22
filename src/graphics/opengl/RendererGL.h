@@ -121,6 +121,7 @@ namespace Graphics {
 		bool Screendump(ScreendumpState &sd) final;
 		bool ScreendumpRenderTarget(RenderTarget *rt, ScreendumpState &sd) final;
 		int GetMaxTextureSize() const final;
+		bool SupportsCompressedTextures() const final { return m_useCompressedTextures; }
 
 		void RecordDrawStats(PrimitiveType pt, uint32_t numElements, uint32_t numInstances, PerfPass pass = PerfPass::COUNT);
 

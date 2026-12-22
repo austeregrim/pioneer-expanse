@@ -191,6 +191,7 @@ public:
 	~SystemView() override;
 	void Update() override;
 	void Draw3D() override;
+	void OnSwitchTo() override;
 	void OnSwitchFrom() override;
 
 	Mode GetDisplayMode() { return m_displayMode; }
@@ -262,6 +263,9 @@ private:
 class SystemMapViewport {
 public:
 	struct AtlasBodyPrepResult;
+#ifdef __ANDROID__
+	struct AtlasSimplePlanetResult;
+#endif
 
 	SystemMapViewport(GuiApplication *app);
 	~SystemMapViewport();
@@ -279,6 +283,8 @@ public:
 	void ResetViewpoint();
 	bool WasRightMouseDragged() const { return m_rightMouseDragged; }
 	void ReleaseMouseCapture();
+	void ActivateInput();
+	void DeactivateInput();
 
 	Projectable *GetViewedObject() { return &m_viewedObject; }
 
@@ -354,10 +360,13 @@ private:
 		using InputFrame::InputFrame;
 		void RegisterBindings() override;
 
+		Axis *mapViewMoveForward;
+		Axis *mapViewMoveLeft;
 		Axis *mapViewPitch;
 		Axis *mapViewYaw;
 		Axis *mapViewZoom;
 	} m_input;
+	bool m_inputActive = false;
 
 	void DrawOrreryView();
 	void DrawAtlasView();
@@ -424,6 +433,13 @@ private:
 	vector3d m_trans;
 	vector3d m_transTo;
 	vector3d m_panOffset = vector3d(0.0);
+	bool m_touchDragActive = false;
+	bool m_touchPinchPanActive = false;
+	bool m_touchHadMultiTouch = false;
+	long long m_touchDragId = -1;
+	vector2f m_touchLastPos = vector2f(0.0f);
+	vector2f m_touchLastMid = vector2f(0.0f);
+	float m_touchLastDist = 0.0f;
 	double m_time;
 	double m_refTime;
 	bool m_realtime;
@@ -432,6 +448,12 @@ private:
 	struct AtlasLiveEntry {
 		std::unique_ptr<Body> ownedBody;
 		std::shared_ptr<AtlasBodyPrepResult> prepResult;
+#ifdef __ANDROID__
+		std::shared_ptr<AtlasSimplePlanetResult> simplePrepResult;
+		RefCountedPtr<Graphics::Texture> simpleTex;
+		std::unique_ptr<Graphics::Material> simpleMat;
+		float simpleQuadScale = 1.190476f;
+#endif
 		Job::Handle prepJob;
 		bool liveAtmosOnly = false;
 		bool atmosInjected = false;
@@ -446,6 +468,7 @@ private:
 	std::unordered_map<const SystemBody *, AtlasLiveEntry> m_atlasEntries;
 	double m_atlasAnimTime = 0.0;
 	int m_atlasCreatedThisFrame = 0;
+	int m_atlasSimpleUploadsThisFrame = 0;
 	int m_atlasMaterialInitsThisFrame = 0;
 	uint64_t m_atlasFrameCounter = 0;
 	uint64_t m_atlasViewFrames = 0;

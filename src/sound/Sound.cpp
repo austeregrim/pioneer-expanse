@@ -310,7 +310,8 @@ namespace Sound {
 
 	void Pause(int on)
 	{
-		m_backend->Pause(on);
+		if (m_backend)
+			m_backend->Pause(on);
 	}
 
 	void Event::Play(const char *fx, float volume_left, float volume_right, Op op)

@@ -134,6 +134,17 @@ namespace Graphics {
 		if (!m_surface && !m_filenames.empty()) {
 			std::string filename = m_filenames.front();
 			std::transform(filename.begin(), filename.end(), filename.begin(), ::tolower);
+#ifdef PIONEER_GLES
+			if (m_textureType == TEXTURE_2D && LoadKtxAstc(m_filenames.front() + ".ktx")) {
+				m_descriptor = TextureDescriptor(
+					TEXTURE_ASTC_6x6,
+					vector3f(m_ktx.width, m_ktx.height, m_layers),
+					vector2f(1.0f, 1.0f),
+					m_sampleMode, m_generateMipmaps, true, m_anisotropicFiltering, m_ktx.numMipMaps, m_textureType);
+				m_prepared = true;
+				return;
+			}
+#endif
 			if (ends_with_ci(filename, ".dds")) {
 				LoadDDS();
 			} else {
@@ -312,8 +323,77 @@ namespace Graphics {
 		// XXX if we can't load the fallback texture, then what?
 	}
 
+	bool TextureBuilder::LoadKtxAstc(const std::string &ktxFilename)
+	{
+		if (!FileSystem::gameDataFiles.Lookup(ktxFilename).IsFile())
+			return false;
+		RefCountedPtr<FileSystem::FileData> filedata = FileSystem::gameDataFiles.ReadFile(ktxFilename);
+		if (!filedata || filedata->GetSize() < 64)
+			return false;
+
+		const uint8_t *buf = reinterpret_cast<const uint8_t *>(filedata->GetData());
+		const size_t totalSize = filedata->GetSize();
+
+		static const uint8_t kKtx1Magic[12] = { 0xAB, 0x4B, 0x54, 0x58, 0x20, 0x31, 0x31, 0xBB, 0x0D, 0x0A, 0x1A, 0x0A };
+		if (memcmp(buf, kKtx1Magic, 12) != 0)
+			return false;
+
+		auto readU32 = [&](size_t off) -> uint32_t {
+			uint32_t v = 0;
+			memcpy(&v, buf + off, 4);
+			return v;
+		};
+
+		const uint32_t endianness = readU32(12);
+		if (endianness != 0x04030201u)
+			return false;
+
+		const uint32_t glInternalFormat = readU32(28);
+		const uint32_t pixelWidth = readU32(36);
+		const uint32_t pixelHeight = readU32(40);
+		const uint32_t numberOfFaces = readU32(52);
+		const uint32_t numMipLevels = readU32(56);
+		const uint32_t kvBytes = readU32(60);
+
+		// 0x93B4 == GL_COMPRESSED_RGBA_ASTC_6x6_KHR
+		if (glInternalFormat != 0x93B4u || pixelWidth == 0 || pixelHeight == 0 || numberOfFaces != 1 || numMipLevels == 0)
+			return false;
+
+		size_t offset = 64 + kvBytes;
+		if (offset > totalSize)
+			return false;
+
+		std::vector<uint8_t> packed;
+		packed.reserve(totalSize - offset);
+		for (uint32_t i = 0; i < numMipLevels; ++i) {
+			if (offset + 4 > totalSize)
+				return false;
+			const uint32_t imageSize = readU32(offset);
+			offset += 4;
+			if (imageSize == 0 || offset + imageSize > totalSize)
+				return false;
+			packed.insert(packed.end(), buf + offset, buf + offset + imageSize);
+			offset += imageSize;
+			const size_t pad = (3u - ((imageSize + 3u) % 4u));
+			offset += pad;
+		}
+
+		m_ktx.width = pixelWidth;
+		m_ktx.height = pixelHeight;
+		m_ktx.numMipMaps = numMipLevels;
+		m_ktx.data = std::move(packed);
+		m_ktx.valid = true;
+		return true;
+	}
+
 	void TextureBuilder::UpdateTexture(Texture *texture)
 	{
+		if (m_ktx.valid) {
+			if (texture->GetDescriptor().type == TEXTURE_2D && m_textureType == TEXTURE_2D) {
+				texture->Update(m_ktx.data.data(), vector3f(m_ktx.width, m_ktx.height, 0.0f), TEXTURE_ASTC_6x6, m_ktx.numMipMaps);
+			}
+			return;
+		}
 		if (m_surface) {
 			if (texture->GetDescriptor().type == TEXTURE_2D && m_textureType == TEXTURE_2D) {
 				texture->Update(m_surface->pixels, vector3f(m_surface->w, m_surface->h, 0.0f), m_descriptor.format, 0);
@@ -364,6 +444,155 @@ namespace Graphics {
 				dataPtrs.push_back(m_ddsarray[i].imgdata_.imgData);
 			}
 			texture->Update(dataPtrs, desc.dataSize, desc.format, desc.numberOfMipMaps);
+		}
+	}
+
+	namespace {
+		static void DecodeRGB565(uint16_t c, uint8_t &r, uint8_t &g, uint8_t &b)
+		{
+			uint8_t r5 = (c >> 11) & 0x1F;
+			uint8_t g6 = (c >> 5) & 0x3F;
+			uint8_t b5 = c & 0x1F;
+			r = static_cast<uint8_t>((r5 << 3) | (r5 >> 2));
+			g = static_cast<uint8_t>((g6 << 2) | (g6 >> 4));
+			b = static_cast<uint8_t>((b5 << 3) | (b5 >> 2));
+		}
+
+		static void DecodeDXT1Block(const uint8_t *blk, uint8_t outRGBA[4][4][4])
+		{
+			uint16_t c0 = uint16_t(blk[0]) | (uint16_t(blk[1]) << 8);
+			uint16_t c1 = uint16_t(blk[2]) | (uint16_t(blk[3]) << 8);
+			uint8_t pal[4][4];
+			DecodeRGB565(c0, pal[0][0], pal[0][1], pal[0][2]); pal[0][3] = 255;
+			DecodeRGB565(c1, pal[1][0], pal[1][1], pal[1][2]); pal[1][3] = 255;
+			if (c0 > c1) {
+				for (int ch = 0; ch < 3; ++ch) {
+					pal[2][ch] = static_cast<uint8_t>((2 * pal[0][ch] + pal[1][ch]) / 3);
+					pal[3][ch] = static_cast<uint8_t>((pal[0][ch] + 2 * pal[1][ch]) / 3);
+				}
+				pal[2][3] = 255;
+				pal[3][3] = 255;
+			} else {
+				for (int ch = 0; ch < 3; ++ch) {
+					pal[2][ch] = static_cast<uint8_t>((pal[0][ch] + pal[1][ch]) / 2);
+					pal[3][ch] = 0;
+				}
+				pal[2][3] = 255;
+				pal[3][3] = 0;
+			}
+			uint32_t bits = uint32_t(blk[4]) | (uint32_t(blk[5]) << 8) | (uint32_t(blk[6]) << 16) | (uint32_t(blk[7]) << 24);
+			for (int py = 0; py < 4; ++py) {
+				for (int px = 0; px < 4; ++px) {
+					uint32_t idx = (bits >> (2 * (py * 4 + px))) & 0x3;
+					outRGBA[py][px][0] = pal[idx][0];
+					outRGBA[py][px][1] = pal[idx][1];
+					outRGBA[py][px][2] = pal[idx][2];
+					outRGBA[py][px][3] = pal[idx][3];
+				}
+			}
+		}
+
+		static void DecodeDXT5Block(const uint8_t *blk, uint8_t outRGBA[4][4][4])
+		{
+			uint8_t a0 = blk[0];
+			uint8_t a1 = blk[1];
+			uint8_t apal[8];
+			apal[0] = a0;
+			apal[1] = a1;
+			if (a0 > a1) {
+				for (int i = 1; i <= 6; ++i)
+					apal[i + 1] = static_cast<uint8_t>(((7 - i) * a0 + i * a1) / 7);
+			} else {
+				for (int i = 1; i <= 4; ++i)
+					apal[i + 1] = static_cast<uint8_t>(((5 - i) * a0 + i * a1) / 5);
+				apal[6] = 0;
+				apal[7] = 255;
+			}
+			uint64_t abits = 0;
+			for (int i = 0; i < 6; ++i)
+				abits |= uint64_t(blk[2 + i]) << (8 * i);
+
+			DecodeDXT1Block(blk + 8, outRGBA);
+			for (int py = 0; py < 4; ++py) {
+				for (int px = 0; px < 4; ++px) {
+					uint32_t aidx = static_cast<uint32_t>((abits >> (3 * (py * 4 + px))) & 0x7);
+					outRGBA[py][px][3] = apal[aidx];
+				}
+			}
+		}
+
+		static std::vector<uint8_t> DecodeDXTToRGBA8(const uint8_t *src, size_t width, size_t height, TextureFormat fmt)
+		{
+			std::vector<uint8_t> out(width * height * 4, 255);
+			const size_t bxCount = (width + 3) / 4;
+			const size_t byCount = (height + 3) / 4;
+			const size_t blockBytes = (fmt == TEXTURE_DXT5) ? 16 : 8;
+			uint8_t blockRGBA[4][4][4];
+			for (size_t by = 0; by < byCount; ++by) {
+				for (size_t bx = 0; bx < bxCount; ++bx) {
+					const uint8_t *blk = src + (by * bxCount + bx) * blockBytes;
+					if (fmt == TEXTURE_DXT5)
+						DecodeDXT5Block(blk, blockRGBA);
+					else
+						DecodeDXT1Block(blk, blockRGBA);
+					for (size_t py = 0; py < 4; ++py) {
+						size_t y = by * 4 + py;
+						if (y >= height) continue;
+						for (size_t px = 0; px < 4; ++px) {
+							size_t x = bx * 4 + px;
+							if (x >= width) continue;
+							uint8_t *dst = &out[(y * width + x) * 4];
+							dst[0] = blockRGBA[py][px][0];
+							dst[1] = blockRGBA[py][px][1];
+							dst[2] = blockRGBA[py][px][2];
+							dst[3] = blockRGBA[py][px][3];
+						}
+					}
+				}
+			}
+			return out;
+		}
+	} // namespace
+
+	void TextureBuilder::UpdateTextureDecodedDXT(Texture *texture)
+	{
+		if (m_dds.headerdone_) {
+			const size_t w = m_dds.imgdata_.width;
+			const size_t h = m_dds.imgdata_.height;
+			if (texture->GetDescriptor().type == TEXTURE_2D && m_textureType == TEXTURE_2D) {
+				std::vector<uint8_t> rgba = DecodeDXTToRGBA8(
+					reinterpret_cast<const uint8_t *>(m_dds.imgdata_.imgData), w, h, m_descriptor.format);
+				texture->Update(rgba.data(), vector3f(w, h, 0.0f), TEXTURE_RGBA_8888, 0);
+			} else if (texture->GetDescriptor().type == TEXTURE_CUBE_MAP && m_textureType == TEXTURE_CUBE_MAP) {
+				size_t faceSize = m_dds.imgdata_.size / m_dds.imgdata_.numImages;
+				std::vector<uint8_t> faces[6];
+				for (int i = 0; i < 6; ++i) {
+					faces[i] = DecodeDXTToRGBA8(
+						reinterpret_cast<const uint8_t *>(m_dds.imgdata_.imgData + i * faceSize), w, h, m_descriptor.format);
+				}
+				TextureCubeData tcd;
+				tcd.posX = faces[0].data();
+				tcd.negX = faces[1].data();
+				tcd.posY = faces[2].data();
+				tcd.negY = faces[3].data();
+				tcd.posZ = faces[4].data();
+				tcd.negZ = faces[5].data();
+				texture->Update(tcd, vector3f(w, h, 0.0f), TEXTURE_RGBA_8888, 0);
+			}
+		} else if (!m_ddsarray.empty()) {
+			const TextureDescriptor &desc = texture->GetDescriptor();
+			std::vector<std::vector<uint8_t>> decoded(m_layers);
+			Texture::vecDataPtr dataPtrs;
+			dataPtrs.reserve(m_layers);
+			for (size_t i = 0; i < m_layers; ++i) {
+				decoded[i] = DecodeDXTToRGBA8(
+					reinterpret_cast<const uint8_t *>(m_ddsarray[i].imgdata_.imgData),
+					m_ddsarray[i].imgdata_.width,
+					m_ddsarray[i].imgdata_.height,
+					m_descriptor.format);
+				dataPtrs.push_back(decoded[i].data());
+			}
+			texture->Update(dataPtrs, desc.dataSize, TEXTURE_RGBA_8888, 0);
 		}
 	}
 

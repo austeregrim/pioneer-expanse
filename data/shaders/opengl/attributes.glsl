@@ -1,7 +1,9 @@
 // Copyright © 2008-2026 Pioneer Developers. See AUTHORS.txt for details
 // Licensed under the terms of the GPL v3. See licenses/GPL-3.txt
 
+#ifndef GL_ES
 #extension GL_ARB_explicit_attrib_location : enable
+#endif
 
 //Light uniform parameters
 struct Light {

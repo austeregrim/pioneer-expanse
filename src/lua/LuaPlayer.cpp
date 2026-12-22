@@ -918,6 +918,121 @@ static int l_player_is_pad_headlook_active(lua_State *l)
 	return 1;
 }
 
+static int l_player_set_touch_flight_input(lua_State *l)
+{
+	Player *p = LuaObject<Player>::CheckFromLua(1);
+	PlayerShipController *psc = p ? p->GetPlayerController() : nullptr;
+	if (!psc) return 0;
+	const float pitch = LuaPull<float>(l, 2, 0.0f);
+	const float yaw = LuaPull<float>(l, 3, 0.0f);
+	const float roll = LuaPull<float>(l, 4, 0.0f);
+	const float thrFwd = LuaPull<float>(l, 5, 0.0f);
+	const float thrUp = LuaPull<float>(l, 6, 0.0f);
+	const float thrLeft = LuaPull<float>(l, 7, 0.0f);
+	const bool primaryFire = lua_toboolean(l, 8) != 0;
+	const bool boostHeld = lua_toboolean(l, 9) != 0;
+	psc->SetTouchFlightInput(pitch, yaw, roll, thrFwd, thrUp, thrLeft, primaryFire, boostHeld);
+	return 0;
+}
+
+static int l_player_clear_touch_flight_input(lua_State *l)
+{
+	Player *p = LuaObject<Player>::CheckFromLua(1);
+	if (PlayerShipController *psc = p ? p->GetPlayerController() : nullptr)
+		psc->ClearTouchFlightInput();
+	return 0;
+}
+
+static int l_player_set_cruise_speed(lua_State *l)
+{
+	Player *p = LuaObject<Player>::CheckFromLua(1);
+	if (PlayerShipController *psc = p ? p->GetPlayerController() : nullptr)
+		psc->SetCruiseSpeed(LuaPull<double>(l, 2, 0.0));
+	return 0;
+}
+
+static int l_player_set_touch_aim_active(lua_State *l)
+{
+	Player *p = LuaObject<Player>::CheckFromLua(1);
+	if (PlayerShipController *psc = p ? p->GetPlayerController() : nullptr)
+		psc->SetTouchAimActive(lua_toboolean(l, 2) != 0);
+	return 0;
+}
+
+static int l_player_add_touch_aim_delta(lua_State *l)
+{
+	Player *p = LuaObject<Player>::CheckFromLua(1);
+	if (PlayerShipController *psc = p ? p->GetPlayerController() : nullptr)
+		psc->AddTouchAimDelta(LuaPull<float>(l, 2, 0.0f), LuaPull<float>(l, 3, 0.0f));
+	return 0;
+}
+
+static int l_player_trigger_fsd(lua_State *l)
+{
+	Player *p = LuaObject<Player>::CheckFromLua(1);
+	if (PlayerShipController *psc = p ? p->GetPlayerController() : nullptr)
+		psc->TriggerFrameShiftDrive();
+	return 0;
+}
+
+static int l_player_throttle_zero_or_75(lua_State *l)
+{
+	Player *p = LuaObject<Player>::CheckFromLua(1);
+	if (PlayerShipController *psc = p ? p->GetPlayerController() : nullptr)
+		psc->ThrottleZeroOr75();
+	return 0;
+}
+
+static int l_player_fire_missile(lua_State *l)
+{
+	Player *p = LuaObject<Player>::CheckFromLua(1);
+	if (PlayerShipController *psc = p ? p->GetPlayerController() : nullptr)
+		psc->FireMissile();
+	return 0;
+}
+
+static int l_player_cycle_fire_group(lua_State *l)
+{
+	Player *p = LuaObject<Player>::CheckFromLua(1);
+	const int dir = LuaPull<int>(l, 2, 1);
+	if (PlayerShipController *psc = p ? p->GetPlayerController() : nullptr)
+		psc->CycleFireGroup(dir);
+	return 0;
+}
+
+static int l_player_toggle_ship_lights(lua_State *l)
+{
+	Player *p = LuaObject<Player>::CheckFromLua(1);
+	if (PlayerShipController *psc = p ? p->GetPlayerController() : nullptr)
+		psc->ToggleShipLights();
+	return 0;
+}
+
+static int l_player_toggle_transponder(lua_State *l)
+{
+	Player *p = LuaObject<Player>::CheckFromLua(1);
+	if (PlayerShipController *psc = p ? p->GetPlayerController() : nullptr)
+		psc->ToggleTransponder();
+	return 0;
+}
+
+static int l_player_set_gyro_aim_enabled(lua_State *l)
+{
+	Player *p = LuaObject<Player>::CheckFromLua(1);
+	const bool enabled = lua_toboolean(l, 2) != 0;
+	if (PlayerShipController *psc = p ? p->GetPlayerController() : nullptr)
+		psc->SetGyroAimEnabled(enabled);
+	return 0;
+}
+
+static int l_player_is_gyro_aim_enabled(lua_State *l)
+{
+	Player *p = LuaObject<Player>::CheckFromLua(1);
+	PlayerShipController *psc = p ? p->GetPlayerController() : nullptr;
+	LuaPush<bool>(l, psc && psc->IsGyroAimEnabled());
+	return 1;
+}
+
 template <>
 const char *LuaObject<Player>::s_type = "Player";
 
@@ -983,6 +1098,19 @@ void LuaObject<Player>::RegisterClass()
 		{ "IsLandingOverrideActive", l_player_is_landing_override_active },
 		{ "IsBoostLatched", l_player_is_boost_latched },
 		{ "IsPadHeadlookActive", l_player_is_pad_headlook_active },
+		{ "SetTouchFlightInput", l_player_set_touch_flight_input },
+		{ "ClearTouchFlightInput", l_player_clear_touch_flight_input },
+		{ "SetCruiseSpeed", l_player_set_cruise_speed },
+		{ "SetTouchAimActive", l_player_set_touch_aim_active },
+		{ "AddTouchAimDelta", l_player_add_touch_aim_delta },
+		{ "TriggerFrameShiftDrive", l_player_trigger_fsd },
+		{ "ThrottleZeroOr75", l_player_throttle_zero_or_75 },
+		{ "FireMissile", l_player_fire_missile },
+		{ "CycleFireGroup", l_player_cycle_fire_group },
+		{ "ToggleShipLights", l_player_toggle_ship_lights },
+		{ "ToggleTransponder", l_player_toggle_transponder },
+		{ "SetGyroAimEnabled", l_player_set_gyro_aim_enabled },
+		{ "IsGyroAimEnabled", l_player_is_gyro_aim_enabled },
 		{ 0, 0 }
 	};
 

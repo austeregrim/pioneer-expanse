@@ -8,8 +8,10 @@
  */
 #include "BaseLoader.h"
 #include "CollisionGeometry.h"
+#include "buildopts.h"
 #include "graphics/Material.h"
 
+#if PIONEER_WITH_ASSIMP
 // Disable some GCC diagnostics errors.
 #ifdef __GNUC__
 #pragma GCC diagnostic push
@@ -20,6 +22,10 @@
 #pragma GCC diagnostic pop
 #else
 #include <assimp/types.h>
+#endif
+#else
+template <typename T> class aiMatrix4x4t;
+typedef aiMatrix4x4t<float> aiMatrix4x4;
 #endif
 
 struct aiNode;

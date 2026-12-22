@@ -23,7 +23,9 @@ local textBackgroundMarginPixels = 2
 -- or overly large on high-DPI / 1440p / 4K monitors
 local function fontScale(size)
 	local factor = font_factor
-	if factor < 1 then
+	if pigui.is_mobile then
+		factor = math.min(math.max(font_factor * (pigui.ui_scale or 1.25), 0.96), 1.40)
+	elseif factor < 1 then
 		factor = factor * 0.8 + 0.2
 	elseif factor > 1 then
 		factor = 1 + (factor - 1) * 0.45

@@ -119,6 +119,35 @@ static int l_engine_attr_pigui(lua_State *l)
 	return 1;
 }
 
+static int l_engine_attr_is_mobile(lua_State *l)
+{
+#ifdef __ANDROID__
+	lua_pushboolean(l, 1);
+#else
+	lua_pushboolean(l, 0);
+#endif
+	return 1;
+}
+
+static int l_engine_get_scene_resolution_scale(lua_State *l)
+{
+	lua_pushnumber(l, Pi::GetApp() ? Pi::GetApp()->GetSceneResolutionScale() : 1.0f);
+	return 1;
+}
+
+static int l_engine_set_scene_resolution_scale(lua_State *l)
+{
+	const float scale = Clamp(LuaPull<float>(l, 1, 1.0f), 0.25f, 1.0f);
+	if (Pi::GetApp()) {
+		Pi::GetApp()->SetSceneResolutionScale(scale);
+	}
+	if (Pi::config) {
+		Pi::config->SetFloat("SceneResolutionScale", scale);
+		Pi::config->Save();
+	}
+	return 0;
+}
+
 /*
  * Attribute: version
  *
@@ -1476,6 +1505,8 @@ void LuaEngine::Register()
 
 		{ "GetMaxFPS", l_engine_get_max_fps },
 		{ "SetMaxFPS", l_engine_set_max_fps },
+		{ "GetSceneResolutionScale", l_engine_get_scene_resolution_scale },
+		{ "SetSceneResolutionScale", l_engine_set_scene_resolution_scale },
 		{ "GetFOV", l_engine_get_fov },
 		{ "SetFOV", l_engine_set_fov },
 		{ "GetVolumetricRings", l_engine_get_volumetric_rings },
@@ -1587,6 +1618,7 @@ void LuaEngine::Register()
 		{ "nowTime", l_engine_attr_now_time },
 		{ "frameTime", l_engine_attr_frame_time },
 		{ "pigui", l_engine_attr_pigui },
+		{ "isMobile", l_engine_attr_is_mobile },
 		{ "version", l_engine_attr_version },
 		{ 0, 0 }
 	};

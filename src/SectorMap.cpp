@@ -2,6 +2,7 @@
 // Licensed under the terms of the GPL v3. See licenses/GPL-3.txt
 
 #include "SectorMap.h"
+#include "Pi.h"
 #include "pigui/PiGui.h"
 
 #include "GameSaveError.h"
@@ -69,6 +70,14 @@ public:
 	virtual bool Hovered(const ImVec2 &p) = 0;
 	virtual void Draw(ImDrawList &dl, bool hovered = false) = 0;
 	virtual void OnClick() = 0;
+	virtual void OnTap() { OnClick(); }
+	virtual float TouchHitDistSq(const ImVec2 &p, float pad) const
+	{
+		const float dx = p.x - pos.x;
+		const float dy = p.y - pos.y;
+		const float dSq = dx * dx + dy * dy;
+		return dSq <= pad * pad ? dSq : FLT_MAX;
+	}
 	ImVec2 GetPos() { return ImVec2{ pos.x, pos.y }; }
 	float Depth() const { return pos.z; }
 	Label(Labels &host, const vector3f &pos, ImU32 color) :
@@ -102,6 +111,13 @@ static bool indiamond(ImVec2 c, float r, ImVec2 p)
 	float dy1 = p.y - (c.y - r);
 	float dy2 = p.y - (c.y + r);
 	return dy1 > dx && dy1 > -dx && dy2 < dx && dy2 < -dx;
+}
+
+static float distToRectSq(const ImRect &r, const ImVec2 &p)
+{
+	const float dx = std::max(std::max(r.Min.x - p.x, 0.0f), p.x - r.Max.x);
+	const float dy = std::max(std::max(r.Min.y - p.y, 0.0f), p.y - r.Max.y);
+	return dx * dx + dy * dy;
 }
 
 class SectorMap::StarLabel : public SectorMap::Label {
@@ -143,25 +159,38 @@ public:
 
 	bool Hovered(const ImVec2 &p) override
 	{
+		if (!host.starLabelFont) return false;
 		// something we can weed out right away
 		if (p.x < pos.x - radius) return false;
 		if (p.y < std::min(pos.y - radius, namePos.y)) return false;
 		if (p.y > std::max(pos.y + radius, namePos.y + textHeight)) return false;
 		ImVec2 ts = host.starLabelFont->CalcTextSizeA(host.fontSize, FLT_MAX, -1, name.c_str(), name.c_str() + name.size());
 		// scale the size
-		ts.x = textHeight / ts.y * ts.x;
+		ts.x = (ts.y > 0.0f) ? (textHeight / ts.y * ts.x) : 0.0f;
 		ts.y = textHeight;
 		// sift out by last dimension
 		if (p.x > namePos.x + ts.x + scaledGap) return false;
 		// so, the cursor is somewhere in the dimensions of this label
 		if (incircle(ImVec2(pos.x, pos.y), radius, p) ||
-			inbox(ImRect(namePos.x - scaledGap, namePos.y - scaledGap, namePos.x + ts.x + scaledGap, namePos.y + host.fontSize + scaledGap), p)) {
+			inbox(ImRect(namePos.x - scaledGap, namePos.y - scaledGap, namePos.x + ts.x + scaledGap, namePos.y + ts.y + scaledGap), p)) {
 			// so the cursor really covers this label
 			// save the boxes for further highlighting the label
 			host.starLabelHoverArea = ImRect(namePos.x - scaledGap, namePos.y - scaledGap, namePos.x + ts.x + scaledGap, namePos.y + ts.y + scaledGap);
 			return true;
 		} else
 			return false;
+	}
+
+	float TouchHitDistSq(const ImVec2 &p, float pad) const override
+	{
+		if (!host.starLabelFont) return FLT_MAX;
+		ImVec2 ts = host.starLabelFont->CalcTextSizeA(host.fontSize, FLT_MAX, -1, name.c_str(), name.c_str() + name.size());
+		ts.x = (ts.y > 0.0f) ? (textHeight / ts.y * ts.x) : 0.0f;
+		ts.y = textHeight;
+		const float dStar = std::max(0.0f, std::hypot(p.x - pos.x, p.y - pos.y) - radius);
+		const float dRectSq = distToRectSq(ImRect(namePos.x - scaledGap, namePos.y - scaledGap, namePos.x + ts.x + scaledGap, namePos.y + ts.y + scaledGap), p);
+		const float dSq = std::min(dStar * dStar, dRectSq);
+		return dSq <= pad * pad ? dSq : FLT_MAX;
 	}
 
 	void Draw(ImDrawList &dl, bool hovered = false) override
@@ -178,6 +207,11 @@ public:
 	void OnClick() override
 	{
 		host.map.OnClickLabel(path);
+	}
+
+	void OnTap() override
+	{
+		host.map.OnTapLabel(path);
 	}
 
 	static void InitFonts(Labels &host, ImDrawList &dl)
@@ -264,9 +298,27 @@ public:
 		dl.AddText(host.factionNameFont, host.fontSize * nameScale, namePos, color, name.c_str());
 	}
 
+	float TouchHitDistSq(const ImVec2 &p, float pad) const override
+	{
+		if (!host.factionHomeFont || !host.factionNameFont) return FLT_MAX;
+		const float &gap = host.gap;
+		const ImVec2 ts1 = host.factionHomeFont->CalcTextSizeA(host.fontSize, FLT_MAX, -1, home.c_str());
+		const ImVec2 ts2 = host.factionNameFont->CalcTextSizeA(host.fontSize * nameScale, FLT_MAX, -1, name.c_str());
+		const float dDiamond = std::max(0.0f, std::hypot(p.x - pos.x, p.y - pos.y) - (radius + gap));
+		const ImRect homeBox(homePos.x - gap, homePos.y - gap, homePos.x + ts1.x + gap, homePos.y + ts1.y + gap);
+		const ImRect nameBox(namePos.x - gap, namePos.y - gap, namePos.x + ts2.x + gap, namePos.y + ts2.y + gap);
+		const float dSq = std::min(dDiamond * dDiamond, std::min(distToRectSq(homeBox, p), distToRectSq(nameBox, p)));
+		return dSq <= pad * pad ? dSq : FLT_MAX;
+	}
+
 	void OnClick() override
 	{
 		host.map.OnClickLabel(path);
+	}
+
+	void OnTap() override
+	{
+		host.map.OnTapLabel(path);
 	}
 
 	static void InitFonts(Labels &host, ImDrawList &dl)
@@ -356,8 +408,28 @@ public:
 		}
 	}
 
+	float TouchHitDistSq(const ImVec2 &p, float pad) const override
+	{
+		const float dMarker = std::max(0.0f, std::hypot(p.x - pos.x, p.y - pos.y) - (radius + 4.0f));
+		const float dRectSq = distToRectSq(CalcBox(), p);
+		const float dSq = std::min(dMarker * dMarker, dRectSq);
+		return dSq <= pad * pad ? dSq : FLT_MAX;
+	}
+
 	void OnClick() override
 	{
+		if (faction) {
+			host.map.SetSelectedFaction(faction);
+		}
+		host.map.GotoPositionLy(worldPosLy);
+	}
+
+	void OnTap() override
+	{
+		if (faction && host.map.GetSelectedFaction() != faction) {
+			host.map.SetSelectedFaction(faction);
+			return;
+		}
 		if (faction) {
 			host.map.SetSelectedFaction(faction);
 		}
@@ -525,7 +597,7 @@ REGISTER_INPUT_BINDING(SectorMap)
 	input->AddAxisBinding(name, group, InputBindings::Axis({}, { k1 }, { k2 }));
 
 	BINDING_GROUP(GeneralViewControls)
-	input->AddActionBinding("BindResetOrientationAndZoom", group, InputBindings::Action({ SDLK_t }, {}, { KeyBinding::Gamepad(B::R3) }));
+	input->AddActionBinding("BindResetOrientationAndZoom", group, InputBindings::Action({ SDLK_t }, {}, { KeyBinding::Gamepad(B::L3) }));
 	input->AddAxisBinding("BindMapViewYaw", group, InputBindings::Axis({}, { SDLK_KP_4 }, { SDLK_KP_6 }).WithPad(JoyAxis::Gamepad(A::RightX, 1)));
 	input->AddAxisBinding("BindMapViewPitch", group, InputBindings::Axis({}, { SDLK_KP_8 }, { SDLK_KP_2 }).WithPad(JoyAxis::Gamepad(A::RightY, 1)));
 	input->AddAxisBinding("BindMapViewZoom", group, InputBindings::Axis({}, { SDLK_KP_PLUS }, { SDLK_KP_MINUS }).WithPad({}, { KeyBinding::Gamepad(B::R2) }, { KeyBinding::Gamepad(B::L2) }));
@@ -534,8 +606,8 @@ REGISTER_INPUT_BINDING(SectorMap)
 	input->AddAxisBinding("BindMapViewMoveForward", group, InputBindings::Axis({}, { SDLK_w }, { SDLK_s }).WithPad(JoyAxis::Gamepad(A::LeftY, 1)));
 
 	BINDING_GROUP(SectorMapViewControls)
-	input->AddActionBinding("BindMapToggleSelectionFollowView", group, InputBindings::Action({ SDLK_RETURN }, { SDLK_KP_ENTER }, { KeyBinding::Gamepad(B::South) }));
-	input->AddActionBinding("BindMapWarpToSelectedSystem", group, InputBindings::Action({ SDLK_g }, {}, { KeyBinding::Gamepad(B::West) }));
+	input->AddActionBinding("BindMapToggleSelectionFollowView", group, InputBindings::Action({ SDLK_RETURN }, { SDLK_KP_ENTER }));
+	input->AddActionBinding("BindMapWarpToSelectedSystem", group, InputBindings::Action({ SDLK_g }, {}));
 
 #undef KEY_BINDING
 #undef AXIS_BINDING
@@ -725,6 +797,12 @@ void SectorMap::ReleaseMouseCapture()
 	m_panWithMouseButton = false;
 	m_rotateView = false;
 	m_zoomView = false;
+	m_touchRotateActive = false;
+	m_touchPinchPanActive = false;
+	m_touchHadMultiTouch = false;
+	m_touchSuppressClick = false;
+	m_touchPendingTap = false;
+	m_touchRotateId = -1;
 	if (wasCapturing && m_context.input)
 		m_context.input->SetCapturingMouse(false);
 }
@@ -946,7 +1024,57 @@ void SectorMap::DrawLabelsInternal(bool interactive, const ImVec2 &imagePos)
 
 	// iterate over the labels starting with the closest one until we find the one over which the cursor is hanging
 	bool consumedOverlayClick = false;
-	if (interactive) {
+	const bool touchBlocksMouseClick = m_touchPendingTap || m_touchRotateActive || m_touchPinchPanActive || m_touchHadMultiTouch ||
+		(m_touchHasReleased && (SDL_GetTicks() - m_touchLastReleaseTicks) < 120);
+	if (interactive && m_touchPendingTap) {
+		m_touchPendingTap = false;
+		const ImVec2 tapPos(m_touchPendingTapPos.x - imagePos.x, m_touchPendingTapPos.y - imagePos.y);
+		const float touchPad = std::max(22.0f, std::min(m_size.x, m_size.y) * 0.025f);
+		size_t tapped_i = NOT_FOUND;
+		// Pass 1: exact hit (closest depth first)
+		for (int i = int(m_labels.array.size()) - 1; i >= 0; --i) {
+			if (m_labels.array[i]->Hovered(tapPos)) {
+				tapped_i = size_t(i);
+				break;
+			}
+		}
+		// Pass 2: finger-radius fallback
+		if (tapped_i == NOT_FOUND) {
+			float bestDistSq = FLT_MAX;
+			for (int i = int(m_labels.array.size()) - 1; i >= 0; --i) {
+				const float dSq = m_labels.array[i]->TouchHitDistSq(tapPos, touchPad);
+				if (dSq < bestDistSq) {
+					bestDistSq = dSq;
+					tapped_i = size_t(i);
+				}
+			}
+		}
+		if (tapped_i != NOT_FOUND) {
+			m_labels.array[tapped_i]->OnTap();
+		} else if (!m_overlayDots.empty()) {
+			float bestDotDistSq = FLT_MAX;
+			int tappedDotIdx = -1;
+			for (size_t i = 0; i < m_overlayDots.size(); ++i) {
+				const MapOverlayDot &dot = m_overlayDots[i];
+				if (!dot.screenVisible) continue;
+				const float hitR = std::max(touchPad, dot.radius + 8.0f);
+				const float dx = tapPos.x - dot.screenX;
+				const float dy = tapPos.y - dot.screenY;
+				const float dSq = dx * dx + dy * dy;
+				if (dSq <= hitR * hitR && dSq < bestDotDistSq) {
+					bestDotDistSq = dSq;
+					tappedDotIdx = int(i);
+				}
+			}
+			if (tappedDotIdx >= 0 && m_overlayDots[size_t(tappedDotIdx)].systemPath.HasValidSystem()) {
+				OnTapLabel(m_overlayDots[size_t(tappedDotIdx)].systemPath);
+				consumedOverlayClick = true;
+			}
+		}
+		if (tapped_i == NOT_FOUND && !consumedOverlayClick && m_voronoiAlpha > 0.1f) {
+			HandleMacroClick(tapPos, true);
+		}
+	} else if (interactive && !touchBlocksMouseClick) {
 		ImVec2 mpos = ImGui::GetMousePos();
 		mpos.x -= imagePos.x;
 		mpos.y -= imagePos.y;
@@ -986,8 +1114,10 @@ void SectorMap::DrawLabelsInternal(bool interactive, const ImVec2 &imagePos)
 		}
 
 		if (!consumedOverlayClick && hovered_i == NOT_FOUND && !m_rotateWithMouseButton && !m_panWithMouseButton && m_voronoiAlpha > 0.1f && m_context.input->IsMouseButtonReleased(SDL_BUTTON_LEFT)) {
-			HandleMacroClick(mpos);
+			HandleMacroClick(mpos, false);
 		}
+	} else {
+		m_touchPendingTap = false;
 	}
 
 	// Render wide-scale overlay dots (News Activity Dots, Growth Reticles, Outpost Diamonds, Crisis Beacons)
@@ -1050,7 +1180,7 @@ void SectorMap::DrawLabelsInternal(bool interactive, const ImVec2 &imagePos)
 		if (i == hovered_i) continue;
 		Label &label = *m_labels.array[i];
 		m_drawList->AddDrawCmd();
-		m_drawList->CmdBuffer.back().PrimDepth = -label.Depth() * 1.01;
+		m_drawList->CmdBuffer.back().PrimDepth = std::min(0.999f, -label.Depth() * 1.01f);
 		label.Draw(*m_drawList);
 	}
 
@@ -1128,16 +1258,33 @@ void SectorMap::OnClickLabel(const SystemPath &path)
 	m_context.callbacks->OnClickLabel(path);
 }
 
+void SectorMap::OnTapLabel(const SystemPath &path)
+{
+	// redirect to the real host
+	m_context.callbacks->OnTapLabel(path);
+}
+
+vector3d SectorMap::ProjectToMapScreen(const vector3d &in) const
+{
+	const vector3d vVP = Graphics::ProjectToScreen(
+		matrix4x4d(m_context.renderer->GetTransform()) * in,
+		matrix4x4d(m_context.renderer->GetProjection()));
+	return vector3d(
+		vVP.x * double(m_size.x),
+		vVP.y * double(m_size.y),
+		vVP.z);
+}
+
 void SectorMap::PutSystemLabel(const Sector::System &sys, bool shadow)
 {
 	PROFILE_SCOPED()
 
 	// place the label
 	//vector3d systemPos = vector3d((*sys).GetFullPosition() - origin);
-	vector3d screenPos = Graphics::ProjectToScreen(m_context.renderer, vector3d(0.0));
+	vector3d screenPos = ProjectToMapScreen(vector3d(0.0));
 	// reject back-projected labels (negative Z in clipspace is in front of the view plane)
 	if (screenPos.z < 0.0f && (sys.GetPopulation() > 0 || m_drawUninhabitedLabels)) {
-		vector3d screenStarEdge = Graphics::ProjectToScreen(m_context.renderer, vector3d(0.25, 0.0, 0.0));
+		vector3d screenStarEdge = ProjectToMapScreen(vector3d(0.25, 0.0, 0.0));
 		float screenStarRadius = screenStarEdge.x - screenPos.x;
 		// work out the colour
 		Color labelColor = sys.GetFaction()->AdjustedColour(sys.GetPopulation(), shadow);
@@ -1166,7 +1313,7 @@ void SectorMap::PutFactionLabels(const vector3f &origin)
 			const float effectiveZoom = std::min(m_zoomClamped, maxCap);
 			if ((m_pos * Sector::SIZE - sys.GetFullPosition()).Length() > (effectiveZoom / FAR_THRESHOLD) * OUTER_RADIUS) continue;
 
-			vector3d pos = Graphics::ProjectToScreen(m_context.renderer, vector3d(sys.GetFullPosition() - origin));
+			vector3d pos = ProjectToMapScreen(vector3d(sys.GetFullPosition() - origin));
 			if (pos.z < 0.0f) { // reject back-projected stars
 				pos.y = m_size.y - pos.y;
 
@@ -1297,7 +1444,7 @@ void SectorMap::DrawNearSector(const int sx, const int sy, const int sz, const m
 				fabs(m_posMovingTo.z - m_pos.z));
 
 			// Ideally, since this takes so f'ing long, it wants to be done as a threaded job but haven't written that yet.
-			if (!m_panWithMouseButton && (diff.x < 0.001f && diff.y < 0.001f && diff.z < 0.001f)) {
+			if (!m_panWithMouseButton && !m_touchPinchPanActive && (diff.x < 0.001f && diff.y < 0.001f && diff.z < 0.001f)) {
 				SystemPath current = SystemPath(sx, sy, sz, sysIdx);
 				RefCountedPtr<StarSystem> pSS = m_context.galaxy->GetStarSystem(current);
 				i->SetPopulation(pSS->GetTotalPop());
@@ -1567,17 +1714,19 @@ void SectorMap::Update(float frameTime)
 	vector3f shift(0.0f);
 	if (m_manualMove && (m_pos - m_posMovingTo).LengthSqr() < 0.001f)
 		m_manualMove = false; // used so that when you click on a system and move there, passing systems are not selected
-	if (InputBindings.mapViewMoveLeft->IsActive()) {
-		shift.x -= move * InputBindings.mapViewMoveLeft->GetValue();
-		m_manualMove = true;
-	}
-	if (InputBindings.mapViewMoveForward->IsActive()) {
-		shift.y += move * InputBindings.mapViewMoveForward->GetValue();
-		m_manualMove = true;
-	}
-	if (InputBindings.mapViewMoveUp->IsActive()) {
-		shift.z += move * InputBindings.mapViewMoveUp->GetValue();
-		m_manualMove = true;
+	if (!PiGui::IsGamepadNavEnabled()) {
+		if (InputBindings.mapViewMoveLeft->IsActive()) {
+			shift.x -= move * InputBindings.mapViewMoveLeft->GetValue();
+			m_manualMove = true;
+		}
+		if (InputBindings.mapViewMoveForward->IsActive()) {
+			shift.y += move * InputBindings.mapViewMoveForward->GetValue();
+			m_manualMove = true;
+		}
+		if (InputBindings.mapViewMoveUp->IsActive()) {
+			shift.z += move * InputBindings.mapViewMoveUp->GetValue();
+			m_manualMove = true;
+		}
 	}
 	m_posMovingTo += shift * shiftRot;
 
@@ -1650,6 +1799,122 @@ void SectorMap::Update(float frameTime)
 			m_pos += deltaSectors;
 			m_posMovingTo += deltaSectors;
 		}
+	}
+
+	// Multi-touch gestures: 1-finger drag orbits around m_pos, 2-finger pinch zooms + pans, clean tap selects/centers
+	m_touchPendingTap = false;
+	if (Pi::pigui) {
+		std::vector<PiGui::Instance::TouchPoint> activeTouches;
+		std::vector<PiGui::Instance::TouchPoint> releasedTouches;
+		for (const auto &tp : Pi::pigui->GetActiveTouches()) {
+			if (tp.released) releasedTouches.push_back(tp);
+			else activeTouches.push_back(tp);
+		}
+		const float dragThresh = std::max(12.0f, std::min(m_size.x, m_size.y) * 0.014f);
+		if (activeTouches.size() >= 2) {
+			const vector2f p0(activeTouches[0].x, activeTouches[0].y);
+			const vector2f p1(activeTouches[1].x, activeTouches[1].y);
+			const vector2f mid = (p0 + p1) * 0.5f;
+			const float dist = std::max((p1 - p0).Length(), 10.0f);
+			if (!m_touchPinchPanActive) {
+				if (m_touchRotateActive || !PiGui::WantCaptureMouse()) {
+					m_touchPinchPanActive = true;
+					m_touchRotateActive = false;
+					m_touchHadMultiTouch = true;
+					m_touchSuppressClick = true;
+					m_touchLastMid = mid;
+					m_touchLastDist = dist;
+					m_posMovingTo = m_pos;
+					m_manualMove = false;
+				}
+			} else {
+				const float ratio = m_touchLastDist / dist;
+				m_zoomMovingTo = Clamp(m_zoomMovingTo * ratio, 0.1f, FAR_MAX);
+				const vector2f dMid = mid - m_touchLastMid;
+				if (dMid.x != 0.0f || dMid.y != 0.0f) {
+					const matrix3x3f camOrient = PointOfView().GetOrient().Transpose();
+					const vector3f camRight = camOrient * vector3f(1.0f, 0.0f, 0.0f);
+					const vector3f camUp = camOrient * vector3f(0.0f, 1.0f, 0.0f);
+					const float camDist = 10.0f + 10.0f * m_zoom;
+					const float tanHalfFov = std::tan(DEG2RAD(20.0f));
+					const float viewportH = std::max(1.0f, m_size.y);
+					const float lyPerPixel = (2.0f * camDist * tanHalfFov) / viewportH;
+					const float sectorsPerPixel = lyPerPixel / Sector::SIZE;
+
+					vector3f panUp = camUp;
+					if (m_macroAlpha > 0.05f) {
+						vector3f horizUp(camUp.x, camUp.y, 0.0f);
+						const float horizLen = horizUp.Length();
+						if (horizLen > 1e-4f) {
+							horizUp *= (1.0f / std::max(0.35f, horizLen));
+						} else {
+							const float rz = DEG2RAD(m_rotZ);
+							const float signX = (std::cos(DEG2RAD(m_rotX)) >= 0.0f) ? 1.0f : -1.0f;
+							horizUp = vector3f(std::sin(rz) * signX, std::cos(rz) * signX, 0.0f);
+						}
+						panUp = camUp * (1.0f - m_macroAlpha) + horizUp * m_macroAlpha;
+					}
+					const vector3f deltaSectors = (-camRight * dMid.x + panUp * dMid.y) * sectorsPerPixel;
+					m_pos += deltaSectors;
+					if (m_macroAlpha > 0.2f) {
+						m_pos.z *= std::max(0.0f, 1.0f - m_macroAlpha * 0.15f);
+					}
+					m_posMovingTo = m_pos;
+					m_manualMove = false;
+				}
+				m_touchLastMid = mid;
+				m_touchLastDist = dist;
+			}
+		} else if (activeTouches.size() == 1) {
+			m_touchPinchPanActive = false;
+			if (!m_touchHadMultiTouch) {
+				const auto &t = activeTouches[0];
+				const float dxStart = t.x - t.startX;
+				const float dyStart = t.y - t.startY;
+				if (!m_touchRotateActive) {
+					if (!PiGui::WantCaptureMouse() && (dxStart * dxStart + dyStart * dyStart) >= (dragThresh * dragThresh)) {
+						m_touchRotateActive = true;
+						m_touchSuppressClick = true;
+						m_touchRotateId = static_cast<long long>(t.id);
+						m_touchLastPos = vector2f(t.x, t.y);
+					}
+				} else if (m_touchRotateId == static_cast<long long>(t.id)) {
+					const float dx = t.x - m_touchLastPos.x;
+					const float dy = t.y - m_touchLastPos.y;
+					m_touchLastPos = vector2f(t.x, t.y);
+					const float rotScale = 180.0f / std::max(400.0f, std::min(m_size.x, m_size.y));
+					m_rotZMovingTo += dx * rotScale;
+					m_rotXMovingTo += dy * rotScale;
+				}
+			} else {
+				m_touchSuppressClick = true;
+			}
+		} else {
+			if (!releasedTouches.empty()) {
+				m_touchHasReleased = true;
+				m_touchLastReleaseTicks = SDL_GetTicks();
+				if (releasedTouches.size() == 1 && !m_touchHadMultiTouch && !m_touchRotateActive && !m_touchPinchPanActive && !m_touchSuppressClick) {
+					const auto &rt = releasedTouches[0];
+					const float dx = rt.x - rt.startX;
+					const float dy = rt.y - rt.startY;
+					if ((dx * dx + dy * dy) < (dragThresh * dragThresh)) {
+						m_touchPendingTap = true;
+						m_touchPendingTapPos = vector2f(rt.x, rt.y);
+					}
+				}
+			}
+			m_touchRotateActive = false;
+			m_touchPinchPanActive = false;
+			m_touchHadMultiTouch = false;
+			m_touchSuppressClick = false;
+			m_touchRotateId = -1;
+		}
+	} else {
+		m_touchRotateActive = false;
+		m_touchPinchPanActive = false;
+		m_touchHadMultiTouch = false;
+		m_touchSuppressClick = false;
+		m_touchRotateId = -1;
 	}
 
 	m_rotXMovingTo = Clamp(m_rotXMovingTo, -170.0f, -10.0f);
@@ -2116,7 +2381,7 @@ void SectorMap::DrawOverlays3D(const matrix4x4f &modelview)
 	}
 
 	for (auto &dot : m_overlayDots) {
-		vector3d sp = Graphics::ProjectToScreen(renderer, vector3d(dot.posLy));
+		vector3d sp = ProjectToMapScreen(vector3d(dot.posLy));
 		const bool vis = (sp.z < 0.0 && sp.x >= -30.0 && sp.x <= m_size.x + 30.0 && sp.y >= -30.0 && sp.y <= m_size.y + 30.0);
 		dot.screenVisible = vis;
 		dot.screenX = float(sp.x);
@@ -3197,7 +3462,7 @@ void SectorMap::PutMacroLabels(const matrix4x4f &modelview)
 	};
 
 	auto addMarker = [&](const vector3f &worldPosLy, const Color &col, const std::string &title, const std::string &subtitle, float radius, const Faction *fac = nullptr) {
-		vector3d sp = Graphics::ProjectToScreen(renderer, vector3d(worldPosLy));
+		vector3d sp = ProjectToMapScreen(vector3d(worldPosLy));
 		if (sp.z < 0.0 && sp.x >= -100.0 && sp.x <= m_size.x + 100.0 && sp.y >= -100.0 && sp.y <= m_size.y + 100.0) {
 			sp.y = m_size.y - sp.y;
 			const vector3f spf(sp);
@@ -3308,7 +3573,7 @@ void SectorMap::PutMacroLabels(const matrix4x4f &modelview)
 			if (!isMajor && (site.homePosLy - focusLy).Length() > m_zoom * 2.4f) continue;
 			if ((site.homePosLy - m_playerPosLy).Length() < m_zoom * 0.45f) continue;
 
-			vector3d sp = Graphics::ProjectToScreen(renderer, vector3d(site.homePosLy));
+			vector3d sp = ProjectToMapScreen(vector3d(site.homePosLy));
 			if (sp.z >= 0.0) continue;
 			sp.y = m_size.y - sp.y;
 			if (sp.x < m_size.x * 0.08f || sp.x > m_size.x * 0.92f ||
@@ -3348,7 +3613,7 @@ void SectorMap::PutMacroLabels(const matrix4x4f &modelview)
 	}
 }
 
-void SectorMap::HandleMacroClick(const ImVec2 &mpos)
+void SectorMap::HandleMacroClick(const ImVec2 &mpos, bool isTouchTap)
 {
 	if (m_size.x <= 1.0f || m_size.y <= 1.0f) return;
 
@@ -3397,6 +3662,10 @@ void SectorMap::HandleMacroClick(const ImVec2 &mpos)
 		}
 
 		if (bestSite) {
+			if (isTouchTap && m_selectedFaction != bestSite->faction) {
+				m_selectedFaction = bestSite->faction;
+				return;
+			}
 			m_selectedFaction = bestSite->faction;
 			GotoPositionLy(bestSite->homePosLy);
 			return;

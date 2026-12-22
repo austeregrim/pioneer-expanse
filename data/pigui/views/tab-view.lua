@@ -16,13 +16,13 @@ local logWarning = _G.logWarning
 
 local colors = ui.theme.colors
 
-local rescaleVector = ui.rescaleUI(Vector2(1, 1), Vector2(1920, 1080), true)
-local bigButtonSize = ui.rescaleUI(Vector2(36, 36))
-local bigButtonFramePadding = ui.rescaleUI(Vector2(3, 3))
-local bigButtonWindowPadding = ui.rescaleUI(Vector2(4, 4))
-local bigButtonItemSpacing = ui.rescaleUI(Vector2(4, 4))
+local rescaleVector = ui.isMobile and ui.rescaleUI(Vector2(1, 1), Vector2(1200, 720), true) or ui.rescaleUI(Vector2(1, 1), Vector2(1920, 1080), true)
+local bigButtonSize = ui.isMobile and ui.rescaleUI(Vector2(36, 36), Vector2(1200, 720)) or ui.rescaleUI(Vector2(36, 36))
+local bigButtonFramePadding = ui.isMobile and ui.rescaleUI(Vector2(4, 4), Vector2(1200, 720)) or ui.rescaleUI(Vector2(3, 3))
+local bigButtonWindowPadding = ui.isMobile and ui.rescaleUI(Vector2(4, 4), Vector2(1200, 720)) or ui.rescaleUI(Vector2(4, 4))
+local bigButtonItemSpacing = ui.isMobile and ui.rescaleUI(Vector2(4, 4), Vector2(1200, 720)) or ui.rescaleUI(Vector2(4, 4))
 local bottomUiMargin = require 'pigui.modules.time-window'.window_height
-local viewWindowPadding = ui.rescaleUI(Vector2(4, 6))
+local viewWindowPadding = ui.isMobile and ui.rescaleUI(Vector2(4, 4), Vector2(1200, 720)) or ui.rescaleUI(Vector2(4, 6))
 
 local PiGuiTabView = {}
 
@@ -250,16 +250,17 @@ function PiGuiTabView.renderTabView(self, refresh)
 	}
 
 	-- Calculate exact width required by the tab buttons so the window doesn't cover center navigation buttons
+	local maxTabLabelW = ui.isCompactMobile() and 115 or 9999
 	local currentTabW = 0
 	if self.tabs[self.currentTab] then
 		ui.withFont(pionillium.heading, function()
-			currentTabW = ui.calcTextSize(self.tabs[self.currentTab].name).x + 18 * rescaleVector.x
+			currentTabW = math.min(ui.calcTextSize(self.tabs[self.currentTab].name).x, maxTabLabelW) + 18 * rescaleVector.x
 		end)
 	end
 	local prevTabW = 0
 	if self.prevTab and self.tabs[self.prevTab] and animProgress < 1 then
 		ui.withFont(pionillium.heading, function()
-			prevTabW = ui.calcTextSize(self.tabs[self.prevTab].name).x + 18 * rescaleVector.x
+			prevTabW = math.min(ui.calcTextSize(self.tabs[self.prevTab].name).x, maxTabLabelW) + 18 * rescaleVector.x
 		end)
 	end
 	local leftTabs = {}
@@ -305,7 +306,7 @@ function PiGuiTabView.renderTabView(self, refresh)
 						local textW = 0
 						local textH = 0
 						ui.withFont(pionillium.heading, function()
-							textW = ui.calcTextSize(v.name).x
+							textW = math.min(ui.calcTextSize(v.name).x, maxTabLabelW)
 							textH = ui.getTextLineHeight()
 						end)
 

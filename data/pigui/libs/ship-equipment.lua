@@ -640,14 +640,16 @@ function EquipmentWidget:drawSlotGroup(list)
 				and (self.selectedSlot == card.slot and self.selectedEquip == equip)
 
 			if equip or self.showEmptySlots then
-				if self:drawEquipmentItem(card, isSelected) then
-					self:message("onSelectSlot", card, list.children[i])
-				end
+				ui.withID("slot_" .. tostring(i), function()
+					if self:drawEquipmentItem(card, isSelected) then
+						self:message("onSelectSlot", card, list.children[i])
+					end
 
-				local childSlots = list.children[i]
-				if childSlots then
-					self:drawSlotGroup(childSlots)
-				end
+					local childSlots = list.children[i]
+					if childSlots then
+						self:drawSlotGroup(childSlots)
+					end
+				end)
 			end
 
 		end
@@ -656,9 +658,11 @@ function EquipmentWidget:drawSlotGroup(list)
 			local card = EquipCard.getDataForEquip(nil)
 			local isSelected = self.selectionActive and not self.selectedSlot and not self.selectedEquip
 
-			if self:drawEquipmentItem(card, isSelected) then
-				self:message("onSelectSlot", card)
-			end
+			ui.withID("misc_empty", function()
+				if self:drawEquipmentItem(card, isSelected) then
+					self:message("onSelectSlot", card)
+				end
+			end)
 		end
 	end
 

@@ -58,7 +58,7 @@ local function drawAutopilotSection(player, inSC, docked, landed)
 				if okSv and StationView and StationView.SwitchTo then
 					StationView:SwitchTo("insurance")
 				end
-				ui.playSfx("Cancel")
+				ui.playSfx("Click")
 			else
 				Game.SetTimeAcceleration("1x")
 				local AutoSave = require 'modules.AutoSave.AutoSave'
@@ -81,7 +81,7 @@ local function drawAutopilotSection(player, inSC, docked, landed)
 			if scAssist then player:SetSupercruiseAssist(false, false) end
 			if player.CancelAI then player:CancelAI() end
 			player:SetFlightControlState("CONTROL_FIXSPEED")
-			ui.playSfx("Cancel")
+			ui.playSfx("Click")
 		end
 	elseif navTarget and hasAP then
 		local lbl = navTarget:IsStation() and ("Auto-Dock: " .. navTarget.label)
@@ -221,7 +221,7 @@ local function drawTacticalSection(player, inSC, docked, landed)
 				local ct = player:GetCombatTarget()
 				if not ct then
 					Game.AddCommsLogLine(lc.SELECT_A_TARGET, "", 1)
-					ui.playSfx("Cancel")
+					ui.playSfx("Click")
 				else
 					if player.AreHardpointsDeployed and not player:AreHardpointsDeployed() then
 						player:SetHardpointsDeployed(true)

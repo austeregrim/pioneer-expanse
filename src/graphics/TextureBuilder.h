@@ -94,9 +94,18 @@ namespace Graphics {
 		static Texture *GetTransparentTexture(Renderer *);
 
 	private:
+		struct KtxAstcImage {
+			uint32_t width = 0;
+			uint32_t height = 0;
+			uint32_t numMipMaps = 0;
+			std::vector<uint8_t> data;
+			bool valid = false;
+		};
+
 		SDLSurfacePtr m_surface;
 		std::vector<SDLSurfacePtr> m_cubemap;
 		PicoDDS::DDSImage m_dds;
+		KtxAstcImage m_ktx;
 		std::vector<PicoDDS::DDSImage> m_ddsarray;
 		std::vector<std::string> m_filenames;
 
@@ -114,17 +123,35 @@ namespace Graphics {
 
 		Texture *CreateTexture(Renderer *r)
 		{
-			Texture *t = r->CreateTexture(GetDescriptor());
+			const TextureDescriptor &desc = GetDescriptor();
+			if (!r->SupportsCompressedTextures() && (desc.format == TEXTURE_DXT1 || desc.format == TEXTURE_DXT5)) {
+				TextureDescriptor rgbaDesc(
+					TEXTURE_RGBA_8888,
+					desc.dataSize,
+					desc.texSize,
+					desc.sampleMode,
+					true,  // generateMipmaps
+					false, // allowCompression
+					desc.useAnisotropicFiltering,
+					0,
+					desc.type);
+				Texture *t = r->CreateTexture(rgbaDesc);
+				UpdateTextureDecodedDXT(t);
+				return t;
+			}
+			Texture *t = r->CreateTexture(desc);
 			UpdateTexture(t);
 			return t;
 		}
 
 		void UpdateTexture(Texture *texture); // XXX pass src/dest rectangles
+		void UpdateTextureDecodedDXT(Texture *texture);
 		void PrepareSurface();
 		bool m_prepared;
 
 		void LoadSurface();
 		void LoadDDS();
+		bool LoadKtxAstc(const std::string &ktxFilename);
 
 		static SDL_mutex *m_textureLock;
 	};

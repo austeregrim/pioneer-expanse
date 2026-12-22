@@ -58,10 +58,12 @@ GameConfig::GameConfig(const map_string &override_)
 	map["JoystickDeadzone"] = "0.2"; // 20% deadzone is common
 	map["GamepadDeadzone"] = "0.15";
 	map["GamepadCurve"] = "1.4";
-	map["GamepadChordOverlayDelay"] = "0.25";
+	map["GamepadChordOverlayDelay"] = "2.0";
 	map["GamepadTapMaxDuration"] = "0.35";
 	map["GamepadLandingOverride"] = "1";
 	map["GamepadSwapConfirmCancel"] = "0";
+	map["GamepadSwapFaceAB"] = "0";
+	map["GamepadSwapFaceXY"] = "0";
 	map["GamepadInvertPitch"] = "0";
 	map["GamepadInvertYaw"] = "0";
 	map["GamepadInvertRoll"] = "0";
@@ -70,6 +72,7 @@ GameConfig::GameConfig(const map_string &override_)
 	map["DefaultLowThrustPower"] = "0.25";
 	map["VSync"] = "1";
 	map["UseTextureCompression"] = "1";
+	map["SceneResolutionScale"] = "1.0";
 	map["WorkerThreads"] = "0";
 	map["SpeedLines"] = "0";
 	map["EnableCockpit"] = "0";
@@ -90,6 +93,31 @@ GameConfig::GameConfig(const map_string &override_)
 	map["CameraSmoothing"] = "0";
 	map["AimingSensitivity"] = "1.0";
 	map["EnableBlackBox"] = "0"; // Black box flight recorder diagnostics (0 = disabled, 1 = enabled)
+
+#ifdef __ANDROID__
+	// Plan Z mobile defaults: favor responsive frame pacing & low thermal draw
+	// while keeping all Expanse strategic/economic systems fully enabled.
+	map["StartFullscreen"] = "1";
+	map["AntiAliasingMode"] = "0";
+	map["RealisticScattering"] = "1";
+	map["WaterQuality"] = "1";
+	map["IceQuality"] = "1";
+	map["AtmosphereQuality"] = "1";
+	map["SurfaceScatterQuality"] = "1";
+	map["SurfaceScatterAmount"] = "0";
+	map["WeatherEffectsQuality"] = "1";
+	map["VolumetricRings"] = "1";
+	map["DetailPlanets"] = "0";
+	map["DetailCities"] = "0";
+	map["ProceduralMilkyWay"] = "0";
+	map["MaxPhysicsCyclesPerRender"] = "2";
+	map["WorkerThreads"] = "2";
+	map["VacuumAcoustics"] = "0";
+	map["AudioBackend"] = "SDL";
+	map["SceneResolutionScale"] = "0"; // 0 = auto-cap 3D scene height to <= 720p
+	map["MaxFPS"] = "60";
+	map["LogVerbose"] = "1";
+#endif
 
 	Read(FileSystem::userFiles, "config.ini");
 

@@ -1403,6 +1403,25 @@ static int l_game_get_planet_surface_view_state(lua_State *l)
 	LuaPush(l, psv->GetLoadingStage());
 	lua_setfield(l, -2, "loadingStage");
 
+	lua_pushboolean(l, psv->ConsumeTouchPinDropped());
+	lua_setfield(l, -2, "touchPinDropped");
+	const float lpProg = psv->GetTouchLongPressProgress();
+	lua_pushnumber(l, lpProg);
+	lua_setfield(l, -2, "longPressProgress");
+	lua_pushnumber(l, psv->GetTouchLongPressPos().x);
+	lua_setfield(l, -2, "longPressX");
+	lua_pushnumber(l, psv->GetTouchLongPressPos().y);
+	lua_setfield(l, -2, "longPressY");
+	vector2f tapPos(0.0f);
+	if (psv->ConsumeTouchTap(tapPos)) {
+		lua_createtable(l, 0, 2);
+		lua_pushnumber(l, tapPos.x);
+		lua_setfield(l, -2, "x");
+		lua_pushnumber(l, tapPos.y);
+		lua_setfield(l, -2, "y");
+		lua_setfield(l, -2, "touchTap");
+	}
+
 	PushSurfaceSampleToLua(l, psv->GetHoverSample());
 	lua_setfield(l, -2, "hover");
 	PushSurfaceSampleToLua(l, psv->GetSelectedPin());

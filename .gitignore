@@ -112,3 +112,14 @@ compile
 !data/modules/Debug
 *.lnk
 blackbox_diagnostics.log
+
+# Android port build & fetched dependency caches
+.android-deps/
+android/.gradle/
+android/app/.cxx/
+android/app/build/
+android/build/
+android/local.properties
+dist/
+*.apk
+*.aab

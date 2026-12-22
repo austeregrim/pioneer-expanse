@@ -77,6 +77,7 @@
 #include "sound/AmbientSounds.h"
 #include "sound/Sound.h"
 #include "sound/SoundMusic.h"
+#include <atomic>
 
 #include "profiler/Profiler.h"
 #include "versioningInfo.h"
@@ -326,6 +327,25 @@ void TestGPUJobsSupport()
 	}
 }
 
+#ifdef __ANDROID__
+static std::atomic<bool> s_androidBackgrounded{ false };
+static int SDLCALL AndroidLifecycleEventWatch(void *, SDL_Event *event)
+{
+	if (!event) return 0;
+	if (event->type == SDL_APP_WILLENTERBACKGROUND) {
+		s_androidBackgrounded.store(true);
+		Sound::Pause(1);
+		Output("Android lifecycle: WILLENTERBACKGROUND (audio paused)\n");
+	} else if (event->type == SDL_APP_DIDENTERFOREGROUND) {
+		s_androidBackgrounded.store(false);
+		if (Pi::config && !Pi::config->Int("MasterMuted"))
+			Sound::Pause(0);
+		Output("Android lifecycle: DIDENTERFOREGROUND (audio resumed)\n");
+	}
+	return 0;
+}
+#endif
+
 void Pi::App::OnStartup()
 {
 	PROFILE_SCOPED()
@@ -373,6 +393,18 @@ void Pi::App::OnStartup()
 
 	Graphics::RendererOGL::RegisterRenderer();
 	Pi::renderer = StartupRenderer(Pi::config, false, config->Int("DebugWindowResize"));
+	{
+		float sceneScale = Pi::config->Float("SceneResolutionScale", 1.0f);
+#ifdef __ANDROID__
+		if (sceneScale <= 0.01f && Pi::renderer) {
+			const float winH = float(std::max(1, Pi::renderer->GetWindowHeight()));
+			sceneScale = Clamp(720.0f / winH, 0.35f, 0.75f);
+			Output("Android auto SceneResolutionScale: %.2f (window %dx%d)\n",
+				sceneScale, Pi::renderer->GetWindowWidth(), Pi::renderer->GetWindowHeight());
+		}
+#endif
+		SetSceneResolutionScale(sceneScale);
+	}
 	if (Pi::renderer) {
 		Pi::renderer->SetEnhancedGraphics(config->Int("EnhancedGraphics", 1) != 0);
 		Pi::renderer->SetHdrAutoExposure(config->Int("HdrAutoExposure", 1) != 0);
@@ -427,6 +459,10 @@ void Pi::App::OnStartup()
 	if (!m_noGui)
 		QueueLifecycle(m_mainMenu);
 
+#ifdef __ANDROID__
+	SDL_AddEventWatch(AndroidLifecycleEventWatch, nullptr);
+#endif
+
 	startupTimer.Stop();
 	Output("\n\nEngine startup took %.2fms\n", startupTimer.milliseconds());
 }
@@ -442,6 +478,9 @@ void Pi::App::OnShutdown()
 {
 	PROFILE_SCOPED()
 	Output("Pi shutting down.\n");
+#ifdef __ANDROID__
+	SDL_DelEventWatch(AndroidLifecycleEventWatch, nullptr);
+#endif
 
 	// This function should only be called at the very end of the shutdown procedure.
 	assert(Pi::game == nullptr);
@@ -894,6 +933,27 @@ void Pi::App::HandleRequests()
 
 void Pi::App::OnWindowKeyboardFocusChanged(bool newFocus)
 {
+#ifdef __ANDROID__
+	if (!newFocus) {
+		if (Pi::game && !Pi::game->IsPaused()) {
+			Pi::game->SetTimeAccel(Game::TIMEACCEL_PAUSED);
+		}
+		static Uint32 s_lastBgSaveMs = 0;
+		const Uint32 nowMs = SDL_GetTicks();
+		if (Pi::game && !Pi::game->IsHyperspace() && Pi::player && !Pi::player->IsDead() &&
+			(s_lastBgSaveMs == 0 || (nowMs - s_lastBgSaveMs) > 10000)) {
+			try {
+				SaveGameManager::SaveGame("_exit", Pi::game);
+				s_lastBgSaveMs = nowMs;
+				Output("Android background pause + autosave complete\n");
+			} catch (...) {
+				Log::Warning("Android background autosave failed\n");
+			}
+		} else {
+			Output("Android background pause complete\n");
+		}
+	}
+#endif
     if (!PiGui::GetEventQueue().IsValid()) {
         return;
 	}
@@ -1102,7 +1162,20 @@ void GameLoop::Update(float deltaTime)
 	update_time = perfTimer.milliseconds();
 
 	perfTimer.SoftReset();
+	float sceneScaleOverride = -1.0f;
+#ifdef __ANDROID__
+	if (Pi::game && Pi::GetView() == Pi::game->GetSystemView() &&
+		Pi::game->GetSystemView()->GetDisplayMode() == SystemView::Mode::Orrery &&
+		Pi::renderer) {
+		const float baseScale = Pi::GetApp()->GetSceneResolutionScale();
+		const float winH = float(std::max(1, Pi::renderer->GetWindowHeight()));
+		const float orreryScale = Clamp(1080.0f / winH, 0.75f, 1.0f);
+		sceneScaleOverride = std::max(baseScale, orreryScale);
+	}
+#endif
+	Pi::GetApp()->BeginSceneRenderPass(sceneScaleOverride);
 	Pi::GetView()->Draw3D();
+	Pi::GetApp()->EndSceneRenderPass();
 	perfTimer.SoftStop();
 	draw3d_time = perfTimer.milliseconds();
 

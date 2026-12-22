@@ -58,7 +58,356 @@ struct SystemMapViewport::AtlasBodyPrepResult {
 	BaseSphere::PrebuiltInitData initData;
 };
 
+#ifdef __ANDROID__
+struct SystemMapViewport::AtlasSimplePlanetResult {
+	std::atomic<bool> done{ false };
+	int texSize = 128;
+	float sphereRadiusFrac = 0.84f;
+	std::vector<uint8_t> rgba;
+};
+#endif
+
 namespace {
+
+#ifdef __ANDROID__
+static float SimpleSmoothStep(float edge0, float edge1, float x)
+{
+	const float denom = edge1 - edge0;
+	if (std::fabs(denom) < 1e-6f)
+		return x >= edge1 ? 1.0f : 0.0f;
+	const float t = Clamp((x - edge0) / denom, 0.0f, 1.0f);
+	return t * t * (3.0f - 2.0f * t);
+}
+
+class AtlasSimplePlanetJob : public Job {
+public:
+	AtlasSimplePlanetJob(
+		RefCountedPtr<StarSystem> system,
+		const SystemBody *sbody,
+		std::shared_ptr<SystemMapViewport::AtlasSimplePlanetResult> result) :
+		m_system(std::move(system)),
+		m_sbody(sbody),
+		m_result(std::move(result))
+	{
+	}
+
+	void OnRun() override
+	{
+		if (m_sbody && m_result) {
+			constexpr int kEqW = 64;
+			constexpr int kEqH = 32;
+			constexpr int kTexSize = 128;
+
+			RefCountedPtr<Terrain> terrain;
+			terrain.Reset(Terrain::InstanceThumbnailTerrain(m_sbody));
+
+			const double volLiquid = m_sbody->GetVolatileLiquid();
+			const double volIces = m_sbody->GetVolatileIces();
+			const int avgTemp = m_sbody->GetAverageTemp();
+
+			std::vector<vector3f> eqColor(kEqW * kEqH, vector3f(0.45f, 0.45f, 0.48f));
+			std::vector<float> eqSpec(kEqW * kEqH, 0.10f);
+			std::vector<float> eqEmissive(kEqW * kEqH, 0.0f);
+
+			if (terrain.Valid()) {
+				std::vector<vector3d> pts(kEqW * kEqH);
+				std::vector<double> heights(kEqW * kEqH, 0.0);
+				for (int y = 0; y < kEqH; ++y) {
+					const double v = (double(y) + 0.5) / double(kEqH);
+					const double lat = (0.5 - v) * M_PI;
+					const double cosLat = std::cos(lat);
+					const double sinLat = std::sin(lat);
+					for (int x = 0; x < kEqW; ++x) {
+						const double u = (double(x) + 0.5) / double(kEqW);
+						const double lon = u * (2.0 * M_PI) - M_PI;
+						pts[size_t(y * kEqW + x)] = vector3d(cosLat * std::cos(lon), sinLat, cosLat * std::sin(lon)).Normalized();
+					}
+				}
+				terrain->GetHeights(pts.data(), heights.data(), pts.size());
+
+				for (size_t i = 0; i < pts.size(); ++i) {
+					const double h = heights[i];
+					const vector3d col = terrain->GetColor(pts[i], h, pts[i]);
+					const float r = Clamp(float(col.x), 0.0f, 1.0f);
+					const float g = Clamp(float(col.y), 0.0f, 1.0f);
+					const float b = Clamp(float(col.z), 0.0f, 1.0f);
+					eqColor[i] = vector3f(r, g, b);
+
+					const float luma = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+					if (volLiquid > 0.001 && h <= 1e-4) {
+						eqSpec[i] = 0.85f;
+					} else if (h <= 1e-4 && avgTemp > 800) {
+						eqSpec[i] = 0.25f;
+						eqEmissive[i] = 0.65f;
+					} else if (volIces > 0.01 && luma > 0.62f) {
+						eqSpec[i] = 0.42f;
+					} else {
+						eqSpec[i] = 0.10f;
+					}
+				}
+			}
+
+			Color atmoCol(0, 0, 0, 0);
+			double atmoDens = 0.0;
+			if (m_sbody->HasAtmosphere()) {
+				m_sbody->GetAtmosphereFlavor(&atmoCol, &atmoDens);
+			}
+			const float atmoStrength = (atmoDens > 0.001)
+				? Clamp(float(std::log(1.0 + atmoDens * 1.6) * 0.58), 0.0f, 1.0f)
+				: 0.0f;
+			const vector3f atmoRgb(float(atmoCol.r) / 255.0f, float(atmoCol.g) / 255.0f, float(atmoCol.b) / 255.0f);
+
+			// Primary star tint (blend slightly toward white like PlanetGlobeRenderer)
+			vector3f starLightRgb(1.0f, 1.0f, 1.0f);
+			if (m_system) {
+				for (const SystemBody *starSb : m_system->GetStars()) {
+					if (starSb) {
+						const Color sc = starSb->GetStarColor();
+						starLightRgb = vector3f(
+							Clamp(0.25f + 0.75f * (float(sc.r) / 255.0f), 0.0f, 1.0f),
+							Clamp(0.25f + 0.75f * (float(sc.g) / 255.0f), 0.0f, 1.0f),
+							Clamp(0.25f + 0.75f * (float(sc.b) / 255.0f), 0.0f, 1.0f));
+						break;
+					}
+				}
+			}
+
+			const bool hasRings = m_sbody->HasRings();
+			const float sphereFrac = hasRings ? 0.46f : 0.84f;
+			const double spinYaw = m_sbody->HasRotationPhase()
+				? m_sbody->GetRotationPhaseAtStart()
+				: (double(m_sbody->GetSeed() & 0xFFu) * (2.0 * M_PI / 256.0));
+			const double pitchDeg = hasRings ? 22.0 : 12.0;
+			const double rollDeg = hasRings ? 14.0 : Clamp(RAD2DEG(m_sbody->GetAxialTilt()) * 0.35, -18.0, 18.0);
+			const matrix3x3f viewRot =
+				matrix3x3f::RotateZ(float(DEG2RAD(rollDeg))) *
+				matrix3x3f::RotateX(float(DEG2RAD(pitchDeg))) *
+				matrix3x3f::RotateY(float(spinYaw));
+			const matrix3x3f invViewRot = viewRot.Transpose();
+
+			// Ring plane normal in view space (body local +Y transformed by viewRot)
+			const vector3f ringNormalView = (viewRot * vector3f(0.0f, 1.0f, 0.0f)).Normalized();
+			float ringMinR = 1.3f;
+			float ringMaxR = 2.0f;
+			vector3f ringBaseRgb(0.75f, 0.72f, 0.68f);
+			float ringBaseAlpha = 0.0f;
+			if (hasRings) {
+				const RingStyle &rs = m_sbody->GetRings();
+				ringMinR = Clamp(float(rs.minRadius.ToDouble()), 1.12f, 2.5f);
+				ringMaxR = Clamp(float(rs.maxRadius.ToDouble()), ringMinR + 0.15f, 3.2f);
+				ringBaseRgb = vector3f(float(rs.baseColor.r) / 255.0f, float(rs.baseColor.g) / 255.0f, float(rs.baseColor.b) / 255.0f);
+				ringBaseAlpha = Clamp(float(rs.baseColor.a) / 255.0f, 0.35f, 0.88f);
+			}
+			const float ringSeedPhase = float(m_sbody->GetSeed() & 0x3FFu) * 0.17f;
+
+			const vector3f keyL = vector3f(0.38f, 0.28f, 0.88f).Normalized();
+			const vector3f viewV(0.0f, 0.0f, 1.0f);
+			const vector3f halfH = (keyL + viewV).Normalized();
+			const bool hasStaticClouds = (atmoDens > 0.15 && volLiquid > 0.02);
+
+			auto sampleEq = [&](const vector3f &dir, vector3f &outCol, float &outSpec, float &outEmis) {
+				const float lon = std::atan2(dir.z, dir.x); // [-pi, pi]
+				const float lat = std::asin(Clamp(dir.y, -1.0f, 1.0f)); // [-pi/2, pi/2]
+				float fu = (lon + float(M_PI)) * (float(kEqW) / float(2.0 * M_PI)) - 0.5f;
+				float fv = (float(M_PI * 0.5) - lat) * (float(kEqH) / float(M_PI)) - 0.5f;
+
+				while (fu < 0.0f) fu += float(kEqW);
+				while (fu >= float(kEqW)) fu -= float(kEqW);
+				fv = Clamp(fv, 0.0f, float(kEqH - 1));
+
+				const int x0 = int(std::floor(fu)) % kEqW;
+				const int x1 = (x0 + 1) % kEqW;
+				const float tx = fu - std::floor(fu);
+
+				const int y0 = std::min(kEqH - 1, int(std::floor(fv)));
+				const int y1 = std::min(kEqH - 1, y0 + 1);
+				const float ty = fv - float(y0);
+
+				const size_t i00 = size_t(y0 * kEqW + x0);
+				const size_t i10 = size_t(y0 * kEqW + x1);
+				const size_t i01 = size_t(y1 * kEqW + x0);
+				const size_t i11 = size_t(y1 * kEqW + x1);
+
+				const vector3f c0 = eqColor[i00] * (1.0f - tx) + eqColor[i10] * tx;
+				const vector3f c1 = eqColor[i01] * (1.0f - tx) + eqColor[i11] * tx;
+				outCol = c0 * (1.0f - ty) + c1 * ty;
+
+				const float s0 = eqSpec[i00] * (1.0f - tx) + eqSpec[i10] * tx;
+				const float s1 = eqSpec[i01] * (1.0f - tx) + eqSpec[i11] * tx;
+				outSpec = s0 * (1.0f - ty) + s1 * ty;
+
+				const float e0 = eqEmissive[i00] * (1.0f - tx) + eqEmissive[i10] * tx;
+				const float e1 = eqEmissive[i01] * (1.0f - tx) + eqEmissive[i11] * tx;
+				outEmis = e0 * (1.0f - ty) + e1 * ty;
+			};
+
+			auto evalRing = [&](float px, float py, float &outZ, vector3f &outRgb, float &outAlpha) -> bool {
+				outAlpha = 0.0f;
+				if (!hasRings || std::fabs(ringNormalView.z) < 1e-4f)
+					return false;
+				// Intersect view ray (px, py, t) with plane ringNormalView . (px, py, t) = 0
+				const float zHit = -(ringNormalView.x * px + ringNormalView.y * py) / ringNormalView.z;
+				const vector3f hitPos(px, py, zHit);
+				const float r = hitPos.Length();
+				if (r < ringMinR || r > ringMaxR)
+					return false;
+
+				const float u = Clamp((r - ringMinR) / std::max(0.05f, ringMaxR - ringMinR), 0.0f, 1.0f);
+				const float edgeFade = SimpleSmoothStep(0.0f, 0.06f, u) * (1.0f - SimpleSmoothStep(0.92f, 1.0f, u));
+				const float bandA = 0.5f + 0.5f * std::sin(u * 34.0f + ringSeedPhase);
+				const float bandB = 0.5f + 0.5f * std::sin(u * 13.0f - ringSeedPhase * 0.6f);
+				const float gap = SimpleSmoothStep(0.0f, 0.14f, std::fabs(u - 0.62f));
+				const float density = (0.38f + 0.42f * bandA + 0.20f * bandB) * (0.22f + 0.78f * gap) * edgeFade;
+				const float alpha = Clamp(ringBaseAlpha * density, 0.0f, 0.90f);
+				if (alpha <= 0.01f)
+					return false;
+
+				// Cast planet shadow onto ring
+				float shadow = 1.0f;
+				const float projL = hitPos.Dot(keyL);
+				if (projL < 0.0f) {
+					const float perpSq = std::max(0.0f, hitPos.LengthSqr() - projL * projL);
+					if (perpSq < 1.05f) {
+						shadow = 0.16f + 0.84f * SimpleSmoothStep(0.92f, 1.05f, std::sqrt(perpSq));
+					}
+				}
+				const float shade = (0.55f + 0.45f * std::fabs(ringNormalView.Dot(keyL))) * shadow;
+				outZ = zHit;
+				outRgb = vector3f(
+					Clamp(ringBaseRgb.x * starLightRgb.x * shade * (0.85f + 0.25f * bandA), 0.0f, 1.0f),
+					Clamp(ringBaseRgb.y * starLightRgb.y * shade * (0.85f + 0.25f * bandA), 0.0f, 1.0f),
+					Clamp(ringBaseRgb.z * starLightRgb.z * shade * (0.85f + 0.25f * bandA), 0.0f, 1.0f));
+				outAlpha = alpha;
+				return true;
+			};
+
+			m_result->texSize = kTexSize;
+			m_result->sphereRadiusFrac = sphereFrac;
+			m_result->rgba.assign(size_t(kTexSize * kTexSize * 4), 0);
+
+			for (int iy = 0; iy < kTexSize; ++iy) {
+				// UV y=0 is bottom in OpenGL, matching our atlas quad UVs
+				const float v = (float(iy) + 0.5f) / float(kTexSize);
+				const float py = (v * 2.0f - 1.0f) / sphereFrac;
+				for (int ix = 0; ix < kTexSize; ++ix) {
+					const float u = (float(ix) + 0.5f) / float(kTexSize);
+					const float px = (u * 2.0f - 1.0f) / sphereFrac;
+					const float r2 = px * px + py * py;
+					const float r = std::sqrt(r2);
+
+					float ringZ = -10.0f;
+					vector3f ringRgb(0.0f);
+					float ringA = 0.0f;
+					const bool hitRing = evalRing(px, py, ringZ, ringRgb, ringA);
+
+					vector3f outRgb(0.0f);
+					float outA = 0.0f;
+
+					// Back half of ring (behind sphere center plane)
+					if (hitRing && ringZ < 0.0f) {
+						outRgb = ringRgb;
+						outA = ringA;
+					}
+
+					// Planet sphere + soft atmospheric outer halo
+					if (r < 1.15f) {
+						vector3f pRgb(0.0f);
+						float pA = 0.0f;
+
+						if (r < 1.0f) {
+							const float nz = std::sqrt(std::max(0.0f, 1.0f - r2));
+							const vector3f N(px, py, nz);
+							const vector3f Nr = (invViewRot * N).Normalized();
+
+							vector3f albedo;
+							float specStrength = 0.10f;
+							float emissive = 0.0f;
+							sampleEq(Nr, albedo, specStrength, emissive);
+
+							if (hasStaticClouds) {
+								const float w1 = std::sin(Nr.x * 5.2f + Nr.z * 3.8f + ringSeedPhase) * std::cos(Nr.y * 6.4f - Nr.x * 2.1f);
+								const float w2 = std::sin(Nr.z * 9.7f - Nr.y * 7.3f + ringSeedPhase * 1.4f);
+								const float cloudMask = SimpleSmoothStep(0.18f, 0.72f, 0.55f * w1 + 0.45f * w2 + 0.15f) * 0.26f;
+								const vector3f cloudRgb(0.95f, 0.96f, 0.99f);
+								albedo = albedo * (1.0f - cloudMask) + cloudRgb * cloudMask;
+								specStrength *= (1.0f - cloudMask * 0.85f);
+							}
+
+							const float ndotl = std::max(0.0f, N.Dot(keyL));
+							const float diff = std::pow(ndotl, 0.88f);
+							const float amb = 0.045f;
+
+							const float specPow = (specStrength > 0.6f) ? 42.0f : 14.0f;
+							const float ndoth = std::max(0.0f, N.Dot(halfH));
+							const float spec = std::pow(ndoth, specPow) * specStrength * SimpleSmoothStep(0.0f, 0.25f, ndotl) * 0.72f;
+
+							pRgb.x = albedo.x * (starLightRgb.x * diff + amb) + starLightRgb.x * spec + albedo.x * emissive;
+							pRgb.y = albedo.y * (starLightRgb.y * diff + amb) + starLightRgb.y * spec + albedo.y * emissive;
+							pRgb.z = albedo.z * (starLightRgb.z * diff + amb) + starLightRgb.z * spec + albedo.z * emissive;
+
+							if (atmoStrength > 0.01f) {
+								const float fres = std::pow(Clamp(1.0f - nz, 0.0f, 1.0f), 2.7f);
+								const float dayTerm = SimpleSmoothStep(-0.22f, 0.55f, N.Dot(keyL));
+								const float hazeMix = Clamp(atmoStrength * (0.09f + 0.68f * fres) * dayTerm, 0.0f, 0.85f);
+								const vector3f hazeCol(
+									atmoRgb.x * (0.35f + 0.65f * starLightRgb.x),
+									atmoRgb.y * (0.35f + 0.65f * starLightRgb.y),
+									atmoRgb.z * (0.35f + 0.65f * starLightRgb.z));
+								pRgb = pRgb * (1.0f - hazeMix) + hazeCol * (0.95f * hazeMix);
+							}
+
+							pA = 1.0f - SimpleSmoothStep(0.965f, 1.0f, r);
+						} else if (atmoStrength > 0.01f) {
+							const float halo = (1.0f - SimpleSmoothStep(0.965f, 1.15f, r)) * atmoStrength * 0.42f;
+							const float ndotlHalo = SimpleSmoothStep(-0.30f, 0.55f, (px / std::max(0.01f, r)) * keyL.x + (py / std::max(0.01f, r)) * keyL.y);
+							pRgb = vector3f(
+								atmoRgb.x * starLightRgb.x,
+								atmoRgb.y * starLightRgb.y,
+								atmoRgb.z * starLightRgb.z);
+							pA = halo * (0.20f + 0.80f * ndotlHalo);
+						}
+
+						if (pA > 0.001f) {
+							const float invA = 1.0f - pA;
+							const float newA = pA + outA * invA;
+							if (newA > 1e-4f) {
+								outRgb = (pRgb * pA + outRgb * (outA * invA)) * (1.0f / newA);
+							}
+							outA = newA;
+						}
+					}
+
+					// Front half of ring (in front of sphere center plane)
+					if (hitRing && ringZ >= 0.0f) {
+						const float invA = 1.0f - ringA;
+						const float newA = ringA + outA * invA;
+						if (newA > 1e-4f) {
+							outRgb = (ringRgb * ringA + outRgb * (outA * invA)) * (1.0f / newA);
+						}
+						outA = newA;
+					}
+
+					const size_t idx = size_t((iy * kTexSize + ix) * 4);
+					m_result->rgba[idx + 0] = uint8_t(Clamp(outRgb.x * 255.0f, 0.0f, 255.0f));
+					m_result->rgba[idx + 1] = uint8_t(Clamp(outRgb.y * 255.0f, 0.0f, 255.0f));
+					m_result->rgba[idx + 2] = uint8_t(Clamp(outRgb.z * 255.0f, 0.0f, 255.0f));
+					m_result->rgba[idx + 3] = uint8_t(Clamp(outA * 255.0f, 0.0f, 255.0f));
+				}
+			}
+		}
+		if (m_result) {
+			m_result->done.store(true, std::memory_order_release);
+		}
+	}
+
+	void OnFinish() override {}
+
+private:
+	RefCountedPtr<StarSystem> m_system;
+	const SystemBody *m_sbody = nullptr;
+	std::shared_ptr<SystemMapViewport::AtlasSimplePlanetResult> m_result;
+};
+#endif
 
 vector3d GetAtlasSpherePointFromCorners(const double x, const double y, const vector3d *corners)
 {
@@ -512,12 +861,20 @@ void SystemView::Draw3D()
 	background->SetDrawFlags(cachedFlags);
 }
 
+void SystemView::OnSwitchTo()
+{
+	if (m_map)
+		m_map->ActivateInput();
+}
+
 void SystemView::OnSwitchFrom()
 {
 	// because ships from the previous system may remain after last update
 	// m_projected.clear();
-	if (m_map)
+	if (m_map) {
+		m_map->DeactivateInput();
 		m_map->ReleaseMouseCapture();
+	}
 }
 
 void SystemView::SetSystemSelectionMode(SystemSelectionMode systemMode)
@@ -531,9 +888,27 @@ void SystemView::SetSystemSelectionMode(SystemSelectionMode systemMode)
 
 void SystemMapViewport::InputBindings::RegisterBindings()
 {
+	mapViewMoveForward = AddAxis("BindMapViewMoveForward");
+	mapViewMoveLeft = AddAxis("BindMapViewMoveLeft");
 	mapViewPitch = AddAxis("BindMapViewPitch");
 	mapViewYaw = AddAxis("BindMapViewYaw");
 	mapViewZoom = AddAxis("BindMapViewZoom");
+}
+
+void SystemMapViewport::ActivateInput()
+{
+	if (m_inputActive || !m_app || !m_app->GetInput())
+		return;
+	m_app->GetInput()->AddInputFrame(&m_input);
+	m_inputActive = true;
+}
+
+void SystemMapViewport::DeactivateInput()
+{
+	if (!m_inputActive || !m_app || !m_app->GetInput())
+		return;
+	m_app->GetInput()->RemoveInputFrame(&m_input);
+	m_inputActive = false;
 }
 
 // ─── System Map Display ──────────────────────────────────────────────────────
@@ -580,6 +955,7 @@ SystemMapViewport::SystemMapViewport(GuiApplication *app) :
 
 SystemMapViewport::~SystemMapViewport()
 {
+	DeactivateInput();
 	m_atlasEntries.clear();
 }
 
@@ -1301,8 +1677,9 @@ void SystemMapViewport::RenderAtlasBody(const AtlasBodyLayout &layout, vector3f 
 		const vector2f ndcCenter(
 			(pos.x + m_atlasPos.x) / halfW,
 			(pos.y - m_atlasPos.y) / halfH);
-		const float pixPerUnit = AtlasViewPixelPerUnit();
-		const float rPx = layout.radius * pixPerUnit;
+		const float rPxWin = layout.radius * AtlasViewPixelPerUnit();
+		const float sceneH = float(std::max(1, m_viewportSize.h));
+		const float rPxScene = layout.radius * (sceneH / (m_atlasViewH * m_atlasZoom));
 
 		// Ensure projection/transform are set to Atlas ortho space before AddProjected
 		m_renderer->SetProjection(atlasOrtho);
@@ -1310,9 +1687,9 @@ void SystemMapViewport::RenderAtlasBody(const AtlasBodyLayout &layout, vector3f 
 		bodyTrans.Translate(pos);
 		bodyTrans.Scale(layout.radius);
 		m_renderer->SetTransform(cameraTrans * bodyTrans);
-		AddProjected({ Projectable::OBJECT, Projectable::SYSTEMBODY, layout.body }, Projectable::OBJECT, vector3d(), rPx);
+		AddProjected({ Projectable::OBJECT, Projectable::SYSTEMBODY, layout.body }, Projectable::OBJECT, vector3d(), rPxWin);
 
-		const bool onScreen = (std::abs(ndcCenter.x) <= 1.35f && std::abs(ndcCenter.y) <= 1.35f && rPx >= 2.0f);
+		const bool onScreen = (std::abs(ndcCenter.x) <= 1.35f && std::abs(ndcCenter.y) <= 1.35f && rPxWin >= 2.0f);
 		if (onScreen && layout.body->GetSuperType() == SystemBody::SUPERTYPE_STARPORT) {
 			bool drewStation = false;
 			const std::string modelName = ResolveAtlasStationModelName(layout.body);
@@ -1326,7 +1703,7 @@ void SystemMapViewport::RenderAtlasBody(const AtlasBodyLayout &layout, vector3f 
 			if (modelLoaded || allowColdLoad) {
 				AtlasBody3DParams params;
 				params.ndcCenter = ndcCenter;
-				params.pixelRadius = rPx;
+				params.pixelRadius = rPxScene;
 				params.simTime = 0.0;
 				params.staticOrientation = true;
 				drewStation = PlanetGlobeRenderer::RenderAtlasStationLive3D(m_renderer, m_system.Get(), layout.body, params);
@@ -1351,6 +1728,65 @@ void SystemMapViewport::RenderAtlasBody(const AtlasBodyLayout &layout, vector3f 
 			const bool hasOrbitalVisual = !m_system || m_system->HasBodyOrbitalVisual(layout.body);
 			bool drewLive3D = false;
 
+#ifdef __ANDROID__
+			if (hasOrbitalVisual && layout.body->GetSuperType() == SystemBody::SUPERTYPE_ROCKY_PLANET) {
+				auto countActiveSimplePreps = [&]() -> int {
+					int n = 0;
+					for (const auto &kv : m_atlasEntries) {
+						if (kv.second.simplePrepResult && !kv.second.simplePrepResult->done.load(std::memory_order_acquire))
+							++n;
+					}
+					return n;
+				};
+
+				AtlasLiveEntry &entry = m_atlasEntries[layout.body];
+				if (!entry.simpleTex.Valid() && !entry.simplePrepResult) {
+					if (countActiveSimplePreps() < 4) {
+						entry.simplePrepResult = std::make_shared<AtlasSimplePlanetResult>();
+						entry.prepJob = Pi::GetAsyncJobQueue()->Queue(new AtlasSimplePlanetJob(
+							m_system, layout.body, entry.simplePrepResult));
+					}
+				} else if (!entry.simpleTex.Valid() && entry.simplePrepResult &&
+					entry.simplePrepResult->done.load(std::memory_order_acquire) &&
+					m_atlasSimpleUploadsThisFrame < 4 && m_atlasQuad) {
+					const int dim = entry.simplePrepResult->texSize;
+					const vector3f texSize(float(dim), float(dim), 0.0f);
+					const Graphics::TextureDescriptor texDesc(
+						Graphics::TEXTURE_RGBA_8888, texSize, Graphics::LINEAR_CLAMP, false, false, false, 0, Graphics::TEXTURE_2D);
+					entry.simpleTex.Reset(m_renderer->CreateTexture(texDesc));
+					if (entry.simpleTex.Valid()) {
+						entry.simpleTex->Update(entry.simplePrepResult->rgba.data(), texSize, Graphics::TEXTURE_RGBA_8888);
+
+						Graphics::MaterialDescriptor desc;
+						desc.textures = 1;
+						Graphics::RenderStateDesc rsd;
+						rsd.blendMode = Graphics::BLEND_ALPHA;
+						rsd.depthTest = false;
+						rsd.depthWrite = false;
+						rsd.cullMode = Graphics::CULL_NONE;
+						rsd.primitiveType = Graphics::TRIANGLES;
+
+						entry.simpleMat.reset(m_renderer->CreateMaterial("unlit", desc, rsd, m_atlasQuad->GetFormat()));
+						entry.simpleMat->diffuse = Color::WHITE;
+						entry.simpleMat->SetTexture("texture0"_hash, entry.simpleTex.Get());
+						entry.simpleQuadScale = 1.0f / std::max(0.1f, entry.simplePrepResult->sphereRadiusFrac);
+					}
+					entry.prepJob = Job::Handle();
+					entry.simplePrepResult.reset();
+					++m_atlasSimpleUploadsThisFrame;
+				}
+
+				if (entry.simpleTex.Valid() && entry.simpleMat && m_atlasQuad) {
+					m_renderer->SetProjection(atlasOrtho);
+					matrix4x4f spriteTrans = matrix4x4f::Identity;
+					spriteTrans.Translate(pos);
+					spriteTrans.Scale(layout.radius * entry.simpleQuadScale);
+					m_renderer->SetTransform(cameraTrans * spriteTrans);
+					m_renderer->DrawMesh(m_atlasQuad.get(), entry.simpleMat.get());
+					drewLive3D = true;
+				}
+			} else
+#endif
 			if (hasOrbitalVisual) {
 				Body *renderBody = nullptr;
 				int waitFrames = 0;
@@ -1468,7 +1904,7 @@ void SystemMapViewport::RenderAtlasBody(const AtlasBodyLayout &layout, vector3f 
 							++m_atlasMaterialInitsThisFrame;
 						AtlasBody3DParams params;
 						params.ndcCenter = ndcCenter;
-						params.pixelRadius = rPx;
+						params.pixelRadius = rPxScene;
 						params.simTime = 0.0;
 						params.staticOrientation = true;
 						drewLive3D = PlanetGlobeRenderer::RenderAtlasBodyLive3D(m_renderer, m_system.Get(), renderBody, layout.body, params);
@@ -1500,6 +1936,7 @@ void SystemMapViewport::DrawAtlasView()
 	++m_atlasFrameCounter;
 	++m_atlasViewFrames;
 	m_atlasCreatedThisFrame = 0;
+	m_atlasSimpleUploadsThisFrame = 0;
 	m_atlasMaterialInitsThisFrame = 0;
 
 	// Set up the perspective projection for the background stars
@@ -1555,6 +1992,10 @@ void SystemMapViewport::ReleaseMouseCapture()
 	m_rightDragAccum = vector2f(0.0f);
 	m_rotateView = false;
 	m_zoomView = false;
+	m_touchDragActive = false;
+	m_touchPinchPanActive = false;
+	m_touchHadMultiTouch = false;
+	m_touchDragId = -1;
 	if (m_app && m_app->GetInput())
 		m_app->GetInput()->SetCapturingMouse(false);
 }
@@ -1562,6 +2003,8 @@ void SystemMapViewport::ReleaseMouseCapture()
 void SystemMapViewport::HandleInput(float ft)
 {
 	Input::Manager *inputMgr = m_app->GetInput();
+	const float winW = float(std::max(1, m_renderer->GetWindowWidth()));
+	const float winH = float(std::max(1, m_renderer->GetWindowHeight()));
 
 	// to capture mouse when button was pressed and release when released
 	if (inputMgr->MouseButtonState(SDL_BUTTON_MIDDLE) != m_rotateWithMouseButton) {
@@ -1601,7 +2044,7 @@ void SystemMapViewport::HandleInput(float ft)
 			m_rot_x_to += motion[1] * 20 * ft * speedMod;
 			m_rot_y_to += motion[0] * 20 * ft * speedMod;
 		} else {
-			const double pixToUnits = m_viewportSize.h / m_atlasViewH;
+			const double pixToUnits = double(winH) / double(m_atlasViewH);
 			const double mouseAcceleration = m_rotateWithMouseButton ? 1.0 : 1.5;
 			m_atlasPosTo.x += static_cast<double>(motion[0]) * m_atlasZoom / pixToUnits * mouseAcceleration;
 			m_atlasPosTo.y += static_cast<double>(motion[1]) * m_atlasZoom / pixToUnits * mouseAcceleration;
@@ -1649,7 +2092,7 @@ void SystemMapViewport::HandleInput(float ft)
 
 			const double surfaceDistance = GetEffectiveSurfaceDistance();
 			const double viewDistCam = DEFAULT_VIEW_DISTANCE + surfaceDistance * double(m_zoom);
-			const double viewportH = double(std::max(1, m_viewportSize.h));
+			const double viewportH = double(winH);
 			const double metersPerPixel = (2.0 * viewDistCam * std::tan(double(CAMERA_FOV_RADIANS) * 0.5)) /
 				(viewportH * std::max(double(m_zoom), 1e-30));
 
@@ -1657,18 +2100,145 @@ void SystemMapViewport::HandleInput(float ft)
 		}
 	}
 
-	// camera control signals from devices, sent to the SectorView
+	// camera control signals from devices (gamepad joysticks & triggers / numpad)
 	if (!PiGui::IsGamepadNavEnabled()) {
 		if (m_input.mapViewZoom->IsActive()) {
+			const double zVal = double(m_input.mapViewZoom->GetValue());
 			if (m_displayMode == SystemView::Mode::Orrery)
-				m_zoomTo *= pow(ZOOM_IN_SPEED * 0.006 * speedMod + 1, m_input.mapViewZoom->GetValue());
+				m_zoomTo *= float(std::pow(3.0, zVal * double(ft) * double(speedMod)));
 			else
-				m_atlasZoomTo -= m_input.mapViewZoom->GetValue() * ATLAS_SCROLL_SENS;
+				m_atlasZoomTo *= float(std::pow(2.5, -zVal * double(ft) * double(speedMod)));
 		}
-		if (m_input.mapViewYaw->IsActive())
-			m_rot_y_to += m_input.mapViewYaw->GetValue() * ft * 60;
-		if (m_input.mapViewPitch->IsActive())
-			m_rot_x_to += m_input.mapViewPitch->GetValue() * ft * 60;
+
+		const float moveLeft = m_input.mapViewMoveLeft->IsActive() ? m_input.mapViewMoveLeft->GetValue() : 0.0f;
+		const float moveFwd = m_input.mapViewMoveForward->IsActive() ? m_input.mapViewMoveForward->GetValue() : 0.0f;
+		const float yawVal = m_input.mapViewYaw->IsActive() ? m_input.mapViewYaw->GetValue() : 0.0f;
+		const float pitchVal = m_input.mapViewPitch->IsActive() ? m_input.mapViewPitch->GetValue() : 0.0f;
+
+		if (m_displayMode == SystemView::Mode::Orrery) {
+			if (yawVal != 0.0f)
+				m_rot_y_to += yawVal * ft * 90.0f * speedMod;
+			if (pitchVal != 0.0f)
+				m_rot_x_to += pitchVal * ft * 90.0f * speedMod;
+			if (moveLeft != 0.0f || moveFwd != 0.0f) {
+				if (m_animateTransition > 0) {
+					m_panOffset = m_trans - m_viewedObject.worldpos;
+					m_animateTransition = 0;
+				}
+				const double ry = DEG2RAD(double(m_rot_y));
+				const vector3d camRightHoriz(std::cos(ry), 0.0, std::sin(ry));
+				const vector3d camUpHoriz(std::sin(ry), 0.0, -std::cos(ry));
+				const double surfaceDistance = GetEffectiveSurfaceDistance();
+				const double viewDistCam = DEFAULT_VIEW_DISTANCE + surfaceDistance * double(m_zoom);
+				const double metersPerPixel = (2.0 * viewDistCam * std::tan(double(CAMERA_FOV_RADIANS) * 0.5)) /
+					(double(winH) * std::max(double(m_zoom), 1e-30));
+				const double panDist = metersPerPixel * double(winH) * 0.55 * double(ft) * double(speedMod);
+				m_panOffset += (-camRightHoriz * double(moveLeft) + camUpHoriz * double(moveFwd)) * panDist;
+			}
+		} else {
+			const float panX = (moveLeft != 0.0f) ? moveLeft : yawVal;
+			const float panY = (moveFwd != 0.0f) ? moveFwd : pitchVal;
+			if (panX != 0.0f || panY != 0.0f) {
+				const double panUnits = double(m_atlasViewH) * 0.55 * double(m_atlasZoom) * double(ft) * double(speedMod);
+				m_atlasPosTo.x += double(panX) * panUnits;
+				m_atlasPosTo.y += double(panY) * panUnits;
+			}
+		}
+	}
+
+	// Multi-touch gestures matching Galaxy Map: 1-finger orbit (Orrery) / pan (Atlas), 2-finger pinch zoom + pan
+	if (Pi::pigui) {
+		std::vector<PiGui::Instance::TouchPoint> activeTouches;
+		for (const auto &tp : Pi::pigui->GetActiveTouches()) {
+			if (!tp.released) activeTouches.push_back(tp);
+		}
+		const float dragThresh = std::max(12.0f, std::min(winW, winH) * 0.014f);
+		if (activeTouches.size() >= 2) {
+			const vector2f p0(activeTouches[0].x, activeTouches[0].y);
+			const vector2f p1(activeTouches[1].x, activeTouches[1].y);
+			const vector2f mid = (p0 + p1) * 0.5f;
+			const float dist = std::max((p1 - p0).Length(), 10.0f);
+			if (!m_touchPinchPanActive) {
+				if (m_touchDragActive || !PiGui::WantCaptureMouse()) {
+					m_touchPinchPanActive = true;
+					m_touchDragActive = false;
+					m_touchHadMultiTouch = true;
+					m_touchLastMid = mid;
+					m_touchLastDist = dist;
+					if (m_displayMode == SystemView::Mode::Orrery && m_animateTransition > 0) {
+						m_panOffset = m_trans - m_viewedObject.worldpos;
+						m_animateTransition = 0;
+					}
+				}
+			} else {
+				const vector2f dMid = mid - m_touchLastMid;
+				if (m_displayMode == SystemView::Mode::Orrery) {
+					m_zoomTo = Clamp(m_zoomTo * (dist / m_touchLastDist), MIN_ZOOM, MAX_ZOOM);
+					if (dMid.x != 0.0f || dMid.y != 0.0f) {
+						const double rx = DEG2RAD(double(m_rot_x));
+						const double ry = DEG2RAD(double(m_rot_y));
+						const vector3d camRightHoriz(std::cos(ry), 0.0, std::sin(ry));
+						const vector3d camUpHoriz(std::sin(ry), 0.0, -std::cos(ry));
+						const double minSin = std::sin(DEG2RAD(15.0));
+						const double sinRx = std::sin(rx);
+						const double pitchDiv = (sinRx >= 0.0) ? std::max(sinRx, minSin) : std::min(sinRx, -minSin);
+
+						const double surfaceDistance = GetEffectiveSurfaceDistance();
+						const double viewDistCam = DEFAULT_VIEW_DISTANCE + surfaceDistance * double(m_zoom);
+						const double metersPerPixel = (2.0 * viewDistCam * std::tan(double(CAMERA_FOV_RADIANS) * 0.5)) /
+							(double(winH) * std::max(double(m_zoom), 1e-30));
+
+						m_panOffset += (-camRightHoriz * double(dMid.x) + camUpHoriz * (double(dMid.y) / pitchDiv)) * metersPerPixel;
+					}
+				} else {
+					m_atlasZoomTo = Clamp(m_atlasZoomTo * (m_touchLastDist / dist), MIN_ATLAS_ZOOM, MAX_ATLAS_ZOOM);
+					if (dMid.x != 0.0f || dMid.y != 0.0f) {
+						const double pixToUnits = std::max(1.0, double(winH) / double(m_atlasViewH));
+						m_atlasPosTo.x += double(dMid.x) * m_atlasZoom / pixToUnits;
+						m_atlasPosTo.y += double(dMid.y) * m_atlasZoom / pixToUnits;
+					}
+				}
+				m_touchLastMid = mid;
+				m_touchLastDist = dist;
+			}
+		} else if (activeTouches.size() == 1) {
+			m_touchPinchPanActive = false;
+			if (!m_touchHadMultiTouch) {
+				const auto &t = activeTouches[0];
+				const float dxStart = t.x - t.startX;
+				const float dyStart = t.y - t.startY;
+				if (!m_touchDragActive) {
+					if (!PiGui::WantCaptureMouse() && (dxStart * dxStart + dyStart * dyStart) >= (dragThresh * dragThresh)) {
+						m_touchDragActive = true;
+						m_touchDragId = static_cast<long long>(t.id);
+						m_touchLastPos = vector2f(t.x, t.y);
+					}
+				} else if (m_touchDragId == static_cast<long long>(t.id)) {
+					const float dx = t.x - m_touchLastPos.x;
+					const float dy = t.y - m_touchLastPos.y;
+					m_touchLastPos = vector2f(t.x, t.y);
+					if (m_displayMode == SystemView::Mode::Orrery) {
+						const float rotScale = 180.0f / std::max(400.0f, std::min(winW, winH));
+						m_rot_y_to += dx * rotScale;
+						m_rot_x_to += dy * rotScale;
+					} else {
+						const double pixToUnits = std::max(1.0, double(winH) / double(m_atlasViewH));
+						m_atlasPosTo.x += double(dx) * m_atlasZoom / pixToUnits;
+						m_atlasPosTo.y += double(dy) * m_atlasZoom / pixToUnits;
+					}
+				}
+			}
+		} else {
+			m_touchDragActive = false;
+			m_touchPinchPanActive = false;
+			m_touchHadMultiTouch = false;
+			m_touchDragId = -1;
+		}
+	} else {
+		m_touchDragActive = false;
+		m_touchPinchPanActive = false;
+		m_touchHadMultiTouch = false;
+		m_touchDragId = -1;
 	}
 
 	m_rot_x_to = Clamp(m_rot_x_to, -80.0f, 80.0f);
@@ -1708,17 +2278,18 @@ void SystemMapViewport::Update(float ft)
 	AnimationCurves::Approach(m_atlasPos.x, m_atlasPosTo.x, ft);
 	AnimationCurves::Approach(m_atlasPos.y, m_atlasPosTo.y, ft);
 
-	// make panning so that the zoom occurs on the mouse cursor
+	// make panning so that the zoom occurs on the mouse cursor (or pinch midpoint)
 	// NOTE: if viewportSize is not yet set, divide-by-zero occurs
-	if (prevAtlasZoom != m_atlasZoom && m_viewportSize.h > 0) {
-		// FIXME The ImGui method one frame out of date
-		// either add the appropriate method to Input or start the pigui frame earlier
-		// FIXME: atlas code needs to be separated from orrery code
-		auto mpos = ImGui::GetMousePos();
-		mpos.x = Clamp(mpos.x, 0.f, float(m_viewportSize.w));
-		mpos.y = Clamp(mpos.y, 0.f, float(m_viewportSize.h));
-		auto cpos = vector2f(mpos.x, mpos.y) - vector2f(m_viewportSize.w / 2.f, m_viewportSize.h / 2.f);
-		auto shift = cpos * (m_atlasZoom - prevAtlasZoom) * m_atlasViewH / m_viewportSize.h;
+	const float winW = float(std::max(1, m_renderer->GetWindowWidth()));
+	const float winH = float(std::max(1, m_renderer->GetWindowHeight()));
+	if (prevAtlasZoom != m_atlasZoom && winH > 0.0f) {
+		const ImVec2 mposIm = ImGui::GetMousePos();
+		float ax = m_touchPinchPanActive ? m_touchLastMid.x : mposIm.x;
+		float ay = m_touchPinchPanActive ? m_touchLastMid.y : mposIm.y;
+		ax = Clamp(ax, 0.f, winW);
+		ay = Clamp(ay, 0.f, winH);
+		auto cpos = vector2f(ax, ay) - vector2f(winW / 2.f, winH / 2.f);
+		auto shift = cpos * (m_atlasZoom - prevAtlasZoom) * m_atlasViewH / winH;
 		m_atlasPosTo += shift;
 		m_atlasPos = m_atlasPosTo;
 	}
@@ -1728,7 +2299,11 @@ void SystemMapViewport::Update(float ft)
 	} else {
 		m_time += m_timeStep * ft;
 	}
+#ifdef __ANDROID__
+	m_atlasAnimTime = 0.0;
+#else
 	m_atlasAnimTime += double(ft);
+#endif
 
 	if (m_displayMode == SystemView::Mode::Orrery) {
 		if (m_system && m_system->HasAnyDiscoveredBody() && m_system->GetRootBody()) {
@@ -1778,6 +2353,8 @@ std::vector<Projectable::GroupInfo> SystemMapViewport::GroupProjectables(vector2
 	std::vector<Projectable::GroupInfo> outGroups;
 	std::vector<std::pair<int, int>> overlappingSpecial;
 
+	const int winW = std::max(1, m_renderer->GetWindowWidth());
+
 	// Loop over all projectables and assemble groups
 	for (size_t idx = 0; idx < m_projected.size(); idx++) {
 		Projectable &p = m_projected[idx];
@@ -1794,7 +2371,7 @@ std::vector<Projectable::GroupInfo> SystemMapViewport::GroupProjectables(vector2
 		}
 
 		for (auto &group : outGroups) {
-			if (group.type == p.type && too_near(p.screenpos, group.screenpos, groupThreshold, m_viewportSize.w)) {
+			if (group.type == p.type && too_near(p.screenpos, group.screenpos, groupThreshold, winW)) {
 				// Regular objects are added to a group if intersecting,
 				// special objects are reserved for later
 				if (specialIdx.first == -1)
@@ -1823,7 +2400,7 @@ std::vector<Projectable::GroupInfo> SystemMapViewport::GroupProjectables(vector2
 		// Find any groups this special object might be overlapping
 		for (auto &group : outGroups) {
 			double screendist = (group.screenpos - p.screenpos).LengthSqr();
-			if (screendist < min_length && group.type == p.type && too_near(p.screenpos, group.screenpos, groupThreshold, m_viewportSize.w)) {
+			if (screendist < min_length && group.type == p.type && too_near(p.screenpos, group.screenpos, groupThreshold, winW)) {
 				nearest = &group;
 				min_length = screendist;
 			}
@@ -1872,12 +2449,15 @@ void SystemMapViewport::AddOrbitTrack(Projectable p, const Orbit *orbit, Color c
 
 void SystemMapViewport::AddProjected(Projectable p, Projectable::types type, const vector3d &transformedPos, float screensize)
 {
-	vector3d pos = Graphics::ProjectToScreen(m_renderer, transformedPos);
-	if (pos.z > 0.0) return; // reject back-projected objects
-	pos.y = m_renderer->GetViewport().h - pos.y;
+	const vector3d vVP = Graphics::ProjectToScreen(
+		matrix4x4d(m_renderer->GetTransform()) * transformedPos,
+		matrix4x4d(m_renderer->GetProjection()));
+	if (vVP.z > 0.0) return; // reject back-projected objects
+	const double winW = double(std::max(1, m_renderer->GetWindowWidth()));
+	const double winH = double(std::max(1, m_renderer->GetWindowHeight()));
 
 	p.type = type;
-	p.screenpos = vector3f(pos);
+	p.screenpos = vector3f(float(vVP.x * winW), float((1.0 - vVP.y) * winH), float(vVP.z));
 	p.screensize = screensize;
 	m_projected.push_back(p);
 }
@@ -1996,11 +2576,14 @@ bool SystemMapViewport::ProjectBodyOffset(const SystemBody *sbody, const vector3
 
 	const vector3d viewpos = (foundTrack->worldpos + worldOffset) - m_trans;
 	m_renderer->SetTransform(m_cameraSpace);
-	vector3d pos = Graphics::ProjectToScreen(m_renderer, viewpos);
-	if (pos.z > 0.0)
+	const vector3d vVP = Graphics::ProjectToScreen(
+		matrix4x4d(m_renderer->GetTransform()) * viewpos,
+		matrix4x4d(m_renderer->GetProjection()));
+	if (vVP.z > 0.0)
 		return false;
-	pos.y = m_renderer->GetViewport().h - pos.y;
-	outScreenPos = vector3f(pos);
+	const double winW = double(std::max(1, m_renderer->GetWindowWidth()));
+	const double winH = double(std::max(1, m_renderer->GetWindowHeight()));
+	outScreenPos = vector3f(float(vVP.x * winW), float((1.0 - vVP.y) * winH), float(vVP.z));
 	return true;
 }
 
@@ -2011,5 +2594,5 @@ float SystemMapViewport::GetZoom() const
 
 float SystemMapViewport::AtlasViewPixelPerUnit()
 {
-	return m_viewportSize.h / (m_atlasViewH * m_atlasZoom);
+	return float(std::max(1, m_renderer->GetWindowHeight())) / (m_atlasViewH * m_atlasZoom);
 }

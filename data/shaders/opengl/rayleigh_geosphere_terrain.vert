@@ -121,7 +121,7 @@ void main(void)
 #endif // TERRAIN_WITH_WATER
 
 		if (enhancedGraphics < 0.5) {
-			terrain = terrain * step(waterSpecular, vec3(0)) + waterSpecular * 20;
+			terrain = terrain * step(waterSpecular, vec3(0.0)) + waterSpecular * 20.0;
 		}
 #endif // ATMOSPHERE
 

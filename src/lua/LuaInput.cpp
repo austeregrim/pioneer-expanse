@@ -1136,6 +1136,10 @@ static int l_input_get_gamepad_landing_override(lua_State *l) { LuaPush<bool>(l,
 static int l_input_set_gamepad_landing_override(lua_State *l) { Pi::input->SetGamepadLandingOverride(LuaPull<bool>(l, 1)); return 0; }
 static int l_input_get_gamepad_swap_confirm_cancel(lua_State *l) { LuaPush<bool>(l, Pi::input->GetGamepadSwapConfirmCancel()); return 1; }
 static int l_input_set_gamepad_swap_confirm_cancel(lua_State *l) { Pi::input->SetGamepadSwapConfirmCancel(LuaPull<bool>(l, 1)); return 0; }
+static int l_input_get_gamepad_swap_face_ab(lua_State *l) { LuaPush<bool>(l, Pi::input->GetGamepadSwapFaceAB()); return 1; }
+static int l_input_set_gamepad_swap_face_ab(lua_State *l) { Pi::input->SetGamepadSwapFaceAB(LuaPull<bool>(l, 1)); return 0; }
+static int l_input_get_gamepad_swap_face_xy(lua_State *l) { LuaPush<bool>(l, Pi::input->GetGamepadSwapFaceXY()); return 1; }
+static int l_input_set_gamepad_swap_face_xy(lua_State *l) { Pi::input->SetGamepadSwapFaceXY(LuaPull<bool>(l, 1)); return 0; }
 static int l_input_get_gamepad_invert_axis(lua_State *l) { LuaPush<bool>(l, Pi::input->GetGamepadInvertAxis(LuaPull<std::string>(l, 1))); return 1; }
 static int l_input_set_gamepad_invert_axis(lua_State *l) { Pi::input->SetGamepadInvertAxis(LuaPull<std::string>(l, 1), LuaPull<bool>(l, 2)); return 0; }
 
@@ -1309,6 +1313,10 @@ void LuaInput::Register()
 		{ "SetGamepadLandingOverride", l_input_set_gamepad_landing_override },
 		{ "GetGamepadSwapConfirmCancel", l_input_get_gamepad_swap_confirm_cancel },
 		{ "SetGamepadSwapConfirmCancel", l_input_set_gamepad_swap_confirm_cancel },
+		{ "GetGamepadSwapFaceAB", l_input_get_gamepad_swap_face_ab },
+		{ "SetGamepadSwapFaceAB", l_input_set_gamepad_swap_face_ab },
+		{ "GetGamepadSwapFaceXY", l_input_get_gamepad_swap_face_xy },
+		{ "SetGamepadSwapFaceXY", l_input_set_gamepad_swap_face_xy },
 		{ "GetGamepadInvertAxis", l_input_get_gamepad_invert_axis },
 		{ "SetGamepadInvertAxis", l_input_set_gamepad_invert_axis },
 

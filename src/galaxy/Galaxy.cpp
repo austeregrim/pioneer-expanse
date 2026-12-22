@@ -302,8 +302,8 @@ static const float one_over_256(1.0f / 256.0f);
 // Simple clamped texture sample
 static float sample(uint8_t pixels[], float x, float y, uint32_t w, uint32_t h)
 {
-	int tex_x = Clamp<int>(floor(x), 0, w);
-	int tex_y = Clamp<int>(floor(y), 0, h);
+	int tex_x = Clamp<int>(floor(x), 0, w - 1);
+	int tex_y = Clamp<int>(floor(y), 0, h - 1);
 
 	return pixels[tex_x + tex_y * w] * one_over_256;
 }

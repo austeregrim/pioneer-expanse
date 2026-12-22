@@ -1,0 +1,83 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace "org.pioneerspacesim.expanse"
+    compileSdk 36
+    ndkVersion "28.2.13676358"
+
+    defaultConfig {
+        applicationId "org.pioneerspacesim.expanse"
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName "0.1.0-expanse-android"
+
+        def pioneerAbis = (project.findProperty('pioneerAbis') ?: 'arm64-v8a').toString().split(',')
+        ndk {
+            abiFilters(*pioneerAbis)
+        }
+
+        externalNativeBuild {
+            cmake {
+                arguments "-DANDROID_STL=c++_shared",
+                          "-DBUILD_WITH_OPENAL=OFF",
+                          "-DPIONEER_WITH_ASSIMP=OFF",
+                          "-DWITH_OBJECTVIEWER=ON",
+                          "-DWITH_DEVKEYS=OFF",
+                          "-DFETCHCONTENT_BASE_DIR=${rootProject.projectDir}/../.android-deps"
+                targets "main"
+            }
+        }
+    }
+
+    signingConfigs {
+        release {
+            def ksFile = System.getenv("PIONEER_KEYSTORE_FILE")
+            if (ksFile && file(ksFile).exists()) {
+                storeFile file(ksFile)
+                storePassword System.getenv("PIONEER_KEYSTORE_PASSWORD") ?: ""
+                keyAlias System.getenv("PIONEER_KEY_ALIAS") ?: ""
+                keyPassword System.getenv("PIONEER_KEY_PASSWORD") ?: ""
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            def ksFile = System.getenv("PIONEER_KEYSTORE_FILE")
+            signingConfig (ksFile && file(ksFile).exists() ? signingConfigs.release : signingConfigs.debug)
+            externalNativeBuild {
+                cmake {
+                    arguments "-DCMAKE_BUILD_TYPE=Release"
+                }
+            }
+        }
+        debug {
+            jniDebuggable true
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path "../../CMakeLists.txt"
+            version "3.31.6"
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    packagingOptions {
+        jniLibs {
+            useLegacyPackaging = false
+        }
+    }
+}
+
+dependencies {
+}

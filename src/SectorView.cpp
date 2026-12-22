@@ -23,6 +23,7 @@
 #include "galaxy/StarSystem.h"
 #include "galaxy/Factions.h"
 #include "imgui/imgui.h"
+#include "pigui/PiGui.h"
 #include "lua/LuaObject.h"
 #include "lua/LuaRef.h"
 #include "lua/LuaTable.h"
@@ -90,6 +91,15 @@ public:
 	void OnClickLabel(const SystemPath &clickedLabel) override
 	{
 		sv.SwitchToPath(clickedLabel);
+	}
+
+	void OnTapLabel(const SystemPath &tappedLabel) override
+	{
+		if (sv.m_selected.HasValidSystem() && sv.m_selected.IsSameSystem(tappedLabel)) {
+			sv.m_map->GotoSystem(tappedLabel);
+		} else {
+			sv.SetSelectedPath(tappedLabel);
+		}
 	}
 
 	SectorMapContext::DisplayMode GetDisplayMode(const SystemPath &system) override
@@ -205,18 +215,22 @@ void SectorView::InitObject()
 	// single keystroke handlers
 	m_onToggleSelectionFollowView =
 		InputBindings.mapToggleSelectionFollowView->onPressed.connect([&]() {
+			if (PiGui::IsGamepadNavEnabled()) return;
 			m_automaticSystemSelection = !m_automaticSystemSelection;
 		});
 	m_onWarpToCurrent =
 		InputBindings.mapWarpToCurrent->onPressed.connect([&]() {
+			if (PiGui::IsGamepadNavEnabled()) return;
 			m_map->GotoSystem(m_current);
 		});
 	m_onWarpToSelected =
 		InputBindings.mapWarpToSelected->onPressed.connect([&]() {
+			if (PiGui::IsGamepadNavEnabled()) return;
 			m_map->GotoSystem(m_selected);
 		});
 	m_onViewReset =
 		InputBindings.mapViewReset->onPressed.connect([&]() {
+			if (PiGui::IsGamepadNavEnabled()) return;
 			m_map->ResetView();
 		});
 }

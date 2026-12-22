@@ -56,6 +56,12 @@ namespace Graphics {
 		Uint32 winFlags = 0;
 
 		winFlags |= SDL_WINDOW_OPENGL;
+#ifdef PIONEER_GLES
+		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 2);
+		SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+		if (vs.enableDebugMessages) SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_DEBUG_FLAG);
+#else
 		// We'd like a context that implements OpenGL 3.2 to allow creation of multisampled textures
 		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
 		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 2);
@@ -65,6 +71,7 @@ namespace Graphics {
 		// OSX doesn't care about forward-compatible flag, but it's good practice.
 		if (vs.gl3ForwardCompatible) SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
 		if (vs.enableDebugMessages) SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_DEBUG_FLAG);
+#endif
 
 		// Don't request a depth/stencil/multisample buffer.
 		// We'll render to an offscreen buffer supporting these features and blit to the OS window from there.
@@ -202,10 +209,38 @@ namespace Graphics {
 		m_glContext(glContext)
 	{
 		PROFILE_SCOPED()
-		glewExperimental = true;
-
 		const char *sdl_driver = SDL_GetCurrentVideoDriver();
-		Log::Info("SDL video driver used: {}", sdl_driver);
+		Log::Info("SDL video driver used: {}", sdl_driver ? sdl_driver : "unknown");
+
+#ifdef PIONEER_GLES
+		if (vs.enableDebugMessages)
+			GLDebug::Enable();
+
+		const char *glVerStr = reinterpret_cast<const char *>(glGetString(GL_VERSION));
+		Log::Info("OpenGL ES version: {}", glVerStr ? glVerStr : "unknown");
+
+		const bool hasS3TC = HasGLExtension("GL_EXT_texture_compression_s3tc");
+		Log::Info("GL_EXT_texture_compression_s3tc: {}", hasS3TC ? "supported" : "absent (using CPU DXT fallback)");
+
+		m_useNVDepthRanged = false;
+		if (HasGLExtension("GL_EXT_clip_control")) {
+			using PFNGLCLIPCONTROLEXTPROC = void(GL_APIENTRY *)(GLenum, GLenum);
+			auto clipControlEXT = reinterpret_cast<PFNGLCLIPCONTROLEXTPROC>(eglGetProcAddress("glClipControlEXT"));
+			if (clipControlEXT) {
+				glDepthRangef(0.0f, 1.0f);
+				clipControlEXT(GL_LOWER_LEFT_EXT, GL_ZERO_TO_ONE_EXT);
+				Log::Info("Reverse-Z enabled via GL_EXT_clip_control");
+			} else {
+				Log::Warning("GL_EXT_clip_control listed but eglGetProcAddress returned null");
+			}
+		} else {
+			Log::Warning("GL_EXT_clip_control not supported on this GLES device");
+		}
+
+		TextureBuilder::Init();
+		m_useCompressedTextures = vs.useTextureCompression && hasS3TC;
+#else
+		glewExperimental = true;
 
 		GLenum glew_err = glewInit();
 #ifdef GLEW_ERROR_NO_GLX_DISPLAY
@@ -274,6 +309,7 @@ namespace Graphics {
 
 		const bool useDXTnTextures = vs.useTextureCompression;
 		m_useCompressedTextures = useDXTnTextures;
+#endif
 
 		const bool useAnisotropicFiltering = vs.useAnisotropicFiltering;
 		m_useAnisotropicFiltering = useAnisotropicFiltering;
@@ -287,6 +323,10 @@ namespace Graphics {
 		// use floating-point reverse-Z depth buffer to remove the need for depth buffer hacks
 		glDepthFunc(GL_GEQUAL);
 		// clear to 0.0 for use with reverse-Z
+#ifdef PIONEER_GLES
+		glClearDepthf(0.0f);
+		glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+#else
 		glClearDepth(0.0);
 		glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 		glHint(GL_LINE_SMOOTH_HINT, GL_NICEST);
@@ -294,6 +334,7 @@ namespace Graphics {
 		glEnable(GL_PROGRAM_POINT_SIZE);
 
 		glHint(GL_TEXTURE_COMPRESSION_HINT, GL_NICEST);
+#endif
 		glHint(GL_FRAGMENT_SHADER_DERIVATIVE_HINT, GL_NICEST);
 
 		CHECKERRORS();
@@ -326,9 +367,13 @@ namespace Graphics {
 		m_gpuPerfSnapshot.glRenderer = glRen ? glRen : "Unknown";
 		m_gpuPerfSnapshot.glVersion = glVer ? glVer : "Unknown";
 		m_gpuPerfSnapshot.msaaSamples = vs.requestedSamples;
+#ifdef PIONEER_GLES
+		m_gpuTimersSupported = false;
+#else
 		m_gpuTimersSupported = (glewIsSupported("GL_VERSION_3_3") || glewIsSupported("GL_ARB_timer_query")) &&
 			(glGenQueries != nullptr) && (glDeleteQueries != nullptr) &&
 			(glQueryCounter != nullptr) && (glGetQueryObjectuiv != nullptr) && (glGetQueryObjectui64v != nullptr);
+#endif
 		m_gpuPerfSnapshot.supported = m_gpuTimersSupported;
 	}
 
@@ -393,10 +438,12 @@ namespace Graphics {
 			return "INCOMPLETE_ATTACHMENT";
 		case GL_FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT:
 			return "INCOMPLETE_MISSING_ATTACHMENT";
+#ifndef PIONEER_GLES
 		case GL_FRAMEBUFFER_INCOMPLETE_DRAW_BUFFER:
 			return "INCOMPLETE_DRAW_BUFFER";
 		case GL_FRAMEBUFFER_INCOMPLETE_READ_BUFFER:
 			return "INCOMPLETE_READ_BUFFER";
+#endif
 		case GL_FRAMEBUFFER_UNSUPPORTED:
 			return "FRAMEBUFFER_UNSUPPORTED";
 		default:
@@ -422,8 +469,13 @@ namespace Graphics {
 		assert(num_elems > 0 && num_elems <= 4);
 		assert(name);
 
+#ifdef PIONEER_GLES
+		GLfloat e[4];
+		glGetFloatv(id, e);
+#else
 		GLdouble e[4];
 		glGetDoublev(id, e);
+#endif
 
 		GLenum err = glGetError();
 		if (err == GL_NO_ERROR) {
@@ -457,7 +509,11 @@ namespace Graphics {
 
 		out << "Available extensions:"
 			<< "\n";
+#ifdef PIONEER_GLES
+		if (true) {
+#else
 		if (glewIsSupported("GL_VERSION_3_1")) {
+#endif
 			out << "Shading language version: " << glGetString(GL_SHADING_LANGUAGE_VERSION) << "\n";
 			GLint numext = 0;
 			glGetIntegerv(GL_NUM_EXTENSIONS, &numext);
@@ -498,8 +554,10 @@ namespace Graphics {
 		DUMP_GL_VALUE(GL_SAMPLES);
 		DUMP_GL_VALUE2(GL_ALIASED_LINE_WIDTH_RANGE);
 		DUMP_GL_VALUE2(GL_MAX_VIEWPORT_DIMS);
+#ifndef PIONEER_GLES
 		DUMP_GL_VALUE2(GL_SMOOTH_LINE_WIDTH_RANGE);
 		DUMP_GL_VALUE2(GL_SMOOTH_POINT_SIZE_RANGE);
+#endif
 
 #undef DUMP_GL_VALUE
 #undef DUMP_GL_VALUE2
@@ -810,7 +868,9 @@ namespace Graphics {
 	bool RendererOGL::SetWireFrameMode(bool enabled)
 	{
 		FlushCommandBuffers();
+#ifndef PIONEER_GLES
 		glPolygonMode(GL_FRONT_AND_BACK, enabled ? GL_LINE : GL_FILL);
+#endif
 		return true;
 	}
 
@@ -1171,6 +1231,7 @@ namespace Graphics {
 				continue;
 
 			std::array<double, size_t(PerfPass::COUNT)> passNs{};
+#ifndef PIONEER_GLES
 			for (size_t i = 0; i < qf.spanCount; ++i) {
 				const QuerySpan &sp = qf.spans[i];
 				if (sp.beginQuery == 0 || sp.endQuery == 0)
@@ -1182,6 +1243,7 @@ namespace Graphics {
 					passNs[size_t(sp.pass)] += double(t1 - t0);
 				}
 			}
+#endif
 
 			double totalMs = 0.0;
 			for (size_t i = 0; i < size_t(PerfPass::COUNT); ++i) {
@@ -1486,7 +1548,11 @@ namespace Graphics {
 
 		glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
 		glPixelStorei(GL_PACK_ALIGNMENT, 1);
+#ifdef PIONEER_GLES
+		glReadBuffer(GL_BACK);
+#else
 		glReadBuffer(GL_FRONT);
+#endif
 		glReadPixels(0, 0, sd.width, sd.height, GL_RGB, GL_UNSIGNED_BYTE, sd.pixels.get());
 		glFinish();
 

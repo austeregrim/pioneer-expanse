@@ -1180,6 +1180,9 @@ local function spawnAmbientPatrols(system)
 		if stations and #stations > 0 then
 			local desiredPatrols = math.min(10, math.max(3, math.floor((1.0 - system.lawlessness) * 4.5 + #stations * 0.30)))
 			desiredPatrols = math.min(14, math.max(1, math.floor(desiredPatrols * policeMult + 0.5)))
+			if Engine.isMobile then
+				desiredPatrols = math.min(8, math.max(2, math.floor(desiredPatrols * 0.6 + 0.5)))
+			end
 			local needed = math.max(0, desiredPatrols - #patrol)
 			if needed == 0 then return end
 

@@ -25,16 +25,16 @@ local icons = ui.theme.icons
 local LY_IN_METERS = 9.4607304725808e15
 
 local widgetSizes = ui.rescaleUI({
-	chatButtonBase = Vector2(0, 22),
-	chatButtonSize = Vector2(0, 22),
-	itemSpacing = Vector2(14, 3),
-	itemInnerSpacing = Vector2(6, 3),
-	rowVerticalSpacing = Vector2(0, 3),
+	chatButtonBase = Vector2(0, ui.isMobile and 38 or 22),
+	chatButtonSize = Vector2(0, ui.isMobile and 38 or 22),
+	itemSpacing = Vector2(14, ui.isMobile and 6 or 3),
+	itemInnerSpacing = Vector2(6, ui.isMobile and 5 or 3),
+	rowVerticalSpacing = Vector2(0, ui.isMobile and 8 or 3),
 	marketHeight = 420,
 	marketMinWidth = 960,
 	minListWidth = 480,
-	controlSpacing = Vector2(6, 6),
-	clearButtonWidth = 64,
+	controlSpacing = Vector2(ui.isMobile and 8 or 6, ui.isMobile and 8 or 6),
+	clearButtonWidth = ui.isMobile and 80 or 64,
 }, Vector2(1920, 1080))
 
 local commsChildFlags = ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders' }

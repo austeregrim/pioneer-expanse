@@ -308,6 +308,9 @@ local function spawnSystemPirates(player)
 		max_pirates = math.min(6, 2 + math.floor(lawlessness * 4.0))
 	end
 	max_pirates = math.max(1, math.min(10, math.floor(max_pirates * pirateMult + 0.5)))
+	if Engine.isMobile then
+		max_pirates = math.max(1, math.floor(max_pirates * 0.6 + 0.5))
+	end
 	local stars = Game.system:GetStars()
 	local primaryStar = stars and stars[1]
 

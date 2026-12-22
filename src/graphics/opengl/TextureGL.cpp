@@ -7,20 +7,25 @@
 #include "utils.h"
 #include <cassert>
 
+#ifndef GL_COMPRESSED_RGBA_ASTC_6x6_KHR
+#define GL_COMPRESSED_RGBA_ASTC_6x6_KHR 0x93B4
+#endif
+
 namespace Graphics {
 	namespace OGL {
 
 		inline GLint GLInternalFormat(TextureFormat format)
 		{
 			switch (format) {
-			case TEXTURE_RGB_888: return GL_RGB;
-			case TEXTURE_RGBA_8888: return GL_RGBA;
-			case TEXTURE_RG_88: return GL_RG;
-			case TEXTURE_R8: return GL_RED;
+			case TEXTURE_RGB_888: return GL_RGB8;
+			case TEXTURE_RGBA_8888: return GL_RGBA8;
+			case TEXTURE_RG_88: return GL_RG8;
+			case TEXTURE_R8: return GL_R8;
 			case TEXTURE_R32F: return GL_R32F;
 			case TEXTURE_RG32F: return GL_RG32F;
 			case TEXTURE_DXT5: return GL_COMPRESSED_RGBA_S3TC_DXT5_EXT;
 			case TEXTURE_DXT1: return GL_COMPRESSED_RGB_S3TC_DXT1_EXT;
+			case TEXTURE_ASTC_6x6: return GL_COMPRESSED_RGBA_ASTC_6x6_KHR;
 			case TEXTURE_DEPTH: return GL_DEPTH_COMPONENT32F;
 			default: assert(0); return 0;
 			}
@@ -30,17 +35,22 @@ namespace Graphics {
 		//luminance/intensity is used for fonts, so we prefer not to compress them
 		inline GLint GLCompressedInternalFormat(TextureFormat format)
 		{
+#ifdef PIONEER_GLES
+			// Never request on-the-fly S3TC compression on GLES drivers
+			return GLInternalFormat(format);
+#else
 			switch (format) {
 			case TEXTURE_RGBA_8888: return GL_COMPRESSED_RGBA_S3TC_DXT5_EXT;
 			case TEXTURE_RGB_888: return GL_COMPRESSED_RGB_S3TC_DXT1_EXT;
-			case TEXTURE_RG_88: return GL_RG;
-			case TEXTURE_R8: return GL_RED;
+			case TEXTURE_RG_88: return GL_RG8;
+			case TEXTURE_R8: return GL_R8;
 			case TEXTURE_R32F: return GL_R32F;
 			case TEXTURE_RG32F: return GL_RG32F;
 			case TEXTURE_DXT5: return GL_COMPRESSED_RGBA_S3TC_DXT5_EXT;
 			case TEXTURE_DXT1: return GL_COMPRESSED_RGB_S3TC_DXT1_EXT;
 			default: assert(0); return 0;
 			}
+#endif
 		}
 
 		inline GLint GLImageFormat(TextureFormat format)
@@ -54,6 +64,7 @@ namespace Graphics {
 			case TEXTURE_RG32F: return GL_RG;
 			case TEXTURE_DXT5: return GL_COMPRESSED_RGBA_S3TC_DXT5_EXT;
 			case TEXTURE_DXT1: return GL_COMPRESSED_RGB_S3TC_DXT1_EXT;
+			case TEXTURE_ASTC_6x6: return GL_COMPRESSED_RGBA_ASTC_6x6_KHR;
 			case TEXTURE_DEPTH: return GL_DEPTH_COMPONENT;
 			default: assert(0); return 0;
 			}
@@ -74,6 +85,7 @@ namespace Graphics {
 			switch (format) {
 			case TEXTURE_R32F: return GL_FLOAT;
 			case TEXTURE_RG32F: return GL_FLOAT;
+			case TEXTURE_DEPTH: return GL_FLOAT;
 			default: return GL_UNSIGNED_BYTE;
 			}
 		}
@@ -83,13 +95,21 @@ namespace Graphics {
 			switch (flag) {
 			case TEXTURE_DXT1: return 8;
 			case TEXTURE_DXT5: return 16;
+			case TEXTURE_ASTC_6x6: return 16;
 			default: return 1;
 			}
 		}
 
+		inline size_t CompressedMipSize(TextureFormat format, size_t width, size_t height)
+		{
+			if (format == TEXTURE_ASTC_6x6)
+				return ((width + 5) / 6) * ((height + 5) / 6) * 16;
+			return ((width + 3) / 4) * ((height + 3) / 4) * GetMinSize(format);
+		}
+
 		inline bool IsCompressed(TextureFormat format)
 		{
-			return (format == TEXTURE_DXT1 || format == TEXTURE_DXT5);
+			return (format == TEXTURE_DXT1 || format == TEXTURE_DXT5 || format == TEXTURE_ASTC_6x6);
 		}
 
 		TextureGL::TextureGL(const TextureDescriptor &descriptor, const bool useCompressed, const Uint8 anisoSamples, const Uint16 numSamples) :
@@ -114,9 +134,15 @@ namespace Graphics {
 			// XXX(sturnclaw): multisample assumes an uncompressed, un-mipmapped 2d texture descriptor.
 			case GL_TEXTURE_2D_MULTISAMPLE: {
 				glTexParameteri(m_target, GL_TEXTURE_MAX_LEVEL, 0);
+#ifdef PIONEER_GLES
+				glTexStorage2DMultisample(
+					m_target, numSamples, GLInternalFormat(descriptor.format),
+					descriptor.dataSize.x, descriptor.dataSize.y, GL_TRUE);
+#else
 				glTexImage2DMultisample(
 					m_target, numSamples, GLInternalFormat(descriptor.format),
 					descriptor.dataSize.x, descriptor.dataSize.y, true); // must use fixedsamplelocations when mixed with renderbuffer
+#endif
 				CHECKERRORS();
 			} break;
 			case GL_TEXTURE_2D:
@@ -138,7 +164,7 @@ namespace Graphics {
 					GLint maxMip = 0;
 					for (unsigned int i = 0; i < descriptor.numberOfMipMaps; ++i) {
 						maxMip = i;
-						size_t bufSize = ((Width + 3) / 4) * ((Height + 3) / 4) * GetMinSize(descriptor.format);
+						size_t bufSize = CompressedMipSize(descriptor.format, Width, Height);
 						glCompressedTexImage2D(GL_TEXTURE_2D, i, GLInternalFormat(descriptor.format), Width, Height, 0, bufSize, 0);
 						if (!Width || !Height)
 							break;
@@ -196,7 +222,7 @@ namespace Graphics {
 					GLint maxMip = 0;
 					for (unsigned int i = 0; i < descriptor.numberOfMipMaps; ++i) {
 						maxMip = i;
-						size_t bufSize = ((Width + 3) / 4) * ((Height + 3) / 4) * GetMinSize(descriptor.format);
+						size_t bufSize = CompressedMipSize(descriptor.format, Width, Height);
 						glCompressedTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X, i, GLInternalFormat(descriptor.format), Width, Height, 0, bufSize, 0);
 						glCompressedTexImage2D(GL_TEXTURE_CUBE_MAP_NEGATIVE_X, i, GLInternalFormat(descriptor.format), Width, Height, 0, bufSize, 0);
 						glCompressedTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_Y, i, GLInternalFormat(descriptor.format), Width, Height, 0, bufSize, 0);
@@ -239,7 +265,7 @@ namespace Graphics {
 					GLint maxMip = 0;
 					for (unsigned int i = 0; i < descriptor.numberOfMipMaps; ++i) {
 						maxMip = i;
-						size_t bufSize = ((Width + 3) / 4) * ((Height + 3) / 4) * GetMinSize(descriptor.format);
+						size_t bufSize = CompressedMipSize(descriptor.format, Width, Height);
 						glCompressedTexImage3D(GL_TEXTURE_2D_ARRAY, i, GLInternalFormat(descriptor.format), Width, Height, Layers, 0, bufSize * Layers, nullptr);
 						RendererOGL::CheckErrors();
 
@@ -332,7 +358,7 @@ namespace Graphics {
 
 					const unsigned char *pData = static_cast<const unsigned char *>(data);
 					for (unsigned int i = 0; i < numMips; ++i) {
-						size_t bufSize = ((Width + 3) / 4) * ((Height + 3) / 4) * GetMinSize(format);
+						size_t bufSize = CompressedMipSize(format, Width, Height);
 						glCompressedTexSubImage2D(m_target, i, pos.x, pos.y, Width, Height, oglInternalFormat, bufSize, &pData[Offset]);
 
 						Offset += bufSize;
@@ -384,7 +410,7 @@ namespace Graphics {
 					const unsigned char *pData_pz = static_cast<const unsigned char *>(data.posZ);
 					const unsigned char *pData_nz = static_cast<const unsigned char *>(data.negZ);
 					for (unsigned int i = 0; i < numMips; ++i) {
-						size_t bufSize = ((Width + 3) / 4) * ((Height + 3) / 4) * GetMinSize(format);
+						size_t bufSize = CompressedMipSize(format, Width, Height);
 						glCompressedTexSubImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X, i, 0, 0, Width, Height, oglInternalFormat, bufSize, &pData_px[Offset]);
 						glCompressedTexSubImage2D(GL_TEXTURE_CUBE_MAP_NEGATIVE_X, i, 0, 0, Width, Height, oglInternalFormat, bufSize, &pData_nx[Offset]);
 						glCompressedTexSubImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_Y, i, 0, 0, Width, Height, oglInternalFormat, bufSize, &pData_py[Offset]);
@@ -446,7 +472,7 @@ namespace Graphics {
 
 					const unsigned char *pData = static_cast<const unsigned char *>(data[ilayer]);
 					for (unsigned int i = 0; i < numMips; ++i) {
-						size_t bufSize = ((Width + 3) / 4) * ((Height + 3) / 4) * GetMinSize(format);
+						size_t bufSize = CompressedMipSize(format, Width, Height);
 						glCompressedTexSubImage3D(
 							m_target,		   //	GLenum  		target,
 							i,				   //	GLint			level,

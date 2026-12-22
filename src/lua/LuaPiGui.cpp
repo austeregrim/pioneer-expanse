@@ -10,6 +10,7 @@
 #include "EnumStrings.h"
 #include "Frame.h"
 #include "Game.h"
+#include "GameConfig.h"
 #include "HyperspaceCloud.h"
 #include "LuaColor.h"
 #include "LuaConstants.h"
@@ -21,6 +22,7 @@
 #include "Player.h"
 #include <SDL_keycode.h>
 #include <SDL_scancode.h>
+#include <SDL_timer.h>
 #include "Space.h"
 #include "TerrainBody.h"
 #include "gameconsts.h"
@@ -258,6 +260,7 @@ static LuaFlags<ImGuiButtonFlags> button_flags = {
 	{ "PressedOnClick", ImGuiButtonFlags_PressedOnClick },
 	{ "PressedOnClickRelease", ImGuiButtonFlags_PressedOnClickRelease },
 	{ "PressedOnDoubleClick", ImGuiButtonFlags_PressedOnDoubleClick },
+	{ "EnableNav", ImGuiButtonFlags_EnableNav },
 };
 
 static LuaFlags<ImGuiTreeNodeFlags_> tree_node_flags = {
@@ -1394,7 +1397,7 @@ static int l_pigui_invisible_button(lua_State *l)
 	PROFILE_SCOPED()
 	std::string id = LuaPull<std::string>(l, 1);
 	ImVec2 size = LuaPull<ImVec2>(l, 2);
-	ImGuiButtonFlags flags = LuaPull<ImGuiButtonFlags_>(l, 3, ImGuiButtonFlags_None);
+	ImGuiButtonFlags flags = LuaPull<ImGuiButtonFlags_>(l, 3, ImGuiButtonFlags_None) | ImGuiButtonFlags_EnableNav;
 	bool ret = ImGui::InvisibleButton(id.c_str(), size, flags);
 	LuaPush<bool>(l, ret);
 	return 1;
@@ -3448,6 +3451,35 @@ static int l_attr_screen_width(lua_State *l)
 	return 1;
 }
 
+static int l_attr_is_mobile(lua_State *l)
+{
+#ifdef __ANDROID__
+	LuaPush<bool>(l, true);
+#else
+	LuaPush<bool>(l, false);
+#endif
+	return 1;
+}
+
+static int l_attr_ui_scale(lua_State *l)
+{
+	float scale = 1.0f;
+	if (Pi::config) {
+		scale = Pi::config->Float("UIScaleFactor");
+		if (scale <= 0.0f) scale = 1.0f;
+	}
+#ifdef __ANDROID__
+	if (scale <= 1.01f && Pi::renderer && Pi::renderer->GetWindowHeight() <= 850) {
+		// Compact 7" handheld/phone default for crisp touch readability
+		scale = 1.30f;
+	} else if (scale <= 1.01f) {
+		scale = 1.10f;
+	}
+#endif
+	LuaPush<float>(l, Clamp(scale, 0.75f, 2.0f));
+	return 1;
+}
+
 static int l_attr_key_ctrl(lua_State *l)
 {
 	LuaPush<bool>(l, ImGui::GetIO().KeyCtrl);
@@ -3666,6 +3698,53 @@ static int l_pigui_end_tab_item(lua_State *l)
 	PROFILE_SCOPED()
 	ImGui::EndTabItem();
 	return 0;
+}
+
+static int l_pigui_get_safe_insets(lua_State *l)
+{
+	int left = 0, top = 0, right = 0, bottom = 0;
+	if (const char *env = std::getenv("PIONEER_SAFE_INSETS")) {
+		std::sscanf(env, "%d,%d,%d,%d", &left, &top, &right, &bottom);
+	}
+	lua_newtable(l);
+	lua_pushinteger(l, left);
+	lua_setfield(l, -2, "left");
+	lua_pushinteger(l, top);
+	lua_setfield(l, -2, "top");
+	lua_pushinteger(l, right);
+	lua_setfield(l, -2, "right");
+	lua_pushinteger(l, bottom);
+	lua_setfield(l, -2, "bottom");
+	return 1;
+}
+
+static int l_pigui_get_active_touches(lua_State *l)
+{
+	lua_newtable(l);
+	if (!Pi::pigui)
+		return 1;
+	const Uint32 now = SDL_GetTicks();
+	const auto &touches = Pi::pigui->GetActiveTouches();
+	int idx = 1;
+	for (const auto &tp : touches) {
+		lua_newtable(l);
+		lua_pushstring(l, std::to_string(static_cast<long long>(tp.id)).c_str());
+		lua_setfield(l, -2, "id");
+		lua_pushnumber(l, tp.x);
+		lua_setfield(l, -2, "x");
+		lua_pushnumber(l, tp.y);
+		lua_setfield(l, -2, "y");
+		lua_pushnumber(l, tp.startX);
+		lua_setfield(l, -2, "startX");
+		lua_pushnumber(l, tp.startY);
+		lua_setfield(l, -2, "startY");
+		lua_pushnumber(l, float(now - tp.downTicks) * 0.001f);
+		lua_setfield(l, -2, "age");
+		lua_pushboolean(l, tp.released);
+		lua_setfield(l, -2, "released");
+		lua_rawseti(l, -2, idx++);
+	}
+	return 1;
 }
 
 static int l_pigui_clear_mouse(lua_State *l)
@@ -3903,6 +3982,12 @@ static int l_pigui_is_key_released(lua_State *l)
 	SDL_Scancode code = SDL_GetScancodeFromKey(key);
 
 	LuaPush<bool>(l, ImGui::IsKeyReleased(ImGui_ImplSDL2_KeyEventToImGuiKey(key, code)));
+	return 1;
+}
+
+static int l_pigui_consume_android_back(lua_State *l)
+{
+	LuaPush<bool>(l, PiGui::ConsumeAndroidBack());
 	return 1;
 }
 
@@ -4570,6 +4655,7 @@ void LuaObject<PiGui::Instance>::RegisterClass()
 		{ "GetMouseClickedPos", l_pigui_get_mouse_clicked_pos },
 		{ "AddConvexPolyFilled", l_pigui_add_convex_poly_filled },
 		{ "IsKeyReleased", l_pigui_is_key_released },
+		{ "ConsumeAndroidBack", l_pigui_consume_android_back },
 		{ "DragFloat", l_pigui_drag_float },
 		{ "DragInt4", l_pigui_drag_int_4 },
 		{ "IncrementDrag", l_pigui_increment_drag },
@@ -4659,6 +4745,8 @@ void LuaObject<PiGui::Instance>::RegisterClass()
 
 		{ "WantTextInput", l_pigui_want_text_input },
 		{ "ClearMouse", l_pigui_clear_mouse },
+		{ "GetActiveTouches", l_pigui_get_active_touches },
+		{ "GetSafeInsets", l_pigui_get_safe_insets },
 		{ 0, 0 }
 	};
 
@@ -4666,6 +4754,8 @@ void LuaObject<PiGui::Instance>::RegisterClass()
 		{ "handlers", l_attr_handlers },
 		{ "screen_width", l_attr_screen_width },
 		{ "screen_height", l_attr_screen_height },
+		{ "is_mobile", l_attr_is_mobile },
+		{ "ui_scale", l_attr_ui_scale },
 		{ "key_ctrl", l_attr_key_ctrl },
 		{ "key_none", l_attr_key_none },
 		{ "key_shift", l_attr_key_shift },

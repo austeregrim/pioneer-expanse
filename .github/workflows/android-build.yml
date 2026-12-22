@@ -1,0 +1,93 @@
+name: Android APK Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      abis:
+        description: "Comma-separated Android ABIs (e.g. arm64-v8a or arm64-v8a,x86_64)"
+        required: false
+        default: "arm64-v8a"
+      build_type:
+        description: "Gradle build type"
+        required: false
+        type: choice
+        options:
+          - release
+          - debug
+        default: release
+  push:
+    branches:
+      - android-port
+    paths:
+      - "android/**"
+      - "src/**"
+      - "CMakeLists.txt"
+      - "buildopts.h.cmakein"
+      - "contrib/**"
+      - ".github/workflows/android-build.yml"
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle 8.10.2
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+
+      - name: Install Android NDK 28.2.13676358 & CMake 3.31.6
+        run: |
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-36" \
+            "ndk;28.2.13676358" \
+            "cmake;3.31.6"
+
+      - name: Cache FetchContent native dependencies
+        uses: actions/cache@v4
+        with:
+          path: .android-deps
+          key: android-deps-${{ hashFiles('android/thirdparty/CMakeLists.txt') }}
+
+      - name: Decode optional release keystore
+        env:
+          PIONEER_KEYSTORE_B64: ${{ secrets.PIONEER_KEYSTORE_B64 }}
+        run: |
+          if [ -n "${PIONEER_KEYSTORE_B64}" ]; then
+            echo "${PIONEER_KEYSTORE_B64}" | base64 -d > "${RUNNER_TEMP}/release.keystore"
+            echo "PIONEER_KEYSTORE_FILE=${RUNNER_TEMP}/release.keystore" >> "${GITHUB_ENV}"
+          fi
+
+      - name: Build Android APK
+        working-directory: android
+        env:
+          PIONEER_KEYSTORE_PASSWORD: ${{ secrets.PIONEER_KEYSTORE_PASSWORD }}
+          PIONEER_KEY_ALIAS: ${{ secrets.PIONEER_KEY_ALIAS }}
+          PIONEER_KEY_PASSWORD: ${{ secrets.PIONEER_KEY_PASSWORD }}
+        run: |
+          BUILD_TYPE="${{ inputs.build_type || 'release' }}"
+          ABIS="${{ inputs.abis || 'arm64-v8a' }}"
+          if [ "${BUILD_TYPE}" = "debug" ]; then
+            gradle assembleDebug "-PpioneerAbis=${ABIS}" --no-daemon
+          else
+            gradle assembleRelease "-PpioneerAbis=${ABIS}" --no-daemon
+          fi
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pioneer-expanse-android-${{ inputs.build_type || 'release' }}-${{ inputs.abis || 'arm64-v8a' }}
+          path: android/app/build/outputs/apk/*/*.apk
+          if-no-files-found: error
+

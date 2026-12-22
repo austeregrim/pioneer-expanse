@@ -52,6 +52,7 @@ local function isPadChordDown(chord)
 end
 
 function gamepadNav.getPadBinding(actionId)
+	if not actionId then return nil end
 	local act = Input.GetActionBinding and Input.GetActionBinding(actionId)
 	if not act then return nil end
 	return act.padBinding
@@ -176,11 +177,13 @@ function gamepadNav.drawPromptBar(prompts, yOffset)
 		return
 	end
 	local glyph = require 'pigui.libs.gamepad-glyphs'
-	local font = ui.fonts.pionillium.small
-	local gSz = ui.rescaleUI(18)
-	local padX = ui.rescaleUI(12)
-	local itemGap = ui.rescaleUI(16)
-	local barH = math.max(gSz, font.size) + ui.rescaleUI(10)
+	local isMobile = ui.isMobile
+	local font = isMobile and ui.fonts.pionillium.medlarge or ui.fonts.pionillium.small
+	local gSz = isMobile and 26 or ui.rescaleUI(18)
+	local padX = isMobile and 16 or ui.rescaleUI(12)
+	local itemGap = isMobile and 20 or ui.rescaleUI(16)
+	local barH = math.max(gSz, font.size) + (isMobile and 14 or ui.rescaleUI(10))
+	local borderW = isMobile and 1.5 or 1.0
 
 	local totalW = padX * 2
 	local items = {}
@@ -210,7 +213,7 @@ function gamepadNav.drawPromptBar(prompts, yOffset)
 	ui.setNextWindowSize(Vector2(totalW, barH), "Always")
 	ui.window("##GamepadPromptBar", flags, function()
 		ui.addRectFilled(tl, br, Color(10, 14, 20, 215), 5, ui.RoundCornersAll)
-		ui.addRect(tl, br, Color(72, 165, 225, 195), 5, ui.RoundCornersAll, 1.0)
+		ui.addRect(tl, br, Color(72, 165, 225, 225), 6, ui.RoundCornersAll, borderW)
 		local fg = Color(235, 244, 252, 245)
 		local accent = Color(80, 215, 255, 255)
 		local x = tl.x + padX

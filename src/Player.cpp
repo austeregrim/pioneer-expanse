@@ -172,6 +172,10 @@ void Player::OnUndocked(SpaceStation *s, int port)
 {
 	Ship::OnUndocked(s, port);
 
+	if (s && !GetNavTarget()) {
+		SetNavTarget(s);
+	}
+
 	LuaEvent::Queue("onPlayerUndocked", this, s, port);
 }
 

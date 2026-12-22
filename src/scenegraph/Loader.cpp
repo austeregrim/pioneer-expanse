@@ -23,6 +23,7 @@
 #include "scenegraph/LoaderDefinitions.h"
 #include "utils.h"
 
+#if PIONEER_WITH_ASSIMP
 #include <assimp/material.h>
 #include <assimp/postprocess.h>
 #include <assimp/scene.h>
@@ -123,6 +124,7 @@ namespace {
 		FileSystem::FileSource &m_fs;
 	};
 } // anonymous namespace
+#endif // PIONEER_WITH_ASSIMP
 
 namespace SceneGraph {
 	Loader::Loader(Graphics::Renderer *r, bool logWarnings, bool loadSGMfiles) :
@@ -180,6 +182,7 @@ namespace SceneGraph {
 			}
 		}
 
+#if PIONEER_WITH_ASSIMP
 		for (auto &fpath : list_model) {
 
 			std::unique_ptr<ModelDefinition> modelDef(LoadModelDefinition(fpath));
@@ -192,10 +195,16 @@ namespace SceneGraph {
 			return CreateModel(*modelDef);
 
 		}
+#else
+		if (!list_model.empty()) {
+			Log::Warning("LoadModel: {} has no precompiled .sgm and Assimp is disabled on this build.", shortname);
+		}
+#endif
 
 		throw LoadingError("File not found");
 	}
 
+#if PIONEER_WITH_ASSIMP
 	Model *Loader::CreateModel(ModelDefinition &def)
 	{
 		PROFILE_SCOPED()
@@ -1043,5 +1052,6 @@ namespace SceneGraph {
 		//anything else is static collision
 		return 0x0;
 	}
+#endif // PIONEER_WITH_ASSIMP
 
 } // namespace SceneGraph

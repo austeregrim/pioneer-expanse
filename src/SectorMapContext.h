@@ -34,6 +34,7 @@ public:
 		using DisplayModes = SectorMapContext::DisplayModes;
 		virtual ~Callbacks(){}
 		virtual void OnClickLabel(const SystemPath &clickedLabel) = 0;
+		virtual void OnTapLabel(const SystemPath &tappedLabel) { OnClickLabel(tappedLabel); }
 		// custom filter - called for each displayed system
 		virtual DisplayMode GetDisplayMode(const SystemPath &system) = 0;
 	};

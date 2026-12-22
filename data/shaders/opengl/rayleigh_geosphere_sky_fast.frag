@@ -18,7 +18,7 @@ out vec4 frag_color;
 
 void main(void)
 {
-    vec4 color = vec4(vertexColor.rgb, 1.0) * 20;
+    vec4 color = vec4(vertexColor.rgb, 1.0) * 20.0;
 
     float atmoVisMask = 1.0;
     float fragLatNorm = 0.0;
@@ -38,7 +38,7 @@ void main(void)
         }
     }
 
-    frag_color = toSRGB(1 - exp(-color)) * atmoVisMask;
+    frag_color = toSRGB(1.0 - exp(-color)) * atmoVisMask;
     if (atmoSweepActive) {
         float dBehindDeg = (fragLatNorm - AtmoScanParams.y) * 90.0;
         if (dBehindDeg > -0.35 && dBehindDeg < 8.0) {
