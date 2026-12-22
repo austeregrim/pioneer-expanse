@@ -212,4 +212,9 @@ graph TD
   * On-device `data/`: **`600 MB`** (`592.9 MB` raw / `380.4 MB` zip, `88` `.sgm`, down from `2.2 GB` desktop).
   * `dumpsys meminfo`: **`TOTAL PSS 1,192.6 MB`** (~1.14 GB; Native Heap `618 MB`, Graphics `556 MB` — **-125 MB** vs Debug).
   * `dumpsys gfxinfo`: 50th percentile `5ms`, 90/95/99th `21ms`, 0 GL errors.
+  * **Second-Device Verification — Samsung Galaxy Tab S5e (`SM-T720`, `gts4lvwifi`, Android 11, Adreno 615, `2560×1600`, 6 GB RAM)**:
+    * Confirmed `GL_EXT_clip_control` Reverse-Z works and **`GL_EXT_texture_compression_s3tc` is absent**, live-verifying the **CPU DXT1/DXT5 → RGBA8 fallback** decoder (`Sinonatrix`, `Deneb`, Mars High Orbit hangar all render cleanly).
+    * Caught & fixed strict ESSL 3.20 `int`/`float` mismatches in `rayleigh-lib.glsl` & `rayleigh_geosphere_sky_fast.frag` (`android-port` `844bd79`) — post-fix boot, Mars High Orbit, StationView Lobby, undock, SystemView Orrery swipe, and background/resume lifecycle (`WILLENTERBACKGROUND`/`DIDENTERFOREGROUND` + `_exit` autosave) all passed with **0 shader/GL/Lua errors**.
+    * `dumpsys meminfo` (Release `-O3`, CPU DXT fallback): **`TOTAL PSS 2,163 MB`** (Native Heap `695 MB`, **Graphics `1,435 MB`** — ~2.6× higher texture memory than `RG DDS`'s native S3TC `556 MB`, confirming ASTC/ETC2 transcoding as the top optimization if targeting ≤ 4 GB non-S3TC devices).
+    * Tablet layout follow-ups noted at `2560×1600`: (a) scale `touch-controls.lua` button sizes and bottom/side margins by `ui.screenHeight / 720` (currently unscaled `1200×720` offsets place `FIRE`/`BOOST`/Strafe behind the scaled bottom bars on `2560×1600`); (b) scale `tab-view.lua` `bigButtonSize` on high-DPI tablets so the top-center view bar aligns cleanly with the StationView tab bar.
   * *(Follow-up noted: older `_exit` save written before M5 still hits `libs/EquipSet.lua:835: attempt to index local 'v' (a number value)` on legacy `LoadGame`; fresh saves unaffected.)*
