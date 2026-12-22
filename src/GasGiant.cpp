@@ -694,7 +694,7 @@ void GasGiant::GenerateTexture()
 	if (m_isThumbnailOnly && m_prebuiltGasThumbSize > 0 && m_prebuiltGasFaces[0]) {
 		const Uint32 thumbDim = Uint32(m_prebuiltGasThumbSize);
 		const vector2f texSize(1.0f, 1.0f);
-		const vector3f dataSize(float(thumbDim), float(thumbDim), 0.0f);
+		const vector3f dataSize(static_cast<float>(thumbDim), static_cast<float>(thumbDim), 0.0f);
 		const Graphics::TextureDescriptor texDesc(
 			Graphics::TEXTURE_RGBA_8888,
 			dataSize, texSize, Graphics::LINEAR_CLAMP,
