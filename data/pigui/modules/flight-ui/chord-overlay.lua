@@ -19,22 +19,40 @@ local colors = ui.theme.colors
 local sc = ui.theme.styleColors
 local pionillium = ui.fonts.pionillium
 
--- Helper called by C++ BindFrameShiftDrive to initiate a hyperjump if a distinct,
--- valid target is plotted; otherwise C++ falls back to toggling Supercruise.
+-- Helper called by C++ BindFrameShiftDrive (Tap North) to initiate a hyperjump if a
+-- distinct target is plotted, or an emergency hyperjump otherwise (never falls back to
+-- Supercruise, which is dedicated to Hold North + D-Pad Down).
 do
 	local Player = require 'Player'
 	function Player:TrySmartHyperjump()
-		local target = self.GetHyperspaceTarget and self:GetHyperspaceTarget()
-		if not target or not Game.system or Game.system.path:IsSameSystem(target) then
-			return false
-		end
-		if not self:CanHyperjumpTo(target) or not self:IsHyperjumpAllowed() then
-			return false
-		end
 		if self:IsDocked() or self:IsLanded() then
 			return false
 		end
-		self:HyperjumpTo(target)
+		local Comms = require 'Comms'
+		local target = self.GetHyperspaceTarget and self:GetHyperspaceTarget()
+		local hasDistinctTarget = target and Game.system and not Game.system.path:IsSameSystem(target)
+		if hasDistinctTarget then
+			if self:CanHyperjumpTo(target) then
+				self:HyperjumpTo(target)
+				return true
+			else
+				Comms.ImportantMessage("HYPERJUMP FAILED: Target out of range or insufficient hyperdrive fuel.", "Flight Computer")
+				ui.playSfx("Cancel")
+				return false
+			end
+		end
+		local engine = self.GetInstalledHyperdrive and self:GetInstalledHyperdrive() or nil
+		if not engine then
+			Comms.ImportantMessage("EMERGENCY JUMP FAILED: No hyperdrive installed.", "Flight Computer")
+			ui.playSfx("Cancel")
+			return false
+		end
+		if (engine.storedFuel or 0) <= 0.001 then
+			Comms.ImportantMessage("EMERGENCY JUMP FAILED: Hyperdrive reservoir empty — transfer fuel via Info [F4].", "Flight Computer")
+			ui.playSfx("Cancel")
+			return false
+		end
+		self:EmergencyHyperjumpTo()
 		return true
 	end
 end
@@ -255,8 +273,48 @@ Event.Register("onGameEnd", function()
 	navFrame:RemoveFromStack()
 end)
 
+local SHORT_OVERLAY_LABELS = {
+	BindToggleSupercruise     = "Supercruise",
+	BindToggleTransponder     = "Transponder",
+	BindToggleRotationDamping = "Rot. Damping",
+	BindToggleLandingGear     = "Landing Gear",
+	BindRadarZoomIn           = "Radar Zoom In",
+	BindRadarZoomOut          = "Radar Zoom Out",
+	BindTargetRadial          = "Target Radial",
+	BindCycleSubsystemsNext   = "Next Subsystem",
+	BindCycleTargetsNext      = "Next Target",
+	BindCycleHostiles         = "Next Hostile",
+	BindDiscoveryScan         = "Discovery Scan",
+	BindOpenSurfaceOrScanner  = "Tree / Scanner",
+	BindToggleHudMode         = "Toggle HUD",
+	BindCycleCameraMode       = "Cycle Camera",
+}
+
 local function labelForAction(actionId)
 	if not actionId or actionId == "" then return "" end
+	local player = Game.player
+	if player then
+		if actionId == "BindSmartAutopilot" then
+			if player:IsDocked() then return "Undock" end
+			if player:IsLanded() then return "Launch" end
+			local aiCmd = player.GetCurrentAICommand and player:GetCurrentAICommand()
+			if (player.IsSupercruiseAssistActive and player:IsSupercruiseAssistActive())
+				or player:GetFlightControlState() == "CONTROL_AUTOPILOT"
+				or aiCmd ~= nil then
+				return "Cancel Autopilot"
+			end
+			local nav = player:GetNavTarget()
+			if nav and nav:IsStation() then return "Auto-Dock" end
+			return "Smart Autopilot"
+		elseif actionId == "BindOpenCommsOrStation" then
+			return player:IsDocked() and "Station Services" or "Comms Log"
+		elseif actionId == "BindThrottleZeroOr75" then
+			return (player.IsSupercruiseActive and player:IsSupercruiseActive()) and "Throttle 75%" or "Throttle 0%"
+		end
+	end
+	if SHORT_OVERLAY_LABELS[actionId] then
+		return SHORT_OVERLAY_LABELS[actionId]
+	end
 	local suffix = ""
 	local base = actionId
 	if string.sub(actionId, -1) == "+" then
@@ -294,7 +352,9 @@ local function drawSlotPill(pos, w, h, buttonId, extraModId, label, highlighted,
 	end
 
 	local txtFont = { name = "pionillium", size = pionillium.small.size }
-	ui.addStyledText(Vector2(gX, pos.y + h * 0.5), ui.anchor.left, ui.anchor.center, label, fg, txtFont)
+	ui.withClipRect(Vector2(gX, pos.y), Vector2(pos.x + w - 6, pos.y + h), function()
+		ui.addStyledText(Vector2(gX, pos.y + h * 0.5), ui.anchor.left, ui.anchor.center, label, fg, txtFont)
+	end)
 end
 
 local overlayFlags = ui.WindowFlags {
@@ -354,37 +414,55 @@ local function drawHoldChordOverlay()
 	local lastFired = Input.GetLastChordFired and Input.GetLastChordFired()
 	local flashId = (lastFired and lastFired.age <= 0.18) and lastFired.actionId or nil
 
-	-- Bucket slots dynamically: shoulders/triggers, d-pad cross, and arbitrary overflow
-	local shoulders = {}
+	-- Bucket slots dynamically: fixed anatomical L2/R2 triggers, L1/R1 bumpers, d-pad cross, and overflow
+	local slotL2, slotR2, slotL1, slotR1 = nil, nil, nil, nil
 	local dpad = {}
 	local overflow = {}
-	local shoulderOrder = { PadL2 = 1, PadL1 = 2, PadR1 = 3, PadR2 = 4 }
+
+	local txtFont = { name = "pionillium", size = pionillium.small.size }
+	local slotH = ui.rescaleUI(34)
+	local gSz = slotH - 10
+	local maxNeededW = ui.rescaleUI(210)
 
 	for _, slot in ipairs(info.slots) do
+		local lbl = labelForAction(slot.actionId)
+		slot._label = lbl
+		local extraW = slot.extraModifier and (gSz * 1.45) or 0
+		local neededW = 7 + gSz + extraW + 8 + ui.calcTextSize(lbl, txtFont).x + 12
+		if neededW > maxNeededW then maxNeededW = neededW end
+
 		if slot.activator == "PadDpadUp" or slot.activator == "PadDpadDown"
 			or slot.activator == "PadDpadLeft" or slot.activator == "PadDpadRight" then
 			table.insert(dpad, slot)
-		elseif shoulderOrder[slot.activator] then
-			table.insert(shoulders, slot)
+		elseif slot.activator == "PadL2" then
+			slotL2 = slot
+		elseif slot.activator == "PadR2" then
+			slotR2 = slot
+		elseif slot.activator == "PadL1" then
+			slotL1 = slot
+		elseif slot.activator == "PadR1" then
+			slotR1 = slot
 		else
 			table.insert(overflow, slot)
 		end
 	end
-	table.sort(shoulders, function(a, b) return (shoulderOrder[a.activator] or 99) < (shoulderOrder[b.activator] or 99) end)
 
-	local slotW = ui.rescaleUI(210)
-	local slotH = ui.rescaleUI(34)
+	local slotW = math.clamp(maxNeededW, ui.rescaleUI(210), ui.rescaleUI(300))
 	local gap = ui.rescaleUI(10)
+	local centerGap = ui.rescaleUI(72)
 	local pad = ui.rescaleUI(16)
 	local headerH = ui.rescaleUI(42)
 
-	local hasShoulders = #shoulders > 0
+	local hasTriggerRow = (slotL2 ~= nil) or (slotR2 ~= nil)
+	local hasBumperRow = (slotL1 ~= nil) or (slotR1 ~= nil)
 	local hasDpad = #dpad > 0
 	local hasOverflow = #overflow > 0
 
-	local panelW = math.max(slotW * 2 + ui.rescaleUI(86), (#shoulders > 0 and (#shoulders * (slotW * 0.92 + gap)) or 0)) + pad * 2
+	local panelW = slotW * 2 + centerGap + pad * 2
 	local panelH = headerH + pad * 2
-	if hasShoulders then panelH = panelH + slotH + gap * 1.5 end
+	if hasTriggerRow then panelH = panelH + slotH + gap end
+	if hasBumperRow then panelH = panelH + slotH + gap end
+	if hasTriggerRow or hasBumperRow then panelH = panelH + gap * 0.5 end
 	if hasDpad then panelH = panelH + slotH * 3 + gap * 2 end
 	if hasOverflow then
 		local rows = math.ceil(#overflow / 2)
@@ -393,6 +471,8 @@ local function drawHoldChordOverlay()
 
 	local cx = ui.screenWidth * 0.5
 	local cy = ui.screenHeight * 0.5
+	local leftX = cx - centerGap * 0.5 - slotW
+	local rightX = cx + centerGap * 0.5
 	local tl = Vector2(cx - panelW * 0.5, cy - panelH * 0.5)
 	local br = tl + Vector2(panelW, panelH)
 
@@ -413,16 +493,30 @@ local function drawHoldChordOverlay()
 
 	local y = tl.y + pad + headerH
 
-	-- Shoulders / Triggers row
-	if hasShoulders then
-		local sW = math.min(slotW, (panelW - pad * 2 - gap * (#shoulders - 1)) / #shoulders)
-		local rowW = sW * #shoulders + gap * (#shoulders - 1)
-		local sx = cx - rowW * 0.5
-		for _, slot in ipairs(shoulders) do
-			drawSlotPill(Vector2(sx, y), sW, slotH, slot.activator, slot.extraModifier, labelForAction(slot.actionId), flashId == slot.actionId, alpha)
-			sx = sx + sW + gap
+	-- Fixed anatomical Triggers row (L2 always left, R2 always right)
+	if hasTriggerRow then
+		if slotL2 then
+			drawSlotPill(Vector2(leftX, y), slotW, slotH, slotL2.activator, slotL2.extraModifier, slotL2._label, flashId == slotL2.actionId, alpha)
 		end
-		y = y + slotH + gap * 1.5
+		if slotR2 then
+			drawSlotPill(Vector2(rightX, y), slotW, slotH, slotR2.activator, slotR2.extraModifier, slotR2._label, flashId == slotR2.actionId, alpha)
+		end
+		y = y + slotH + gap
+	end
+
+	-- Fixed anatomical Bumpers row (L1 always left, R1 always right)
+	if hasBumperRow then
+		if slotL1 then
+			drawSlotPill(Vector2(leftX, y), slotW, slotH, slotL1.activator, slotL1.extraModifier, slotL1._label, flashId == slotL1.actionId, alpha)
+		end
+		if slotR1 then
+			drawSlotPill(Vector2(rightX, y), slotW, slotH, slotR1.activator, slotR1.extraModifier, slotR1._label, flashId == slotR1.actionId, alpha)
+		end
+		y = y + slotH + gap
+	end
+
+	if hasTriggerRow or hasBumperRow then
+		y = y + gap * 0.5
 	end
 
 	-- D-Pad Cross region
@@ -437,11 +531,11 @@ local function drawHoldChordOverlay()
 			elseif slot.activator == "PadDpadDown" then
 				p = Vector2(cx - slotW * 0.5, y + (slotH + gap) * 2)
 			elseif slot.activator == "PadDpadLeft" then
-				p = Vector2(cx - ui.rescaleUI(36) - slotW, midY)
+				p = Vector2(leftX, midY)
 			else
-				p = Vector2(cx + ui.rescaleUI(36), midY)
+				p = Vector2(rightX, midY)
 			end
-			drawSlotPill(p, slotW, slotH, slot.activator, slot.extraModifier, labelForAction(slot.actionId), flashId == slot.actionId, alpha)
+			drawSlotPill(p, slotW, slotH, slot.activator, slot.extraModifier, slot._label, flashId == slot.actionId, alpha)
 		end
 		y = y + slotH * 3 + gap * 2
 	end
@@ -457,7 +551,7 @@ local function drawHoldChordOverlay()
 			local col = (i - 1) % cols
 			local row = math.floor((i - 1) / cols)
 			local p = Vector2(startX + col * (oW + gap), y + row * (slotH + gap))
-			drawSlotPill(p, oW, slotH, slot.activator, slot.extraModifier, labelForAction(slot.actionId), flashId == slot.actionId, alpha)
+			drawSlotPill(p, oW, slotH, slot.activator, slot.extraModifier, slot._label, flashId == slot.actionId, alpha)
 		end
 	end
 end

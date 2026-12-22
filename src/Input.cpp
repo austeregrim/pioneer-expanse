@@ -482,6 +482,20 @@ InputBindings::Action *Manager::AddActionBinding(const std::string &id, BindingG
 		}
 	}
 
+	// Auto-migrate legacy BindThrottleZeroOr75 (PadR1 + PadL1) to PadL2 + PadNorth so
+	// L1 reverse throttle is never hijacked as a deferred dual-role chord modifier.
+	if (id == "BindThrottleZeroOr75") {
+		using B = InputBindings::GamepadButtonId;
+		const auto &pb = binding.padBinding;
+		if (pb.activator == InputBindings::KeyBinding::Gamepad(B::R1) &&
+			pb.modifier1 == InputBindings::KeyBinding::Gamepad(B::L1) &&
+			!pb.modifier2.Enabled()) {
+			binding.padBinding = InputBindings::KeyChord(InputBindings::KeyBinding::Gamepad(B::L2), InputBindings::KeyBinding::Gamepad(B::North));
+			binding.m_padExplicit = true;
+			SaveActionBinding(&binding, id);
+		}
+	}
+
 	return &(actionBindings[id] = binding);
 }
 
@@ -894,16 +908,26 @@ void Manager::RebuildInputFrames()
 	std::sort(m_chords.begin(), m_chords.end(), [](const InputBindings::KeyChord *a, const InputBindings::KeyChord *b) { return *a < *b; });
 
 	// Reinitialize the modifier list (preserving held state) and collect dual-role modifiers.
-	// Any KeyBinding used as modifier1/modifier2 of ANY active chord is treated as a chord modifier.
+	// Any KeyBinding used as modifier1/modifier2 of ANY active chord is treated as a chord modifier,
+	// EXCEPT bindings used as continuous axis holds (e.g. L1/R1 throttle) which must never be deferred.
+	std::set<InputBindings::KeyBinding> axisHoldBindings;
+	for (auto *axis : m_activeAxes) {
+		if (axis->positive.Enabled() && !axis->positive.modifier1.Enabled()) axisHoldBindings.insert(axis->positive.activator);
+		if (axis->negative.Enabled() && !axis->negative.modifier1.Enabled()) axisHoldBindings.insert(axis->negative.activator);
+		if (axis->padPositive.Enabled() && !axis->padPositive.modifier1.Enabled()) axisHoldBindings.insert(axis->padPositive.activator);
+		if (axis->padNegative.Enabled() && !axis->padNegative.modifier1.Enabled()) axisHoldBindings.insert(axis->padNegative.activator);
+	}
 	m_modifiers.clear();
 	for (auto *chord : m_chords) {
 		if (chord->modifier1.Enabled()) {
 			m_modifiers.emplace(chord->modifier1, GetBindingState(chord->modifier1));
-			m_dualRoleModifiers.insert(chord->modifier1);
+			if (!axisHoldBindings.count(chord->modifier1))
+				m_dualRoleModifiers.insert(chord->modifier1);
 		}
 		if (chord->modifier2.Enabled()) {
 			m_modifiers.emplace(chord->modifier2, GetBindingState(chord->modifier2));
-			m_dualRoleModifiers.insert(chord->modifier2);
+			if (!axisHoldBindings.count(chord->modifier2))
+				m_dualRoleModifiers.insert(chord->modifier2);
 		}
 	}
 
@@ -1527,13 +1551,14 @@ void Manager::ApplyGamepadPreset(const std::string &presetName)
 
 	if (presetName == "elite_expanse" || presetName == "classic_pitch_roll" || presetName == "reset_all") {
 		const bool classic = (presetName == "classic_pitch_roll");
+		SetGamepadInvertAxis("pitch", false);
 		if (classic) {
-			setAxPad("BindAxisPitch", JA::Gamepad(A::LeftY, 1));
+			setAxPad("BindAxisPitch", JA::Gamepad(A::LeftY, -1));
 			setAxPad("BindAxisRoll", JA::Gamepad(A::LeftX, 1));
 			setAxPad("BindAxisYaw", JA::Gamepad(A::RightX, 1));
 			setAxPad("BindAxisThrustUp", JA::Gamepad(A::RightY, 1));
 		} else {
-			setAxPad("BindAxisPitch", JA::Gamepad(A::LeftY, 1));
+			setAxPad("BindAxisPitch", JA::Gamepad(A::LeftY, -1));
 			setAxPad("BindAxisYaw", JA::Gamepad(A::LeftX, 1));
 			setAxPad("BindAxisRoll", JA::Gamepad(A::RightX, 1));
 			setAxPad("BindAxisThrustUp", JA::Gamepad(A::RightY, 1));
@@ -1544,7 +1569,7 @@ void Manager::ApplyGamepadPreset(const std::string &presetName)
 
 		setActPad("BindPrimaryFire", KC(KB::Gamepad(B::R2)));
 		setActPad("BindSecondaryFire", KC(KB::Gamepad(B::L2)));
-		setActPad("BindThrottleZeroOr75", KC(KB::Gamepad(B::R1), KB::Gamepad(B::L1)));
+		setActPad("BindThrottleZeroOr75", KC(KB::Gamepad(B::L2), KB::Gamepad(B::North)));
 
 		setActPad("BindToggleCruise", KC(KB::Gamepad(B::DpadUp)));
 		setActPad("BindKillRot", KC(KB::Gamepad(B::DpadDown)));

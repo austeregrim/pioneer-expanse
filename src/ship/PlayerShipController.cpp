@@ -176,7 +176,7 @@ REGISTER_INPUT_BINDING(PlayerShipController)
 	input->AddActionBinding("BindCycleTurretMode", weaponsGroup, Action({ SDLK_r, SDLK_LSHIFT }));
 
 	auto flightGroup = controlsPage->GetBindingGroup("ShipOrient");
-	input->AddAxisBinding("BindAxisPitch", flightGroup, Axis({}, { SDLK_k }, { SDLK_i }).WithPad(JoyAxis::Gamepad(A::LeftY, 1)));
+	input->AddAxisBinding("BindAxisPitch", flightGroup, Axis({}, { SDLK_k }, { SDLK_i }).WithPad(JoyAxis::Gamepad(A::LeftY, -1)));
 	input->AddAxisBinding("BindAxisYaw", flightGroup, Axis({}, { SDLK_u }, { SDLK_o }).WithPad(JoyAxis::Gamepad(A::LeftX, 1)));
 	input->AddAxisBinding("BindAxisRoll", flightGroup, Axis({}, { SDLK_q }, { SDLK_e }).WithPad(JoyAxis::Gamepad(A::RightX, 1)));
 	input->AddActionBinding("BindKillRot", flightGroup, Action({ SDLK_p }, { SDLK_x }, { KeyBinding::Gamepad(B::DpadDown) }));
@@ -191,7 +191,7 @@ REGISTER_INPUT_BINDING(PlayerShipController)
 
 	auto speedGroup = controlsPage->GetBindingGroup("SpeedControl");
 	input->AddAxisBinding("BindSpeedControl", speedGroup, Axis({}, { SDLK_RETURN }, { SDLK_RSHIFT }).WithPad({}, { KeyBinding::Gamepad(B::R1) }, { KeyBinding::Gamepad(B::L1) }));
-	input->AddActionBinding("BindThrottleZeroOr75", speedGroup, Action({}, {}, { KeyBinding::Gamepad(B::R1), KeyBinding::Gamepad(B::L1) }));
+	input->AddActionBinding("BindThrottleZeroOr75", speedGroup, Action({}, {}, { KeyBinding::Gamepad(B::L2), KeyBinding::Gamepad(B::North) }));
 	input->AddActionBinding("BindToggleCruise", speedGroup, Action({ SDLK_v }, {}, { KeyBinding::Gamepad(B::DpadUp) }));
 	input->AddActionBinding("BindToggleSpeedLimiter", speedGroup, Action({ SDLK_l, SDLK_RALT }));
 	input->AddActionBinding("BindToggleSupercruise", speedGroup, Action({ SDLK_j }, {}, { KeyBinding::Gamepad(B::DpadDown), KeyBinding::Gamepad(B::North) }));
@@ -644,7 +644,7 @@ void PlayerShipController::FlightAssist(const float timeStep, TotalDesiredAction
 	}
 
 	// thrust-independent setting of cruise speed
-	if (!m_stickySpeedKey && InputBindings.speedControl->IsActive()) {
+	if (!m_stickySpeedKey && !m_bothThrottleButtonsHeld && InputBindings.speedControl->IsActive()) {
 		if (GetCruiseDirection() == CRUISE_UP && InputBindings.speedControl->GetValue() > 0.05f) {
 			// Throttle advanced forward while in vertical liftoff mode: transition to forward cruise
 			SetCruiseDirection(CRUISE_FWD);
@@ -751,7 +751,7 @@ void PlayerShipController::StaticUpdate(const float timeStep)
 			if (player->GetTakeoffTimeElapsed() > 0.2f) {
 				if (IsAnyLinearThrusterKeyDown() || IsAnyAngularThrusterKeyDown()) {
 					takeover = true;
-				} else if (InputBindings.thrustForward->IsActive() || InputBindings.thrustUp->IsActive() || InputBindings.thrustLeft->IsActive()) {
+				} else if (InputBindings.thrustForward->IsActive() || InputBindings.thrustUp->IsActive() || InputBindings.thrustLeft->IsActive() || InputBindings.speedControl->IsActive()) {
 					takeover = true;
 				} else if (InputBindings.primaryFire->IsActive() || InputBindings.secondaryFire->IsActive() ||
 				           InputBindings.toggleCruise->IsActive() || InputBindings.killRot->IsActive() ||
@@ -765,6 +765,14 @@ void PlayerShipController::StaticUpdate(const float timeStep)
 		}
 	}
 
+	const bool bothPadThrottle = InputBindings.speedControl &&
+		InputBindings.speedControl->padPositive.IsActive() &&
+		InputBindings.speedControl->padNegative.IsActive();
+	if (bothPadThrottle && !m_bothThrottleButtonsHeld && !AreControlsLocked()) {
+		ThrottleZeroOr75();
+	}
+	m_bothThrottleButtonsHeld = bothPadThrottle;
+
 	if (m_ship->GetFlightState() == Ship::UNDOCKING) {
 		m_undockElapsed += timeStep;
 		// Player can break out of the automated undock procedure at any time by engaging controls
@@ -772,7 +780,7 @@ void PlayerShipController::StaticUpdate(const float timeStep)
 		if (m_undockElapsed > 0.2f) {
 			if (IsAnyLinearThrusterKeyDown() || IsAnyAngularThrusterKeyDown()) {
 				takeover = true;
-			} else if (InputBindings.thrustForward->IsActive() || InputBindings.thrustUp->IsActive() || InputBindings.thrustLeft->IsActive()) {
+			} else if (InputBindings.thrustForward->IsActive() || InputBindings.thrustUp->IsActive() || InputBindings.thrustLeft->IsActive() || InputBindings.speedControl->IsActive()) {
 				takeover = true;
 			} else if (InputBindings.primaryFire->IsActive() || InputBindings.secondaryFire->IsActive() ||
 			           InputBindings.toggleCruise->IsActive() || InputBindings.killRot->IsActive() ||
@@ -837,7 +845,7 @@ void PlayerShipController::StaticUpdate(const float timeStep)
 			if (!AreControlsLocked()) {
 				if (InputBindings.thrustForward->IsActive())
 					sc->ChangeThrottle(InputBindings.thrustForward->GetValue() * 0.45 * timeStep);
-				if (InputBindings.speedControl->IsActive())
+				if (!m_bothThrottleButtonsHeld && InputBindings.speedControl->IsActive())
 					sc->ChangeThrottle(InputBindings.speedControl->GetValue() * 0.45 * timeStep);
 				if (InputBindings.killRot->IsActive())
 					sc->SetThrottle(0.0);
@@ -1068,6 +1076,9 @@ void PlayerShipController::PollControls(const float timeStep, int *mouseMotion, 
 
 	if (!inSupercruise) {
 		float thrFwd = InputBindings.thrustForward->GetValue();
+		if (std::fabs(thrFwd) < 0.001f && !m_bothThrottleButtonsHeld && InputBindings.speedControl && InputBindings.speedControl->IsActive()) {
+			thrFwd = InputBindings.speedControl->GetValue();
+		}
 		float thrUp = InputBindings.thrustUp->GetValue();
 		float thrLeft = InputBindings.thrustLeft->GetValue();
 
@@ -1704,16 +1715,22 @@ void PlayerShipController::TriggerFrameShiftDrive()
 		m_ship->AbortHyperjump();
 		return;
 	}
-	if (m_ship->GetFlightState() == Ship::FLYING || m_ship->GetFlightState() == Ship::SUPERCRUISE) {
-		SupercruiseController *sc = m_ship->GetSupercruise();
-		if (!sc || sc->GetCooldown() <= 0.05f) {
-			// Delegate hyperjump eligibility (distinct target, fuel, range, legality) to Lua helper
-			const bool jumped = LuaObject<Player>::CallMethod<bool>(Pi::player, "TrySmartHyperjump");
-			if (jumped)
-				return;
-		}
+	if (m_ship->GetFlightState() != Ship::FLYING && m_ship->GetFlightState() != Ship::SUPERCRUISE)
+		return;
+	SupercruiseController *sc = m_ship->GetSupercruise();
+	if (sc && sc->GetCooldown() > 0.05f) {
+		sc->ShowStatusMessage("FSD COOLDOWN ACTIVE", 2.5f);
+		Sound::BodyMakeNoise(m_ship, "notify_beep", 0.7f);
+		return;
 	}
-	ToggleSupercruise();
+	if (m_ship->AreHardpointsDeployed()) {
+		if (sc)
+			sc->ShowStatusMessage("CANNOT ENGAGE HYPERJUMP: HARDPOINTS DEPLOYED", 3.0f);
+		Sound::BodyMakeNoise(m_ship, "notify_beep", 0.7f);
+		return;
+	}
+	// Delegate hyperjump / emergency jump execution to Lua helper (never falls back to Supercruise).
+	LuaObject<Player>::CallMethod<bool>(Pi::player, "TrySmartHyperjump");
 }
 
 void PlayerShipController::ThrottleZeroOr75()

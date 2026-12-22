@@ -262,3 +262,33 @@ TEST_CASE("Sublight boost latch auto-unlatches on exhaustion and overheat")
 	CHECK(!PlayerShipController::StepBoostLatch(true, false, false, false, 0.8f, 0.0f)); // not flying (SC/docked)
 	CHECK(!PlayerShipController::StepBoostLatch(true, true, true, false, 0.8f, 0.0f));   // autopilot active
 }
+
+TEST_CASE("Continuous axis hold buttons are never deferred as chord modifiers")
+{
+	Input::Manager mgr(nullptr, nullptr);
+	Input::BindingGroup *grp = mgr.GetBindingPage("Test")->GetBindingGroup("Throttle");
+
+	auto *speedAxis = mgr.AddAxisBinding("TestSpeedControl", grp,
+		Axis().WithPad({}, KeyChord(KeyBinding::Gamepad(GamepadButtonId::R1)), KeyChord(KeyBinding::Gamepad(GamepadButtonId::L1))));
+	auto *otherChord = mgr.AddActionBinding("TestL1Chord", grp,
+		Action({}, {}, { KeyBinding::Gamepad(GamepadButtonId::R1), KeyBinding::Gamepad(GamepadButtonId::L1) }));
+
+	Input::InputFrame frame(&mgr, false, "TestFrame");
+	frame.AddAxis(speedAxis);
+	frame.AddAction(otherChord);
+	mgr.AddInputFrame(&frame);
+
+	const KeyBinding kbL1 = KeyBinding::Gamepad(GamepadButtonId::L1);
+	const KeyBinding kbR1 = KeyBinding::Gamepad(GamepadButtonId::R1);
+
+	mgr.ProcessBindingTransition(kbL1, Response::Pressed, 1.00);
+	mgr.DispatchEvents();
+	CHECK(speedAxis->padNegative.IsActive());
+	CHECK(speedAxis->GetValue() == doctest::Approx(-1.0f));
+
+	mgr.ProcessBindingTransition(kbL1, Response::Released, 1.50);
+	mgr.ProcessBindingTransition(kbR1, Response::Pressed, 2.00);
+	mgr.DispatchEvents();
+	CHECK(speedAxis->padPositive.IsActive());
+	CHECK(speedAxis->GetValue() == doctest::Approx(1.0f));
+}

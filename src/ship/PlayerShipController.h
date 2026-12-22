@@ -216,6 +216,7 @@ private:
 	bool m_disableMouseFacing;
 	bool m_rotationDamping;
 	bool m_boostLatched = false;
+	bool m_bothThrottleButtonsHeld = false;
 	bool m_stickySpeedKey = false; // helps cruise speed sticks to 0 when it crosses it
 	matrix3x3d m_followTargetPrevOrient;
 	vector3d m_followTargetPrevVel;

@@ -495,8 +495,8 @@
     "message": "Throttle 0% / 75%"
   },
   "BIND_FRAME_SHIFT_DRIVE": {
-    "description": "Smart Frame Shift Drive (Hyperjump or Supercruise)",
-    "message": "Frame Shift Drive"
+    "description": "Initiate Hyperjump or Emergency Hyperjump (or abort active jump)",
+    "message": "Hyperjump / Emergency Jump"
   },
   "BIND_SUBLIGHT_BOOST_TOGGLE": {
     "description": "Toggle latched sublight boost",
