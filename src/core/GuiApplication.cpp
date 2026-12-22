@@ -318,6 +318,18 @@ void GuiApplication::PollEvents()
 			}
 		}
 
+#ifdef __ANDROID__
+		if (event.type == SDL_KEYUP &&
+			(event.key.keysym.sym == SDLK_AC_BACK || event.key.keysym.scancode == SDL_SCANCODE_AC_BACK)) {
+			PiGui::TriggerAndroidBack();
+			continue;
+		}
+		if (event.type == SDL_KEYDOWN &&
+			(event.key.keysym.sym == SDLK_AC_BACK || event.key.keysym.scancode == SDL_SCANCODE_AC_BACK)) {
+			continue;
+		}
+#endif
+
 		m_pigui->ProcessEvent(&event);
 
 		// Track raw button state so pointer confinement during drags covers both ImGui and 3D views

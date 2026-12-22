@@ -40,6 +40,7 @@ extern "C" int main(int argc, char **argv)
 	// every frame and forcing LastInputDevice::Gamepad (which hides/parks touch).
 	SDL_SetHint(SDL_HINT_ACCELEROMETER_AS_JOYSTICK, "0");
 	SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "1");
+	SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
 #else
 	/* SDL2 does not enable Wayland by default, but we want to prefer it
 	 * when available, over X11 */

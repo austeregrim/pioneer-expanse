@@ -3982,6 +3982,12 @@ static int l_pigui_is_key_released(lua_State *l)
 	return 1;
 }
 
+static int l_pigui_consume_android_back(lua_State *l)
+{
+	LuaPush<bool>(l, PiGui::ConsumeAndroidBack());
+	return 1;
+}
+
 static int l_pigui_get_cursor_pos(lua_State *l)
 {
 	vector2d v(ImGui::GetCursorPos().x, ImGui::GetCursorPos().y);
@@ -4646,6 +4652,7 @@ void LuaObject<PiGui::Instance>::RegisterClass()
 		{ "GetMouseClickedPos", l_pigui_get_mouse_clicked_pos },
 		{ "AddConvexPolyFilled", l_pigui_add_convex_poly_filled },
 		{ "IsKeyReleased", l_pigui_is_key_released },
+		{ "ConsumeAndroidBack", l_pigui_consume_android_back },
 		{ "DragFloat", l_pigui_drag_float },
 		{ "DragInt4", l_pigui_drag_int_4 },
 		{ "IncrementDrag", l_pigui_increment_drag },

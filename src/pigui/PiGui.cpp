@@ -217,6 +217,26 @@ void PiGui::SyncMousePosFromSDL()
 		SDL_ShowCursor(SDL_ENABLE);
 }
 
+static bool s_androidBackPending = false;
+static Uint32 s_lastAndroidBackTicks = 0;
+
+void PiGui::TriggerAndroidBack()
+{
+	Uint32 now = SDL_GetTicks();
+	if (s_lastAndroidBackTicks == 0 || (now - s_lastAndroidBackTicks) >= 120) {
+		s_lastAndroidBackTicks = now;
+		s_androidBackPending = true;
+	}
+}
+
+bool PiGui::ConsumeAndroidBack()
+{
+	if (!s_androidBackPending)
+		return false;
+	s_androidBackPending = false;
+	return true;
+}
+
 void Instance::SetGamepadNavEnabled(bool enabled)
 {
 	PiGui::SetGamepadNavEnabled(enabled);

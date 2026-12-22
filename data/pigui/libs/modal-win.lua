@@ -155,6 +155,22 @@ ui.registerModule('modal', function()
 		ui.closeAllPopups()
 	end
 	drawModals(1)
+
+	if ui.consumeAndroidBack and ui.consumeAndroidBack() then
+		if #modalStack > 0 then
+			local win = modalStack[#modalStack]
+			if win and not win.noCancelClose then
+				win:close()
+			end
+		elseif ui.isRadialMenuOpen and ui.isRadialMenuOpen() then
+			ui.closeAllPopups()
+		else
+			local Game = require 'Game'
+			if Game.player and ui.optionsWindow and not (Game.ShouldSuppressEscMenu and Game.ShouldSuppressEscMenu()) then
+				ui.optionsWindow:open()
+			end
+		end
+	end
 end)
 
 local function closeAllModals()

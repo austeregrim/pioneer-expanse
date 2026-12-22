@@ -132,6 +132,8 @@ namespace PiGui {
 	bool WasNavCancelConsumed();
 	void ResetNavFocus(const char *windowName);
 	void SyncMousePosFromSDL();
+	void TriggerAndroidBack();
+	bool ConsumeAndroidBack();
 
 	std::vector<Graphics::Texture *> &GetSVGTextures();
 	ImTextureID RenderSVG(Graphics::Renderer *renderer, std::string svgFilename, int width, int height);

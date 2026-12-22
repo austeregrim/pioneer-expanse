@@ -46,13 +46,20 @@ local function displayTimeWindow()
 		end
 		-- translate only paused, the rest can stay
 		local time = (name == "paused") and lc.PAUSED or name
-		local tooltip = string.interp(lui.HUD_REQUEST_TIME_ACCEL, { time = time })
-		if ui.mainMenuButton(icons['time_accel_' .. name], tooltip, state)
-			or (ui.shiftHeld() and ui.isKeyReleased(key)) then
+		local tooltip = (ui.isMobile and name == "paused" and current == "paused")
+			and (lui.GAME_OPTIONS or "Game Options")
+			or string.interp(lui.HUD_REQUEST_TIME_ACCEL, { time = time })
+		if ui.mainMenuButton(icons['time_accel_' .. name], tooltip, state) then
+			if ui.isMobile and name == "paused" and current == "paused" then
+				ui.optionsWindow:open()
+			else
+				Game.SetTimeAcceleration(name, false)
+			end
+		elseif ui.shiftHeld() and ui.isKeyReleased(key) then
 			Game.SetTimeAcceleration(name, false)
 		end
 		-- isItemHovered is true for ALL the buttons
-		if ui.isItemHovered(0) and ui.isMouseDoubleClicked(0) and (name == "paused") then
+		if not ui.isMobile and ui.isItemHovered(0) and ui.isMouseDoubleClicked(0) and (name == "paused") then
 			ui.optionsWindow:open()
 		end
 		ui.sameLine()

@@ -162,6 +162,7 @@ ui.setColumnWidth = pigui.SetColumnWidth
 ui.getScrollY = pigui.GetScrollY
 ui.keys = Input.keys
 ui.isKeyReleased = pigui.IsKeyReleased
+ui.consumeAndroidBack = pigui.ConsumeAndroidBack
 ui.playSfx = pigui.PlaySfx
 ui.PlaySfx = pigui.PlaySfx
 ui.isItemHovered = pigui.IsItemHovered

@@ -6,9 +6,11 @@ import android.system.ErrnoException;
 import android.system.Os;
 import android.util.Log;
 import android.view.DisplayCutout;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.window.OnBackInvokedDispatcher;
 
 import org.libsdl.app.SDLActivity;
 
@@ -53,6 +55,15 @@ public class PioneerActivity extends SDLActivity {
         }
 
         super.onCreate(savedInstanceState);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                () -> {
+                    SDLActivity.onNativeKeyDown(KeyEvent.KEYCODE_BACK);
+                    SDLActivity.onNativeKeyUp(KeyEvent.KEYCODE_BACK);
+                }
+            );
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             getWindow().getDecorView().setOnApplyWindowInsetsListener((v, insets) -> {
                 updateSafeInsets(insets);
