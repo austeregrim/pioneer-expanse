@@ -72,7 +72,10 @@ local kStockUpdateScale = 18
 -- Duration of a single "market update" step, primarily used when in-system for regular market updates.
 -- When returning to a system, commodity markets will be extrapolated based on the various duration
 -- scalars listed above.
-local kMarketUpdateTick = 60 * 60 -- 1hr for debug testing
+local kMarketUpdateTick = 60 * 60 -- 1hr for trade summary cache / seeding
+local SECONDS_PER_HOUR  = 3600
+local SECONDS_PER_DAY   = 24 * SECONDS_PER_HOUR
+local STATION_WAKE_HOUR = 5 -- 05:00 GMT station wake-up / morning pull
 
 local Economies = utils.to_array(Economy.GetEconomies())
 local Commodities = Economy.GetCommodities()
@@ -144,6 +147,7 @@ local MAX_REMOTE_PRECACHED_SYSTEMS = 256
 local remotePrecachedQueue = {}
 local remotePrecachedSet = {}
 local tradeSummaryCache = {}
+local systemAvailabilityCache = {}
 
 local cachedPenalSystem = false
 local cachedPoliticsEngine = false
@@ -218,8 +222,10 @@ end
 function Economy.InvalidateSystemTradeSummary(systemPath)
 	if systemPath then
 		tradeSummaryCache[systemPath] = nil
+		systemAvailabilityCache[systemPath] = nil
 	else
 		tradeSummaryCache = {}
+		systemAvailabilityCache = {}
 	end
 	crisisMultCache = {}
 	crisisMultCacheBucket = -1
@@ -300,6 +306,7 @@ function Economy.ReleaseCachedSystem(system)
 
 	supplyGroupCache[system.path] = nil
 	tradeSummaryCache[system.path] = nil
+	systemAvailabilityCache[system.path] = nil
 
 end
 
@@ -590,12 +597,155 @@ end
 --
 --    pricemod - number, percentage modification of the commodity price.
 --
-local function computeCommodityPriceModAtState(local_supply, baseSupply, demand, stock, hist, commPrice)
+-- Compute and cache system-wide live commodity availability & strain (pure read, zero recursion)
+local function getSystemAvailabilityRecord(system)
+	if not system or not system.path then return nil end
+	local now = Game.time or 0
+	local cached = systemAvailabilityCache[system.path]
+	if cached and math.abs(now - (cached.time or 0)) < kMarketUpdateTick then
+		return cached
+	end
+
+	ensureSystemPrecached(system)
+	local stationPaths = system:GetStationPaths() or {}
+	local byComm = {}
+	local acc = {}
+	for _, id in ipairs(CommodityList) do
+		acc[id] = {
+			expStock = 0, expEi = 0,
+			impStock = 0, impEi = 0,
+			totStock = 0, totEi = 0,
+		}
+	end
+
+	for _, stPath in ipairs(stationPaths) do
+		local sbody = stPath:GetSystemBody()
+		if sbody then
+			local mkt = persistentMarket[stPath]
+			local localGroup = neighborhoodCache[stPath]
+			local localSupplyMap = localGroup and localGroup.supply or nil
+			local econ = nil
+			if not mkt then
+				econ = Economy.GetStationEconomy(sbody)
+			end
+
+			for _, id in ipairs(CommodityList) do
+				local localSupplyFlow = (localSupplyMap and localSupplyMap[id]) or 0
+				local baseSupply, demand, stock
+				if mkt and mkt.supply and mkt.demand then
+					baseSupply = mkt.supply[id] or 0
+					demand = mkt.demand[id] or 0
+					local ei = math.max(10, computeTargetStockEquilibrium(localSupplyFlow, baseSupply, demand))
+					stock = (mkt.stock and type(mkt.stock[id]) == "number") and mkt.stock[id] or ei
+					local a = acc[id]
+					a.totStock = a.totStock + stock
+					a.totEi = a.totEi + ei
+					if baseSupply > demand then
+						a.expStock = a.expStock + stock
+						a.expEi = a.expEi + ei
+					elseif demand > baseSupply then
+						a.impStock = a.impStock + stock
+						a.impEi = a.impEi + ei
+					end
+				elseif econ then
+					baseSupply = flowToAmount(econ.supply[id] or 0)
+					demand = flowToAmount(econ.demand[id] or 0)
+					local ei = math.max(10, computeTargetStockEquilibrium(localSupplyFlow, baseSupply, demand))
+					stock = ei
+					local a = acc[id]
+					a.totStock = a.totStock + stock
+					a.totEi = a.totEi + ei
+					if baseSupply > demand then
+						a.expStock = a.expStock + stock
+						a.expEi = a.expEi + ei
+					elseif demand > baseSupply then
+						a.impStock = a.impStock + stock
+						a.impEi = a.impEi + ei
+					end
+				end
+			end
+		end
+	end
+
+	local strainSum = 0
+	local strainCount = 0
+	for _, id in ipairs(CommodityList) do
+		local a = acc[id]
+		local hasLocalExporters = (a.expEi > 0)
+		local exporterAvailability = hasLocalExporters and math.clamp(a.expStock / a.expEi, 0.0, 1.5) or 0.0
+		local exporterStrain = hasLocalExporters and math.clamp(1.0 - (a.expStock / a.expEi), 0.0, 1.0) or 0.0
+		local sysDeficit = (a.totEi > 0) and math.clamp(1.0 - (a.totStock / a.totEi), 0.0, 1.0) or 0.0
+		local systemScarcity = hasLocalExporters and math.max(exporterStrain, sysDeficit * 0.85) or sysDeficit
+		local impSurplus = (a.impEi > 0) and math.max(0.0, (a.impStock - a.impEi) / math.max(25, a.impEi)) or 0.0
+		local systemSaturation = math.clamp(impSurplus / (1.0 + impSurplus * 0.75), 0.0, 1.0)
+
+		byComm[id] = {
+			hasLocalExporters = hasLocalExporters,
+			exporterAvailability = exporterAvailability,
+			exporterStrain = exporterStrain,
+			sysDeficit = sysDeficit,
+			systemScarcity = systemScarcity,
+			systemSaturation = systemSaturation,
+			expStock = a.expStock,
+			expEi = a.expEi,
+			impStock = a.impStock,
+			impEi = a.impEi,
+		}
+
+		local comm = Commodities[id]
+		if comm and comm.purchasable ~= false and (comm.price or 0) > 0 then
+			strainSum = strainSum + systemScarcity
+			strainCount = strainCount + 1
+		end
+	end
+
+	local rec = {
+		time = now,
+		byComm = byComm,
+		avgStrain = (strainCount > 0) and (strainSum / strainCount) or 0.0,
+	}
+	systemAvailabilityCache[system.path] = rec
+	return rec
+end
+
+---@param systemOrPath StarSystem|SystemPath
+---@param commodityId string
+---@return table?
+function Economy.GetSystemCommodityAvailability(systemOrPath, commodityId)
+	if not systemOrPath or not commodityId then return nil end
+	local sys = systemOrPath
+	if systemOrPath.GetStarSystem then
+		local ok, resolved = pcall(function() return systemOrPath:GetStarSystem() end)
+		sys = ok and resolved or nil
+	end
+	if not sys then return nil end
+	local rec = getSystemAvailabilityRecord(sys)
+	return rec and rec.byComm and rec.byComm[commodityId] or nil
+end
+
+---@param systemOrPath StarSystem|SystemPath
+---@return number
+function Economy.GetSystemStrainIndex(systemOrPath)
+	if not systemOrPath then return 0.0 end
+	local sys = systemOrPath
+	if systemOrPath.GetStarSystem then
+		local ok, resolved = pcall(function() return systemOrPath:GetStarSystem() end)
+		sys = ok and resolved or nil
+	end
+	if not sys then return 0.0 end
+	local rec = getSystemAvailabilityRecord(sys)
+	return (rec and rec.avgStrain) or 0.0
+end
+
+local function computeCommodityPriceModAtState(local_supply, baseSupply, demand, stock, hist, commPrice, sysAvail)
 	local supply = (baseSupply or 0) + (hist or 0)
 	demand = demand or 0
 
 	local imported = math.max(demand - supply, 0)
-	local nearby_import = math.min(imported, flowToAmount(local_supply or 0))
+	local liveLocalFactor = (sysAvail and sysAvail.hasLocalExporters)
+		and math.clamp(sysAvail.exporterAvailability or 0.0, 0.0, 1.0)
+		or 1.0
+	local nearby_import = math.min(imported, flowToAmount(local_supply or 0) * liveLocalFactor)
 	local est_max_flow = Economy.GetMaxFlowForPrice(commPrice)
 
 	local basePriceMod
@@ -614,14 +764,38 @@ local function computeCommodityPriceModAtState(local_supply, baseSupply, demand,
 		local stockDelta = (stock - eiStock) / scale
 		local stockPressureMod = 0
 		if stockDelta > 0 then
-			local surplusFrac = stockDelta / (1.0 + stockDelta * 0.65)
-			stockPressureMod = -surplusFrac * 24.0
+			local histSurplus = math.max(0, hist or 0) / scale
+			local surplusFrac = stockDelta / (1.0 + stockDelta * 0.45)
+			stockPressureMod = -(surplusFrac * 34.0 + math.min(14.0, histSurplus * 9.0))
 		elseif stockDelta < 0 then
 			local deficit = math.min(1.0, -stockDelta)
 			local histDrain = math.max(0, -(hist or 0)) / scale
-			stockPressureMod = deficit * 14.0 + math.min(8.0, histDrain * 6.0)
+			local lowRatio = math.clamp(1.0 - stock / math.max(1, eiStock * 0.25), 0.0, 1.0)
+			stockPressureMod = deficit * 24.0 + math.min(12.0, histDrain * 8.0) + (lowRatio * lowRatio) * 14.0
 		end
-		return math.clamp(basePriceMod + stockPressureMod, -45.0, 45.0)
+
+		local systemMod = 0
+		if sysAvail and (commPrice or 0) > 0 then
+			local isExporter = (baseSupply or 0) > demand
+			if isExporter then
+				local expStrain = sysAvail.exporterStrain or 0
+				if expStrain > 0.15 then
+					systemMod = systemMod + ((expStrain - 0.15) / 0.85) * 18.0
+				end
+			else
+				local scarcity = sysAvail.systemScarcity or 0
+				if scarcity > 0.10 and stockDelta < 0.15 then
+					local unfloodedWeight = math.clamp(1.0 - math.max(0, stockDelta) / 0.15, 0.0, 1.0)
+					systemMod = systemMod + ((scarcity - 0.10) / 0.90) * 16.0 * unfloodedWeight
+				end
+				local saturation = sysAvail.systemSaturation or 0
+				if saturation > 0.15 then
+					systemMod = systemMod - ((saturation - 0.15) / 0.85) * 14.0
+				end
+			end
+		end
+
+		return math.clamp(basePriceMod + stockPressureMod + systemMod, -50.0, 55.0)
 	end
 
 	return basePriceMod
@@ -640,7 +814,22 @@ function Economy.GetCommodityPriceMod(path, commodityId, market)
 	local stock = (market ~= sEmptyMarket and type(market.stock[commodityId]) == "number")
 		and market.stock[commodityId] or nil
 
-	return computeCommodityPriceModAtState(local_supply, baseSupply, demand, stock, hist, Commodities[commodityId].price)
+	local sysAvail = nil
+	if type(stock) == "number" and path then
+		local sys = nil
+		if Game.system and Game.system.path and path.IsSameSystem and path:IsSameSystem(Game.system.path) then
+			sys = Game.system
+		elseif path.GetStarSystem then
+			local ok, resolved = pcall(function() return path:GetStarSystem() end)
+			sys = ok and resolved or nil
+		end
+		if sys then
+			local rec = getSystemAvailabilityRecord(sys)
+			sysAvail = rec and rec.byComm and rec.byComm[commodityId] or nil
+		end
+	end
+
+	return computeCommodityPriceModAtState(local_supply, baseSupply, demand, stock, hist, Commodities[commodityId].price, sysAvail)
 end
 
 function Economy.GetStationStockEquilibriumFast(path, commodityId, market)
@@ -771,12 +960,135 @@ function Economy.NormalizeCommodityPriceMod(basePrice, pricemod)
 	return pricemod
 end
 
+local TWO_SHIFT_INDUSTRIES = {
+	military_industry     = true,
+	mil_refinery          = true,
+	ore_mine              = true,
+	carbon_mine           = true,
+	ice_mine              = true,
+	ore_refinery          = true,
+	telluric_ore_refinery = true,
+	heavy_industry        = true,
+	plastics_refinery     = true,
+	chemical_refinery     = true,
+	recycling             = true,
+	gas_giant_extraction  = true,
+	orbital_gas_refining  = true,
+	circuit_fabrication   = true,
+	orbital_assembly      = true,
+	pharmaceutical_complex = true,
+	orbital_lab           = true,
+	drug_lab              = true,
+}
+
+local SCHEDULE_TWO_SHIFT_16H = {
+	mode = "TWO_SHIFT_16H",
+	wakeHour = STATION_WAKE_HOUR,
+	outputHours = { 13, 21 },
+	shiftShare = 0.5,
+}
+
+local SCHEDULE_SINGLE_SHIFT_13H = {
+	mode = "SINGLE_SHIFT_13H",
+	wakeHour = STATION_WAKE_HOUR,
+	outputHours = { 18 },
+	shiftShare = 1.0,
+}
+
+---@param sbody SystemBody
+---@return table schedule
+function Economy.GetStationMarketSchedule(sbody)
+	if not sbody then return SCHEDULE_SINGLE_SHIFT_13H end
+	local stType = sbody.spaceStationType or ""
+	if stType == "orbital_station_industrial"
+		or stType == "orbital_station_siphon"
+		or stType == "orbital_station_science"
+		or stType == "orbital_station_penal"
+		or stType:find("police") ~= nil
+	then
+		return SCHEDULE_TWO_SHIFT_16H
+	end
+	if stType == "orbital_station_agri"
+		or stType == "orbital_station_2-2k"
+		or stType == "orbital_station_2-10k"
+	then
+		return SCHEDULE_SINGLE_SHIFT_13H
+	end
+
+	local parent = sbody.parent
+	local parentType = parent and parent.type or ""
+	if parentType == "PLANET_GAS_GIANT" or parentType == "PLANET_ASTEROID" then
+		return SCHEDULE_TWO_SHIFT_16H
+	end
+
+	local lowerName = string.lower(sbody.name or "")
+	if lowerName:find("prison") or lowerName:find("penal") or lowerName:find("correctional")
+		or lowerName:find("military") or lowerName:find("naval") or lowerName:find("security")
+		or lowerName:find("industrial") or lowerName:find("refinery") or lowerName:find("smelting")
+		or lowerName:find("siphon") or lowerName:find("research") or lowerName:find("observatory")
+		or lowerName:find("science") or lowerName:find("mining") or lowerName:find("foundry")
+	then
+		return SCHEDULE_TWO_SHIFT_16H
+	end
+
+	if sbody.superType == "STARPORT" then
+		local econ = Economy.GetStationEconomy(sbody)
+		local twoShiftScore = 0
+		local singleScore = 0
+		for _, indId in ipairs((econ and econ.industries) or {}) do
+			if TWO_SHIFT_INDUSTRIES[indId] then
+				twoShiftScore = twoShiftScore + 1
+			else
+				singleScore = singleScore + 1
+			end
+		end
+		if twoShiftScore > singleScore then
+			return SCHEDULE_TWO_SHIFT_16H
+		end
+	end
+
+	return SCHEDULE_SINGLE_SHIFT_13H
+end
+
+---@param sbody SystemBody
+---@param simNow number?
+---@return number
+function Economy.GetLatestScheduleEventTime(sbody, simNow)
+	local now = simNow or Game.time or 0
+	local sched = Economy.GetStationMarketSchedule(sbody)
+	local dayIdx = math.floor(now / SECONDS_PER_DAY)
+	local dayStart = dayIdx * SECONDS_PER_DAY
+	local outs = sched.outputHours
+	for i = #outs, 1, -1 do
+		local ts = dayStart + outs[i] * SECONDS_PER_HOUR
+		if ts <= now then
+			return ts
+		end
+	end
+	local wakeTs = dayStart + sched.wakeHour * SECONDS_PER_HOUR
+	if wakeTs <= now then
+		return wakeTs
+	end
+	return (dayIdx - 1) * SECONDS_PER_DAY + outs[#outs] * SECONDS_PER_HOUR
+end
+
+---@param sbody SystemBody
+---@param lastUpdated number?
+---@param simNow number?
+---@return boolean
+function Economy.HasPendingMarketSchedule(sbody, lastUpdated, simNow)
+	local now = simNow or Game.time or 0
+	local prev = lastUpdated or 0
+	if now <= prev then return false end
+	return Economy.GetLatestScheduleEventTime(sbody, now) > prev
+end
+
 local function getFreshPersistentMarket(sbody, simNow)
 	if not sbody or not sbody.path then return nil end
 	local mkt = persistentMarket[sbody.path]
 	if mkt then
 		local now = simNow or Game.time or 0
-		if (now - (mkt.updated or 0)) > kMarketUpdateTick then
+		if Economy.HasPendingMarketSchedule(sbody, mkt.updated or 0, now) then
 			Economy.UpdateStationMarket(sbody, mkt, now)
 		end
 	end
@@ -1131,6 +1443,8 @@ local function computeBatchQuote(stationOrSbody, commodityId, qty, isBuy, ignore
 	end
 
 	local sysAlter = (sbody.system and sbody.system:GetCommodityBasePriceAlterations(commodityId)) or 0
+	local sysRec = sbody.system and getSystemAvailabilityRecord(sbody.system) or nil
+	local sysAvail = sysRec and sysRec.byComm and sysRec.byComm[commodityId] or nil
 	local steps = math.min(4, math.max(1, math.floor(qty)))
 	local sumRaw = 0
 	local sign = isBuy and -1 or 1
@@ -1139,7 +1453,7 @@ local function computeBatchQuote(stationOrSbody, commodityId, qty, isBuy, ignore
 		local d = qty * (i - 0.5) / steps
 		local s_i = math.max(0, stock0 + sign * d)
 		local h_i = hist0 + sign * d
-		local mod_i = computeCommodityPriceModAtState(local_supply, baseSupply, demand, s_i, h_i, comm.price)
+		local mod_i = computeCommodityPriceModAtState(local_supply, baseSupply, demand, s_i, h_i, comm.price, sysAvail)
 		sumRaw = sumRaw + Economy.GetMarketPrice(comm.price, mod_i + sysAlter)
 	end
 
@@ -1305,6 +1619,11 @@ function Economy.GetStationCommodityQuote(stationOrSbody, commodityId)
 			elseif sbody then
 				stock = math.max(0, math.ceil(Economy.GetCommodityStockEquilibrium(sbody, commodityId)))
 			end
+		end
+		if sbody and not isPrison and demandStock == nil then
+			local _, _, _, resThresh, netDem = getStationDemandReserve(station, sbody, commodityId)
+			reserveThreshold = resThresh
+			hasNetDemand = netDem
 		end
 		if hasNetDemand then
 			stock = math.max(0, math.floor(stock - reserveThreshold))
@@ -1524,14 +1843,12 @@ end
 
 -- Function: UpdateStationMarket
 --
--- Perform a market update, extrapolating the supply, demand, and stock values
--- based on the time since the last market update.
+-- Perform a 24-hour GMT shift-based market update:
+--   - At station wake-up (05:00 GMT): pull/consume excess & operational stock
+--     from the market, evolve daily supply/demand, and decay trade history.
+--   - At shift-end output (13:00 & 21:00 GMT for 16h two-shift stations;
+--     18:00 GMT for 13h single-day stations): release produced stock onto the market.
 --
--- This function also handles decay of the history register which records the
--- player's effects on the market.
---
--- TODO: this function does not yet take into account any sort of "local event"
--- system which would affect the supply/demand/stock values.
 ---@param sbody SystemBody
 ---@param market Economy.StationMarket
 ---@param simNow number?
@@ -1539,69 +1856,148 @@ function Economy.UpdateStationMarket(sbody, market, simNow)
 
 	if not market then return end
 
-	local now = simNow or Game.time
-	local lastStockUpdate = market.updated
-	local timeSinceUpdate = now - lastStockUpdate
-	if timeSinceUpdate <= kMarketUpdateTick then return end
+	local now = simNow or Game.time or 0
+	local lastUpdate = market.updated or 0
+	if now <= lastUpdate then return end
+	if not Economy.HasPendingMarketSchedule(sbody, lastUpdate, now) then return end
 
-	-- make sure the next tick happens at the correct time
-	local numTicks = math.floor(timeSinceUpdate / kMarketUpdateTick)
-	local delta = kMarketUpdateTick * numTicks
-	market.updated = lastStockUpdate + delta
-
-	-- use a unique random function to tally up restocks
-	-- this ensures that each restock uses a different random number based on game start time
-	local randRestock = Rand.New(sbody.seed .. '-stockMarketUpdate-' .. math.floor(lastStockUpdate))
-
+	local sched = Economy.GetStationMarketSchedule(sbody)
 	local econ = Economy.GetStationEconomy(sbody)
 	local localGroup = neighborhoodCache[sbody.path]
 	local localSupplyMap = localGroup and localGroup.supply or nil
-	local dT = delta / (kSupplyDemandScale * kMarketUpdateTick)
-	local dR = delta / (kStockUpdateScale * kMarketUpdateTick)
-	local historyDecayFactor = 0.5 ^ (delta / (24 * 3600))
 
-	for _, id in ipairs(CommodityList) do
+	local startDay = math.floor(lastUpdate / SECONDS_PER_DAY)
+	local endDay = math.floor(now / SECONDS_PER_DAY)
+	local totalDays = endDay - startDay
+	local cursorTime = lastUpdate
 
-		local fS = econ.supply[id] or 0
-		local fD = econ.demand[id] or 0
-		local localSupplyFlow = localSupplyMap and localSupplyMap[id] or 0
-		local eStock = computeTargetStockEquilibrium(localSupplyFlow, flowToAmount(fS), flowToAmount(fD))
-
-		-- Go on a random walk to determine what the local supply/demand values are at the station
-		market.supply[id] = extrapolate_bounded_sd_walk(randRestock, market.supply[id], dT, fS)
-		market.demand[id] = extrapolate_bounded_sd_walk(randRestock, market.demand[id], dT, fD)
-
-		-- Instantaneous stock quantity equilibrium based on current supply/demand value
-		local eiStock = computeTargetStockEquilibrium(localSupplyFlow, market.supply[id], market.demand[id])
-		-- sigma stock, std deviation of stock value wander step size
-		local sStock = math.max(1, eStock * kStockDeviation)
-		-- sigma stock bounds, std deviation of instantaneous stock quantity
-		local siStock = math.max(1, eiStock * kStockDeviation)
-
-		-- Local industry demand naturally consumes surplus stock above equilibrium
-		local netDemand = math.max(0, (market.demand[id] or 0) - (market.supply[id] or 0))
-		if netDemand > 0 and (market.stock[id] or 0) > eiStock then
-			local excess = market.stock[id] - eiStock
-			local industryBurn = netDemand * (delta / 86400)
-			local glutDrain = math.max(0, excess - netDemand) * (1.0 - 0.5 ^ (delta / (12 * 3600))) * 0.5
-			local consumed = math.min(excess, industryBurn + glutDrain)
-			market.stock[id] = math.max(eiStock, market.stock[id] - consumed)
-			if (market.history[id] or 0) > 0 then
-				market.history[id] = math.max(0, market.history[id] - consumed)
+	-- Fast-forward very long catch-up spans (> 14 days), then replay final 2 days cleanly
+	if totalDays > 14 then
+		local skipDays = totalDays - 2
+		local randCatchup = Rand.New(sbody.seed .. '-stockMarketCatchup-' .. math.floor(lastUpdate))
+		local dT = skipDays / kSupplyDemandScale
+		local dR = skipDays / kStockUpdateScale
+		local histDecay = 0.5 ^ skipDays
+		for _, id in ipairs(CommodityList) do
+			local fS = econ.supply[id] or 0
+			local fD = econ.demand[id] or 0
+			local localSupplyFlow = localSupplyMap and localSupplyMap[id] or 0
+			local eStock = computeTargetStockEquilibrium(localSupplyFlow, flowToAmount(fS), flowToAmount(fD))
+			market.supply[id] = extrapolate_bounded_sd_walk(randCatchup, market.supply[id], dT, fS)
+			market.demand[id] = extrapolate_bounded_sd_walk(randCatchup, market.demand[id], dT, fD)
+			local eiStock = computeTargetStockEquilibrium(localSupplyFlow, market.supply[id], market.demand[id])
+			local sStock = math.max(1, eStock * kStockDeviation)
+			local siStock = math.max(1, eiStock * kStockDeviation)
+			market.stock[id] = math.max(0, math.ceil(extrapolate_bounded_walk(randCatchup, market.stock[id], dR, sStock, eiStock, siStock)))
+			if market.history[id] then
+				local decayed = market.history[id] * histDecay
+				market.history[id] = (math.abs(decayed) >= 0.5) and decayed or nil
 			end
 		end
-
-		-- Update the current commodity stock value, tending to stay within +- 2*siStock of the current stock equilibrium
-		market.stock[id] = math.max(0, math.ceil(extrapolate_bounded_walk(randRestock, market.stock[id], dR, sStock, eiStock, siStock)))
-
-		if market.history[id] then
-			local decayed = market.history[id] * historyDecayFactor
-			market.history[id] = (math.abs(decayed) >= 0.5) and decayed or nil
-		end
-
+		cursorTime = (startDay + skipDays) * SECONDS_PER_DAY
 	end
 
-	Economy.InvalidateSystemTradeSummary(sbody.system.path)
+	local function applyWakePull(dayIdx)
+		local randWake = Rand.New(sbody.seed .. '-marketWake-' .. tostring(dayIdx))
+		local dT = 1.0 / kSupplyDemandScale
+		for _, id in ipairs(CommodityList) do
+			local fS = econ.supply[id] or 0
+			local fD = econ.demand[id] or 0
+			local localSupplyFlow = localSupplyMap and localSupplyMap[id] or 0
+
+			market.supply[id] = extrapolate_bounded_sd_walk(randWake, market.supply[id], dT, fS)
+			market.demand[id] = extrapolate_bounded_sd_walk(randWake, market.demand[id], dT, fD)
+
+			local curSupply = market.supply[id] or 0
+			local curDemand = market.demand[id] or 0
+			local eiStock = computeTargetStockEquilibrium(localSupplyFlow, curSupply, curDemand)
+			local curStock = market.stock[id] or 0
+			local netDemand = math.max(0, curDemand - curSupply)
+
+			local excess = math.max(0, curStock - eiStock)
+			local excessPull = (excess > 0) and math.min(excess, netDemand + math.max(0, excess - netDemand) * 0.5) or 0
+			local opPull = 0
+			if netDemand > 0 then
+				opPull = math.ceil(netDemand * 0.45)
+			elseif curDemand > 0 then
+				opPull = math.ceil(curDemand * 0.20)
+			end
+
+			local minFloor = 0
+			if (id == "hydrogen" or id == "military_fuel") and eiStock > 0 then
+				minFloor = math.min(curStock, math.max(5, math.floor(eiStock * 0.15)))
+			end
+
+			local maxPullable = math.max(0, curStock - minFloor)
+			local pulled = math.min(maxPullable, excessPull + opPull)
+			market.stock[id] = math.max(0, math.floor(curStock - pulled + 0.5))
+
+			local hist = market.history[id]
+			if hist then
+				if hist > 0 and pulled > 0 then
+					hist = math.max(0, hist - pulled)
+				end
+				local decayed = hist * 0.5
+				market.history[id] = (math.abs(decayed) >= 0.5) and decayed or nil
+			end
+		end
+	end
+
+	local function applyShiftOutput(eventTime, share)
+		local randShift = Rand.New(sbody.seed .. '-marketShift-' .. tostring(math.floor(eventTime)))
+		for _, id in ipairs(CommodityList) do
+			local localSupplyFlow = localSupplyMap and localSupplyMap[id] or 0
+			local curSupply = market.supply[id] or 0
+			local curDemand = market.demand[id] or 0
+			local eiStock = computeTargetStockEquilibrium(localSupplyFlow, curSupply, curDemand)
+			local jitter = math.clamp(randShift:Normal(1.0, kStockDeviation * 0.5), 0.75, 1.25)
+			local targetStock = math.max(0, math.ceil(eiStock * jitter))
+			local curStock = market.stock[id] or 0
+
+			if curStock < targetStock then
+				local dailyOutput
+				if curSupply > curDemand then
+					dailyOutput = math.max(eiStock * 0.55, (curSupply - curDemand) * 0.75)
+				elseif curSupply > 0 or localSupplyFlow > 0 then
+					dailyOutput = math.max(1, eiStock * 0.45)
+				else
+					dailyOutput = eiStock * 0.15
+				end
+				local addQty = math.min(targetStock - curStock, math.max(0, math.floor(dailyOutput * share + 0.5)))
+				if addQty > 0 then
+					market.stock[id] = curStock + addQty
+					local hist = market.history[id]
+					if hist and hist < 0 then
+						local nextHist = math.min(0, hist + addQty * 0.5)
+						market.history[id] = (math.abs(nextHist) >= 0.5) and nextHist or nil
+					end
+				end
+			end
+		end
+	end
+
+	local lastFiredTime = lastUpdate
+	local loopStartDay = math.floor(cursorTime / SECONDS_PER_DAY)
+	for d = loopStartDay, endDay do
+		local dayBase = d * SECONDS_PER_DAY
+		local wakeTs = dayBase + sched.wakeHour * SECONDS_PER_HOUR
+		if wakeTs > cursorTime and wakeTs <= now then
+			applyWakePull(d)
+			lastFiredTime = wakeTs
+		end
+		for _, outHour in ipairs(sched.outputHours) do
+			local outTs = dayBase + outHour * SECONDS_PER_HOUR
+			if outTs > cursorTime and outTs <= now then
+				applyShiftOutput(outTs, sched.shiftShare)
+				lastFiredTime = outTs
+			end
+		end
+	end
+
+	market.updated = lastFiredTime
+	if sbody and sbody.system and sbody.system.path then
+		Economy.InvalidateSystemTradeSummary(sbody.system.path)
+	end
 
 end
 
@@ -1741,6 +2137,7 @@ function Economy.OnGameEnd()
 	remotePrecachedQueue = {}
 	remotePrecachedSet = {}
 	tradeSummaryCache = {}
+	systemAvailabilityCache = {}
 	crisisMultCache = {}
 	crisisMultCacheBucket = -1
 	crisisMultCacheCount = 0

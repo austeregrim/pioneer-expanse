@@ -4,6 +4,7 @@
 local Commodities = require 'Commodities'
 local Economy     = require 'Economy'
 local Engine      = require 'Engine'
+local Game        = require 'Game'
 
 local TradeNetwork = {}
 
@@ -112,8 +113,10 @@ function TradeNetwork.BuildForSystem(system, neighborSystemPaths, opts)
 	opts = opts or {}
 
 	local sysKey = sysPathKey(system.path)
-	if not opts.forceRebuild and networkCache[sysKey] then
-		return networkCache[sysKey]
+	local now = Game.time or 0
+	local cached = networkCache[sysKey]
+	if not opts.forceRebuild and cached and math.abs(now - (cached.builtAt or 0)) < 1800 then
+		return cached
 	end
 
 	local stationPaths = system:GetStationPaths() or {}
@@ -359,10 +362,27 @@ function TradeNetwork.BuildForSystem(system, neighborSystemPaths, opts)
 	end
 
 	table.sort(importCorridors, function(a, b) return a.weight > b.weight end)
-	if #importCorridors > 48 then
-		for i = #importCorridors, 49, -1 do
-			importCorridors[i] = nil
+	if #importCorridors > 96 then
+		-- Preserve at least the top 2 corridors per commodity for diversity before filling remaining slots
+		local kept = {}
+		local selected = {}
+		local perCommCount = {}
+		for _, corr in ipairs(importCorridors) do
+			local cnt = perCommCount[corr.commodityId] or 0
+			if cnt < 2 then
+				perCommCount[corr.commodityId] = cnt + 1
+				table.insert(kept, corr)
+				selected[corr] = true
+			end
 		end
+		for _, corr in ipairs(importCorridors) do
+			if #kept >= 96 then break end
+			if not selected[corr] then
+				table.insert(kept, corr)
+				selected[corr] = true
+			end
+		end
+		importCorridors = kept
 	end
 
 	table.sort(exportCorridors, function(a, b) return a.weight > b.weight end)
@@ -378,6 +398,7 @@ function TradeNetwork.BuildForSystem(system, neighborSystemPaths, opts)
 	local network = {
 		sysPath = system.path,
 		sysKey = sysKey,
+		builtAt = now,
 		localRoutes = localRoutes,
 		localRoutesByOrigin = localRoutesByOrigin,
 		importCorridors = importCorridors,
@@ -469,7 +490,10 @@ function TradeNetwork.PickLiveImportCorridor(network, acceptablePortFn, allowedF
 			return false
 		end
 		stockByCorr[corr] = avail
-		return true, math.max(0.25, margin / math.max(1, corr.baseMargin or margin))
+		local availRec = Economy.GetSystemCommodityAvailability and Economy.GetSystemCommodityAvailability(network.sysPath, corr.commodityId) or nil
+		local scarcity = (availRec and availRec.systemScarcity) or 0.0
+		local strainBoost = 1.0 + scarcity * 3.5
+		return true, math.max(0.25, (margin / math.max(1, corr.baseMargin or margin)) * strainBoost)
 	end)
 
 	if picked then
@@ -508,7 +532,10 @@ function TradeNetwork.PickLiveExportCorridor(network, originStationPath, maxJump
 			return false
 		end
 		stockByCorr[corr] = avail
-		return true, math.max(0.25, margin / math.max(1, corr.baseMargin or margin))
+		local availRec = Economy.GetSystemCommodityAvailability and Economy.GetSystemCommodityAvailability(network.sysPath, corr.commodityId) or nil
+		local scarcity = (availRec and availRec.systemScarcity) or 0.0
+		local strainBoost = 1.0 + scarcity * 3.5
+		return true, math.max(0.25, (margin / math.max(1, corr.baseMargin or margin)) * strainBoost)
 	end)
 
 	if picked then
