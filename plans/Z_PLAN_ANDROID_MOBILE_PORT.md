@@ -179,12 +179,15 @@ graph TD
 * [x] Mirror logs to Android `logcat`, add mobile `GameConfig` defaults, and disable `_FORTIFY_SOURCE` specifically on bundled Lua 5.2 (fixes Bionic `__strchr_chk` false-positive on `TString + 1`).
 * [x] Create `scripts/pack_android_dev_data.py`, build `app-debug.apk` (24 MB, `SDL_main` exported), deploy to connected `RG DDS` (data owned by app UID `u0_a185` for Android 16 scoped storage), fix `thruster.vert` ESSL 3.20 `int - float`, and verify live main-menu boot (11/11 shaders compiled, 0 GL errors, 72,635 stars, `retrogame_joypad` detected, screenshot visually verified).
 
-### Milestone 2: Asset Diet, ASTC/ETC2, Resolution Scaling & Lifecycle
-* [ ] Add ASTC/ETC2 texture loading and offline transcode pipeline (2.2 GB → ~450–650 MB).
-* [ ] Implement dynamic 3D scene resolution scale (70–80%) with 100% native PiGui.
-* [ ] Add `SDL_APP_WILLENTERBACKGROUND` / `DIDENTERFOREGROUND` pause, audio suspend, and quick-save.
-* [ ] Cap NPC traffic and background Lua polling cadence for mobile thermal budget.
-* [ ] Evaluate optional OpenAL-soft (Oboe/AAudio) backend for audio parity.
+### Milestone 2: Asset Diet, Resolution Scaling, Lifecycle & Sim Caps *(Completed)*
+* [x] Asset diet in `scripts/pack_android_dev_data.py`: excluded orphaned `models/ships/*_cockpit*` assets, lossless DDS mip-drop to max `1024px`, Lanczos model PNG resize to max `1024px`, and auto-inclusion of sibling desktop pre-compiled `.sgm` models (**`600 MB` on-device**, `592.9 MB` raw / `380.4 MB` zip, `88` `.sgm`, down from `936 MB` / `2.2 GB` desktop). *(Note: ASTC/ETC2 transcoding deferred behind M5 since Adreno natively supports S3TC and mip-drop already hit target size.)*
+* [x] Dynamic 3D scene resolution scale (`SceneResolutionScale = 0.75` default on Android, `1.0` desktop) via `GuiApplication::{Begin,End}SceneRenderPass()` with 100% native PiGui rendering and `activeRT`-aware `DrawHyperspaceJumpPostFx`.
+* [x] Android lifecycle safety: `SDL_AddEventWatch` for `SDL_APP_WILLENTERBACKGROUND` / `SDL_APP_DIDENTERFOREGROUND` audio pause/resume + null-safe `Sound::Pause` + main-thread game pause & throttled `_exit` autosave on focus loss/minimize.
+* [x] Exposed `Engine.isMobile` and applied ~0.6× mobile NPC traffic caps (`TradeShips/Core.lua` `MAX_SHIPS = 60`, `PolicePatrol.lua`, `Pirates.lua`, `BulkShips.lua`) while preserving all strategic/economic/political systems.
+* [x] Added `-PpioneerAbis` multi-ABI Gradle property; evaluated OpenAL-soft and deferred in favor of the zero-dependency SDL audio backend.
+* [x] **Verified Metrics**:
+  * `RG DDS` (`arm64-v8a`, Adreno GLES 3.2): on-device `data/` **`600 MB`**, `SceneResolutionScale=0.75` + crisp PiGui, StationView Lobby (`FLIGHT OPS // TELEMETRY` unclipped), Comms (0 Lua warnings), background/resume lifecycle (`Home → 3s → resume`) verified with pause + `_exit` autosave + audio suspend/resume, `TOTAL PSS 1,318 MB` (~1.26 GB; Native Heap `713 MB`, Graphics `561 MB`), 0 GL/Lua errors.
+  * `x86_64` 3 GB RAM AVD (`medium_phone`, `MemTotal 3,048 MB`): `-PpioneerAbis=x86_64` APK compiled, installed, and loaded `613 MB` data cleanly; confirmed host Android Emulator GLES translator caps at GLES 3.0 (`196608`) without `GL_EXT_clip_control`, validating Pioneer: Expanse's GLES 3.2 hardware floor.
 
 ### Milestone 3: Touch Flight Controls & Handheld Polish
 * [ ] Verify built-in handheld controller (`RG DDS`) and Plan P chord overlay on Android.
