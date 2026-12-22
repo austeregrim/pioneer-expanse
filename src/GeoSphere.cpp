@@ -462,6 +462,8 @@ static double s_lodBias = 1.0;
 static int s_forceMaxDepth = -1;
 static bool s_thumbnailBakeMode = false;
 static bool s_surfaceScanRevealEnabled = false;
+static int s_atmoToggleMode = 0;
+static float s_atmoToggleLat = -1.3f;
 
 void GeoSphere::SetSuppressLODCapture(bool suppress)
 {
@@ -506,6 +508,12 @@ void GeoSphere::SetSurfaceScanRevealEnabled(bool enabled)
 bool GeoSphere::IsSurfaceScanRevealEnabled()
 {
 	return s_surfaceScanRevealEnabled;
+}
+
+void GeoSphere::SetAtmoToggleSweep(int mode, float lat)
+{
+	s_atmoToggleMode = mode;
+	s_atmoToggleLat = lat;
 }
 
 // static
@@ -667,6 +675,7 @@ void GeoSphere::Reset()
 	m_pixRevealStep = 0;
 	m_pixStepTimer = 0.0f;
 	m_scanSweepLat = 1.045f;
+	m_atmoSweepLat = 1.045f;
 	m_sweepBasePixSteps = 108.0f;
 	m_activeScanStage = 0;
 	if (m_surfaceMaterial.Valid()) {
@@ -1143,6 +1152,7 @@ void GeoSphere::Render(Graphics::Renderer *renderer, const matrix4x4d &modelView
 	renderer->SetAmbientColor(ambient);
 
 	// Physically scaled ocean turbulence from local atmosphere density (wind forcing) & surface gravity (restoring force)
+	vector3f effAtmoScanParams(0.0f, -1.3f, 0.0f);
 	if (m_surfaceMaterial.Valid()) {
 		const double gNorm = Clamp(sbody->CalcSurfaceGravity() / 9.80665, 0.15, 4.0);
 		const double atm = atmo;
@@ -1213,9 +1223,10 @@ void GeoSphere::Render(Graphics::Renderer *renderer, const matrix4x4d &modelView
 		static constexpr int kPixStepMinDem[7] = { 0, 1, 1, 2, 2, 3, 3 };
 		static constexpr int kPixStepCoarse[7] = { 0, 0, 0, 1, 1, 2, 2 };
 
+		const bool hasAtmo = (m_atmosphereParameters.atmosDensity > 0.0);
 		const bool scanEligible = s_surfaceScanRevealEnabled && !isThumbMode && !m_isThumbnailOnly && !isStarOrBH &&
 			Pi::detail.planets >= 1 && m_terrain;
-		if (scanEligible && m_pixRevealStep < 8) {
+		if (scanEligible && m_pixRevealStep < 9) {
 			const float dt = Clamp(Pi::GetFrameTime(), 0.0f, 0.05f);
 			if (m_pixRevealStep < 5) {
 				m_pixStepTimer += dt;
@@ -1247,13 +1258,27 @@ void GeoSphere::Render(Graphics::Renderer *renderer, const matrix4x4d &modelView
 			} else if (m_pixRevealStep == 7) {
 				m_scanSweepLat -= dt * (2.315f / 2.80f);
 				if (m_scanSweepLat <= -1.27f) {
-					m_pixRevealStep = 8;
+					if (hasAtmo && !BaseSphere::IsAtmosphereSuppressed() && s_atmoToggleMode == 0) {
+						m_pixRevealStep = 8;
+						m_atmoSweepLat = 1.045f;
+					} else {
+						m_pixRevealStep = 9;
+					}
+				}
+			} else if (m_pixRevealStep == 8) {
+				if (!hasAtmo || BaseSphere::IsAtmosphereSuppressed() || s_atmoToggleMode != 0) {
+					m_pixRevealStep = 9;
+				} else {
+					m_atmoSweepLat -= dt * (2.315f / 2.10f);
+					if (m_atmoSweepLat <= -1.27f) {
+						m_pixRevealStep = 9;
+					}
 				}
 			}
 		}
 
-		if (scanEligible && m_pixRevealStep < 8) {
-			m_activeScanStage = (m_pixRevealStep <= 6) ? 1 : 2;
+		if (scanEligible && m_pixRevealStep < 9) {
+			m_activeScanStage = (m_pixRevealStep <= 6) ? 1 : ((m_pixRevealStep == 7) ? 2 : 3);
 		} else {
 			m_activeScanStage = 0;
 		}
@@ -1262,7 +1287,7 @@ void GeoSphere::Render(Graphics::Renderer *renderer, const matrix4x4d &modelView
 		float scanLat = -1.3f;
 		float scanActive = 0.0f;
 		m_progressiveCoarseLevel = -1;
-		if (scanEligible && camLenD >= 1.04 && m_pixRevealStep < 8) {
+		if (scanEligible && camLenD >= 1.04 && m_pixRevealStep <= 7) {
 			if (m_pixRevealStep <= 6) {
 				pixSteps = kPixStepVals[m_pixRevealStep];
 				m_progressiveCoarseLevel = kPixStepCoarse[m_pixRevealStep];
@@ -1275,6 +1300,33 @@ void GeoSphere::Render(Graphics::Renderer *renderer, const matrix4x4d &modelView
 		}
 		static const size_t s_demScanParamsHash = "DemScanParams"_hash;
 		m_surfaceMaterial->SetPushConstant(s_demScanParamsHash, vector3f(pixSteps, scanLat, scanActive), float(m_curDemH));
+
+		float atmoPixSteps = 0.0f;
+		float atmoScanLat = -1.3f;
+		float atmoMode = 0.0f;
+		if (s_atmoToggleMode >= 2 && hasAtmo) {
+			atmoPixSteps = 0.0f;
+			atmoScanLat = s_atmoToggleLat;
+			atmoMode = float(s_atmoToggleMode);
+		} else if (scanEligible && camLenD >= 1.04 && hasAtmo && !BaseSphere::IsAtmosphereSuppressed() && m_pixRevealStep < 9) {
+			if (m_pixRevealStep <= 6) {
+				atmoPixSteps = kPixStepVals[m_pixRevealStep];
+				atmoScanLat = -1.3f;
+				atmoMode = 0.0f;
+			} else if (m_pixRevealStep == 7) {
+				atmoPixSteps = m_sweepBasePixSteps;
+				atmoScanLat = -1.3f;
+				atmoMode = 0.0f;
+			} else {
+				atmoPixSteps = m_sweepBasePixSteps;
+				atmoScanLat = m_atmoSweepLat;
+				atmoMode = 1.0f;
+			}
+		}
+		const vector3f atmoScanParams(atmoPixSteps, atmoScanLat, atmoMode);
+		effAtmoScanParams = atmoScanParams;
+		static const size_t s_atmoScanParamsHash = "AtmoScanParams"_hash;
+		m_surfaceMaterial->SetPushConstant(s_atmoScanParamsHash, atmoScanParams, 0.0f);
 	}
 
 	renderer->SetTransform(matrix4x4f(modelView));
@@ -1307,8 +1359,21 @@ void GeoSphere::Render(Graphics::Renderer *renderer, const matrix4x4d &modelView
 	renderer->SetAmbientColor(oldAmbient);
 
 	// Draw atmosphere after opaque terrain patches so hardware Early-Z rejects occluded ground pixels
-	if (!BaseSphere::IsAtmosphereSuppressed() && m_atmosphereMaterial.Valid() && m_atmosphereParameters.atmosDensity > 0.0) {
+	const bool hasAtmo = (m_atmosphereParameters.atmosDensity > 0.0);
+
+	if (!BaseSphere::IsAtmosphereSuppressed() && m_atmosphereMaterial.Valid() && hasAtmo) {
 		Graphics::ScopedPerfPass pass(renderer, Graphics::PerfPass::ATMOSPHERE);
+		static const size_t s_atmoScanParamsHash = "AtmoScanParams"_hash;
+		static const size_t s_atmoObjAxisXHash = "AtmoObjAxisX"_hash;
+		static const size_t s_atmoObjAxisYHash = "AtmoObjAxisY"_hash;
+		static const size_t s_atmoObjAxisZHash = "AtmoObjAxisZ"_hash;
+		const vector3f atmoObjX = vector3f(float(trans[0]), float(trans[1]), float(trans[2])).NormalizedSafe();
+		const vector3f atmoObjY = vector3f(float(trans[4]), float(trans[5]), float(trans[6])).NormalizedSafe();
+		const vector3f atmoObjZ = vector3f(float(trans[8]), float(trans[9]), float(trans[10])).NormalizedSafe();
+		m_atmosphereMaterial->SetPushConstant(s_atmoScanParamsHash, effAtmoScanParams, 0.0f);
+		m_atmosphereMaterial->SetPushConstant(s_atmoObjAxisXHash, atmoObjX);
+		m_atmosphereMaterial->SetPushConstant(s_atmoObjAxisYHash, atmoObjY);
+		m_atmosphereMaterial->SetPushConstant(s_atmoObjAxisZHash, atmoObjZ);
 		DrawAtmosphereSurface(renderer, trans, campos,
 			m_atmosphereParameters.atmosRadius * 1.02,
 			m_atmosphereMaterial);
@@ -1337,6 +1402,7 @@ void GeoSphere::Render(Graphics::Renderer *renderer, const matrix4x4d &modelView
 			st.weather = weather;
 			st.flash = flash;
 			st.flashStrikeDir = flashStrikeDir;
+			st.atmoScanParams = effAtmoScanParams;
 
 			if (m_deferClouds) {
 				m_deferredCloudState = st;
@@ -1428,6 +1494,7 @@ void GeoSphere::RenderClouds(Graphics::Renderer *renderer, const DeferredCloudSt
 	static const size_t s_camDirObjName = "camDirObj"_hash;
 	static const size_t s_cloudMotionName = "cloudMotion"_hash;
 	static const size_t s_cloudQualityName = "cloudQuality"_hash;
+	static const size_t s_atmoScanParamsName = "AtmoScanParams"_hash;
 
 	const float stormIntensity = (weather.hasAtmosphere ? float(weather.stormIntensity) : 0.0f) * nearSurfaceWeight;
 	const double atmoDrive = Clamp(std::pow(std::max(atmo, 0.005), 0.65), 0.04, 1.65);
@@ -1521,6 +1588,7 @@ void GeoSphere::RenderClouds(Graphics::Renderer *renderer, const DeferredCloudSt
 		cloudMat->SetPushConstant(s_camDirObjName, camDirF);
 		cloudMat->SetPushConstant(s_cloudMotionName, vector3f(float(driftRad), float(morphPhase), float(halfThickM * 0.001)), fogBlend);
 		cloudMat->SetPushConstant(s_cloudQualityName, float(atmoQuality));
+		cloudMat->SetPushConstant(s_atmoScanParamsName, st.atmoScanParams, 0.0f);
 
 		renderer->SetTransform(matrix4x4f(trans * matrix4x4d::ScaleMatrix(boundRadD)));
 		m_atmos->Draw(renderer, cloudMat);

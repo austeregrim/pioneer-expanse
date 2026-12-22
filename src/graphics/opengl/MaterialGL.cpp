@@ -41,6 +41,7 @@ namespace Graphics {
 		static size_t s_sceneExposureName = "sceneExposure"_hash;
 		static size_t s_starWhiteBalanceName = "starWhiteBalance"_hash;
 		static size_t s_spectralScanModeName = "spectralScanMode"_hash;
+		static size_t s_lightFlashParamsName = "LightFlashParams"_hash;
 		static size_t s_timeName = "uTime"_hash;
 
 		// XXX potential target for allocation optimization
@@ -121,6 +122,7 @@ namespace Graphics {
 			SetPushConstant(s_sceneExposureName, m_renderer->GetSceneExposure());
 			SetPushConstant(s_starWhiteBalanceName, m_renderer->IsStarWhiteBalanceEnabled() ? 1.0f : 0.0f);
 			SetPushConstant(s_spectralScanModeName, float(m_renderer->GetSpectralScanMode()));
+			SetPushConstant(s_lightFlashParamsName, m_renderer->GetPlanetLightFlash());
 			SetPushConstant(s_timeName, m_renderer->GetShaderTime());
 
 			// this should always be present, but just in case...

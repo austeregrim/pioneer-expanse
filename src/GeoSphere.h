@@ -81,6 +81,7 @@ public:
 	static bool IsThumbnailBakeMode();
 	static void SetSurfaceScanRevealEnabled(bool enabled);
 	static bool IsSurfaceScanRevealEnabled();
+	static void SetAtmoToggleSweep(int mode, float lat);
 
 	// in sbody radii
 	double GetMaxFeatureHeight() const final { return m_terrain->GetMaxHeight(); }
@@ -164,6 +165,7 @@ private:
 		WeatherState weather{};
 		LightningFlash flash{};
 		vector3d flashStrikeDir = vector3d(0.0, 1.0, 0.0);
+		vector3f atmoScanParams = vector3f(0.0f, -1.3f, 0.0f);
 	};
 
 	void SetUpMaterials() override;
@@ -200,9 +202,10 @@ private:
 	int m_pendingDemStage = 0;
 	int m_curDemH = 64;
 	int m_progressiveCoarseLevel = -1;
-	int m_pixRevealStep = 0;       // 0..6 = discrete pixel steps (10..156), 7 = N->S survey holo sweep, 8 = complete
+	int m_pixRevealStep = 0;       // 0..6 = discrete pixel steps (10..156), 7 = N->S surface holo sweep, 8 = N->S atmo holo sweep, 9 = complete
 	float m_pixStepTimer = 0.0f;
 	float m_scanSweepLat = 1.045f; // normalized latitude [+1.045 North Pole .. -1.27 South Pole]
+	float m_atmoSweepLat = 1.045f; // normalized latitude for atmosphere N->S holo reveal sweep
 	float m_sweepBasePixSteps = 108.0f;
 	int m_activeScanStage = 0;
 	bool m_demJobPending = false;

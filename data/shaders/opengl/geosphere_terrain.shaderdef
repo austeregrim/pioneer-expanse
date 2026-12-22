@@ -35,6 +35,8 @@ PushConstant float starWhiteBalance
 PushConstant float spectralScanMode
 PushConstant vec4 StrataParams
 PushConstant vec4 DemScanParams
+PushConstant vec4 AtmoScanParams
+PushConstant vec4 LightFlashParams
 
 Vertex "geosphere_terrain.vert"
 Fragment "geosphere_terrain.frag"

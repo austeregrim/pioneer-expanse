@@ -90,7 +90,7 @@ public:
 	bool GetSpectralMode() const { return m_viewMode != ViewMode::OPTICAL; }
 	void SetShowGraticule(bool show) { m_showGraticule = show; }
 	bool GetShowGraticule() const { return m_showGraticule; }
-	void SetShowAtmosphere(bool show) { m_showAtmosphere = show; }
+	void SetShowAtmosphere(bool show);
 	bool GetShowAtmosphere() const { return m_showAtmosphere; }
 	void ClearSelectedPin() { m_selectedPin = SurfaceSample{}; }
 
@@ -197,6 +197,10 @@ private:
 	int m_remoteWaitFrames = 0;
 	bool m_isPlanetLoading = false;
 	std::string m_loadingStage;
+	int m_atmoToggleDir = 0; // 0=idle, +1=enabling N->S, -1=disabling N->S
+	float m_atmoToggleLat = -1.3f;
+	float m_lightFlashTimer = 0.0f;
+	vector3f m_lightFlashColor = vector3f(0.0f);
 
 	SurfaceSample m_hoverSample;
 	SurfaceSample m_selectedPin;

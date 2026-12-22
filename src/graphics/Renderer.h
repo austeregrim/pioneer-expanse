@@ -353,6 +353,8 @@ namespace Graphics {
 		bool IsStarWhiteBalanceEnabled() const { return m_starWhiteBalance; }
 		void SetSpectralScanMode(int mode) { m_spectralScanMode = mode; }
 		int GetSpectralScanMode() const { return m_spectralScanMode; }
+		void SetPlanetLightFlash(const Color4f &flash) { m_planetLightFlash = flash; }
+		const Color4f &GetPlanetLightFlash() const { return m_planetLightFlash; }
 
 		void SetShaderTime(float seconds) { m_shaderTime = seconds; }
 		float GetShaderTime() const { return m_shaderTime; }
@@ -385,6 +387,7 @@ namespace Graphics {
 		bool m_starWhiteBalance = true;
 		int m_spectralScanMode = 0; // 0=Optical, 1=Spectral, 2=Enhanced
 		float m_shaderTime = 0.0f;
+		Color4f m_planetLightFlash = Color4f(0.0f, 0.0f, 0.0f, 0.0f);
 
 		virtual void PushState() = 0;
 		virtual void PopState() = 0;

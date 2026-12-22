@@ -415,14 +415,17 @@ local function displayPlanetSurfaceUI()
 				lastLoadingSub = "ALLOCATING GEOSPHERE MESH"
 			elseif stage == "SWEEP" then
 				lastLoadingTitle = "RESOLVING HOLOGRAM"
-				lastLoadingSub = "TOPOGRAPHIC SCAN SWEEP"
+				lastLoadingSub = "REFINING SURFACE DETAILS"
+			elseif stage == "ATMO_SWEEP" then
+				lastLoadingTitle = "SYNTHESIZING ATMOSPHERE"
+				lastLoadingSub = "REFINING ATMOSPHERIC DETAILS"
 			else
 				lastLoadingTitle = "SYNTHESIZING SURFACE"
 				lastLoadingSub = "COMPILING TOPOGRAPHIC MATRIX"
 			end
 		end
 
-		LoadingSpinner.draw(Vector2(winW * 0.5, winH * 0.84), elapsed, {
+		LoadingSpinner.draw(Vector2(winW * 0.5, winH * 0.5), elapsed, {
 			title = lastLoadingTitle,
 			subtitle = lastLoadingSub .. dots,
 			alpha = loadOverlayAlpha,
