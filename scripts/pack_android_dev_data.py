@@ -8,15 +8,18 @@ Excludes desktop-only and unused directories:
   - Raw source mesh/art files (.obj, .dae, .gltf, .glb, .blend, .mtl, .xcf)
 
 Mobile optimizations (all enabled by default, with opt-out flags):
+  - Orphaned ship cockpit assets: excludes *_cockpit* under models/ships/
   - Music pruning: MenuC2.ogg only (menu), Docked 3.ogg only (docked), 50% of others
-  - Music re-encode: 44100 Hz libvorbis -q:a 2 (~96 kbps VBR) cached in .android-asset-cache/
+  - Music re-encode: 44100 Hz libvorbis -q:a 2 (~96 kbps VBR) cached in cache dir
   - Heightmaps: 2x2 box-averaged downsample (288 MB -> 72 MB)
   - galaxy_4k.png: 4096x4096 -> 1024x1024 RGBA PNG (~19.9 MB -> ~1.5 MB)
+  - DDS mip-drop: lossless drop of top mip levels > 1024px (DXT1/DXT5)
+  - Model PNG resize: proportional Lanczos resize > 1024px under models/
+  - Pre-compiled .sgm auto-inclusion from sibling desktop pioneer repo if missing
 """
 
 import argparse
 import os
-import shutil
 import struct
 import subprocess
 import sys
@@ -65,6 +68,8 @@ def should_exclude(rel_posix: str, name: str, ext: str) -> bool:
     for prefix in EXCLUDED_DIRS:
         if rel_posix == prefix or rel_posix.startswith(prefix + "/"):
             return True
+    if rel_posix.startswith("models/ships/") and "_cockpit" in name.lower():
+        return True
     if name in EXCLUDED_NAMES:
         return True
     if ext in EXCLUDED_EXTS:
@@ -139,12 +144,80 @@ def downsample_galaxy_png(src: Path, dst: Path, size: int = 1024) -> None:
     im.save(dst, format="PNG", optimize=True)
 
 
+def downsample_dds_mipdrop(src: Path, dst: Path, max_dim: int = 1024) -> bool:
+    """Losslessly drop top mip levels of a DXT1/DXT5 DDS until max(w, h) <= max_dim.
+
+    Returns True if a downsampled DDS was written to dst, False if src should be kept as-is.
+    """
+    raw = src.read_bytes()
+    if len(raw) < 128 or raw[:4] != b"DDS ":
+        return False
+
+    h, w = struct.unpack_from("<II", raw, 12)
+    mips = struct.unpack_from("<I", raw, 28)[0]
+    fourcc = raw[84:88]
+    caps2 = struct.unpack_from("<I", raw, 112)[0]
+
+    # Skip cubemaps, unsupported formats, already-small textures, and single-mip DDS
+    if (caps2 & 0x200) or fourcc not in (b"DXT1", b"DXT5") or max(w, h) <= max_dim or mips <= 1:
+        return False
+
+    bpb = 8 if fourcc == b"DXT1" else 16
+    cw, ch, rem_mips, drop_bytes = w, h, mips, 0
+    while max(cw, ch) > max_dim and rem_mips > 1:
+        mip_bytes = ((cw + 3) // 4) * ((ch + 3) // 4) * bpb
+        drop_bytes += mip_bytes
+        cw = max(1, cw // 2)
+        ch = max(1, ch // 2)
+        rem_mips -= 1
+
+    new_top_bytes = ((cw + 3) // 4) * ((ch + 3) // 4) * bpb
+    if drop_bytes <= 0 or 128 + drop_bytes + new_top_bytes > len(raw):
+        return False
+
+    hdr = bytearray(raw[:128])
+    struct.pack_into("<I", hdr, 12, ch)
+    struct.pack_into("<I", hdr, 16, cw)
+    struct.pack_into("<I", hdr, 20, new_top_bytes)
+    struct.pack_into("<I", hdr, 28, rem_mips)
+
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.write_bytes(bytes(hdr) + raw[128 + drop_bytes :])
+    return True
+
+
+def downsample_model_png(src: Path, dst: Path, max_dim: int = 1024) -> bool:
+    """Proportionally downscale PNGs under models/ so max(w, h) <= max_dim."""
+    from PIL import Image
+
+    with Image.open(src) as im:
+        w, h = im.size
+        if max(w, h) <= max_dim:
+            return False
+        scale = max_dim / float(max(w, h))
+        nw = max(2, int(round((w * scale) / 2.0)) * 2)
+        nh = max(2, int(round((h * scale) / 2.0)) * 2)
+        resized = im.resize((nw, nh), Image.Resampling.LANCZOS)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        resized.save(dst, format="PNG", optimize=True)
+    return True
+
+
 def get_cached_asset(src: Path, cache_root: Path, rel_posix: str, builder) -> Path:
     cached = cache_root / rel_posix
     if cached.exists() and cached.stat().st_mtime >= src.stat().st_mtime and cached.stat().st_size > 0:
         return cached
     builder(src, cached)
     return cached
+
+
+def get_optional_cached_asset(src: Path, cache_root: Path, rel_posix: str, builder, tag: str) -> Path:
+    cached = cache_root / tag / rel_posix
+    if cached.exists() and cached.stat().st_mtime >= src.stat().st_mtime and cached.stat().st_size > 0:
+        return cached
+    if builder(src, cached):
+        return cached
+    return src
 
 
 def main() -> int:
@@ -154,6 +227,12 @@ def main() -> int:
         type=Path,
         default=Path(__file__).resolve().parent.parent / "data",
         help="Path to Pioneer data/ directory",
+    )
+    parser.add_argument(
+        "--sgm-dir",
+        type=Path,
+        default=None,
+        help="Fallback directory containing pre-compiled .sgm models (defaults to sibling ../pioneer/data/models)",
     )
     parser.add_argument(
         "--output",
@@ -167,10 +246,12 @@ def main() -> int:
         default=Path("/tmp/pioneer-android-asset-cache"),
         help="Cache directory for downsampled/re-encoded mobile assets",
     )
+    parser.add_argument("--max-texture-size", type=int, default=1024, help="Max width/height for model/texture DDS & model PNG")
     parser.add_argument("--full-music", action="store_true", help="Keep all active music tracks")
     parser.add_argument("--no-reencode-music", action="store_true", help="Skip ffmpeg OGG re-encoding")
     parser.add_argument("--no-downsample-heightmaps", action="store_true", help="Skip 2x .hmap downsampling")
     parser.add_argument("--no-downsample-galaxy", action="store_true", help="Skip galaxy_4k.png resize")
+    parser.add_argument("--no-downsample-textures", action="store_true", help="Skip DDS mip-drop and model PNG resize")
     args = parser.parse_args()
 
     data_dir = args.data_dir.resolve()
@@ -178,13 +259,24 @@ def main() -> int:
         print(f"ERROR: data directory not found: {data_dir}", file=sys.stderr)
         return 1
 
+    sgm_dir = args.sgm_dir
+    if sgm_dir is None:
+        candidate = data_dir.parent.parent / "pioneer" / "data" / "models"
+        if candidate.is_dir():
+            sgm_dir = candidate
+    elif not sgm_dir.is_dir():
+        sgm_dir = None
+
     music_keep = None if args.full_music else build_music_keep_set(data_dir)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.cache_dir.mkdir(parents=True, exist_ok=True)
 
     file_count = 0
+    sgm_count = 0
     total_raw = 0
     saved_bytes = 0
+    packed_arcnames: set[str] = set()
+    tex_tag = f"tex{args.max_texture_size}"
 
     with zipfile.ZipFile(args.output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
         for root, dirs, files in os.walk(data_dir):
@@ -216,17 +308,50 @@ def main() -> int:
                     src_to_pack = get_cached_asset(fpath, args.cache_dir, rel_posix, downsample_hmap)
                 elif rel_posix == "galaxy_4k.png" and not args.no_downsample_galaxy:
                     src_to_pack = get_cached_asset(fpath, args.cache_dir, rel_posix, downsample_galaxy_png)
+                elif not args.no_downsample_textures:
+                    if (rel_posix.startswith("models/") or rel_posix.startswith("textures/")) and ext == ".dds":
+                        src_to_pack = get_optional_cached_asset(
+                            fpath,
+                            args.cache_dir,
+                            rel_posix,
+                            lambda s, d, md=args.max_texture_size: downsample_dds_mipdrop(s, d, md),
+                            tex_tag,
+                        )
+                    elif rel_posix.startswith("models/") and ext == ".png":
+                        src_to_pack = get_optional_cached_asset(
+                            fpath,
+                            args.cache_dir,
+                            rel_posix,
+                            lambda s, d, md=args.max_texture_size: downsample_model_png(s, d, md),
+                            tex_tag,
+                        )
 
                 packed_size = src_to_pack.stat().st_size
                 saved_bytes += max(0, orig_size - packed_size)
                 compress = zipfile.ZIP_STORED if ext in STORE_EXTS else zipfile.ZIP_DEFLATED
                 zf.write(src_to_pack, arcname=rel_posix, compress_type=compress)
+                packed_arcnames.add(rel_posix)
                 file_count += 1
                 total_raw += packed_size
+                if ext == ".sgm":
+                    sgm_count += 1
+
+                # Auto-include matching pre-compiled .sgm from sibling desktop repo if missing in worktree
+                if ext == ".model" and rel_posix.startswith("models/") and sgm_dir is not None:
+                    sgm_rel = rel_posix[:-6] + ".sgm"
+                    if sgm_rel not in packed_arcnames and not (data_dir / sgm_rel).exists():
+                        model_sub_rel = sgm_rel[len("models/") :]
+                        fallback_sgm = sgm_dir / model_sub_rel
+                        if fallback_sgm.is_file() and not should_exclude(sgm_rel, fallback_sgm.name, ".sgm"):
+                            zf.write(fallback_sgm, arcname=sgm_rel, compress_type=zipfile.ZIP_DEFLATED)
+                            packed_arcnames.add(sgm_rel)
+                            file_count += 1
+                            sgm_count += 1
+                            total_raw += fallback_sgm.stat().st_size
 
     zip_mb = args.output.stat().st_size / (1024 * 1024)
     raw_mb = total_raw / (1024 * 1024)
-    print(f"Packed {file_count} files ({raw_mb:.1f} MB raw -> {zip_mb:.1f} MB zip, saved {saved_bytes / (1024 * 1024):.1f} MB) to {args.output}")
+    print(f"Packed {file_count} files ({sgm_count} .sgm; {raw_mb:.1f} MB raw -> {zip_mb:.1f} MB zip, saved {saved_bytes / (1024 * 1024):.1f} MB) to {args.output}")
     return 0
 
 

@@ -1930,8 +1930,8 @@ void WorldView::ApplyHyperspaceWarpPostProcess()
 		return;
 
 	Graphics::RenderTarget *activeRT = m_renderer->GetRenderTarget();
-	const int winW = m_renderer->GetWindowWidth();
-	const int winH = m_renderer->GetWindowHeight();
+	const int winW = activeRT ? int(activeRT->GetDesc().width) : m_renderer->GetWindowWidth();
+	const int winH = activeRT ? int(activeRT->GetDesc().height) : m_renderer->GetWindowHeight();
 	if (!activeRT || winW <= 0 || winH <= 0)
 		return;
 

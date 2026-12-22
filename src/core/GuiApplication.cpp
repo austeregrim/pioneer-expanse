@@ -9,6 +9,8 @@
 #include <SDL.h>
 #include <SDL_video.h>
 #include "core/Log.h"
+#include <algorithm>
+#include <cmath>
 #include "graphics/Drawables.h"
 #include "graphics/Graphics.h"
 #include "graphics/RenderState.h"
@@ -60,6 +62,72 @@ Graphics::RenderTarget *GuiApplication::CreateRenderTarget(const Graphics::Setti
 	};
 
 	return m_renderer->CreateRenderTarget(rtDesc);
+}
+
+void GuiApplication::SetSceneResolutionScale(float scale)
+{
+	const float clamped = std::clamp(scale, 0.5f, 1.0f);
+	if (std::fabs(clamped - m_sceneResolutionScale) > 0.001f) {
+		m_sceneResolutionScale = clamped;
+		m_sceneRenderTarget.reset();
+	}
+}
+
+void GuiApplication::BeginSceneRenderPass()
+{
+	if (!m_renderer || !m_renderTarget)
+		return;
+	if (m_sceneResolutionScale >= 0.99f || m_renderTarget->GetDesc().numSamples > 0)
+		return;
+
+	const int winW = m_renderTarget->GetDesc().width;
+	const int winH = m_renderTarget->GetDesc().height;
+	const int sceneW = std::max(1, int(std::lround(winW * m_sceneResolutionScale)));
+	const int sceneH = std::max(1, int(std::lround(winH * m_sceneResolutionScale)));
+	if (sceneW >= winW && sceneH >= winH)
+		return;
+
+	if (!m_sceneRenderTarget ||
+		m_sceneRenderTarget->GetDesc().width != uint16_t(sceneW) ||
+		m_sceneRenderTarget->GetDesc().height != uint16_t(sceneH)) {
+		m_renderer->FlushCommandBuffers();
+		Graphics::RenderTargetDesc rtDesc = {
+			uint16_t(sceneW), uint16_t(sceneH),
+			Graphics::TEXTURE_RGBA_8888,
+			Graphics::TEXTURE_DEPTH, true,
+			0
+		};
+		m_sceneRenderTarget.reset(m_renderer->CreateRenderTarget(rtDesc));
+		if (!m_sceneRenderTarget)
+			return;
+	}
+
+	m_renderer->SetRenderTarget(m_sceneRenderTarget.get());
+	m_renderer->SetViewport({ 0, 0, sceneW, sceneH });
+	m_renderer->ClearScreen();
+}
+
+void GuiApplication::EndSceneRenderPass()
+{
+	if (!m_renderer || !m_renderTarget || !m_sceneRenderTarget)
+		return;
+	if (m_renderer->GetRenderTarget() != m_sceneRenderTarget.get())
+		return;
+
+	const int sceneW = m_sceneRenderTarget->GetDesc().width;
+	const int sceneH = m_sceneRenderTarget->GetDesc().height;
+	const int winW = m_renderTarget->GetDesc().width;
+	const int winH = m_renderTarget->GetDesc().height;
+
+	m_renderer->FlushCommandBuffers();
+	m_renderer->CopyRenderTarget(
+		m_sceneRenderTarget.get(),
+		m_renderTarget.get(),
+		{ 0, 0, sceneW, sceneH },
+		{ 0, 0, winW, winH },
+		true);
+	m_renderer->SetRenderTarget(m_renderTarget.get());
+	m_renderer->SetViewport({ 0, 0, winW, winH });
 }
 
 void GuiApplication::RequestWindowMode(Graphics::WindowMode mode, int width, int height)
@@ -152,6 +220,7 @@ void GuiApplication::OnWindowResized()
 		rtDesc.width = width;
 		rtDesc.height = height;
 		m_renderTarget.reset(m_renderer->CreateRenderTarget(rtDesc));
+		m_sceneRenderTarget.reset();
 
 		// Setup the new render target for rendering
 		m_renderer->SetRenderTarget(m_renderTarget.get());
@@ -175,8 +244,21 @@ void GuiApplication::PollEvents()
 			RequestQuit();
 		}
 
+#ifdef __ANDROID__
+		if (event.type == SDL_APP_WILLENTERBACKGROUND) {
+			OnWindowKeyboardFocusChanged(false);
+		} else if (event.type == SDL_APP_DIDENTERFOREGROUND) {
+			OnWindowKeyboardFocusChanged(true);
+		}
+#endif
+
 		if (event.type == SDL_WINDOWEVENT ) {
 			switch (event.window.event) {
+			case SDL_WINDOWEVENT_MINIMIZED:
+#ifdef __ANDROID__
+				OnWindowKeyboardFocusChanged(false);
+#endif
+				break;
 			case SDL_WINDOWEVENT_RESIZED:
 			case SDL_WINDOWEVENT_SIZE_CHANGED:
 				OnWindowResized();
@@ -360,6 +442,7 @@ Graphics::Renderer *GuiApplication::StartupRenderer(IniConfig *config, bool hidd
 void GuiApplication::ShutdownRenderer()
 {
 	PROFILE_SCOPED()
+	m_sceneRenderTarget.reset();
 	m_renderTarget.reset();
 	m_renderer.reset();
 

@@ -70,6 +70,7 @@ GameConfig::GameConfig(const map_string &override_)
 	map["DefaultLowThrustPower"] = "0.25";
 	map["VSync"] = "1";
 	map["UseTextureCompression"] = "1";
+	map["SceneResolutionScale"] = "1.0";
 	map["WorkerThreads"] = "0";
 	map["SpeedLines"] = "0";
 	map["EnableCockpit"] = "0";
@@ -111,6 +112,7 @@ GameConfig::GameConfig(const map_string &override_)
 	map["WorkerThreads"] = "2";
 	map["VacuumAcoustics"] = "0";
 	map["AudioBackend"] = "SDL";
+	map["SceneResolutionScale"] = "0.75";
 	map["MaxFPS"] = "60";
 	map["LogVerbose"] = "1";
 #endif

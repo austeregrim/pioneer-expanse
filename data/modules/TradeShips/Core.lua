@@ -1,6 +1,7 @@
 -- Copyright © 2008-2026 Pioneer Developers. See AUTHORS.txt for details
 -- Licensed under the terms of the GPL v3. See licenses/GPL-3.txt
 
+local Engine = require 'Engine'
 local Game = require 'Game'
 local Serializer = require 'Serializer'
 
@@ -9,9 +10,9 @@ local Core = {
 	-- CONSTANTS / SETTINGS
 	AU = 149598000000.0, -- meters
 
-	MAX_ROUTE_FLOW = 72.0, -- flow to the most popular station in the system, ships/hour (Supercruise real-time)
+	MAX_ROUTE_FLOW = Engine.isMobile and 42.0 or 72.0, -- flow to the most popular station in the system, ships/hour (Supercruise real-time)
 	MAX_BUSY = 0.65, -- maximum station load
-	MAX_SHIPS = 115, -- ~ maximum active trade ships across populated hubs (Supercruise real-time traffic balance)
+	MAX_SHIPS = Engine.isMobile and 60 or 115, -- ~ maximum active trade ships across populated hubs (Supercruise real-time traffic balance)
 	MIN_STATION_DOCKING_TIME = 0.03, -- hours, minimum average time of the ship's stay at the station (~1.8 min baseline)
 
 	WAIT_FOR_NEXT_UNDOCK = 8, -- seconds to wait between ATC launch retries

@@ -119,6 +119,16 @@ static int l_engine_attr_pigui(lua_State *l)
 	return 1;
 }
 
+static int l_engine_attr_is_mobile(lua_State *l)
+{
+#ifdef __ANDROID__
+	lua_pushboolean(l, 1);
+#else
+	lua_pushboolean(l, 0);
+#endif
+	return 1;
+}
+
 /*
  * Attribute: version
  *
@@ -1587,6 +1597,7 @@ void LuaEngine::Register()
 		{ "nowTime", l_engine_attr_now_time },
 		{ "frameTime", l_engine_attr_frame_time },
 		{ "pigui", l_engine_attr_pigui },
+		{ "isMobile", l_engine_attr_is_mobile },
 		{ "version", l_engine_attr_version },
 		{ 0, 0 }
 	};

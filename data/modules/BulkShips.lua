@@ -29,6 +29,9 @@ local spawnShips = function ()
 
 	-- one ship per three billion, min 1, max 2*num of stations
 	local num_bulk_ships = math.min(#stations*2, math.floor((math.ceil(population)+2)/3))
+	if Engine.isMobile then
+		num_bulk_ships = math.max(1, math.floor(num_bulk_ships * 0.6))
+	end
 
 	for i=1, num_bulk_ships do
 		local ship = nil

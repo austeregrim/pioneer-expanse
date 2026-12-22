@@ -35,6 +35,11 @@ public:
 
 	Graphics::RenderTarget *GetRenderTarget() { return m_renderTarget.get(); }
 
+	void SetSceneResolutionScale(float scale);
+	float GetSceneResolutionScale() const { return m_sceneResolutionScale; }
+	void BeginSceneRenderPass();
+	void EndSceneRenderPass();
+
 	const Graphics::Settings &GetGraphicsSettings() { return m_settings; }
 
 	// Schedule a window mode / resolution change to be applied at the start of the next frame
@@ -100,6 +105,8 @@ private:
 
 	std::unique_ptr<Graphics::Renderer> m_renderer;
 	std::unique_ptr<Graphics::RenderTarget> m_renderTarget;
+	std::unique_ptr<Graphics::RenderTarget> m_sceneRenderTarget;
+	float m_sceneResolutionScale = 1.0f;
 	Graphics::Settings m_settings;
 
 	bool m_pendingWindowChange = false;
