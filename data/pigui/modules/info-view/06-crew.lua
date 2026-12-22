@@ -126,7 +126,7 @@ local function drawCrewListPanel(roster)
 	local listH = math.max(ui.rescaleUI(160, Vector2(1920, 1080)), avail.y - commsH - ui.rescaleUI(12, Vector2(1920, 1080)))
 
 	-- Top: Selectable Crew List
-	ui.child("CrewSelectableList", Vector2(0, listH), nil, childFlags, function()
+	ui.child("CrewSelectableList", Vector2(0, listH), nil, ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders', 'NavFlattened' }, function()
 		if #roster == 0 then
 			ui.textWrapped(l.NO_CREW_HIRED or "No crew currently hired. Visit a station Bulletin Board or Shipyard to recruit crew and captains.")
 			return

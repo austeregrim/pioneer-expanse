@@ -105,6 +105,13 @@ local function drawModals(idx)
 			if ui.beginPopupModal(win.name, win.flags) then
 				win.isOpen = true
 				win:render()
+				-- Allow remappable controller Back/Cancel to close topmost modal (unless opted out, e.g. bind capture)
+				if win.isOpen and idx == #modalStack and not win.noCancelClose then
+					local okGn, gn = pcall(require, 'pigui.libs.gamepad-nav')
+					if okGn and gn and gn.consumeCancel and gn.consumeCancel() then
+						win:close()
+					end
+				end
 				-- modal could close in handler
 				if win.isOpen then
 					drawModals(idx+1)

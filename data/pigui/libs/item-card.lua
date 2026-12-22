@@ -65,27 +65,30 @@ function ItemCard:drawBackground(isSelected)
 	-- calculate the background area
 	local highlightSize = Vector2(ui.getContentRegion().x, totalHeight)
 
-	ui.dummy(highlightSize)
+	local clicked = ui.invisibleButton("##itemcard_bg", highlightSize)
 	local tl, br = ui.getItemRect()
 
 	local isHovered = ui.isItemHovered()
-	local isClicked = ui.isItemClicked(0)
+	local isFocused = ui.isItemFocused and ui.isItemFocused() or false
+	local isLit = isHovered or isFocused
 
-	local bgColor = ui.getButtonColor(self.colors, isHovered, isSelected)
+	local bgColor = ui.getButtonColor(self.colors, isLit, isSelected)
 
 	if self.highlightBar then
-		-- if we're hovered, we want to draw a little bar to the left of the background
-		if isHovered or isSelected then
+		if isLit or isSelected then
 			ui.addRectFilled(tl - Vector2(self.rounding, 0), tl + Vector2(0, totalHeight), colors.equipScreenHighlight, 2, ui.RoundCornersLeft)
 		end
 
-		ui.addRectFilled(tl, br, bgColor, self.rounding, (isHovered or isSelected) and ui.RoundCornersRight or ui.RoundCornersNone)
+		ui.addRectFilled(tl, br, bgColor, self.rounding, (isLit or isSelected) and ui.RoundCornersRight or ui.RoundCornersNone)
 	else
-		-- otherwise just draw a normal rounded rectangle
 		ui.addRectFilled(tl, br, bgColor, self.rounding, ui.RoundCornersNone)
 	end
 
-	return isClicked, isHovered, highlightSize
+	if isFocused then
+		ui.addRect(tl, br, colors.uiPrimaryLight or _G.Color(80, 220, 255, 255), self.rounding, ui.RoundCornersAll, 2.0)
+	end
+
+	return clicked, isLit, highlightSize
 
 end
 

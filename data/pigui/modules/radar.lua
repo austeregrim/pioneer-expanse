@@ -57,8 +57,8 @@ local keys = {
 	radar_reset = Input.RegisterActionBinding('BindRadarZoomReset', input_group, { activator = { key = Input.keys.slash } } ),
 	radar_toggle_mode = Input.RegisterActionBinding('BindRadarToggleMode', input_group, { activator = { key = Input.keys.semicolon } } ),
 	-- TODO: Add axis
-	radar_zoom_in = Input.RegisterActionBinding('BindRadarZoomIn', input_group, { activator = { key = Input.keys.comma } } ),
-	radar_zoom_out = Input.RegisterActionBinding('BindRadarZoomOut', input_group, { activator = { key = Input.keys.period } } ),
+	radar_zoom_in = Input.RegisterActionBinding('BindRadarZoomIn', input_group, { activator = { key = Input.keys.comma } }, {}, { activator = { padButton = "PadL1" }, modifier1 = { padButton = "PadSouth" } } ),
+	radar_zoom_out = Input.RegisterActionBinding('BindRadarZoomOut', input_group, { activator = { key = Input.keys.period } }, {}, { activator = { padButton = "PadR1" }, modifier1 = { padButton = "PadSouth" } } ),
 }
 local input_frame = Input.CreateInputFrame("ShipHudRadar", false)
 input_frame:AddAction(keys.radar_reset)
@@ -745,7 +745,7 @@ local function displayRadar()
 	local window_width = ui.reticuleCircleRadius * 1.8
 	local window_height = radar2d.size * 2
 	local window_pos = Vector2(center.x - window_width / 2, center.y - window_height / 2)
-	local windowFlags = ui.WindowFlags {"NoTitleBar", "NoResize", "NoFocusOnAppearing", "NoBringToFrontOnFocus", "NoSavedSettings"}
+	local windowFlags = ui.WindowFlags {"NoTitleBar", "NoResize", "NoFocusOnAppearing", "NoBringToFrontOnFocus", "NoSavedSettings", "NoNav"}
 
 	--
 	-- keyboard handling

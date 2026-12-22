@@ -56,6 +56,17 @@ GameConfig::GameConfig(const map_string &override_)
 	map["CockpitVoiceVolume"] = "0.85"; // 0.0..1.0
 	map["CockpitVoicePack"] = "aria"; // Voice pack directory/prefix
 	map["JoystickDeadzone"] = "0.2"; // 20% deadzone is common
+	map["GamepadDeadzone"] = "0.15";
+	map["GamepadCurve"] = "1.4";
+	map["GamepadChordOverlayDelay"] = "0.25";
+	map["GamepadTapMaxDuration"] = "0.35";
+	map["GamepadLandingOverride"] = "1";
+	map["GamepadSwapConfirmCancel"] = "0";
+	map["GamepadInvertPitch"] = "0";
+	map["GamepadInvertYaw"] = "0";
+	map["GamepadInvertRoll"] = "0";
+	map["GamepadInvertHeadlook"] = "0";
+	map["GamepadPreset"] = "elite_expanse";
 	map["DefaultLowThrustPower"] = "0.25";
 	map["VSync"] = "1";
 	map["UseTextureCompression"] = "1";

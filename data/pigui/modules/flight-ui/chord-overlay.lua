@@ -1,0 +1,484 @@
+-- Copyright © 2008-2026 Pioneer Developers. See AUTHORS.txt for details
+-- Licensed under the terms of the GPL v3. See licenses/GPL-3.txt
+--
+-- Modifier-agnostic live hold-chord HUD overlay + global gamepad View/HUD
+-- shortcut dispatcher + compact flight mode pills (LANDING OVERRIDE, HEADLOOK,
+-- BOOST LATCH).
+
+local Game = require 'Game'
+local Input = require 'Input'
+local Event = require 'Event'
+local bindManager = require 'bind-manager'
+local ui = require 'pigui'
+local glyph = require 'pigui.libs.gamepad-glyphs'
+local gameView = require 'pigui.views.game'
+local Vector2 = _G.Vector2
+local Color = _G.Color
+
+local colors = ui.theme.colors
+local sc = ui.theme.styleColors
+local pionillium = ui.fonts.pionillium
+
+-- Helper called by C++ BindFrameShiftDrive to initiate a hyperjump if a distinct,
+-- valid target is plotted; otherwise C++ falls back to toggling Supercruise.
+do
+	local Player = require 'Player'
+	function Player:TrySmartHyperjump()
+		local target = self.GetHyperspaceTarget and self:GetHyperspaceTarget()
+		if not target or not Game.system or Game.system.path:IsSameSystem(target) then
+			return false
+		end
+		if not self:CanHyperjumpTo(target) or not self:IsHyperjumpAllowed() then
+			return false
+		end
+		if self:IsDocked() or self:IsLanded() then
+			return false
+		end
+		self:HyperjumpTo(target)
+		return true
+	end
+end
+
+-- Global View/HUD shortcut InputFrame (active in-game outside modal binding capture)
+local navFrame = Input.CreateInputFrame("GamepadNavShortcuts", false)
+local shortcutsBound = false
+
+local function bindNavShortcuts()
+	if shortcutsBound then return end
+	shortcutsBound = true
+
+	local function connect(id, fn)
+		local act = Input.GetActionBinding(id)
+		if act then
+			navFrame:AddAction(act)
+			act:OnPressed(fn)
+		end
+	end
+
+	connect("BindOpenSectorMap", function()
+		if not Game.player or (ui.optionsWindow and ui.optionsWindow.isOpen) then return end
+		if Game.CurrentView() == "SectorView" then
+			Game.SetView("WorldView")
+		else
+			Game.SetView("SectorView")
+		end
+	end)
+
+	connect("BindOpenSystemMap", function()
+		if not Game.player or (ui.optionsWindow and ui.optionsWindow.isOpen) then return end
+		if Game.CurrentView() == "SystemView" then
+			Game.SetView("WorldView")
+		else
+			Game.systemView:SetDisplayMode("Orrery")
+			Game.SetView("SystemView")
+		end
+	end)
+
+	connect("BindOpenSurfaceOrScanner", function()
+		if not Game.player or (ui.optionsWindow and ui.optionsWindow.isOpen) then return end
+		if Game.CurrentView() == "SystemView" then
+			Game.systemView:SetDisplayMode("Atlas")
+		else
+			Game.systemView:SetDisplayMode("Atlas")
+			Game.SetView("SystemView")
+		end
+	end)
+
+	connect("BindOpenInfoView", function()
+		if not Game.player or (ui.optionsWindow and ui.optionsWindow.isOpen) then return end
+		if Game.CurrentView() == "InfoView" then
+			Game.SetView("WorldView")
+		else
+			Game.SetView("InfoView")
+		end
+	end)
+
+	connect("BindOpenCommsOrStation", function()
+		if not Game.player or (ui.optionsWindow and ui.optionsWindow.isOpen) then return end
+		if Game.player:IsDocked() then
+			if Game.CurrentView() == "StationView" then
+				Game.SetView("WorldView")
+			else
+				Game.SetView("StationView")
+			end
+		else
+			if Game.CurrentView() ~= "WorldView" then
+				Game.SetView("WorldView")
+			elseif gameView.leftSidebar then
+				if gameView.leftSidebar:HasOpenModule() then
+					gameView.leftSidebar:CloseAll()
+				else
+					if gameView.rightSidebar then gameView.rightSidebar:CloseAll() end
+					local commsMod = nil
+					for _, m in ipairs(gameView.leftSidebar.modules or {}) do
+						if m.id == "comms" then commsMod = m break end
+					end
+					gameView.leftSidebar:OpenAndFocus(commsMod)
+				end
+			end
+		end
+	end)
+
+	connect("BindSmartAutopilot", function()
+		local player = Game.player
+		if not player or Game.CurrentView() ~= "WorldView" or (ui.optionsWindow and ui.optionsWindow.isOpen) then
+			return
+		end
+		if player:IsDocked() or player:IsLanded() then
+			local okIns, Insurance = pcall(require, 'modules.Insurance.Insurance')
+			if okIns and Insurance and Insurance.HasClaim and Insurance.HasClaim() then
+				local Comms = require 'Comms'
+				Comms.ImportantMessage("Launch denied: settle your open insurance claim at the Insurance & SAR office first.", "Flight Control")
+				Game.SetView("StationView")
+				local okSv, StationView = pcall(require, 'pigui.views.station-view')
+				if okSv and StationView and StationView.SwitchTo then
+					StationView:SwitchTo("insurance")
+				end
+				ui.playSfx("Cancel")
+				return
+			end
+			Game.SetTimeAcceleration("1x")
+			local AutoSave = require 'modules.AutoSave.AutoSave'
+			AutoSave.Save()
+			if player:IsLanded() then player:BlastOff() else player:Undock() end
+			ui.playSfx("OK")
+			return
+		end
+		if player.IsSupercruiseAssistActive and player:IsSupercruiseAssistActive() then
+			player:SetSupercruiseAssist(false, false)
+			ui.playSfx("Cancel")
+			return
+		end
+		local aiCmd = player.GetCurrentAICommand and player:GetCurrentAICommand()
+		if player:GetFlightControlState() == "CONTROL_AUTOPILOT" or aiCmd ~= nil then
+			if player.CancelAI then player:CancelAI() end
+			player:SetFlightControlState("CONTROL_FIXSPEED")
+			ui.playSfx("Cancel")
+			return
+		end
+		if (player["autopilot_cap"] or 0) < 1 then
+			local lc = require 'Lang'.GetResource("core")
+			Game.AddCommsLogLine(lc.NO_AUTOPILOT_INSTALLED)
+			ui.playSfx("Cancel")
+			return
+		end
+		local inSC = (player.IsSupercruiseActive and player:IsSupercruiseActive())
+			or (player.IsSupercruiseCharging and player:IsSupercruiseCharging())
+		local target = player:GetNavTarget()
+		if target then
+			if target:IsStation() then
+				ui.engageAutopilotTo(target, "dock", function(p, t) p:AIDockWith(t) end)
+			elseif target:IsShip() then
+				ui.engageAutopilotTo(target, "flyto", function(p, t) p:AIFlyTo(t) end)
+			elseif target.GetSystemBody and target:GetSystemBody() then
+				local sb = target:GetSystemBody()
+				if target:isa("Planet") and sb.superType == "ROCKY_PLANET" and target == player.frameBody and not inSC and target:DistanceTo(player) < sb.radius * 4 then
+					player:SetFlightControlState("CONTROL_AUTOPILOT")
+					player:AILand(target)
+					ui.playSfx("OK")
+				else
+					ui.engageAutopilotTo(target, "orbit", function(p, t) p:AIEnterLowOrbit(t) end)
+				end
+			else
+				ui.engageAutopilotTo(target, "flyto", function(p, t) p:AIFlyTo(t) end)
+			end
+		elseif not inSC and player.frameBody and player.frameBody:isa("Planet")
+			and player.frameBody.GetSystemBody and player.frameBody:GetSystemBody().superType == "ROCKY_PLANET" then
+			player:SetFlightControlState("CONTROL_AUTOPILOT")
+			player:AILand(player.frameBody)
+			ui.playSfx("OK")
+		else
+			Game.AddCommsLogLine("Autopilot: No navigation target — open Right Sidebar (System Overview) to target a station or planet.")
+			ui.playSfx("Cancel")
+		end
+	end)
+
+	connect("BindTargetRadial", function()
+		local player = Game.player
+		if not player or Game.CurrentView() ~= "WorldView" or (ui.optionsWindow and ui.optionsWindow.isOpen) then
+			return
+		end
+		if ui.isRadialMenuOpen and ui.isRadialMenuOpen() then return end
+		local target = player:GetNavTarget() or player:GetCombatTarget() or player.frameBody
+		if not target then
+			Game.AddCommsLogLine("No target selected — open Right Sidebar (System Overview) to pick a station or body.")
+			ui.playSfx("Cancel")
+			return
+		end
+		local okGn, gn = pcall(require, 'pigui.libs.gamepad-nav')
+		local isPad = okGn and gn and gn.isGamepadActive()
+		local pos = isPad and Vector2(ui.screenWidth * 0.5, ui.screenHeight * 0.5) or ui.getMousePos()
+		ui.openDefaultRadialMenu("game", target, pos, Input.GetActionBinding("BindTargetRadial"), isPad)
+	end)
+
+	connect("BindToggleShipInternals", function()
+		if not Game.player then return end
+		local ok, mod = pcall(require, 'pigui.modules.ship-internals-window')
+		if ok and mod and mod.toggle then
+			mod.toggle()
+		end
+	end)
+
+	connect("BindOpenGameMenu", function()
+		if ui.optionsWindow then
+			ui.optionsWindow:changeState()
+		end
+	end)
+
+	connect("BindFocusLeftSidebar", function()
+		if not Game.player or Game.CurrentView() ~= "WorldView" or not gameView.leftSidebar then return end
+		if gameView.leftSidebar:HasOpenModule() then
+			gameView.leftSidebar:CloseAll()
+		else
+			if gameView.rightSidebar then gameView.rightSidebar:CloseAll() end
+			gameView.leftSidebar:OpenAndFocus()
+		end
+	end)
+
+	connect("BindFocusRightSidebar", function()
+		if not Game.player or Game.CurrentView() ~= "WorldView" or not gameView.rightSidebar then return end
+		if gameView.rightSidebar:HasOpenModule() then
+			gameView.rightSidebar:CloseAll()
+		else
+			if gameView.leftSidebar then gameView.leftSidebar:CloseAll() end
+			gameView.rightSidebar:OpenAndFocus()
+		end
+	end)
+end
+
+Event.Register("onGameStart", function()
+	bindNavShortcuts()
+	navFrame:AddToStack()
+end)
+
+Event.Register("onGameEnd", function()
+	navFrame:RemoveFromStack()
+end)
+
+local function labelForAction(actionId)
+	if not actionId or actionId == "" then return "" end
+	local suffix = ""
+	local base = actionId
+	if string.sub(actionId, -1) == "+" then
+		base = string.sub(actionId, 1, -2)
+		suffix = " +"
+	elseif string.sub(actionId, -1) == "-" then
+		base = string.sub(actionId, 1, -2)
+		suffix = " -"
+	end
+	local loc = bindManager.localizeBindingId(base)
+	if loc and loc ~= "" then
+		return loc .. suffix
+	end
+	local clean = base:gsub("^Bind", ""):gsub("([a-z])([A-Z])", "%1 %2")
+	return clean .. suffix
+end
+
+local function drawSlotPill(pos, w, h, buttonId, extraModId, label, highlighted, alpha)
+	local bg = highlighted and Color(40, 130, 195, math.floor(235 * alpha)) or Color(16, 22, 30, math.floor(225 * alpha))
+	local border = highlighted and Color(110, 230, 255, math.floor(255 * alpha)) or Color(70, 150, 210, math.floor(190 * alpha))
+	local fg = Color(235, 244, 252, math.floor(250 * alpha))
+	local accent = highlighted and Color(255, 220, 90, math.floor(255 * alpha)) or Color(85, 215, 255, math.floor(255 * alpha))
+
+	ui.addRectFilled(pos, pos + Vector2(w, h), bg, 4, ui.RoundCornersAll)
+	ui.addRect(pos, pos + Vector2(w, h), border, 4, ui.RoundCornersAll, highlighted and 2.0 or 1.2)
+
+	local gSz = h - 10
+	local gX = pos.x + 7
+	if extraModId then
+		local used = glyph.drawChord(Vector2(gX, pos.y + 5), gSz, { extraModId, buttonId }, fg, accent)
+		gX = gX + used + 8
+	else
+		glyph.draw(Vector2(gX, pos.y + 5), gSz, buttonId, fg, accent)
+		gX = gX + gSz + 8
+	end
+
+	local txtFont = { name = "pionillium", size = pionillium.small.size }
+	ui.addStyledText(Vector2(gX, pos.y + h * 0.5), ui.anchor.left, ui.anchor.center, label, fg, txtFont)
+end
+
+local overlayFlags = ui.WindowFlags {
+	"NoDecoration", "NoMove", "NoSavedSettings", "NoFocusOnAppearing",
+	"NoBringToFrontOnFocus", "NoInputs", "NoNav", "NoBackground"
+}
+
+local function drawFlightModePills()
+	local player = Game.player
+	if not player or Game.InHyperspace() then return end
+	if Game.CurrentView() ~= "WorldView" or not ui.shouldDrawUI() then return end
+
+	local pills = {}
+	if player.IsLandingOverrideActive and player:IsLandingOverrideActive() then
+		table.insert(pills, { text = "LANDING OVERRIDE", col = Color(255, 195, 65, 240) })
+	end
+	if player.IsPadHeadlookActive and player:IsPadHeadlookActive() then
+		table.insert(pills, { text = "HEADLOOK", col = Color(95, 220, 255, 240) })
+	end
+	if player.IsBoostLatched and player:IsBoostLatched() then
+		table.insert(pills, { text = "BOOST LATCH", col = Color(255, 120, 65, 245) })
+	end
+	if #pills == 0 then return end
+
+	local font = { name = "orbiteer", size = ui.rescaleUI(13) }
+	local y = ui.screenHeight * 0.72
+	local gap = ui.rescaleUI(8)
+	local totalW = 0
+	local widths = {}
+	for i, p in ipairs(pills) do
+		local w = ui.calcTextSize(p.text, font).x + ui.rescaleUI(18)
+		widths[i] = w
+		totalW = totalW + w + (i > 1 and gap or 0)
+	end
+
+	local x = (ui.screenWidth - totalW) * 0.5
+	local h = font.size + ui.rescaleUI(10)
+	for i, p in ipairs(pills) do
+		local tl = Vector2(x, y)
+		local br = Vector2(x + widths[i], y + h)
+		ui.addRectFilled(tl, br, Color(14, 18, 24, 210), 4, ui.RoundCornersAll)
+		ui.addRect(tl, br, p.col, 4, ui.RoundCornersAll, 1.4)
+		ui.addStyledText(Vector2(x + widths[i] * 0.5, y + h * 0.5), ui.anchor.center, ui.anchor.center, p.text, p.col, font)
+		x = x + widths[i] + gap
+	end
+end
+
+local function drawHoldChordOverlay()
+	if ui.isGamepadNavEnabled and ui.isGamepadNavEnabled() then return end
+	local info = Input.GetHeldChordInfo and Input.GetHeldChordInfo()
+	if not info or not info.slots or #info.slots == 0 then return end
+
+	local delay = info.delay or 0.25
+	if info.holdDuration < delay then return end
+
+	local alpha = math.clamp((info.holdDuration - delay) / 0.12, 0.0, 1.0)
+	local lastFired = Input.GetLastChordFired and Input.GetLastChordFired()
+	local flashId = (lastFired and lastFired.age <= 0.18) and lastFired.actionId or nil
+
+	-- Bucket slots dynamically: shoulders/triggers, d-pad cross, and arbitrary overflow
+	local shoulders = {}
+	local dpad = {}
+	local overflow = {}
+	local shoulderOrder = { PadL2 = 1, PadL1 = 2, PadR1 = 3, PadR2 = 4 }
+
+	for _, slot in ipairs(info.slots) do
+		if slot.activator == "PadDpadUp" or slot.activator == "PadDpadDown"
+			or slot.activator == "PadDpadLeft" or slot.activator == "PadDpadRight" then
+			table.insert(dpad, slot)
+		elseif shoulderOrder[slot.activator] then
+			table.insert(shoulders, slot)
+		else
+			table.insert(overflow, slot)
+		end
+	end
+	table.sort(shoulders, function(a, b) return (shoulderOrder[a.activator] or 99) < (shoulderOrder[b.activator] or 99) end)
+
+	local slotW = ui.rescaleUI(210)
+	local slotH = ui.rescaleUI(34)
+	local gap = ui.rescaleUI(10)
+	local pad = ui.rescaleUI(16)
+	local headerH = ui.rescaleUI(42)
+
+	local hasShoulders = #shoulders > 0
+	local hasDpad = #dpad > 0
+	local hasOverflow = #overflow > 0
+
+	local panelW = math.max(slotW * 2 + ui.rescaleUI(86), (#shoulders > 0 and (#shoulders * (slotW * 0.92 + gap)) or 0)) + pad * 2
+	local panelH = headerH + pad * 2
+	if hasShoulders then panelH = panelH + slotH + gap * 1.5 end
+	if hasDpad then panelH = panelH + slotH * 3 + gap * 2 end
+	if hasOverflow then
+		local rows = math.ceil(#overflow / 2)
+		panelH = panelH + gap * 1.5 + rows * (slotH + gap)
+	end
+
+	local cx = ui.screenWidth * 0.5
+	local cy = ui.screenHeight * 0.5
+	local tl = Vector2(cx - panelW * 0.5, cy - panelH * 0.5)
+	local br = tl + Vector2(panelW, panelH)
+
+	ui.addRectFilled(tl, br, Color(10, 14, 20, math.floor(220 * alpha)), 8, ui.RoundCornersAll)
+	ui.addRect(tl, br, Color(72, 195, 255, math.floor(220 * alpha)), 8, ui.RoundCornersAll, 1.8)
+
+	local fg = Color(238, 245, 252, math.floor(250 * alpha))
+	local accent = Color(72, 210, 255, math.floor(255 * alpha))
+
+	-- Header: held modifier positional glyph + HOLD
+	local hSz = ui.rescaleUI(30)
+	local headerFont = { name = "orbiteer", size = ui.rescaleUI(16) }
+	local headerTxt = "HOLD"
+	local headerTW = ui.calcTextSize(headerTxt, headerFont).x
+	local hStartX = cx - (hSz + 10 + headerTW) * 0.5
+	glyph.draw(Vector2(hStartX, tl.y + pad + (headerH - hSz) * 0.5 - 4), hSz, info.modifier, fg, accent)
+	ui.addStyledText(Vector2(hStartX + hSz + 10, tl.y + pad + headerH * 0.5 - 4), ui.anchor.left, ui.anchor.center, headerTxt, accent, headerFont)
+
+	local y = tl.y + pad + headerH
+
+	-- Shoulders / Triggers row
+	if hasShoulders then
+		local sW = math.min(slotW, (panelW - pad * 2 - gap * (#shoulders - 1)) / #shoulders)
+		local rowW = sW * #shoulders + gap * (#shoulders - 1)
+		local sx = cx - rowW * 0.5
+		for _, slot in ipairs(shoulders) do
+			drawSlotPill(Vector2(sx, y), sW, slotH, slot.activator, slot.extraModifier, labelForAction(slot.actionId), flashId == slot.actionId, alpha)
+			sx = sx + sW + gap
+		end
+		y = y + slotH + gap * 1.5
+	end
+
+	-- D-Pad Cross region
+	if hasDpad then
+		local midY = y + slotH + gap
+		-- Center mini cross glyph
+		glyph.draw(Vector2(cx - 24, midY + (slotH - 48) * 0.5), 48, "PadDpadNone", Color(160, 195, 225, math.floor(210 * alpha)), accent)
+		for _, slot in ipairs(dpad) do
+			local p
+			if slot.activator == "PadDpadUp" then
+				p = Vector2(cx - slotW * 0.5, y)
+			elseif slot.activator == "PadDpadDown" then
+				p = Vector2(cx - slotW * 0.5, y + (slotH + gap) * 2)
+			elseif slot.activator == "PadDpadLeft" then
+				p = Vector2(cx - ui.rescaleUI(36) - slotW, midY)
+			else
+				p = Vector2(cx + ui.rescaleUI(36), midY)
+			end
+			drawSlotPill(p, slotW, slotH, slot.activator, slot.extraModifier, labelForAction(slot.actionId), flashId == slot.actionId, alpha)
+		end
+		y = y + slotH * 3 + gap * 2
+	end
+
+	-- Overflow row (every remapped non-DPad/non-shoulder/3-button chord)
+	if hasOverflow then
+		y = y + gap * 1.0
+		local cols = 2
+		local oW = slotW
+		local rowW = cols * oW + gap
+		local startX = cx - rowW * 0.5
+		for i, slot in ipairs(overflow) do
+			local col = (i - 1) % cols
+			local row = math.floor((i - 1) / cols)
+			local p = Vector2(startX + col * (oW + gap), y + row * (slotH + gap))
+			drawSlotPill(p, oW, slotH, slot.activator, slot.extraModifier, labelForAction(slot.actionId), flashId == slot.actionId, alpha)
+		end
+	end
+end
+
+local function drawChordOverlayModule()
+	if ui.optionsWindow and ui.optionsWindow.isOpen then return end
+	ui.setNextWindowPos(Vector2(0, 0), "Always")
+	ui.setNextWindowSize(Vector2(ui.screenWidth, ui.screenHeight), "Always")
+	ui.window("##ChordOverlayLayer", overlayFlags, function()
+		drawFlightModePills()
+		drawHoldChordOverlay()
+	end)
+end
+
+gameView.registerModule("chord-overlay", {
+	showInHyperspace = true,
+	draw = function()
+		drawChordOverlayModule()
+	end
+})
+
+return {
+	bindNavShortcuts = bindNavShortcuts,
+}

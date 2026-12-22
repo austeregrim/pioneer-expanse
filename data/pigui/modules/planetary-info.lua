@@ -16,7 +16,7 @@ local pionillium = ui.fonts.pionillium
 local colors = ui.theme.colors
 local icons = ui.theme.icons
 
-local flags = ui.WindowFlags { "NoDecoration", "NoFocusOnAppearing", "NoBringToFrontOnFocus" }
+local flags = ui.WindowFlags { "NoDecoration", "NoFocusOnAppearing", "NoBringToFrontOnFocus", "NoNav" }
 
 local cachedWeather = nil
 local cachedWeatherFrame = nil

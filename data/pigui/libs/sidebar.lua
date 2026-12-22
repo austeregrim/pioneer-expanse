@@ -16,7 +16,7 @@ local styles = ui.theme.styles
 local colors = ui.theme.colors
 local pionillum = ui.fonts.pionillium
 
-local windowFlags = ui.WindowFlags {"NoTitleBar", "NoResize", "NoSavedSettings", "NoFocusOnAppearing", "NoBringToFrontOnFocus", "NoScrollbar", "NoBackground" }
+local windowFlags = ui.WindowFlags {"NoTitleBar", "NoResize", "NoSavedSettings", "NoFocusOnAppearing", "NoBringToFrontOnFocus", "NoScrollbar", "NoBackground", "NoNav" }
 local displayFlags = ui.WindowFlags {"NoTitleBar", "NoResize", "AlwaysAutoResize", "NoSavedSettings", "NoFocusOnAppearing", "NoBringToFrontOnFocus", "NoScrollbar"}
 
 local animUp = 6
@@ -78,19 +78,79 @@ function Sidebar:SafeCall(module, fn, ...)
 	module.disabled = not ui.pcall(fn, module, ...)
 end
 
+function Sidebar:GetVisibleModules()
+	return utils.filter_array(self.modules, function(v) return not v.hidden and not v.disabled end)
+end
+
+function Sidebar:HasOpenModule()
+	if self.nextActive then return true end
+	for _, v in ipairs(self.modules) do
+		if v.active and not v.hidden and not v.disabled and not v.closing then
+			return true
+		end
+	end
+	return false
+end
+
+function Sidebar:CloseAll()
+	self.nextActive = nil
+	for _, v in ipairs(self.modules) do
+		if v.active then
+			v.closing = true
+		end
+	end
+end
+
 -- Manually force a module to become active without a transition.
 function Sidebar:MakeActive(module)
+	for _, v in ipairs(self.modules) do
+		if v ~= module and v.active then
+			v.active = false
+			v.closing = false
+			v.alpha = nil
+		end
+	end
+
 	module.active = true
 	module.closing = false
 	module.alpha = nil
 
-	if self.active and self.active ~= module then
-		self.active.active = false
-		self.active.closing = false
-		self.active.alpha = nil
-	end
-
 	self.active = module.exclusive and module or nil
+	self._lastActive = module
+	self:SafeCall(module, module.refresh)
+end
+
+function Sidebar:OpenAndFocus(targetModule)
+	local vis = self:GetVisibleModules()
+	if #vis == 0 then return end
+	local chosen = targetModule
+	if not chosen and self._lastActive then
+		for _, v in ipairs(vis) do
+			if v == self._lastActive then
+				chosen = v
+				break
+			end
+		end
+	end
+	chosen = chosen or vis[1]
+	self:MakeActive(chosen)
+	self._pendingFocus = true
+end
+
+function Sidebar:CycleModule(step)
+	local vis = self:GetVisibleModules()
+	if #vis == 0 then return end
+	local idx = 1
+	for i, v in ipairs(vis) do
+		if v.active and not v.closing then
+			idx = i
+			break
+		end
+	end
+	local nextIdx = ((idx - 1 + step) % #vis) + 1
+	self:MakeActive(vis[nextIdx])
+	self._pendingFocus = true
+	ui.playSfx("OK")
 end
 
 -- Update positions and sizes for the sidebar windows
@@ -291,6 +351,21 @@ function Sidebar:Draw()
 		ui.setNextWindowPadding(Vector2(0, 0))
 		ui.window(self.id, displayFlags, function()
 
+			local okGn, gn = pcall(require, 'pigui.libs.gamepad-nav')
+			if okGn and gn and gn.isGamepadActive() and not gn.modalOpen and not self.externalTabControl then
+				if self._pendingFocus or (ui.hasNavFocus and not ui.hasNavFocus()) then
+					if ui.setWindowFocus then ui.setWindowFocus(self.id) end
+					self._pendingFocus = false
+				end
+				local tabStep = gn.consumeTabStep()
+				if tabStep ~= 0 then
+					self:CycleModule(tabStep)
+				elseif gn.consumeCancel() and not (ui.wasNavCancelConsumed and ui.wasNavCancelConsumed()) then
+					self:CloseAll()
+					ui.playSfx("Cancel")
+				end
+			end
+
 			for i, v in ipairs(activeModules) do
 				v.alpha = animateAlpha(v.alpha or 0.0, not v.closing)
 
@@ -309,6 +384,23 @@ function Sidebar:Draw()
 						self.active = nil
 					end
 				end
+			end
+
+			if okGn and gn and gn.isGamepadActive() and not gn.modalOpen and not self.externalTabControl and gn.drawPromptBar then
+				local prompts = {
+					{ action = "BindUiConfirm", label = "Select" },
+					{ action = "BindUiCancel", label = "Close" },
+					{ action = "BindUiTabPrev", label = "Prev Panel" },
+					{ action = "BindUiTabNext", label = "Next Panel" },
+				}
+				local curMod = activeModules[1]
+				if curMod and curMod.id == "system-overview" then
+					table.insert(prompts, { action = "BindUiSecondary", label = "Autopilot Menu" })
+				elseif curMod and curMod.id == "scout.scanDisplay" then
+					table.insert(prompts, { action = "BindUiPanePrev", label = "Sub-Tab -" })
+					table.insert(prompts, { action = "BindUiPaneNext", label = "Sub-Tab +" })
+				end
+				gn.drawPromptBar(prompts)
 			end
 
 		end)

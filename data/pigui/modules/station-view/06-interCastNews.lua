@@ -514,7 +514,7 @@ local function drawPoliticalStatusView()
 			ui.separator()
 			ui.spacing()
 
-			ui.child("PolFactionScroll", Vector2(0, 0), function()
+			ui.child("PolFactionScroll", Vector2(0, 0), nil, ui.ChildFlags { 'NavFlattened' }, function()
 				local q = string.lower(polSearchText or "")
 				for _, f in ipairs(summaries) do
 					local passFilt = (polFilterMode == "ALL")
@@ -539,7 +539,7 @@ local function drawPoliticalStatusView()
 			end
 
 			local sum = st.summary
-			ui.child("PolDossierScroll", Vector2(0, 0), function()
+			ui.child("PolDossierScroll", Vector2(0, 0), nil, ui.ChildFlags { 'NavFlattened' }, function()
 				ui.withFont(orbiteer.heading, function()
 					ui.textColored(colors.uiPrimaryLight, string.upper(st.name) .. "  —  " .. (sum.govLabel or "Governance"))
 				end)
@@ -655,7 +655,7 @@ local function drawPoliticalStatusView()
 				end
 				if st.oppositionWatch and st.oppositionWatch.blurb then
 					ui.spacing()
-					ui.child("OppWatchBox", Vector2(0, 0), nil, ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders', 'AutoResizeY' }, function()
+					ui.child("OppWatchBox", Vector2(0, 0), nil, ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders', 'AutoResizeY', 'NavFlattened' }, function()
 						local oppHdr = st.oppositionWatch.rivalName
 							and string.format("OPPOSITION WATCH — %s%s", st.oppositionWatch.rivalName, st.oppositionWatch.rivalParty and (" (" .. st.oppositionWatch.rivalParty .. ")") or "")
 							or "OPPOSITION WATCH"
@@ -1021,7 +1021,7 @@ local function drawWireDispatchesView()
 					if sysCrisis then
 						ui.spacing()
 						ui.spacing()
-						ui.child("CrisisEconCard", Vector2(textWidth, 0), nil, ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders', 'AutoResizeY' }, function()
+						ui.child("CrisisEconCard", Vector2(textWidth, 0), nil, ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders', 'AutoResizeY', 'NavFlattened' }, function()
 							ui.textColored(colors.alertYellow, string.format("CURRENT SYSTEM MARKET & TRANSIT BULLETIN — %s SYSTEM:", string.upper(activeArticle.system)))
 							ui.separator()
 							local commFx = MacroEngine.GetCommodityEffectsForCrisis and MacroEngine.GetCommodityEffectsForCrisis(sysCrisis) or {}
@@ -1052,7 +1052,7 @@ local function drawWireDispatchesView()
 						local fx = InterCast.GetArticleDebugEffects and InterCast.GetArticleDebugEffects(activeArticle)
 						if fx then
 							ui.spacing()
-							ui.child("NewsDebugEffectsCard", Vector2(textWidth, 0), nil, ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders', 'AutoResizeY' }, function()
+							ui.child("NewsDebugEffectsCard", Vector2(textWidth, 0), nil, ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders', 'AutoResizeY', 'NavFlattened' }, function()
 								ui.textColored(colors.alertYellow, "[DEBUG] HIDDEN GALAXY & STOCK EFFECTS")
 								ui.separator()
 								ui.textColored(colors.fontDim, "Dispatch Source: " .. tostring(fx.source or "InterCast Wire"))
@@ -1099,7 +1099,7 @@ local function drawWireDispatchesView()
 						local threadArts = InterCast.GetThreadArticles(activeArticle.threadId)
 						if threadArts and #threadArts >= 2 then
 							ui.spacing()
-							ui.child("StoryThreadBox", Vector2(textWidth, 0), nil, ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders', 'AutoResizeY' }, function()
+							ui.child("StoryThreadBox", Vector2(textWidth, 0), nil, ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders', 'AutoResizeY', 'NavFlattened' }, function()
 								ui.textColored(colors.uiPrimaryLight, "EARLIER & RELATED COVERAGE IN THIS STORY:")
 								ui.separator()
 								ui.withFont(pionillium.details, function()
@@ -1132,7 +1132,7 @@ local function drawWireDispatchesView()
 				ui.sameLine(0, widgetSizes.itemSpacing.x)
 
 				-- Correspondent Face / Organisation Badge
-				ui.child("NewsFaceCol", Vector2(faceWidth, 0), function()
+				ui.child("NewsFaceCol", Vector2(faceWidth, 0), ui.WindowFlags { 'NoNav' }, function()
 					if face then
 						face:render()
 					end

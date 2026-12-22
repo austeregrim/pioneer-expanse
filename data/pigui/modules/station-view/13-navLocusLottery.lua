@@ -23,9 +23,10 @@ local statusMessage = nil
 local statusTime = 0
 local statusSubTab = nil
 local selectedTicketIdx = 1
-local childFlags = ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders' }
+local childFlags = ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders', 'NavFlattened' }
+local rulesChildFlags = ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders' }
 local bannerChildFlags = ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders', 'AutoResizeY' }
-local bannerWinFlags = ui.WindowFlags { 'NoScrollbar', 'NoScrollWithMouse' }
+local bannerWinFlags = ui.WindowFlags { 'NoScrollbar', 'NoScrollWithMouse', 'NoNav' }
 
 -- Custom coordinate input fields for single ticket
 local customRing = 42
@@ -619,7 +620,7 @@ local function drawNavLocusLottery()
 		local rightW = availW - leftW - 16
 
 		-- Left Pane: Dedicated 3D Astrolabe Viewport showing ALL owned tickets
-		ui.child("##myTickets3D", Vector2(leftW, -1), nil, childFlags, function()
+		ui.child("##myTickets3D", Vector2(leftW, -1), ui.WindowFlags { 'NoNav' }, childFlags, function()
 			ui.withFont(orbiteer.heading, function()
 				ui.textColored(colors.uiPrimaryLight, "Astrolabe Coordinate Swarm")
 			end)
@@ -733,7 +734,7 @@ local function drawNavLocusLottery()
 
 	-- Sub Tab 4: Rules & Odds Schedule
 	elseif currentSubTab == "RULES" then
-		ui.child("##rulesView", Vector2(-1, -1), nil, childFlags, function()
+		ui.child("##rulesView", Vector2(-1, -1), nil, rulesChildFlags, function()
 			ui.withFont(orbiteer.heading, function()
 				ui.textColored(colors.uiPrimaryLight, "Official Astrogation Locus Payout Schedule")
 			end)

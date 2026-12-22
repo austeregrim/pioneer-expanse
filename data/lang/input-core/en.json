@@ -215,6 +215,10 @@
     "description": "Descriptive name for opening the TargetRadial popup.",
     "message": "Open Target Radial Menu"
   },
+  "BIND_SMART_AUTOPILOT": {
+    "description": "Context-smart autopilot engage/cancel action.",
+    "message": "Smart Autopilot"
+  },
   "BIND_THRUST_LOW_POWER": {
     "description": "Descriptive name for the ThrustLowPower action.",
     "message": "Low Power Thrust Mode (hold)"
@@ -469,6 +473,146 @@
   "BIND_TRIGGER_ECM": {
     "description": "Discharge ECM countermeasure pulse",
     "message": "Trigger ECM"
+  },
+  "BIND_SELECT_HIGHEST_THREAT": {
+    "description": "Select nearest hostile threat",
+    "message": "Highest Threat"
+  },
+  "BIND_CYCLE_FIRE_GROUP_NEXT": {
+    "description": "Cycle to next weapon fire group",
+    "message": "Next Fire Group"
+  },
+  "BIND_CYCLE_FIRE_GROUP_PREV": {
+    "description": "Cycle to previous weapon fire group",
+    "message": "Prev Fire Group"
+  },
+  "BIND_TOGGLE_SHIP_LIGHTS": {
+    "description": "Toggle ship forward and landing lights",
+    "message": "Ship Lights"
+  },
+  "BIND_THROTTLE_ZERO_OR75": {
+    "description": "Set throttle to 0% in normal flight or 75% in Supercruise",
+    "message": "Throttle 0% / 75%"
+  },
+  "BIND_FRAME_SHIFT_DRIVE": {
+    "description": "Smart Frame Shift Drive (Hyperjump or Supercruise)",
+    "message": "Frame Shift Drive"
+  },
+  "BIND_SUBLIGHT_BOOST_TOGGLE": {
+    "description": "Toggle latched sublight boost",
+    "message": "Boost Latch"
+  },
+  "BIND_TOGGLE_HEADLOOK": {
+    "description": "Toggle controller headlook mode",
+    "message": "Headlook Toggle"
+  },
+  "BIND_LANDING_THRUST_LEFT": {
+    "description": "Landing override lateral thrust axis",
+    "message": "Landing Lateral Thrust"
+  },
+  "BIND_LANDING_THRUST_UP": {
+    "description": "Landing override vertical thrust axis",
+    "message": "Landing Vertical Thrust"
+  },
+  "BIND_LANDING_THRUST_FORWARD": {
+    "description": "Landing override forward thrust axis",
+    "message": "Landing Forward Thrust"
+  },
+  "BIND_LANDING_PITCH": {
+    "description": "Landing override pitch axis",
+    "message": "Landing Pitch"
+  },
+  "BIND_LANDING_YAW": {
+    "description": "Landing override yaw axis",
+    "message": "Landing Yaw"
+  },
+  "BIND_LANDING_ROLL": {
+    "description": "Landing override roll axis",
+    "message": "Landing Roll"
+  },
+  "BIND_OPEN_SECTOR_MAP": {
+    "description": "Open galaxy sector map",
+    "message": "Galaxy Map"
+  },
+  "BIND_OPEN_SYSTEM_MAP": {
+    "description": "Open system orrery map",
+    "message": "System Map"
+  },
+  "BIND_OPEN_SURFACE_OR_SCANNER": {
+    "description": "Open system tree or scanner view",
+    "message": "Tree / Scanner"
+  },
+  "BIND_OPEN_INFO_VIEW": {
+    "description": "Open commander and ship info view",
+    "message": "Info / Role Panel"
+  },
+  "BIND_OPEN_COMMS_OR_STATION": {
+    "description": "Open station services or comms",
+    "message": "Comms / Station"
+  },
+  "BIND_FOCUS_LEFT_SIDEBAR": {
+    "description": "Focus left HUD sidebar",
+    "message": "Left Sidebar"
+  },
+  "BIND_FOCUS_RIGHT_SIDEBAR": {
+    "description": "Focus right HUD sidebar",
+    "message": "Right Sidebar"
+  },
+  "BIND_TOGGLE_SHIP_INTERNALS": {
+    "description": "Toggle ship internals overlay",
+    "message": "Ship Internals"
+  },
+  "BIND_OPEN_GAME_MENU": {
+    "description": "Open game menu / pause",
+    "message": "Game Menu"
+  },
+  "BIND_UI_CONFIRM": {
+    "description": "UI confirm / activate",
+    "message": "UI Confirm"
+  },
+  "BIND_UI_CANCEL": {
+    "description": "UI back / cancel",
+    "message": "UI Back"
+  },
+  "BIND_UI_TAB_PREV": {
+    "description": "UI previous tab",
+    "message": "UI Prev Tab"
+  },
+  "BIND_UI_TAB_NEXT": {
+    "description": "UI next tab",
+    "message": "UI Next Tab"
+  },
+  "BIND_UI_PANE_PREV": {
+    "description": "UI previous pane / step down",
+    "message": "UI Prev Pane"
+  },
+  "BIND_UI_PANE_NEXT": {
+    "description": "UI next pane / step up",
+    "message": "UI Next Pane"
+  },
+  "BIND_UI_SECONDARY": {
+    "description": "UI secondary action",
+    "message": "UI Secondary"
+  },
+  "BIND_UI_QUICK_ACTION": {
+    "description": "UI quick / context action",
+    "message": "UI Quick Action"
+  },
+  "BIND_UI_MENU": {
+    "description": "UI menu toggle",
+    "message": "UI Menu"
+  },
+  "PAGE_NAVIGATION_U_I": {
+    "description": "Navigation and UI input page",
+    "message": "Navigation & UI"
+  },
+  "GROUP_VIEWS_AND_PANELS": {
+    "description": "Views and panels binding group",
+    "message": "Views & Panels"
+  },
+  "GROUP_U_I_CONTROLS": {
+    "description": "UI navigation controls binding group",
+    "message": "UI Navigation"
   },
   "Z": {
     "description": "keybinding: z axis",

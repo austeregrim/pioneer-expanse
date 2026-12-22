@@ -12,6 +12,7 @@ local NewGameWindow = require("pigui.modules.new-game-window.class")
 local lui = Lang.GetResource("ui-core")
 
 local ui = require 'pigui'
+local gamepadNav = require 'pigui.libs.gamepad-nav'
 
 local colors = ui.theme.colors
 local pionillium = ui.fonts.pionillium
@@ -65,8 +66,8 @@ local function callModules(mode)
 	end
 end
 
-local overlayWindowFlags = ui.WindowFlags {"NoTitleBar", "NoResize", "NoFocusOnAppearing", "NoBringToFrontOnFocus", "AlwaysAutoResize"}
-local mainMenuFlags = ui.WindowFlags{"NoTitleBar", "NoResize", "NoFocusOnAppearing", "NoBringToFrontOnFocus"}
+local overlayWindowFlags = ui.WindowFlags {"NoTitleBar", "NoResize", "NoFocusOnAppearing", "NoBringToFrontOnFocus", "AlwaysAutoResize", "NoInputs", "NoNav"}
+local mainMenuFlags = ui.WindowFlags{"NoTitleBar", "NoResize", "NoBringToFrontOnFocus"}
 
 local mainLogo = nil
 local function getMainLogo()
@@ -77,6 +78,14 @@ local function getMainLogo()
 end
 
 local function showMainMenu()
+	local hasModal = ui.isAnyModalOpen and ui.isAnyModalOpen() or (ui.optionsWindow and ui.optionsWindow.isOpen) or false
+	gamepadNav.update("MainMenu", hasModal, false)
+	if not hasModal then
+		gamepadNav.drawPromptBar({
+			{ action = "BindUiConfirm", label = "Select" },
+		})
+	end
+
 	if not hasMusicList then
 		hasMusicList = true
 		MusicPlayer.rebuildSongList()
@@ -146,11 +155,16 @@ local function showMainMenu()
 			end)
 		end)
 
+	if not hasModal and ui.hasNavFocus and not ui.hasNavFocus() then
+		ui.setWindowFocus("MainMenuButtons")
+	end
+
 	ui.setNextWindowPos(winPos,'Always')
 	ui.setNextWindowSize(Vector2(0,0), 'Always')
 	ui.withStyleColors({WindowBg = colors.lightBlackBackground}, function()
 		ui.window("MainMenuButtons", mainMenuFlags, function()
 			mainTextButton(lui.CONTINUE_GAME, nil, showContinue, continueGame)
+			if showContinue and ui.setItemDefaultFocus then ui.setItemDefaultFocus() end
 
 			mainTextButton(lui.NEW_GAME, nil, true, function()
 				local okDbg, DebugTools = pcall(require, 'modules.Debug.DebugTools')
@@ -159,6 +173,7 @@ local function showMainMenu()
 				NewGameWindow.mode = 'NEW_GAME'
 				NewGameWindow:open();
 			end)
+			if not showContinue and ui.setItemDefaultFocus then ui.setItemDefaultFocus() end
 
 			mainTextButton(lui.LOAD_GAME, nil, true, function()
 				ui.saveLoadWindow.mode = "LOAD"

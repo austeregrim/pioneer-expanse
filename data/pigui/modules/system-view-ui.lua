@@ -286,6 +286,40 @@ systemViewLayout.mainFont = winfont
 
 local leftSidebar = Sidebar.New("##SystemMapLeft", "left")
 local rightSidebar = Sidebar.New("##SystemMapRight", "right")
+leftSidebar.externalTabControl = true
+rightSidebar.externalTabControl = true
+local activeMapSide = "left"
+local prevPadDpad = { up = false, down = false, left = false, right = false }
+local lastProjectedBodies = {}
+
+local function getFocusedMapSidebar()
+	return activeMapSide == "right" and rightSidebar or leftSidebar
+end
+
+local function cycleMapSidebar(step)
+	local items = {}
+	for _, m in ipairs(leftSidebar:GetVisibleModules()) do
+		table.insert(items, { side = "left", sidebar = leftSidebar, module = m })
+	end
+	for _, m in ipairs(rightSidebar:GetVisibleModules()) do
+		table.insert(items, { side = "right", sidebar = rightSidebar, module = m })
+	end
+	if #items == 0 then return end
+	local curIdx = 1
+	local curSb = getFocusedMapSidebar()
+	for i, it in ipairs(items) do
+		if it.sidebar == curSb and it.module.active and not it.module.closing then
+			curIdx = i
+			break
+		end
+	end
+	local nextIdx = ((curIdx - 1 + step) % #items) + 1
+	local tgt = items[nextIdx]
+	activeMapSide = tgt.side
+	tgt.sidebar:MakeActive(tgt.module)
+	if ui.setWindowFocus then ui.setWindowFocus(tgt.sidebar.id) end
+	ui.playSfx("OK")
+end
 
 local systemOverviewWidget = require 'pigui.modules.system-overview-window'.New()
 systemOverviewWidget.visible = true
@@ -299,12 +333,24 @@ local function isDebugOnlyShip(obj)
 end
 
 function systemOverviewWidget:onBodySelected(sBody, body)
+	local curSel = systemView:GetSelectedObject()
+	local targetRef = sBody or body
+	local alreadySelected = (curSel and targetRef and curSel.ref == targetRef)
 	if sBody then
 		systemView:SetSelectedObject(Projectable.OBJECT, Projectable.SYSTEMBODY, sBody)
+		selectedObject = sBody
 	elseif body and body:IsShip() then
 		systemView:SetSelectedObject(Projectable.OBJECT, Projectable.SHIP, body)
+		selectedObject = body
 	elseif body and body.IsBeltCluster and body:IsBeltCluster() then
 		systemView:SetSelectedObject(Projectable.OBJECT, Projectable.BODY, body)
+		selectedObject = body
+	end
+	if systemView:GetDisplayMode() == "Orrery" then
+		systemView:ViewSelectedObject()
+	elseif alreadySelected and sBody and (sBody.superType == "ROCKY_PLANET" or sBody.superType == "GAS_GIANT") and Game.OpenPlanetSurfaceView then
+		Game.OpenPlanetSurfaceView(sBody)
+		ui.playSfx("OK")
 	end
 end
 
@@ -1372,7 +1418,9 @@ local function displayOnScreenObjects()
 	local hoveredGroup = nil
 	local was_hovered = false
 	local atlas_label_objects = {}
-	local currentSelectedRef = systemView:GetSelectedObject().ref
+	local curSelObj = systemView:GetSelectedObject()
+	local currentSelectedRef = curSelObj and curSelObj.ref or nil
+	lastProjectedBodies = {}
 
 	for _,group in ipairs(objects_grouped) do
 		local mainObject = group.mainObject
@@ -1420,6 +1468,17 @@ local function displayOnScreenObjects()
 		} or group
 
 		drawGroupIcons(mainCoords, getBodyIcon(mainObject, true, isOrrery), getColor(mainObject), bodyIconSize, displayGroup, isSelected)
+
+		if mainObject.type == Projectable.OBJECT and mainObject.ref then
+			table.insert(lastProjectedBodies, { obj = mainObject, pos = mainCoords })
+			if isSelected then
+				local okGnRing, gnRing = pcall(require, 'pigui.libs.gamepad-nav')
+				if okGnRing and gnRing and gnRing.isGamepadActive() then
+					local r = math.max(bodyIconSize.x, (not isOrrery and group.screenSize or bodyIconSize.x) * 0.65) + 4
+					ui.addCircle(mainCoords, r, Color(85, 220, 255, 235), 24, 2.0)
+				end
+			end
+		end
 
 		local mp = ui.getMousePos()
 		local label = getLabel(mainObject)
@@ -1613,6 +1672,153 @@ local function displaySystemViewUI(delta_t, refresh)
 	end
 
 	systemViewContents()
+
+	local okGn, gn = pcall(require, 'pigui.libs.gamepad-nav')
+	if okGn and gn and not gn.modalOpen then
+		if gn.consumeQuickAction() then
+			gn.mapUiFocused = not gn.mapUiFocused
+			if gn.mapUiFocused then
+				local sb = getFocusedMapSidebar()
+				if not sb:HasOpenModule() then sb:OpenAndFocus() end
+				if ui.setWindowFocus then ui.setWindowFocus(sb.id) end
+			end
+		end
+
+		if gn.isGamepadActive() and gn.mapUiFocused then
+			local tabStep = gn.consumeTabStep()
+			if tabStep ~= 0 then
+				cycleMapSidebar(tabStep)
+			else
+				local paneStep = gn.consumePaneStep()
+				if paneStep ~= 0 then
+					activeMapSide = (activeMapSide == "left") and "right" or "left"
+					local sb = getFocusedMapSidebar()
+					if not sb:HasOpenModule() then sb:OpenAndFocus() end
+					if ui.setWindowFocus then ui.setWindowFocus(sb.id) end
+					ui.playSfx("OK")
+				elseif ui.hasNavFocus and not ui.hasNavFocus() then
+					local sb = getFocusedMapSidebar()
+					if sb:HasOpenModule() and ui.setWindowFocus then
+						ui.setWindowFocus(sb.id)
+					end
+				end
+			end
+		elseif gn.isGamepadActive() and not gn.mapUiFocused then
+			-- Direct D-pad body selection in Tree/Atlas and Orrery viewport modes
+			local okIn, Input = pcall(require, 'Input')
+			if okIn and Input and Input.GetGamepadButtonState then
+				local dUp    = Input.GetGamepadButtonState("PadDpadUp") == true
+				local dDown  = Input.GetGamepadButtonState("PadDpadDown") == true
+				local dLeft  = Input.GetGamepadButtonState("PadDpadLeft") == true
+				local dRight = Input.GetGamepadButtonState("PadDpadRight") == true
+				local dirX, dirY = 0, 0
+				if dLeft and not prevPadDpad.left then dirX = -1
+				elseif dRight and not prevPadDpad.right then dirX = 1
+				elseif dUp and not prevPadDpad.up then dirY = -1
+				elseif dDown and not prevPadDpad.down then dirY = 1
+				end
+				prevPadDpad.up, prevPadDpad.down, prevPadDpad.left, prevPadDpad.right = dUp, dDown, dLeft, dRight
+
+				if (dirX ~= 0 or dirY ~= 0) and #lastProjectedBodies > 0 then
+					local curSel = systemView:GetSelectedObject()
+					local curRef = curSel and curSel.ref or nil
+					local curPos = nil
+					for _, e in ipairs(lastProjectedBodies) do
+						if curRef and e.obj.ref == curRef then
+							curPos = e.pos
+							break
+						end
+					end
+					local best = nil
+					if not curPos then
+						-- Pick leftmost/centered body as initial focus
+						local cx, cy = ui.screenWidth * 0.5, ui.screenHeight * 0.5
+						local bestD = 1e30
+						for _, e in ipairs(lastProjectedBodies) do
+							local dx, dy = e.pos.x - cx, e.pos.y - cy
+							local d = dx * dx + dy * dy
+							if d < bestD then bestD = d; best = e end
+						end
+					else
+						local bestScore = 1e30
+						for _, e in ipairs(lastProjectedBodies) do
+							if e.obj.ref ~= curRef then
+								local dx, dy = e.pos.x - curPos.x, e.pos.y - curPos.y
+								local dist = math.sqrt(dx * dx + dy * dy)
+								if dist > 4 then
+									local dot = (dx * dirX + dy * dirY) / dist
+									if dot > 0.35 then
+										local score = dist * (1.8 - dot)
+										if score < bestScore then
+											bestScore = score
+											best = e
+										end
+									end
+								end
+							end
+						end
+					end
+					if best then
+						selectedObject = best.obj.ref
+						systemView:SetSelectedObject(best.obj.type, best.obj.base, best.obj.ref)
+						if systemView:GetDisplayMode() == "Orrery" then
+							systemView:ViewSelectedObject()
+						end
+						ui.playSfx("OK")
+					end
+				end
+
+				if gn.consumeConfirm() then
+					local curSel = systemView:GetSelectedObject()
+					local ref = curSel and curSel.ref or selectedObject
+					if ref then
+						if systemView:GetDisplayMode() ~= "Orrery" and curSel.base == Projectable.SYSTEMBODY
+							and (ref.superType == "ROCKY_PLANET" or ref.superType == "GAS_GIANT")
+							and Game.OpenPlanetSurfaceView then
+							Game.OpenPlanetSurfaceView(ref)
+							ui.playSfx("OK")
+						else
+							systemView:ViewSelectedObject()
+							ui.playSfx("OK")
+						end
+					end
+				elseif gn.consumeSecondary() then
+					local curSel = systemView:GetSelectedObject()
+					if curSel and curSel.ref and (curSel.base == Projectable.SYSTEMBODY or curSel.base == Projectable.SHIP or curSel.base == Projectable.PLAYER or curSel.base == Projectable.BODY) then
+						popup_object = curSel
+						popup_objects = nil
+						ui.openPopup("system-view-ui-popup")
+						gn.mapUiFocused = true
+					end
+				end
+			end
+		end
+
+		if gn.consumeCancel() and not (ui.wasNavCancelConsumed and ui.wasNavCancelConsumed()) then
+			if gn.mapUiFocused then
+				gn.mapUiFocused = false
+			else
+				Game.SetView("SectorView")
+			end
+		end
+		if gn.mapUiFocused then
+			gn.drawPromptBar({
+				{ action = "BindUiQuickAction", label = "3D Map" },
+				{ action = "BindUiTabPrev", label = "Prev Panel" },
+				{ action = "BindUiTabNext", label = "Next Panel" },
+				{ action = "BindUiPaneNext", label = "Swap Side" },
+				{ action = "BindUiConfirm", label = "Select" },
+				{ action = "BindUiCancel", label = "Exit Panel" },
+			})
+		else
+			gn.drawPromptBar({
+				{ action = "BindUiConfirm", label = "Inspect / View" },
+				{ action = "BindUiSecondary", label = "Target Menu" },
+				{ action = "BindUiQuickAction", label = "UI Panel" },
+				{ action = "BindUiCancel", label = "Back" },
+			})
+		end
+	end
 
 	if ui.escapeKeyReleased() then
 		Game.SetView("SectorView")

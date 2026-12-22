@@ -10,7 +10,7 @@ local ui = require 'pigui'
 local Vector2 = _G.Vector2
 
 local font = ui.fonts.pionillium.medium
-local windowFlags = ui.WindowFlags {"NoTitleBar", "NoResize", "NoFocusOnAppearing", "NoBringToFrontOnFocus", "NoScrollbar"}
+local windowFlags = ui.WindowFlags {"NoTitleBar", "NoResize", "NoFocusOnAppearing", "NoBringToFrontOnFocus", "NoScrollbar", "NoNav"}
 
 -- Extra horizontal gap between label and value columns (pixels).
 local LABEL_VALUE_GAP = 48

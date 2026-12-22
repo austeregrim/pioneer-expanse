@@ -2,6 +2,7 @@
 // Licensed under the terms of the GPL v3. See licenses/GPL-3.txt
 
 #include "SystemView.h"
+#include "pigui/PiGui.h"
 #include "BaseSphere.h"
 #include "BeltClusterBody.h"
 #include "GameConfig.h"
@@ -1657,16 +1658,18 @@ void SystemMapViewport::HandleInput(float ft)
 	}
 
 	// camera control signals from devices, sent to the SectorView
-	if (m_input.mapViewZoom->IsActive()) {
-		if (m_displayMode == SystemView::Mode::Orrery)
-			m_zoomTo *= pow(ZOOM_IN_SPEED * 0.006 * speedMod + 1, m_input.mapViewZoom->GetValue());
-		else
-			m_atlasZoomTo -= m_input.mapViewZoom->GetValue() * ATLAS_SCROLL_SENS;
+	if (!PiGui::IsGamepadNavEnabled()) {
+		if (m_input.mapViewZoom->IsActive()) {
+			if (m_displayMode == SystemView::Mode::Orrery)
+				m_zoomTo *= pow(ZOOM_IN_SPEED * 0.006 * speedMod + 1, m_input.mapViewZoom->GetValue());
+			else
+				m_atlasZoomTo -= m_input.mapViewZoom->GetValue() * ATLAS_SCROLL_SENS;
+		}
+		if (m_input.mapViewYaw->IsActive())
+			m_rot_y_to += m_input.mapViewYaw->GetValue() * ft * 60;
+		if (m_input.mapViewPitch->IsActive())
+			m_rot_x_to += m_input.mapViewPitch->GetValue() * ft * 60;
 	}
-	if (m_input.mapViewYaw->IsActive())
-		m_rot_y_to += m_input.mapViewYaw->GetValue() * ft * 60;
-	if (m_input.mapViewPitch->IsActive())
-		m_rot_x_to += m_input.mapViewPitch->GetValue() * ft * 60;
 
 	m_rot_x_to = Clamp(m_rot_x_to, -80.0f, 80.0f);
 

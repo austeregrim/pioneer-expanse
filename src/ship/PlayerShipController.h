@@ -41,6 +41,11 @@ public:
 	void FireMissile();
 	void ToggleCruise();
 	void ToggleSupercruise();
+	void TriggerFrameShiftDrive();
+	void ThrottleZeroOr75();
+	void ToggleShipLights();
+	void SelectHighestThreat();
+	void CycleFireGroup(int direction);
 	void OnSupercruiseExit(bool preserveActualSpeed);
 	bool HasManualLinearInput();
 	void ToggleTransponder();
@@ -54,6 +59,23 @@ public:
 	const std::string &GetTargetSubsystemId() const { return m_targetSubsystemId; }
 	void SetTargetSubsystemId(const std::string &id);
 	bool GetTargetSubsystemWorldRelPos(vector3d &outRelPos) const;
+
+	bool IsLandingOverrideActive() const;
+	bool IsBoostLatched() const { return m_boostLatched; }
+	void SetBoostLatched(bool latched) { m_boostLatched = latched; }
+	bool IsPadHeadlookActive() const;
+
+	// Pure helper for boost latch auto-unlatch rules (unit-tested).
+	static bool StepBoostLatch(bool currentLatched, bool inFlyingState, bool aiActive, bool overheated, float capacitor, float overdriveTimer)
+	{
+		if (!currentLatched)
+			return false;
+		if (!inFlyingState || aiActive || overheated)
+			return false;
+		if (capacitor <= 0.001f && overdriveTimer <= 0.0f)
+			return false;
+		return true;
+	}
 
 	//targeting
 	//XXX AI should utilize one or more of these
@@ -108,12 +130,15 @@ private:
 		Action *clearNavTarget;
 		Action *clearCombatTarget;
 		Action *cycleHostiles;
+		Action *selectHighestThreat;
 		Action *cycleTargetsNext;
 		Action *cycleTargetsPrev;
 		Action *cycleSubsystemsNext;
 		Action *cycleSubsystemsPrev;
 		Action *primaryFire;
 		Action *secondaryFire;
+		Action *cycleFireGroupNext;
+		Action *cycleFireGroupPrev;
 		Action *toggleHardpoints;
 		Action *deployChaff;
 		Action *deployHeatSink;
@@ -126,6 +151,7 @@ private:
 		Axis *roll;
 		Action *killRot;
 		Action *toggleRotationDamping;
+		Action *toggleShipLights;
 
 		// Manual Control
 		Axis *thrustForward;
@@ -135,16 +161,25 @@ private:
 
 		// Speed Control
 		Axis *speedControl;
+		Action *throttleZeroOr75;
 		Action *toggleCruise;
 		Action *toggleSpeedLimiter;
 		Action *toggleSupercruise;
+		Action *frameShiftDrive;
 		Action *toggleTransponder;
 		Action *sublightBoost;
+		Action *sublightBoostToggle;
 		Action *triggerBoostCell;
 
-		// Landing Controls
+		// Landing Controls & Overrides
 		Action *toggleLandingGear;
 		Axis *controlLandingGear;
+		Axis *landingThrustLeft;
+		Axis *landingThrustUp;
+		Axis *landingThrustForward;
+		Axis *landingPitch;
+		Axis *landingYaw;
+		Axis *landingRoll;
 
 		void RegisterBindings() override;
 	} InputBindings;
@@ -180,6 +215,7 @@ private:
 	bool m_mouseActive;
 	bool m_disableMouseFacing;
 	bool m_rotationDamping;
+	bool m_boostLatched = false;
 	bool m_stickySpeedKey = false; // helps cruise speed sticks to 0 when it crosses it
 	matrix3x3d m_followTargetPrevOrient;
 	vector3d m_followTargetPrevVel;
@@ -204,11 +240,16 @@ private:
 	ConnectionTicket m_connRotationDampingToggleKey;
 	ConnectionTicket m_fireMissileKey;
 	ConnectionTicket m_toggleCruise;
+	ConnectionTicket m_throttleZeroOr75;
 	ConnectionTicket m_toggleSpeedLimiter;
 	ConnectionTicket m_toggleSupercruise;
+	ConnectionTicket m_frameShiftDrive;
 	ConnectionTicket m_toggleTransponder;
+	ConnectionTicket m_toggleShipLights;
+	ConnectionTicket m_sublightBoostToggle;
 	ConnectionTicket m_triggerBoostCell;
 	ConnectionTicket m_selectTarget;
+	ConnectionTicket m_selectHighestThreat;
 	ConnectionTicket m_clearNavTarget;
 	ConnectionTicket m_clearCombatTarget;
 	ConnectionTicket m_cycleHostiles;
@@ -216,6 +257,8 @@ private:
 	ConnectionTicket m_cycleTargetsPrev;
 	ConnectionTicket m_cycleSubsystemsNext;
 	ConnectionTicket m_cycleSubsystemsPrev;
+	ConnectionTicket m_cycleFireGroupNext;
+	ConnectionTicket m_cycleFireGroupPrev;
 	ConnectionTicket m_toggleLandingGear;
 	ConnectionTicket m_toggleHardpoints;
 	ConnectionTicket m_deployChaff;

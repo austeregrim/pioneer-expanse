@@ -146,7 +146,7 @@ local function drawMaterialsBank(player)
 
 	local rows = getFilteredSortedMaterials(player)
 
-	ui.child("eng_materials_table", Vector2(0, 0), nil, nil, function()
+	ui.child("eng_materials_table", Vector2(0, 0), nil, ui.ChildFlags { 'NavFlattened' }, function()
 		local rowW = math.max(260 * rescale.x, ui.getContentRegion().x - 4 * rescale.x)
 		local iconSz = math.floor(24 * rescale.x)
 		local rowH = math.floor(32 * rescale.y)
@@ -182,23 +182,27 @@ local function drawMaterialsBank(player)
 				local rowStart = ui.getCursorScreenPos()
 				local tl = rowStart
 				local br = rowStart + Vector2(rowW, rowH)
-				local hovered = ui.isWindowHovered() and ui.isMouseHoveringRect(tl, br, false)
+				local selAct = ui.selectable("##eng_mat_" .. mat.id, isSel, { "AllowOverlap", "AllowDoubleClick" }, Vector2(rowW, rowH))
+				local focused = ui.isItemFocused and ui.isItemFocused() or false
+				local hovered = ui.isItemHovered()
 
 				if isSel then
 					ui.addRectFilled(tl, br, colors.tableSelection, 3, ui.RoundCornersAll)
 					ui.addRectFilled(tl, Vector2(tl.x + 3 * rescale.x, br.y), poolCol, 2, ui.RoundCornersLeft)
-				elseif hovered then
+				elseif hovered or focused then
 					ui.addRectFilled(tl, br, colors.tableHighlight, 3, ui.RoundCornersAll)
 				end
+				if focused then
+					ui.addRect(tl, br, colors.uiPrimaryLight, 3, ui.RoundCornersAll, 1.8)
+				end
 
-				if hovered then
-					if ui.isMouseClicked(0) then
-						selectedMatId = mat.id
-					end
+				if selAct then
+					selectedMatId = mat.id
 					if ui.isMouseDoubleClicked(0) then
-						selectedMatId = mat.id
 						activeRightTab = "DOSSIER"
 					end
+				end
+				if hovered then
 					ui.setTooltip(string.format("%s (%s)\nSource: %s\nPrimary Uses: %s\n\nClick to inspect · Double-click for Dossier",
 						mat.name, mat.group, mat.source, mat.uses))
 				end
@@ -279,7 +283,7 @@ local function drawFieldFabricatorTab(player)
 			ChildBg = Color(24, 28, 36, 220),
 			Border  = usesSelected and Color(70, 210, 255, 200) or Color(65, 72, 86, 180),
 		}, function()
-			ui.child("fab_card_" .. r.id, Vector2(-1, 0), nil, ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders', 'AutoResizeY' }, function()
+			ui.child("fab_card_" .. r.id, Vector2(-1, 0), nil, ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders', 'AutoResizeY', 'NavFlattened' }, function()
 				local cardW = ui.getContentRegion().x
 				local btnW = 128 * rescale.x
 
@@ -324,7 +328,7 @@ local function drawFieldFabricatorTab(player)
 			ChildBg = Color(24, 28, 36, 220),
 			Border  = Color(65, 72, 86, 180),
 		}, function()
-			ui.child("rack_card_" .. c.id, Vector2(-1, 0), nil, ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders', 'AutoResizeY' }, function()
+			ui.child("rack_card_" .. c.id, Vector2(-1, 0), nil, ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders', 'AutoResizeY', 'NavFlattened' }, function()
 				local cardW = ui.getContentRegion().x
 				local btnW = 90 * rescale.x
 				ui.textColored(cnt > 0 and colors.white or colors.fontDim, string.format("%s", c.name))
@@ -497,7 +501,7 @@ InfoView:registerView({
 					end
 					ui.spacing()
 
-					ui.child("eng_right_body", Vector2(0, 0), nil, nil, function()
+					ui.child("eng_right_body", Vector2(0, 0), nil, ui.ChildFlags { 'NavFlattened' }, function()
 						if activeRightTab == "DOSSIER" then
 							drawMaterialDossierTab(player)
 						else

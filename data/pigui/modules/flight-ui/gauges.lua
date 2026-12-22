@@ -27,7 +27,7 @@ function gauges.registerGauge(priority, data)
 	gauges.dirty = true
 end
 
-local gaugeWindowFlags = ui.WindowFlags {"NoTitleBar", "NoResize", "NoFocusOnAppearing", "NoBringToFrontOnFocus"}
+local gaugeWindowFlags = ui.WindowFlags {"NoTitleBar", "NoResize", "NoFocusOnAppearing", "NoBringToFrontOnFocus", "NoNav"}
 function gauges.displayGauges(min, max)
 	if gauges.dirty then
 		table.sort(gauges, function(a,b) return a.priority < b.priority end)

@@ -66,20 +66,44 @@ namespace {
 REGISTER_INPUT_BINDING(WorldView)
 {
 	using namespace InputBindings;
+	using B = GamepadButtonId;
 	Input::BindingGroup *group = input->GetBindingPage("General")->GetBindingGroup("Miscellaneous");
 
-	input->AddActionBinding("BindToggleHudMode", group, Action({ SDLK_TAB }));
-	input->AddActionBinding("BindIncreaseTimeAcceleration", group, Action({ SDLK_PAGEUP }));
-	input->AddActionBinding("BindDecreaseTimeAcceleration", group, Action({ SDLK_PAGEDOWN }));
+	input->AddActionBinding("BindToggleHudMode", group, Action({ SDLK_TAB }, {}, { KeyBinding::Gamepad(B::DpadUp), KeyBinding::Gamepad(B::North) }));
+	input->AddActionBinding("BindIncreaseTimeAcceleration", group, Action({ SDLK_PAGEUP }, {}, { KeyBinding::Gamepad(B::DpadRight) }));
+	input->AddActionBinding("BindDecreaseTimeAcceleration", group, Action({ SDLK_PAGEDOWN }, {}, { KeyBinding::Gamepad(B::DpadLeft) }));
 	// universal axes for selecting an item from a radial menu
-	input->AddAxisBinding("BindRadialHorizontalSelection", group, Axis({}, { SDLK_LEFT }, { SDLK_RIGHT }));
-	input->AddAxisBinding("BindRadialVerticalSelection", group, Axis({}, { SDLK_UP }, { SDLK_DOWN }));
+	input->AddAxisBinding("BindRadialHorizontalSelection", group, Axis({}, { SDLK_LEFT }, { SDLK_RIGHT }).WithPad(JoyAxis::Gamepad(GamepadAxisId::LeftX, 1)));
+	input->AddAxisBinding("BindRadialVerticalSelection", group, Axis({}, { SDLK_UP }, { SDLK_DOWN }).WithPad(JoyAxis::Gamepad(GamepadAxisId::LeftY, 1)));
 	// radial menu activators
 	input->AddActionBinding("BindFlightAssistRadial", group, Action{});
 	input->AddActionBinding("BindFixheadingRadial", group, Action{});
-	input->AddActionBinding("BindTargetRadial", group, Action{});
-	input->AddActionBinding("BindDiscoveryScan", group, Action({ SDLK_b }));
+	input->AddActionBinding("BindTargetRadial", group, Action({}, {}, { KeyBinding::Gamepad(B::L2), KeyBinding::Gamepad(B::South) }));
+	input->AddActionBinding("BindSmartAutopilot", group, Action({}, {}, { KeyBinding::Gamepad(B::R2), KeyBinding::Gamepad(B::North) }));
+	input->AddActionBinding("BindDiscoveryScan", group, Action({ SDLK_b }, { KeyBinding::Gamepad(B::L3) }, { KeyBinding::Gamepad(B::L1), KeyBinding::Gamepad(B::North) }));
 	input->AddActionBinding("BindScreenshotMode", group, Action({ SDLK_F10 }));
+
+	Input::BindingGroup *navGroup = input->GetBindingPage("NavigationUI")->GetBindingGroup("ViewsAndPanels");
+	input->AddActionBinding("BindOpenSectorMap", navGroup, Action({}, {}, { KeyBinding::Gamepad(B::DpadLeft), KeyBinding::Gamepad(B::North) }));
+	input->AddActionBinding("BindOpenSystemMap", navGroup, Action({}, {}, { KeyBinding::Gamepad(B::DpadRight), KeyBinding::Gamepad(B::North) }));
+	input->AddActionBinding("BindOpenSurfaceOrScanner", navGroup, Action({}, {}, { KeyBinding::Gamepad(B::R1), KeyBinding::Gamepad(B::North) }));
+	input->AddActionBinding("BindOpenInfoView", navGroup, Action({}, {}, { KeyBinding::Gamepad(B::DpadDown), KeyBinding::Gamepad(B::West) }));
+	input->AddActionBinding("BindOpenCommsOrStation", navGroup, Action({}, {}, { KeyBinding::Gamepad(B::DpadUp), KeyBinding::Gamepad(B::West) }));
+	input->AddActionBinding("BindFocusLeftSidebar", navGroup, Action({}, {}, { KeyBinding::Gamepad(B::DpadLeft), KeyBinding::Gamepad(B::West) }));
+	input->AddActionBinding("BindFocusRightSidebar", navGroup, Action({}, {}, { KeyBinding::Gamepad(B::DpadRight), KeyBinding::Gamepad(B::West) }));
+	input->AddActionBinding("BindToggleShipInternals", navGroup, Action({}, {}, { KeyBinding::Gamepad(B::Select) }));
+	input->AddActionBinding("BindOpenGameMenu", navGroup, Action({}, {}, { KeyBinding::Gamepad(B::Start) }));
+
+	Input::BindingGroup *uiGroup = input->GetBindingPage("NavigationUI")->GetBindingGroup("UIControls");
+	input->AddActionBinding("BindUiConfirm", uiGroup, Action({}, {}, { KeyBinding::Gamepad(B::South) }));
+	input->AddActionBinding("BindUiCancel", uiGroup, Action({}, {}, { KeyBinding::Gamepad(B::East) }));
+	input->AddActionBinding("BindUiTabPrev", uiGroup, Action({}, {}, { KeyBinding::Gamepad(B::L1) }));
+	input->AddActionBinding("BindUiTabNext", uiGroup, Action({}, {}, { KeyBinding::Gamepad(B::R1) }));
+	input->AddActionBinding("BindUiPanePrev", uiGroup, Action({}, {}, { KeyBinding::Gamepad(B::L2) }));
+	input->AddActionBinding("BindUiPaneNext", uiGroup, Action({}, {}, { KeyBinding::Gamepad(B::R2) }));
+	input->AddActionBinding("BindUiSecondary", uiGroup, Action({}, {}, { KeyBinding::Gamepad(B::West) }));
+	input->AddActionBinding("BindUiQuickAction", uiGroup, Action({}, {}, { KeyBinding::Gamepad(B::North) }));
+	input->AddActionBinding("BindUiMenu", uiGroup, Action({}, {}, { KeyBinding::Gamepad(B::Start) }));
 }
 
 void WorldView::InputBinding::RegisterBindings()
@@ -492,14 +516,29 @@ int WorldView::GetActiveWeapon() const
 	using CamType = ShipViewController::CamType;
 	switch (shipView->GetCamType()) {
 	case CamType::CAM_INTERNAL:
-		return shipView->m_internalCameraController->GetMode() == InternalCameraController::MODE_REAR ? 1 : 0;
+		if (shipView->m_internalCameraController->GetMode() == InternalCameraController::MODE_REAR)
+			return 1;
+		return m_activeWeaponGroup;
 
 	case CamType::CAM_EXTERNAL:
 	case CamType::CAM_SIDEREAL:
 	case CamType::CAM_FLYBY:
 	default:
+		return m_activeWeaponGroup;
+	}
+}
+
+int WorldView::CycleActiveWeaponGroup(int direction)
+{
+	GunManager *gm = Pi::player ? Pi::player->GetComponent<GunManager>() : nullptr;
+	const int maxGroups = (gm && !gm->GetWeaponGroups().empty()) ? int(gm->GetWeaponGroups().size()) : 2;
+	if (maxGroups <= 0) {
+		m_activeWeaponGroup = 0;
 		return 0;
 	}
+	const int step = direction < 0 ? -1 : 1;
+	m_activeWeaponGroup = (m_activeWeaponGroup + step + maxGroups) % maxGroups;
+	return m_activeWeaponGroup;
 }
 
 void WorldView::UpdateProjectedObjects()

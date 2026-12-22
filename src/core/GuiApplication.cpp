@@ -210,6 +210,29 @@ void GuiApplication::PollEvents()
 			}
 		}
 
+		// Route SDL_GameController events cleanly by active input mode.
+		// Input::Manager is the single owner of SDL_GameController handles; PiGui::NewFrame feeds
+		// remapped ImGuiKey_Gamepad* directly from Input::Manager in UI_NAV / MODAL mode.
+		if (event.type == SDL_CONTROLLERBUTTONDOWN || event.type == SDL_CONTROLLERBUTTONUP ||
+			event.type == SDL_CONTROLLERAXISMOTION || event.type == SDL_CONTROLLERDEVICEADDED ||
+			event.type == SDL_CONTROLLERDEVICEREMOVED) {
+			if (PiGui::IsBindCaptureActive() || PiGui::IsGamepadNavEnabled()) {
+				if (m_input)
+					m_input->HandleGamepadStateOnly(event);
+				continue;
+			}
+			// FLIGHT / MAP_3D mode: dispatch flight bindings and bypass ImGui
+			if (m_input)
+				m_input->HandleSDLEvent(event);
+			continue;
+		}
+
+		// Always let deliberate mouse/keyboard events restore MouseKeyboard mode before ImGui filters them,
+		// so clicking a button right after using a gamepad lands accurately on the pointer.
+		if (m_input && m_input->NotifyRawEventForDeviceSwitch(event)) {
+			PiGui::SyncMousePosFromSDL();
+		}
+
 		m_pigui->ProcessEvent(&event);
 
 		// Track raw button state so pointer confinement during drags covers both ImGui and 3D views
@@ -285,9 +308,12 @@ Graphics::Renderer *GuiApplication::StartupRenderer(IniConfig *config, bool hidd
 
 	// Initialize SDL
 	PROFILE_START_DESC("SDL_Init")
+	// Always map game controller face buttons by physical diamond position (South/East/West/North),
+	// never by printed A/B/X/Y labels (prevents swaps on 8BitDo/Anbernic/Switch pads and streaming).
+	SDL_SetHint(SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS, "0");
 	// Exclusive fullscreen should minimize on focus loss; windowed and borderless should stay visible
 	SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, (windowMode == Graphics::WINDOW_MODE_FULLSCREEN) ? "1" : "0");
-	Uint32 sdlInitFlags = SDL_INIT_VIDEO | SDL_INIT_JOYSTICK;
+	Uint32 sdlInitFlags = SDL_INIT_VIDEO | SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER;
 	if (SDL_Init(sdlInitFlags) < 0) {
 		Error("SDL initialization failed: %s\n", SDL_GetError());
 	}

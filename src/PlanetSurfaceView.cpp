@@ -2,6 +2,7 @@
 // Licensed under the terms of the GPL v3. See licenses/GPL-3.txt
 
 #include "PlanetSurfaceView.h"
+#include "pigui/PiGui.h"
 
 #include "Background.h"
 #include "BaseSphere.h"
@@ -463,6 +464,26 @@ void PlanetSurfaceView::Update()
 		const int scroll = Pi::input->GetMouseWheel();
 		if (scroll != 0) {
 			ZoomBySteps(double(scroll));
+		}
+
+		// Controller orbit & trigger zoom when 3D viewport owns focus
+		if (!PiGui::IsGamepadNavEnabled() && Pi::input && Pi::input->IsJoystickEnabled()) {
+			using A = InputBindings::GamepadAxisId;
+			const float rx = Pi::input->GetGamepadAxisValue(A::RightX);
+			const float ry = Pi::input->GetGamepadAxisValue(A::RightY);
+			const float lx = Pi::input->GetGamepadAxisValue(A::LeftX);
+			const float ly = Pi::input->GetGamepadAxisValue(A::LeftY);
+			const float ox = std::fabs(rx) > std::fabs(lx) ? rx : lx;
+			const float oy = std::fabs(ry) > std::fabs(ly) ? ry : ly;
+			if (std::fabs(ox) > 0.01f)
+				m_yawTo += double(ox) * 1.45 * double(ft);
+			if (std::fabs(oy) > 0.01f)
+				m_pitchTo = Clamp(m_pitchTo + double(oy) * 1.15 * double(ft), DEG2RAD(-85.0), DEG2RAD(85.0));
+			const float zoomIn = Pi::input->GetGamepadAxisValue(A::TriggerRight);
+			const float zoomOut = Pi::input->GetGamepadAxisValue(A::TriggerLeft);
+			const float zoomNet = zoomIn - zoomOut;
+			if (std::fabs(zoomNet) > 0.02f)
+				ZoomBySteps(double(zoomNet) * 14.0 * double(ft));
 		}
 	} else {
 		m_dragging = false;

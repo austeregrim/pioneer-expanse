@@ -644,7 +644,7 @@ local function drawCivicBallotSection(station)
 	local elec = st.activeElection
 	local playerMoney = PlayerState.GetMoney()
 	local curStanding = (FactionStanding and FactionStanding.Get and FactionStanding.Get(st.name)) or 0
-	local cardFlags = ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders', 'AutoResizeY' }
+	local cardFlags = ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders', 'AutoResizeY', 'NavFlattened' }
 	local actionBtnH = math.max(ui.getFrameHeight() + 6, math.ceil(30 * uniformScale))
 
 	-- Top Civic Summary Header Card

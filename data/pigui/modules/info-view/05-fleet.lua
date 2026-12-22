@@ -131,7 +131,7 @@ local function drawFleetRoster(ships)
 		return
 	end
 
-	ui.child("##FleetRosterScroll", Vector2(0, 0), nil, nil, function()
+	ui.child("##FleetRosterScroll", Vector2(0, 0), nil, ui.ChildFlags { 'NavFlattened' }, function()
 		for _, entry in ipairs(ships) do
 			if not selectedUid then selectedUid = entry.uid end
 			local isSelected = (selectedUid == entry.uid)

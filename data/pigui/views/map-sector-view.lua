@@ -143,6 +143,38 @@ local ui_visible = true
 
 local leftSidebar = Sidebar.New("SectorMapLeft")
 local rightSidebar = Sidebar.New("SectorMapRight", "right")
+leftSidebar.externalTabControl = true
+rightSidebar.externalTabControl = true
+local activeMapSide = "left"
+
+local function getFocusedMapSidebar()
+	return activeMapSide == "right" and rightSidebar or leftSidebar
+end
+
+local function cycleMapSidebar(step)
+	local items = {}
+	for _, m in ipairs(leftSidebar:GetVisibleModules()) do
+		table.insert(items, { side = "left", sidebar = leftSidebar, module = m })
+	end
+	for _, m in ipairs(rightSidebar:GetVisibleModules()) do
+		table.insert(items, { side = "right", sidebar = rightSidebar, module = m })
+	end
+	if #items == 0 then return end
+	local curIdx = 1
+	local curSb = getFocusedMapSidebar()
+	for i, it in ipairs(items) do
+		if it.sidebar == curSb and it.module.active and not it.module.closing then
+			curIdx = i
+			break
+		end
+	end
+	local nextIdx = ((curIdx - 1 + step) % #items) + 1
+	local tgt = items[nextIdx]
+	activeMapSide = tgt.side
+	tgt.sidebar:MakeActive(tgt.module)
+	if ui.setWindowFocus then ui.setWindowFocus(tgt.sidebar.id) end
+	ui.playSfx("OK")
+end
 
 local function textIcon(icon, tooltip)
 	ui.text(ui.get_icon_glyph(icon))
@@ -1623,6 +1655,61 @@ ui.registerHandler("SectorView", function(delta_t, refresh)
 		ui_visible = not ui_visible
 		-- FIXME: label visibility is logically inverted from the parameter
 		sectorView:GetMap():SetLabelsVisibility(not ui_visible)
+	end
+
+	local okGn, gn = pcall(require, 'pigui.libs.gamepad-nav')
+	if okGn and gn and not gn.modalOpen then
+		if gn.consumeQuickAction() then
+			gn.mapUiFocused = not gn.mapUiFocused
+			if gn.mapUiFocused then
+				local sb = getFocusedMapSidebar()
+				if not sb:HasOpenModule() then sb:OpenAndFocus() end
+				if ui.setWindowFocus then ui.setWindowFocus(sb.id) end
+			end
+		end
+		if gn.isGamepadActive() and gn.mapUiFocused then
+			local tabStep = gn.consumeTabStep()
+			if tabStep ~= 0 then
+				cycleMapSidebar(tabStep)
+			else
+				local paneStep = gn.consumePaneStep()
+				if paneStep ~= 0 then
+					activeMapSide = (activeMapSide == "left") and "right" or "left"
+					local sb = getFocusedMapSidebar()
+					if not sb:HasOpenModule() then sb:OpenAndFocus() end
+					if ui.setWindowFocus then ui.setWindowFocus(sb.id) end
+					ui.playSfx("OK")
+				elseif ui.hasNavFocus and not ui.hasNavFocus() then
+					local sb = getFocusedMapSidebar()
+					if sb:HasOpenModule() and ui.setWindowFocus then
+						ui.setWindowFocus(sb.id)
+					end
+				end
+			end
+		end
+		if gn.consumeCancel() and not (ui.wasNavCancelConsumed and ui.wasNavCancelConsumed()) then
+			if gn.mapUiFocused then
+				gn.mapUiFocused = false
+			else
+				Game.SetView("WorldView")
+			end
+		end
+		if gn.mapUiFocused then
+			gn.drawPromptBar({
+				{ action = "BindUiQuickAction", label = "3D Map" },
+				{ action = "BindUiTabPrev", label = "Prev Panel" },
+				{ action = "BindUiTabNext", label = "Next Panel" },
+				{ action = "BindUiPaneNext", label = "Swap Side" },
+				{ action = "BindUiConfirm", label = "Select" },
+				{ action = "BindUiCancel", label = "Exit Panel" },
+			})
+		else
+			gn.drawPromptBar({
+				{ action = "BindUiQuickAction", label = "UI Panel" },
+				{ action = "BindUiCancel", label = "Back" },
+				{ action = "BindUiConfirm", label = "Select" },
+			})
+		end
 	end
 
 	if ui.escapeKeyReleased() then

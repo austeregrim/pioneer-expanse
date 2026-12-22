@@ -223,6 +223,13 @@ function SystemOverviewWidget:renderEntry(entry, indent)
 	if ui.isItemHovered() and ui.isMouseClicked(1) then
 		self:onBodyContextMenu(sbody, targetBody)
 	end
+	if ui.isItemFocused and ui.isItemFocused() then
+		local okGn, gn = pcall(require, 'pigui.libs.gamepad-nav')
+		if okGn and gn and gn.isGamepadActive() and not gn.modalOpen and gn.consumeSecondary() then
+			self:onBodySelected(sbody, targetBody)
+			self:onBodyContextMenu(sbody, targetBody)
+		end
+	end
 
 	ui.setCursorPos(pos)
 	ui.alignTextToLineHeight(style.iconSize.y)

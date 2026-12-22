@@ -6,7 +6,7 @@ local Vector2 = _G.Vector2
 
 local PageLayout = {}
 
-PageLayout.PANEL_FLAGS     = ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders' }
+PageLayout.PANEL_FLAGS     = ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders', 'NavFlattened' }
 PageLayout.NO_SCROLL_FLAGS = ui.WindowFlags { 'NoScrollbar', 'NoScrollWithMouse' }
 PageLayout.TWO_PANEL_LEFT_RATIO = 0.45
 

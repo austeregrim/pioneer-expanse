@@ -132,7 +132,7 @@ function scanDisplay:drawActiveScanHUD()
 	local modeCol = scan.orbital and colors.uiPrimaryLight or colors.econMajorImport
 	local badgeIcon = scan.orbital and icons.equip_orbit_scanner or icons.planet_grid
 	local borderCol = scan.orbital and Color(45, 175, 255, 200) or Color(55, 230, 155, 200)
-	local childFlags = ui.ChildFlags { "AlwaysUseWindowPadding", "Borders", "AutoResizeY" }
+	local childFlags = ui.ChildFlags { "AlwaysUseWindowPadding", "Borders", "AutoResizeY", "NavFlattened" }
 
 	ui.withStyleColors({
 		ChildBg = Color(16, 26, 42, 240),
@@ -533,7 +533,7 @@ function scanDisplay:drawScanCard(scan, queueIndex)
 	local hasSensor = self.scanMgr:HasSensorForScan(scan)
 	local isNavTarget = body and (self.ship:GetNavTarget() == body)
 
-	local childFlags = ui.ChildFlags { "AlwaysUseWindowPadding", "Borders", "AutoResizeY" }
+	local childFlags = ui.ChildFlags { "AlwaysUseWindowPadding", "Borders", "AutoResizeY", "NavFlattened" }
 	local bgCol = isActive and Color(20, 36, 54, 225) or Color(18, 22, 32, 215)
 	local borderCol = isNavTarget and colors.uiPrimaryLight or Color(45, 55, 75, 130)
 
@@ -911,6 +911,15 @@ function scanDisplay:drawBody()
 	end
 
 	-- 3. Main Navigation Tabs
+	local okGn, gn = pcall(require, 'pigui.libs.gamepad-nav')
+	if okGn and gn and gn.isGamepadActive() and not gn.modalOpen then
+		local paneStep = gn.consumePaneStep()
+		if paneStep ~= 0 then
+			self.activeTab = ((self.activeTab - 1 + paneStep) % 3) + 1
+			ui.playSfx("OK")
+		end
+	end
+
 	local availW = ui.getContentRegion().x
 	local tabW = (availW - ui.getItemSpacing().x * 2) / 3
 	local btnH = ui.getButtonHeight()
