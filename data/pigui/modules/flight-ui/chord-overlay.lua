@@ -89,8 +89,10 @@ local function bindNavShortcuts()
 		else
 			if Game.CurrentView() == "SectorView" then
 				Game.systemView:SetSystemSelectionMode("SELECTED_SYSTEM")
+				Game.systemView:SetDisplayMode("Atlas")
+			else
+				Game.systemView:SetDisplayMode("Orrery")
 			end
-			Game.systemView:SetDisplayMode("Orrery")
 			Game.SetView("SystemView")
 		end
 	end)

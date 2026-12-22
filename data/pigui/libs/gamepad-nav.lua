@@ -185,18 +185,34 @@ function gamepadNav.drawPromptBar(prompts, yOffset)
 	local barH = math.max(gSz, font.size) + (isMobile and 14 or ui.rescaleUI(10))
 	local borderW = isMobile and 1.5 or 1.0
 
+	local sepText = " / "
+	local sepW = ui.calcTextSize(sepText, font).x
 	local totalW = padX * 2
 	local items = {}
 	for i, p in ipairs(prompts) do
-		local chord = gamepadNav.getPadBinding(p.action)
-		local ids = bindManager.getPadButtonIds(chord)
-		if #ids == 0 and p.fallbackPad then
-			ids = { p.fallbackPad }
+		local ids = {}
+		local isPair = false
+		if p.pairPads and #p.pairPads > 0 then
+			ids = p.pairPads
+			isPair = (#ids > 1)
+		else
+			local chord = gamepadNav.getPadBinding(p.action)
+			ids = bindManager.getPadButtonIds(chord)
+			if #ids == 0 and p.fallbackPad then
+				ids = { p.fallbackPad }
+			end
 		end
-		local gW = #ids > 0 and (#ids * gSz + math.max(0, #ids - 1) * (gSz * 0.45)) or 0
+		local gW = 0
+		if #ids > 0 then
+			if isPair then
+				gW = #ids * gSz + math.max(0, #ids - 1) * sepW
+			else
+				gW = #ids * gSz + math.max(0, #ids - 1) * (gSz * 0.45)
+			end
+		end
 		local tW = ui.calcTextSize(p.label, font).x
 		local w = gW + (gW > 0 and 6 or 0) + tW
-		table.insert(items, { ids = ids, gW = gW, label = p.label, w = w })
+		table.insert(items, { ids = ids, isPair = isPair, gW = gW, label = p.label, w = w })
 		totalW = totalW + w + (i > 1 and itemGap or 0)
 	end
 
@@ -219,8 +235,21 @@ function gamepadNav.drawPromptBar(prompts, yOffset)
 		local x = tl.x + padX
 		for _, it in ipairs(items) do
 			if #it.ids > 0 then
-				glyph.drawChord(Vector2(x, tl.y + (barH - gSz) * 0.5), gSz, it.ids, fg, accent)
-				x = x + it.gW + 6
+				if it.isPair then
+					local gy = tl.y + (barH - gSz) * 0.5
+					for j, id in ipairs(it.ids) do
+						if j > 1 then
+							ui.addStyledText(Vector2(x, tl.y + barH * 0.5), ui.anchor.left, ui.anchor.center, sepText, fg, font)
+							x = x + sepW
+						end
+						glyph.draw(Vector2(x, gy), gSz, id, fg, accent)
+						x = x + gSz
+					end
+					x = x + 6
+				else
+					glyph.drawChord(Vector2(x, tl.y + (barH - gSz) * 0.5), gSz, it.ids, fg, accent)
+					x = x + it.gW + 6
+				end
 			end
 			ui.addStyledText(Vector2(x, tl.y + barH * 0.5), ui.anchor.left, ui.anchor.center, it.label, fg, font)
 			x = x + ui.calcTextSize(it.label, font).x + itemGap

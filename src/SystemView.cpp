@@ -157,20 +157,8 @@ public:
 				: 0.0f;
 			const vector3f atmoRgb(float(atmoCol.r) / 255.0f, float(atmoCol.g) / 255.0f, float(atmoCol.b) / 255.0f);
 
-			// Primary star tint (blend slightly toward white like PlanetGlobeRenderer)
-			vector3f starLightRgb(1.0f, 1.0f, 1.0f);
-			if (m_system) {
-				for (const SystemBody *starSb : m_system->GetStars()) {
-					if (starSb) {
-						const Color sc = starSb->GetStarColor();
-						starLightRgb = vector3f(
-							Clamp(0.25f + 0.75f * (float(sc.r) / 255.0f), 0.0f, 1.0f),
-							Clamp(0.25f + 0.75f * (float(sc.g) / 255.0f), 0.0f, 1.0f),
-							Clamp(0.25f + 0.75f * (float(sc.b) / 255.0f), 0.0f, 1.0f));
-						break;
-					}
-				}
-			}
+			// Use neutral white lighting in the Tree Map (Atlas) view
+			const vector3f starLightRgb(1.0f, 1.0f, 1.0f);
 
 			const bool hasRings = m_sbody->HasRings();
 			const float sphereFrac = hasRings ? 0.46f : 0.84f;

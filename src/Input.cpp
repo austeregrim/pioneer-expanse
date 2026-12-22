@@ -1622,6 +1622,7 @@ void Manager::ApplyGamepadPreset(const std::string &presetName)
 		setAxPad("BindLandingThrustLeft", JA::Gamepad(A::RightX, 1));
 		setAxPad("BindLandingThrustUp", JA::Gamepad(A::RightY, 1));
 		setAxPad("BindSpeedControl", {}, KC(KB::Gamepad(B::R1)), KC(KB::Gamepad(B::L1)));
+		setAxPad("BindMapViewMoveUp", {}, KC(KB::Gamepad(B::R1)), KC(KB::Gamepad(B::L1)));
 
 		setActPad("BindPrimaryFire", KC(KB::Gamepad(B::R2)));
 		setActPad("BindSecondaryFire", KC(KB::Gamepad(B::L2)));

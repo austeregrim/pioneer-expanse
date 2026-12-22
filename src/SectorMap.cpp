@@ -601,7 +601,7 @@ REGISTER_INPUT_BINDING(SectorMap)
 	input->AddAxisBinding("BindMapViewYaw", group, InputBindings::Axis({}, { SDLK_KP_4 }, { SDLK_KP_6 }).WithPad(JoyAxis::Gamepad(A::RightX, 1)));
 	input->AddAxisBinding("BindMapViewPitch", group, InputBindings::Axis({}, { SDLK_KP_8 }, { SDLK_KP_2 }).WithPad(JoyAxis::Gamepad(A::RightY, 1)));
 	input->AddAxisBinding("BindMapViewZoom", group, InputBindings::Axis({}, { SDLK_KP_PLUS }, { SDLK_KP_MINUS }).WithPad({}, { KeyBinding::Gamepad(B::R2) }, { KeyBinding::Gamepad(B::L2) }));
-	AXIS_BINDING("BindMapViewMoveUp", SDLK_r, SDLK_f)
+	input->AddAxisBinding("BindMapViewMoveUp", group, InputBindings::Axis({}, { SDLK_r }, { SDLK_f }).WithPad({}, { KeyBinding::Gamepad(B::R1) }, { KeyBinding::Gamepad(B::L1) }));
 	input->AddAxisBinding("BindMapViewMoveLeft", group, InputBindings::Axis({}, { SDLK_a }, { SDLK_d }).WithPad(JoyAxis::Gamepad(A::LeftX, 1)));
 	input->AddAxisBinding("BindMapViewMoveForward", group, InputBindings::Axis({}, { SDLK_w }, { SDLK_s }).WithPad(JoyAxis::Gamepad(A::LeftY, 1)));
 

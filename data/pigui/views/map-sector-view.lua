@@ -681,7 +681,7 @@ local lastFocusedTime = -100
 local function openSelectedSystemMap()
 	if not Game or not Game.systemView then return end
 	Game.systemView:SetSystemSelectionMode("SELECTED_SYSTEM")
-	Game.systemView:SetDisplayMode("Orrery")
+	Game.systemView:SetDisplayMode("Atlas")
 	Game.SetView("SystemView")
 	ui.playSfx("OK")
 end
@@ -1764,8 +1764,9 @@ ui.registerHandler("SectorView", function(delta_t, refresh)
 			}, promptYOffset)
 		else
 			gn.drawPromptBar({
-				{ action = "BindUiConfirm", label = "Focus / 2x Map" },
-				{ action = "BindUiSecondary", label = "System Map" },
+				{ action = "BindUiConfirm", label = "Focus / 2x Tree" },
+				{ action = "BindUiSecondary", label = "Tree Map" },
+				{ pairPads = { "PadL1", "PadR1" }, label = "Z-Axis" },
 				{ fallbackPad = "PadR3", label = hyperJumpPlanner.isAutoRouting() and "Cancel Route" or "Auto-Route" },
 				{ action = "BindUiQuickAction", label = "UI Panel" },
 				{ action = "BindUiCancel", label = "Back" },

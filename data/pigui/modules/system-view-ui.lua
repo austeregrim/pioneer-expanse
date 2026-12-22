@@ -1762,6 +1762,11 @@ local function displaySystemViewUI(delta_t, refresh)
 				end
 			end
 		elseif gn.isGamepadActive() and not gn.mapUiFocused then
+			if gn.consumeTabStep() ~= 0 then
+				local nextMode = (systemView:GetDisplayMode() == "Orrery") and "Atlas" or "Orrery"
+				systemView:SetDisplayMode(nextMode)
+				ui.playSfx("OK")
+			end
 			-- Direct D-pad body selection in Tree/Atlas and Orrery viewport modes
 			local okIn, Input = pcall(require, 'Input')
 			if okIn and Input and Input.GetGamepadButtonState then
@@ -1874,6 +1879,7 @@ local function displaySystemViewUI(delta_t, refresh)
 			gn.drawPromptBar({
 				{ action = "BindUiConfirm", label = "Inspect / View" },
 				{ action = "BindUiSecondary", label = "Target Menu" },
+				{ action = "BindUiTabNext", label = (systemView:GetDisplayMode() == "Orrery") and "Tree Map" or "Orrery" },
 				{ action = "BindUiQuickAction", label = "UI Panel" },
 				{ action = "BindUiCancel", label = "Back" },
 			}, promptYOffset)

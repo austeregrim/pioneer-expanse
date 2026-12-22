@@ -25,154 +25,18 @@
 
 namespace {
 
-static vector3d GetSystemBodyPosAtTime(const SystemBody *sb, double time)
-{
-	vector3d pos(0.0);
-	for (const SystemBody *cur = sb; cur != nullptr; cur = cur->GetParent()) {
-		if (!cur->GetParent())
-			continue;
-		const Orbit &orb = cur->GetOrbit();
-		if (orb.GetSemiMajorAxis() > 0.0 && orb.GetEccentricity() >= 0.0 && orb.GetEccentricity() < 1.0) {
-			pos += orb.OrbitalPosAtTime(time);
-		}
-	}
-	return pos;
-}
-
-static double GetApproxStarLuminosity(const SystemBody *starSb)
-{
-	if (!starSb)
-		return 1.0;
-	const int idx = int(starSb->GetType());
-	if (idx >= int(SystemBody::TYPE_STAR_M) && idx <= int(SystemBody::TYPE_STAR_MAX)) {
-		return std::max(1e-4, StarSystem::starLuminosities[idx]);
-	}
-	const double m = std::max(0.08, starSb->GetMassInSols().ToDouble());
-	return m * m * m;
-}
-
-static const SystemBody *FindPrimaryIlluminatorStar(const StarSystem *system, const SystemBody *sbody, const vector3d &bodyPos, double time)
-{
-	if (!sbody)
-		return nullptr;
-	if (sbody->GetSuperType() == SystemBody::SUPERTYPE_STAR)
-		return sbody;
-
-	for (const SystemBody *p = sbody->GetParent(); p != nullptr; p = p->GetParent()) {
-		if (p->GetSuperType() == SystemBody::SUPERTYPE_STAR)
-			return p;
-	}
-
-	if (!system)
-		return nullptr;
-
-	const SystemBody *bestStar = nullptr;
-	double bestFlux = -1.0;
-	for (const SystemBody *starSb : system->GetStars()) {
-		if (!starSb)
-			continue;
-		const vector3d starPos = GetSystemBodyPosAtTime(starSb, time);
-		const double dSq = std::max(1.0e12, (starPos - bodyPos).LengthSqr());
-		const double flux = GetApproxStarLuminosity(starSb) / dSq;
-		if (flux > bestFlux) {
-			bestFlux = flux;
-			bestStar = starSb;
-		}
-	}
-	return bestStar;
-}
-
-static void SetupIsolatedFrontLitMultiStarLights(
+static void SetupIsolatedNeutralWhiteLight(
 	Graphics::Renderer *renderer,
-	const StarSystem *system,
-	const SystemBody *sbody,
-	double time)
+	const SystemBody *sbody)
 {
 	const vector3f keyDir = vector3f(0.32f, 0.24f, 0.916f).Normalized();
 	constexpr double kAU = 1.49598e11;
 	const bool isGasGiant = (sbody && sbody->GetSuperType() == SystemBody::SUPERTYPE_GAS_GIANT);
-	const float fallbackAU = isGasGiant ? 6.0f : 1.15f;
-
-	if (!system || !sbody) {
-		const Graphics::Light light(Graphics::Light::LIGHT_DIRECTIONAL, keyDir * float(fallbackAU * kAU), Color::WHITE, Color::WHITE);
-		const float intensity = 1.0f;
-		renderer->SetLights(1, &light);
-		renderer->SetLightIntensity(1, &intensity);
-		renderer->SetSpotLights(0, nullptr);
-		return;
-	}
-
-	const vector3d bodyPos = GetSystemBodyPosAtTime(sbody, time);
-	const SystemBody *primaryStar = FindPrimaryIlluminatorStar(system, sbody, bodyPos, time);
-	if (!primaryStar) {
-		const Graphics::Light light(Graphics::Light::LIGHT_DIRECTIONAL, keyDir * float(fallbackAU * kAU), Color::WHITE, Color::WHITE);
-		const float intensity = 1.0f;
-		renderer->SetLights(1, &light);
-		renderer->SetLightIntensity(1, &intensity);
-		renderer->SetSpotLights(0, nullptr);
-		return;
-	}
-
-	const Color pCol = primaryStar->GetStarColor();
-	// Blend slightly toward white so dim red dwarfs still show readable terrain contrast
-	const Color pLightCol(
-		uint8_t(Clamp(0.25 * 255.0 + 0.75 * double(pCol.r), 0.0, 255.0)),
-		uint8_t(Clamp(0.25 * 255.0 + 0.75 * double(pCol.g), 0.0, 255.0)),
-		uint8_t(Clamp(0.25 * 255.0 + 0.75 * double(pCol.b), 0.0, 255.0)),
-		0);
-
-	const vector3d primaryPos = GetSystemBodyPosAtTime(primaryStar, time);
-	const vector3d relPrimary = primaryPos - bodyPos;
-	const double primaryDistM = std::max(1.0e7, relPrimary.Length());
-	const double primaryDistSq = std::max(1.0e14, relPrimary.LengthSqr());
-	const double primaryLum = std::max(1e-4, GetApproxStarLuminosity(primaryStar));
-	const double primaryFlux = primaryLum / primaryDistSq;
-	const double primaryAz = std::atan2(relPrimary.z, relPrimary.x);
-
-	const double effFluxAU = (primaryDistM / kAU) / std::sqrt(primaryLum);
-	const double primaryLightAU = isGasGiant
-		? Clamp(effFluxAU, 2.2, 35.0)
-		: Clamp(std::pow(std::max(effFluxAU, 0.25), 0.35), 0.98, 2.35);
-	const double primaryLightDistM = primaryLightAU * kAU;
-
-	std::vector<Graphics::Light> lights;
-	std::vector<float> intensities;
-	lights.reserve(4);
-	intensities.reserve(4);
-
-	lights.emplace_back(Graphics::Light::LIGHT_DIRECTIONAL, keyDir * float(primaryLightDistM), pLightCol, pLightCol);
-	intensities.push_back(1.0f);
-
-	for (const SystemBody *starSb : system->GetStars()) {
-		if (lights.size() >= 4)
-			break;
-		if (!starSb || starSb == primaryStar)
-			continue;
-
-		const vector3d relOther = GetSystemBodyPosAtTime(starSb, time) - bodyPos;
-		const double otherDistSq = std::max(1.0e14, relOther.LengthSqr());
-		const double otherFlux = GetApproxStarLuminosity(starSb) / otherDistSq;
-		const double relFlux = (primaryFlux > 0.0) ? (otherFlux / primaryFlux) : 0.0;
-		if (relFlux < 0.01)
-			continue;
-
-		const double dYaw = std::atan2(relOther.z, relOther.x) - primaryAz;
-		const float cy = float(std::cos(dYaw));
-		const float sy = float(std::sin(dYaw));
-		const vector3f dir(
-			keyDir.x * cy + keyDir.z * sy,
-			keyDir.y,
-			-keyDir.x * sy + keyDir.z * cy);
-
-		const Color sCol = starSb->GetStarColor();
-		const Color sLightCol(sCol.r, sCol.g, sCol.b, 0);
-		const double secDistM = primaryLightDistM / std::sqrt(Clamp(relFlux, 0.01, 1.0));
-		lights.emplace_back(Graphics::Light::LIGHT_DIRECTIONAL, dir.Normalized() * float(secDistM), sLightCol, sLightCol);
-		intensities.push_back(Clamp(float(relFlux), 0.10f, 1.0f));
-	}
-
-	renderer->SetLights(uint32_t(lights.size()), lights.data());
-	renderer->SetLightIntensity(uint32_t(intensities.size()), intensities.data());
+	const float lightAU = isGasGiant ? 6.0f : 1.15f;
+	const Graphics::Light light(Graphics::Light::LIGHT_DIRECTIONAL, keyDir * float(lightAU * kAU), Color::WHITE, Color::WHITE);
+	const float intensity = 1.0f;
+	renderer->SetLights(1, &light);
+	renderer->SetLightIntensity(1, &intensity);
 	renderer->SetSpotLights(0, nullptr);
 }
 
@@ -239,11 +103,8 @@ PlanetThumbnailRenderResult PlanetGlobeRenderer::RenderBodyThumbnail(
 	const double halfFovRad = DEG2RAD(double(kFovY) * 0.5);
 	const double dist = frameRadius / std::sin(halfFovRad);
 
-	const Color studioLightCol(
-		uint8_t(Clamp(0.75 * 255.0 + 0.25 * double(starTint.r), 0.0, 255.0)),
-		uint8_t(Clamp(0.75 * 255.0 + 0.25 * double(starTint.g), 0.0, 255.0)),
-		uint8_t(Clamp(0.75 * 255.0 + 0.25 * double(starTint.b), 0.0, 255.0)),
-		0);
+	(void)starTint;
+	const Color studioLightCol = Color::WHITE;
 	const vector3f lightDir = vector3f(0.58f, 0.34f, 0.74f).Normalized();
 	const float thumbAU = (sbody->GetSuperType() == SystemBody::SUPERTYPE_GAS_GIANT) ? 6.0f : 1.15f;
 	const Graphics::Light light(Graphics::Light::LIGHT_DIRECTIONAL, lightDir * (thumbAU * 1.49598e11f), studioLightCol, studioLightCol);
@@ -355,7 +216,7 @@ PlanetThumbnailRenderResult PlanetGlobeRenderer::RenderStationThumbnail(
 	const double halfFovRad = DEG2RAD(double(kFovY) * 0.5);
 	const double dist = (modelRadius * 1.45) / std::sin(halfFovRad);
 
-	SetupIsolatedFrontLitMultiStarLights(renderer, nullptr, nullptr, 0.0);
+	SetupIsolatedNeutralWhiteLight(renderer, nullptr);
 	renderer->SetAmbientColor(Color(44, 50, 58, 255));
 
 	const matrix4x4f mv =
@@ -439,7 +300,7 @@ bool PlanetGlobeRenderer::RenderAtlasBodyLive3D(
 		dist = std::max(baseRadius * 2.2, dist);
 	}
 
-	SetupIsolatedFrontLitMultiStarLights(renderer, system, sbody, params.staticOrientation ? 0.0 : params.simTime);
+	SetupIsolatedNeutralWhiteLight(renderer, sbody);
 	renderer->SetAmbientColor(Color(10, 12, 16, 255));
 
 	const double phase0 = sbody->HasRotationPhase() ? sbody->GetRotationPhaseAtStart() : 0.0;
@@ -546,7 +407,7 @@ bool PlanetGlobeRenderer::RenderAtlasStationLive3D(
 	const double dist = std::max(modelRadius * 2.4,
 		(modelRadius * double(vp.h) * 0.5) / (std::max(1.0, double(params.pixelRadius)) * std::tan(halfFovRad)));
 
-	SetupIsolatedFrontLitMultiStarLights(renderer, system, sbody, params.simTime);
+	SetupIsolatedNeutralWhiteLight(renderer, sbody);
 	renderer->SetAmbientColor(Color(44, 50, 58, 255));
 
 	const double staticYaw = DEG2RAD(35.0);
