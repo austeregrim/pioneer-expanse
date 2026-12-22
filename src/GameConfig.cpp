@@ -112,7 +112,7 @@ GameConfig::GameConfig(const map_string &override_)
 	map["WorkerThreads"] = "2";
 	map["VacuumAcoustics"] = "0";
 	map["AudioBackend"] = "SDL";
-	map["SceneResolutionScale"] = "0.75";
+	map["SceneResolutionScale"] = "0"; // 0 = auto-cap 3D scene height to <= 720p
 	map["MaxFPS"] = "60";
 	map["LogVerbose"] = "1";
 #endif

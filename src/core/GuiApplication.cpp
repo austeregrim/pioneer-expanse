@@ -66,7 +66,7 @@ Graphics::RenderTarget *GuiApplication::CreateRenderTarget(const Graphics::Setti
 
 void GuiApplication::SetSceneResolutionScale(float scale)
 {
-	const float clamped = std::clamp(scale, 0.5f, 1.0f);
+	const float clamped = std::clamp(scale, 0.25f, 1.0f);
 	if (std::fabs(clamped - m_sceneResolutionScale) > 0.001f) {
 		m_sceneResolutionScale = clamped;
 		m_sceneRenderTarget.reset();

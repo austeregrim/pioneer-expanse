@@ -393,7 +393,18 @@ void Pi::App::OnStartup()
 
 	Graphics::RendererOGL::RegisterRenderer();
 	Pi::renderer = StartupRenderer(Pi::config, false, config->Int("DebugWindowResize"));
-	SetSceneResolutionScale(Pi::config->Float("SceneResolutionScale", 1.0f));
+	{
+		float sceneScale = Pi::config->Float("SceneResolutionScale", 1.0f);
+#ifdef __ANDROID__
+		if (sceneScale <= 0.01f && Pi::renderer) {
+			const float winH = float(std::max(1, Pi::renderer->GetWindowHeight()));
+			sceneScale = Clamp(720.0f / winH, 0.35f, 0.75f);
+			Output("Android auto SceneResolutionScale: %.2f (window %dx%d)\n",
+				sceneScale, Pi::renderer->GetWindowWidth(), Pi::renderer->GetWindowHeight());
+		}
+#endif
+		SetSceneResolutionScale(sceneScale);
+	}
 	if (Pi::renderer) {
 		Pi::renderer->SetEnhancedGraphics(config->Int("EnhancedGraphics", 1) != 0);
 		Pi::renderer->SetHdrAutoExposure(config->Int("HdrAutoExposure", 1) != 0);

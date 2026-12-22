@@ -19,10 +19,13 @@ Mobile optimizations (all enabled by default, with opt-out flags):
 """
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import os
+import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -203,6 +206,100 @@ def downsample_model_png(src: Path, dst: Path, max_dim: int = 1024) -> bool:
     return True
 
 
+KTX1_MAGIC = b"\xABKTX 11\xBB\r\n\x1A\n"
+GL_COMPRESSED_RGBA_ASTC_6X6_KHR = 0x93B4
+GL_RGBA = 0x1908
+
+
+def is_dds_cubemap(src: Path) -> bool:
+    try:
+        hdr = src.read_bytes()[:128]
+        if len(hdr) < 128 or hdr[:4] != b"DDS ":
+            return False
+        caps2 = struct.unpack_from("<I", hdr, 112)[0]
+        return bool(caps2 & 0x200)
+    except OSError:
+        return False
+
+
+def transcode_to_astc_ktx(src: Path, dst: Path, max_dim: int = 1024) -> bool:
+    """Transcode a 2D DDS image into a full-mip KTX1 ASTC 6x6 container."""
+    from PIL import Image
+
+    if src.suffix.lower() == ".dds" and is_dds_cubemap(src):
+        return False
+
+    try:
+        with Image.open(src) as raw_im:
+            im = raw_im.convert("RGBA")
+    except Exception:
+        return False
+
+    w, h = im.size
+    if max(w, h) > max_dim:
+        scale = max_dim / float(max(w, h))
+        w = max(1, int(round(w * scale)))
+        h = max(1, int(round(h * scale)))
+        im = im.resize((w, h), Image.Resampling.LANCZOS)
+
+    mips_payload: list[bytes] = []
+    cw, ch = w, h
+    with tempfile.TemporaryDirectory() as td:
+        td_path = Path(td)
+        level = 0
+        cur_im = im
+        while True:
+            png_path = td_path / f"m{level}.png"
+            astc_path = td_path / f"m{level}.astc"
+            cur_im.save(png_path, format="PNG")
+            res = subprocess.run(
+                ["astcenc", "-cl", str(png_path), str(astc_path), "6x6", "-fastest", "-silent"],
+                capture_output=True,
+                text=True,
+            )
+            if res.returncode != 0 or not astc_path.exists():
+                return False
+            raw_astc = astc_path.read_bytes()
+            if len(raw_astc) <= 16:
+                return False
+            mips_payload.append(raw_astc[16:])
+            if cw == 1 and ch == 1:
+                break
+            cw = max(1, cw // 2)
+            ch = max(1, ch // 2)
+            cur_im = cur_im.resize((cw, ch), Image.Resampling.LANCZOS)
+            level += 1
+
+    # KTX1 header (64 bytes, little-endian)
+    header = KTX1_MAGIC + struct.pack(
+        "<13I",
+        0x04030201,                       # endianness
+        0,                                # glType (0 = compressed)
+        1,                                # glTypeSize
+        0,                                # glFormat (0 = compressed)
+        GL_COMPRESSED_RGBA_ASTC_6X6_KHR,  # glInternalFormat
+        GL_RGBA,                          # glBaseInternalFormat
+        w,                                # pixelWidth
+        h,                                # pixelHeight
+        0,                                # pixelDepth
+        0,                                # numberOfArrayElements
+        1,                                # numberOfFaces
+        len(mips_payload),                # numberOfMipmapLevels
+        0,                                # bytesOfKeyValueData
+    )
+    chunks = [header]
+    for payload in mips_payload:
+        chunks.append(struct.pack("<I", len(payload)))
+        chunks.append(payload)
+        pad = (3 - ((len(payload) + 3) % 4))
+        if pad:
+            chunks.append(b"\x00" * pad)
+
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.write_bytes(b"".join(chunks))
+    return True
+
+
 def get_cached_asset(src: Path, cache_root: Path, rel_posix: str, builder) -> Path:
     cached = cache_root / rel_posix
     if cached.exists() and cached.stat().st_mtime >= src.stat().st_mtime and cached.stat().st_size > 0:
@@ -252,7 +349,14 @@ def main() -> int:
     parser.add_argument("--no-downsample-heightmaps", action="store_true", help="Skip 2x .hmap downsampling")
     parser.add_argument("--no-downsample-galaxy", action="store_true", help="Skip galaxy_4k.png resize")
     parser.add_argument("--no-downsample-textures", action="store_true", help="Skip DDS mip-drop and model PNG resize")
+    parser.add_argument("--astc", action="store_true", help="Force ASTC 6x6 KTX1 transcoding for 2D DDS (default ON when astcenc is installed)")
+    parser.add_argument("--no-astc", action="store_true", help="Disable ASTC 6x6 KTX1 transcoding")
     args = parser.parse_args()
+
+    use_astc = (not args.no_astc) and (args.astc or shutil.which("astcenc") is not None)
+    if args.astc and shutil.which("astcenc") is None:
+        print("ERROR: --astc requested but astcenc is not installed", file=sys.stderr)
+        return 1
 
     data_dir = args.data_dir.resolve()
     if not data_dir.is_dir():
@@ -273,10 +377,50 @@ def main() -> int:
 
     file_count = 0
     sgm_count = 0
+    astc_count = 0
     total_raw = 0
     saved_bytes = 0
     packed_arcnames: set[str] = set()
     tex_tag = f"tex{args.max_texture_size}"
+    astc_tag = f"astc6x6_{args.max_texture_size}"
+
+    # Pre-transcode 2D DDS textures to ASTC 6x6 KTX1 in parallel when enabled
+    astc_map: dict[str, Path] = {}
+    if use_astc:
+        candidates: list[tuple[Path, str, Path]] = []
+        for sub in ("models", "textures"):
+            sub_dir = data_dir / sub
+            if not sub_dir.is_dir():
+                continue
+            for root, dirs, files in os.walk(sub_dir):
+                rel_root = Path(root).relative_to(data_dir).as_posix()
+                if any(rel_root == p or rel_root.startswith(p + "/") for p in EXCLUDED_DIRS):
+                    dirs[:] = []
+                    continue
+                for fname in files:
+                    fpath = Path(root) / fname
+                    ext = fpath.suffix.lower()
+                    if ext != ".dds":
+                        continue
+                    rel_posix = fpath.relative_to(data_dir).as_posix()
+                    if should_exclude(rel_posix, fname, ext):
+                        continue
+                    cached = args.cache_dir / astc_tag / (rel_posix + ".ktx")
+                    if cached.exists() and cached.stat().st_mtime >= fpath.stat().st_mtime and cached.stat().st_size > 0:
+                        astc_map[rel_posix] = cached
+                    else:
+                        candidates.append((fpath, rel_posix, cached))
+        if candidates:
+            workers = max(1, os.cpu_count() or 4)
+            print(f"Transcoding {len(candidates)} DDS textures to ASTC 6x6 KTX1 ({workers} threads)...")
+            def _job(item):
+                s_path, rel_p, c_path = item
+                ok = transcode_to_astc_ktx(s_path, c_path, args.max_texture_size)
+                return rel_p, (c_path if ok else None)
+            with ThreadPoolExecutor(max_workers=workers) as ex:
+                for rel_p, out_p in ex.map(_job, candidates):
+                    if out_p is not None:
+                        astc_map[rel_p] = out_p
 
     with zipfile.ZipFile(args.output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
         for root, dirs, files in os.walk(data_dir):
@@ -297,8 +441,13 @@ def main() -> int:
 
                 orig_size = fpath.stat().st_size
                 src_to_pack = fpath
+                arcname = rel_posix
 
-                if rel_posix.startswith("music/core/") and ext == ".ogg":
+                if rel_posix in astc_map:
+                    src_to_pack = astc_map[rel_posix]
+                    arcname = rel_posix + ".ktx"
+                    astc_count += 1
+                elif rel_posix.startswith("music/core/") and ext == ".ogg":
                     if music_keep is not None and rel_posix not in music_keep:
                         saved_bytes += orig_size
                         continue
@@ -329,8 +478,8 @@ def main() -> int:
                 packed_size = src_to_pack.stat().st_size
                 saved_bytes += max(0, orig_size - packed_size)
                 compress = zipfile.ZIP_STORED if ext in STORE_EXTS else zipfile.ZIP_DEFLATED
-                zf.write(src_to_pack, arcname=rel_posix, compress_type=compress)
-                packed_arcnames.add(rel_posix)
+                zf.write(src_to_pack, arcname=arcname, compress_type=compress)
+                packed_arcnames.add(arcname)
                 file_count += 1
                 total_raw += packed_size
                 if ext == ".sgm":
@@ -351,7 +500,7 @@ def main() -> int:
 
     zip_mb = args.output.stat().st_size / (1024 * 1024)
     raw_mb = total_raw / (1024 * 1024)
-    print(f"Packed {file_count} files ({sgm_count} .sgm; {raw_mb:.1f} MB raw -> {zip_mb:.1f} MB zip, saved {saved_bytes / (1024 * 1024):.1f} MB) to {args.output}")
+    print(f"Packed {file_count} files ({sgm_count} .sgm, {astc_count} ASTC .ktx; {raw_mb:.1f} MB raw -> {zip_mb:.1f} MB zip, saved {saved_bytes / (1024 * 1024):.1f} MB) to {args.output}")
     return 0
 
 

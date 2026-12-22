@@ -134,6 +134,17 @@ namespace Graphics {
 		if (!m_surface && !m_filenames.empty()) {
 			std::string filename = m_filenames.front();
 			std::transform(filename.begin(), filename.end(), filename.begin(), ::tolower);
+#ifdef PIONEER_GLES
+			if (m_textureType == TEXTURE_2D && LoadKtxAstc(m_filenames.front() + ".ktx")) {
+				m_descriptor = TextureDescriptor(
+					TEXTURE_ASTC_6x6,
+					vector3f(m_ktx.width, m_ktx.height, m_layers),
+					vector2f(1.0f, 1.0f),
+					m_sampleMode, m_generateMipmaps, true, m_anisotropicFiltering, m_ktx.numMipMaps, m_textureType);
+				m_prepared = true;
+				return;
+			}
+#endif
 			if (ends_with_ci(filename, ".dds")) {
 				LoadDDS();
 			} else {
@@ -312,8 +323,77 @@ namespace Graphics {
 		// XXX if we can't load the fallback texture, then what?
 	}
 
+	bool TextureBuilder::LoadKtxAstc(const std::string &ktxFilename)
+	{
+		if (!FileSystem::gameDataFiles.Lookup(ktxFilename).IsFile())
+			return false;
+		RefCountedPtr<FileSystem::FileData> filedata = FileSystem::gameDataFiles.ReadFile(ktxFilename);
+		if (!filedata || filedata->GetSize() < 64)
+			return false;
+
+		const uint8_t *buf = reinterpret_cast<const uint8_t *>(filedata->GetData());
+		const size_t totalSize = filedata->GetSize();
+
+		static const uint8_t kKtx1Magic[12] = { 0xAB, 0x4B, 0x54, 0x58, 0x20, 0x31, 0x31, 0xBB, 0x0D, 0x0A, 0x1A, 0x0A };
+		if (memcmp(buf, kKtx1Magic, 12) != 0)
+			return false;
+
+		auto readU32 = [&](size_t off) -> uint32_t {
+			uint32_t v = 0;
+			memcpy(&v, buf + off, 4);
+			return v;
+		};
+
+		const uint32_t endianness = readU32(12);
+		if (endianness != 0x04030201u)
+			return false;
+
+		const uint32_t glInternalFormat = readU32(28);
+		const uint32_t pixelWidth = readU32(36);
+		const uint32_t pixelHeight = readU32(40);
+		const uint32_t numberOfFaces = readU32(52);
+		const uint32_t numMipLevels = readU32(56);
+		const uint32_t kvBytes = readU32(60);
+
+		// 0x93B4 == GL_COMPRESSED_RGBA_ASTC_6x6_KHR
+		if (glInternalFormat != 0x93B4u || pixelWidth == 0 || pixelHeight == 0 || numberOfFaces != 1 || numMipLevels == 0)
+			return false;
+
+		size_t offset = 64 + kvBytes;
+		if (offset > totalSize)
+			return false;
+
+		std::vector<uint8_t> packed;
+		packed.reserve(totalSize - offset);
+		for (uint32_t i = 0; i < numMipLevels; ++i) {
+			if (offset + 4 > totalSize)
+				return false;
+			const uint32_t imageSize = readU32(offset);
+			offset += 4;
+			if (imageSize == 0 || offset + imageSize > totalSize)
+				return false;
+			packed.insert(packed.end(), buf + offset, buf + offset + imageSize);
+			offset += imageSize;
+			const size_t pad = (3u - ((imageSize + 3u) % 4u));
+			offset += pad;
+		}
+
+		m_ktx.width = pixelWidth;
+		m_ktx.height = pixelHeight;
+		m_ktx.numMipMaps = numMipLevels;
+		m_ktx.data = std::move(packed);
+		m_ktx.valid = true;
+		return true;
+	}
+
 	void TextureBuilder::UpdateTexture(Texture *texture)
 	{
+		if (m_ktx.valid) {
+			if (texture->GetDescriptor().type == TEXTURE_2D && m_textureType == TEXTURE_2D) {
+				texture->Update(m_ktx.data.data(), vector3f(m_ktx.width, m_ktx.height, 0.0f), TEXTURE_ASTC_6x6, m_ktx.numMipMaps);
+			}
+			return;
+		}
 		if (m_surface) {
 			if (texture->GetDescriptor().type == TEXTURE_2D && m_textureType == TEXTURE_2D) {
 				texture->Update(m_surface->pixels, vector3f(m_surface->w, m_surface->h, 0.0f), m_descriptor.format, 0);

@@ -253,23 +253,33 @@ local function showVideoOptions()
 	local curCityDetailStr = Engine.GetCityDetailLevel()
 	local cityDetail = keyOf(detailLabels,keyOf(detailLevels, curCityDetailStr))-1
 
-	-- Overall Graphics Quality Preset (Low -> Extreme, or Custom)
-	local graphicsPresets = {
+	-- Overall Graphics Quality Preset (Low-Spec Mobile -> Extreme, or Custom)
+	local graphicsPresets = {}
+	local presetLabels = {}
+	if Engine.isMobile then
+		table.insert(graphicsPresets, { enhanced = false, scatter = 0, atmo = 0, water = 0, ice = 0, rings = 0, scatterQ = 0, scatterA = 0, wx = 0, detail = "VERY_LOW", city = "VERY_LOW", aniso = 0, fps = 30, targetHeight = 540 })
+		table.insert(presetLabels, "Low-Spec (Mobile)")
+	end
+	local stdPresets = {
 		{ enhanced = true, scatter = 1, atmo = 1, water = 0, ice = 1, rings = 1, scatterQ = 1, scatterA = 0, wx = 1, detail = "LOW",       city = "LOW",       aniso = 2  },
 		{ enhanced = true, scatter = 2, atmo = 2, water = 1, ice = 2, rings = 2, scatterQ = 2, scatterA = 1, wx = 2, detail = "MEDIUM",    city = "MEDIUM",    aniso = 4  },
 		{ enhanced = true, scatter = 2, atmo = 3, water = 2, ice = 3, rings = 3, scatterQ = 3, scatterA = 2, wx = 3, detail = "HIGH",      city = "HIGH",      aniso = 8  },
 		{ enhanced = true, scatter = 2, atmo = 3, water = 3, ice = 3, rings = 3, scatterQ = 3, scatterA = 3, wx = 3, detail = "VERY_HIGH", city = "VERY_HIGH", aniso = 16 },
 		{ enhanced = true, scatter = 2, atmo = 4, water = 3, ice = 4, rings = 4, scatterQ = 4, scatterA = 4, wx = 4, detail = "VERY_HIGH", city = "VERY_HIGH", aniso = 16 },
 	}
-	local presetLabels = {
+	local stdLabels = {
 		lui.LOW,
 		lui.MEDIUM,
 		lui.HIGH,
 		lui.VERY_HIGH,
 		lui.EXTREME or "Extreme",
-		lui.CUSTOM or "Custom",
 	}
-	local selectedPreset = 5
+	for i, p in ipairs(stdPresets) do
+		table.insert(graphicsPresets, p)
+		table.insert(presetLabels, stdLabels[i])
+	end
+	table.insert(presetLabels, lui.CUSTOM or "Custom")
+	local selectedPreset = #graphicsPresets
 	for i, p in ipairs(graphicsPresets) do
 		if enhancedGraphics == p.enhanced
 			and realisticScattering == p.scatter
@@ -293,17 +303,45 @@ local function showVideoOptions()
 	local enableCockpit = Engine.GetCockpitEnabled()
 
 	local c
-	ui.text(lui.VIDEO_CONFIGURATION_RESTART_GAME_TO_APPLY)
+	if Engine.isMobile and Engine.GetSceneResolutionScale then
+		ui.text("3D render resolution changes apply immediately. UI stays native.")
+		local scaleChoices = { 1.0, 0.75, 0.60, 0.45, 0.38, 0.30 }
+		local resItems = {}
+		local resScales = {}
+		local curScale = Engine.GetSceneResolutionScale()
+		local bestIdx = 0
+		local bestDiff = 999
+		for _, sc in ipairs(scaleChoices) do
+			local rw = math.floor(ui.screenWidth * sc + 0.5)
+			local rh = math.floor(ui.screenHeight * sc + 0.5)
+			if rw >= 540 and rh >= 320 then
+				table.insert(resItems, string.format("%dx%d (%d%%)", rw, rh, math.floor(sc * 100 + 0.5)))
+				table.insert(resScales, sc)
+				local diff = math.abs(sc - curScale)
+				if diff < bestDiff then
+					bestDiff = diff
+					bestIdx = #resScales - 1
+				end
+			end
+		end
+		local selectedRes = bestIdx
+		c, selectedRes = combo("3D Render Resolution", selectedRes, resItems, "Scales the 3D scene render target while keeping HUD and menus at crisp native resolution. Lowering this dramatically boosts FPS on tablets.")
+		if c then
+			Engine.SetSceneResolutionScale(resScales[selectedRes + 1])
+		end
+	else
+		ui.text(lui.VIDEO_CONFIGURATION_RESTART_GAME_TO_APPLY)
 
-	c,selectedVideoMode = combo(lui.VIDEO_RESOLUTION, selectedVideoMode,videoModeItems,lui.VIDEO_RESOLUTION_DESC)
-	if c then
-		local mode = videoModes[videoModeItems[selectedVideoMode+1]]
-		Engine.SetVideoResolution(mode.width,mode.height)
-	end
+		c,selectedVideoMode = combo(lui.VIDEO_RESOLUTION, selectedVideoMode,videoModeItems,lui.VIDEO_RESOLUTION_DESC)
+		if c then
+			local mode = videoModes[videoModeItems[selectedVideoMode+1]]
+			Engine.SetVideoResolution(mode.width,mode.height)
+		end
 
-	c,selectedWindowMode = combo(lui.WINDOW_MODE or "Window mode", selectedWindowMode, windowModeLabels, lui.WINDOW_MODE_DESC or "Choose between Windowed, borderless Fullscreen Window (native desktop resolution, stays visible when clicking another monitor), or exclusive Fullscreen. Applies immediately.")
-	if c then
-		Engine.SetWindowMode(windowModes[selectedWindowMode + 1])
+		c,selectedWindowMode = combo(lui.WINDOW_MODE or "Window mode", selectedWindowMode, windowModeLabels, lui.WINDOW_MODE_DESC or "Choose between Windowed, borderless Fullscreen Window (native desktop resolution, stays visible when clicking another monitor), or exclusive Fullscreen. Applies immediately.")
+		if c then
+			Engine.SetWindowMode(windowModes[selectedWindowMode + 1])
+		end
 	end
 
 	c,vsync = checkbox(lui.VSYNC, vsync, lui.VSYNC_DESC)
@@ -338,6 +376,15 @@ local function showVideoOptions()
 		Engine.SetPlanetDetailLevel(p.detail)
 		Engine.SetCityDetailLevel(p.city)
 		Engine.SetAnisoFiltering(p.aniso)
+		if p.fps then
+			Engine.SetMaxFPS(p.fps)
+		end
+		if p.targetHeight and Engine.SetSceneResolutionScale then
+			local capScale = math.max(0.30, math.min(1.0, p.targetHeight / math.max(1, ui.screenHeight)))
+			if Engine.GetSceneResolutionScale() > capScale then
+				Engine.SetSceneResolutionScale(capScale)
+			end
+		end
 	end
 
 	c,enhancedGraphics = checkbox(lui.ENHANCED_GRAPHICS or "Enhanced Graphics (PBR, Glare & Lens Flare)", enhancedGraphics, lui.ENHANCED_GRAPHICS_DESC or "Enables enhanced PBR ship/station materials, star glare, and optical lens flare. Disable to restore Classic Pioneer graphics immediately.")

@@ -23,6 +23,7 @@ namespace Graphics {
 
 		TEXTURE_DXT1, // data is expected to be pre-compressed
 		TEXTURE_DXT5,
+		TEXTURE_ASTC_6x6, // GL_COMPRESSED_RGBA_ASTC_6x6_KHR (0x93B4)
 
 		TEXTURE_DEPTH //precision chosen by renderer
 	};

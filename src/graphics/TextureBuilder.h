@@ -94,9 +94,18 @@ namespace Graphics {
 		static Texture *GetTransparentTexture(Renderer *);
 
 	private:
+		struct KtxAstcImage {
+			uint32_t width = 0;
+			uint32_t height = 0;
+			uint32_t numMipMaps = 0;
+			std::vector<uint8_t> data;
+			bool valid = false;
+		};
+
 		SDLSurfacePtr m_surface;
 		std::vector<SDLSurfacePtr> m_cubemap;
 		PicoDDS::DDSImage m_dds;
+		KtxAstcImage m_ktx;
 		std::vector<PicoDDS::DDSImage> m_ddsarray;
 		std::vector<std::string> m_filenames;
 
@@ -142,6 +151,7 @@ namespace Graphics {
 
 		void LoadSurface();
 		void LoadDDS();
+		bool LoadKtxAstc(const std::string &ktxFilename);
 
 		static SDL_mutex *m_textureLock;
 	};
