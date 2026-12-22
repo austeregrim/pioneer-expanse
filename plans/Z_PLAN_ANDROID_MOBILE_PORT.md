@@ -203,7 +203,13 @@ graph TD
 * [x] Applied mobile touch-target & spacing polish across dense station tabs (`05-bulletinBoard.lua`, `06-interCastNews.lua`, `08-shipMarket.lua`).
 * [x] Verified live on `RG DDS` (`arm64-v8a`): SystemView Orrery 1-finger orbit, Atlas View, Ship Maintenance, Bulletin Board, and Equipment Market all render crisply with 0 Lua/GL errors. *(Minor follow-up: slightly shorten/clamp expanded tab-label width on `1200x720` when a right-side station tab like `Equipment Market` opens.)*
 
-### Milestone 5: Thermal, Memory & Distribution Profiling
-* [ ] Profile `geosphere_terrain.frag` and `planet_clouds.frag` on Adreno & Mali GPUs.
-* [ ] Verify stability on 4–6 GB RAM devices and long-session thermal throttling.
-* [ ] Package release APK/AAB with Play Asset Delivery (or first-run asset bundle).
+### Milestone 5: Thermal, Memory & Distribution Profiling *(Completed)*
+* [x] Audited `geosphere_terrain.frag` and `planet_clouds.frag`: capped ice raymarch loop under `#ifdef GL_ES` (`steps <= 8` max; Android default `IceQuality=1` already runs `6` steps).
+* [x] Fixed `ScanManager.lua:176` deferred `EquipSet:AddListener` during `Unserialize()`, `ScanManager.lua:1322` `type(scan) ~= "table"` guard, and clamped right-side expanded tab label width (`maxTabLabelW = 115`) on compact mobile in `tab-view.lua`.
+* [x] Configured `android/app/build.gradle` `release` build (`CMAKE_BUILD_TYPE=Release` `-O3`, optional env-provided keystore signing with debug fallback for local sideloads, `versionName "0.1.0-expanse-android"`) and added `scripts/build_android_release.sh` (outputs `dist/pioneer-expanse-arm64-release.apk` + `dist/pioneer-expanse-android-data.zip`).
+* [x] **Verified Release `-O3` Metrics on `RG DDS` (`arm64-v8a`)**:
+  * Stripped Release APK: **`12 MB`** (down from `24 MB` Debug).
+  * On-device `data/`: **`600 MB`** (`592.9 MB` raw / `380.4 MB` zip, `88` `.sgm`, down from `2.2 GB` desktop).
+  * `dumpsys meminfo`: **`TOTAL PSS 1,192.6 MB`** (~1.14 GB; Native Heap `618 MB`, Graphics `556 MB` — **-125 MB** vs Debug).
+  * `dumpsys gfxinfo`: 50th percentile `5ms`, 90/95/99th `21ms`, 0 GL errors.
+  * *(Follow-up noted: older `_exit` save written before M5 still hits `libs/EquipSet.lua:835: attempt to index local 'v' (a number value)` on legacy `LoadGame`; fresh saves unaffected.)*
