@@ -77,7 +77,7 @@ vec4 getRaySegment(const in vec3 sunDirection, const in vec3 rayDirection, const
 {
 	// solve Cylinder entry/exit dist
 	vec2 cylinder_intersect = rayCylinderIntersect(rayDirection, -rayStart, sunDirection, geosphereRadius);
-	bool hasIntersect = cylinder_intersect.x != 0 || cylinder_intersect.y != 0;
+	bool hasIntersect = cylinder_intersect.x != 0.0 || cylinder_intersect.y != 0.0;
 
 	vec3 cylinder_near = rayStart + rayDirection * cylinder_intersect.x;
 	vec3 cylinder_far  = rayStart + rayDirection * cylinder_intersect.y;
@@ -158,11 +158,11 @@ vec3 directLight2dLUT(const in vec3 a, const in vec3 b, const in sampler2D scatt
 
 vec3 directLight1dLUT(const in vec3 a, const in vec3 b, const in sampler2D densityLUT, const int samples) {
 
-	float segmentLength = length(b - a) / samples;
+	float segmentLength = length(b - a) / float(samples);
 
 	vec2 density = vec2(0.f);
 	for (int i = 0; i < samples; ++i) {
-		vec3 c = mix(a, b, vec3(i + 0.5) / samples);
+		vec3 c = mix(a, b, vec3((float(i) + 0.5) / float(samples)));
 
 		density += segmentLength * getDensityAtPoint(c, densityLUT);
 	}
@@ -185,11 +185,11 @@ void processShadowDensity(const in vec3 a, const in vec3 b, inout vec2 iDensity,
 	if (a == b)
 		return;
 	int iSamples = _iSamples;
-	float iSegmentLength = length(b - a) / iSamples;
+	float iSegmentLength = length(b - a) / float(iSamples);
 	if (iSegmentLength == 0.0)
 		return;
 	for (int i = 0; i < iSamples; ++i) {
-		vec3 c = mix(a, b, vec3(i + 0.5f) / iSamples);
+		vec3 c = mix(a, b, vec3((float(i) + 0.5) / float(iSamples)));
 		iDensity += iSegmentLength * getDensityAtPoint(c, densityLUT);
 	}
 }
@@ -206,13 +206,13 @@ void processLight(const in vec3 a, const in vec3 b, inout vec2 iDensity, inout v
 	vec3 betaOzone = getAtmosBetaOzone();
 
 	int iSamples = _iSamples;
-	float iSegmentLength = length(b - a) / iSamples;
+	float iSegmentLength = length(b - a) / float(iSamples);
 	if (iSegmentLength == 0.0) {
 		return;
 	}
 
 	for (int i = 0; i < iSamples; ++i) {
-		vec3 c = mix(a, b, vec3(i + 0.5f) / iSamples);
+		vec3 c = mix(a, b, vec3((float(i) + 0.5) / float(iSamples)));
 
 		vec2 deltaDensity = iSegmentLength * getDensityAtPoint(c, densityLUT);
 		vec2 intersect = raySphereIntersect(-c, sunDirection, geosphereRadius);
@@ -375,10 +375,10 @@ vec3 calculateRayTransmittance(const in vec3 rayStart, const in vec3 rayDir, con
 // *surface shader* in terms of the surface being shaded.
 vec3 calculateRayInscattering(inout vec2 opticalDepth, const in vec3 rayStart, const in vec3 rayDir, const in float rayLength, const in vec3 lightDir, const in vec3 lightColor, const in sampler2D densityLUT, const in sampler2D scatterLUT)
 {
-	vec3 color = vec3(0);
+	vec3 color = vec3(0.0);
 
 	vec2 atmos = raySphereIntersect(-rayStart, rayDir, geosphereAtmosTopRad);
-	if (atmos.y == 0)
+	if (atmos.y == 0.0)
 		return color; // early-out if we're not in an atmosphere
 
 	float atmosDist = min(atmos.y, rayLength);
@@ -393,7 +393,7 @@ vec3 calculateRayInscattering(inout vec2 opticalDepth, const in vec3 rayStart, c
 	vec3 betaM = getAtmosBetaM();
 	vec3 betaOzone = getAtmosBetaOzone();
 
-	float iSegmentLength = geosphereRadius * atmosDist / _iSamples;
+	float iSegmentLength = geosphereRadius * atmosDist / float(_iSamples);
 	if (iSegmentLength == 0.0) {
 		return color;
 	}
@@ -401,9 +401,9 @@ vec3 calculateRayInscattering(inout vec2 opticalDepth, const in vec3 rayStart, c
 	for (int i = 0; i < _iSamples; ++i) {
 		// Trace backwards from the exit to the start of the ray to accumulate
 		// optical depth over the sample ray.
-		vec3 c = mix(atmosExit, rayStart, vec3(i + 0.5f) / _iSamples);
+		vec3 c = mix(atmosExit, rayStart, vec3((float(i) + 0.5) / float(_iSamples)));
 
-		float heightRatio = (length(c) - 1) / (geosphereAtmosTopRad - 1);
+		float heightRatio = (length(c) - 1.0) / (geosphereAtmosTopRad - 1.0);
 		vec2 avgDensity = exp(texture(densityLUT, vec2(0.0, heightRatio)).xy);
 
 		vec2 deltaDensity = iSegmentLength * avgDensity;
