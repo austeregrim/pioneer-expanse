@@ -12,7 +12,7 @@ android {
         minSdk 26
         targetSdk 35
         versionCode 1
-        versionName "0.1.0-expanse-m1"
+        versionName "0.1.0-expanse-android"
 
         def pioneerAbis = (project.findProperty('pioneerAbis') ?: 'arm64-v8a').toString().split(',')
         ndk {
@@ -32,9 +32,28 @@ android {
         }
     }
 
+    signingConfigs {
+        release {
+            def ksFile = System.getenv("PIONEER_KEYSTORE_FILE")
+            if (ksFile && file(ksFile).exists()) {
+                storeFile file(ksFile)
+                storePassword System.getenv("PIONEER_KEYSTORE_PASSWORD") ?: ""
+                keyAlias System.getenv("PIONEER_KEY_ALIAS") ?: ""
+                keyPassword System.getenv("PIONEER_KEY_PASSWORD") ?: ""
+            }
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled false
+            def ksFile = System.getenv("PIONEER_KEYSTORE_FILE")
+            signingConfig (ksFile && file(ksFile).exists() ? signingConfigs.release : signingConfigs.debug)
+            externalNativeBuild {
+                cmake {
+                    arguments "-DCMAKE_BUILD_TYPE=Release"
+                }
+            }
         }
         debug {
             jniDebuggable true

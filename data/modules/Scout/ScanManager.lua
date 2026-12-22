@@ -173,13 +173,31 @@ end
 ---@package
 -- Register an equipment listener on the player's ship
 function ScanManager:SetupShipEquipListener()
-	self.ship:GetComponent("EquipSet"):AddListener(function(_, equip, slot)
-		if equip.slot and equip.slot.type:match("utility.scanner.planet") then
-			self:UpdateSensorEquipInfo()
-		end
-	end)
+	local eq = self.ship and self.ship:GetComponent("EquipSet")
+	if eq and eq.AddListener then
+		eq:AddListener(function(_, equip, slot)
+			if equip.slot and equip.slot.type:match("utility.scanner.planet") then
+				self:UpdateSensorEquipInfo()
+			end
+		end)
+		self:UpdateSensorEquipInfo()
+		return
+	end
 
-	self:UpdateSensorEquipInfo()
+	-- During Unserialize(), EquipSet may not yet be attached/deserialized.
+	-- Defer listener registration until onGameStart completes.
+	if not self._deferredEquipListener then
+		self._deferredEquipListener = true
+		local function onReady()
+			self._deferredEquipListener = nil
+			Event.Deregister("onGameStart", onReady)
+			local readyEq = self.ship and self.ship:GetComponent("EquipSet")
+			if readyEq and readyEq.AddListener then
+				self:SetupShipEquipListener()
+			end
+		end
+		Event.Register("onGameStart", onReady)
+	end
 end
 
 ---@private
@@ -1300,7 +1318,7 @@ function ScanManager:Unserialize()
 	-- Migrate and sanitize any existing surface scans from prior versions:
 	-- Shows true percentage scanned, completing at 85% raw coverage (marking 100% on complete).
 	local function migrateScan(scan)
-		if not scan then return end
+		if type(scan) ~= "table" then return end
 		if not scan.orbital or scan.freeScan then
 			scan.targetCoverage = 1.0
 		end

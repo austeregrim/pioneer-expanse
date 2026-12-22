@@ -349,6 +349,9 @@ vec4 evalIceSubsurfacePlane(
 	}
 
 	int steps = (iceQual >= 4) ? 16 : ((iceQual == 3) ? 10 : 6);
+#ifdef GL_ES
+	if (steps > 8) steps = 8;
+#endif
 	float zMax = (iceQual >= 4) ? 0.72 : ((iceQual == 3) ? 0.68 : 0.56);
 	bool useSecondSimplex = (activeCount > 1) && ((iceQual >= 4) || (iceQual == 3 && wB > 0.08));
 	float dz = zMax / float(steps);
@@ -360,7 +363,11 @@ vec4 evalIceSubsurfacePlane(
 	float crackAccum = 0.0;
 	vec3 iceAbsorb = exp(-vec3(3.4, 1.05, 0.38) * dz);
 
+#ifdef GL_ES
+	for (int s = 0; s < 8; ++s) {
+#else
 	for (int s = 0; s < 16; ++s) {
+#endif
 		if (s >= steps)
 			break;
 		float depthT = (float(s) + 0.5) / float(steps);
