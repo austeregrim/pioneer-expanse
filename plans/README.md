@@ -15,7 +15,7 @@ This directory centralizes all implementation plans, technical designs, and stra
 
 ---
 
-## Lettered Expansion Pillar Plans (`A`–`O`)
+## Lettered Expansion Pillar Plans (`A`–`P`)
 
 | File | Pillar | Scope & Key Systems | Priority | Status |
 | :--- | :--- | :--- | :--- | :--- |
@@ -32,6 +32,7 @@ This directory centralizes all implementation plans, technical designs, and stra
 | **[`M_PLAN_GALACTIC_POLITICS_AND_GOVERNANCE.md`](./Completed/M_PLAN_GALACTIC_POLITICS_AND_GOVERNANCE.md)** | **Plan M** | 6-layer government tree, 6 governance models, parties/leanings & hidden leader motives, integer-indexed `PoliticalNames.lua` & mortality, market/crisis strain, fear-masked polls, issue-activated bundled voting, active leader directives (station/outpost charters, takeovers, wars & surges), lobbying & unrest-gated assassinations. | **Shipped** | **Completed** |
 | **[`N_PLAN_LIVING_POLITICS_NEWS_AND_MAP_OVERLAYS.md`](./Completed/N_PLAN_LIVING_POLITICS_NEWS_AND_MAP_OVERLAYS.md)** | **Plan N** | Two-tier InterCast news (`MAJOR`/`REGIONAL`), latest-week rolling snapshot, zero-meta journalism, active Major & Minor leader promises with real trade-offs (prices, taxes, docking fees, bounties), player-tilted outcomes, recurring rivals, diegetic governance UI, 8-lens Galactic Map + News Activity Dots, fast-turnover micro-arcs & Mega-Trends, independent journalists, multi-voice coverage, and multi-beat station-building expansion arcs. | **Shipped** | **Completed** |
 | **[`O_PLAN_PLANETARY_DISCOVERY_SURFACE_AND_BIOSPHERES.md`](./O_PLAN_PLANETARY_DISCOVERY_SURFACE_AND_BIOSPHERES.md)** | **Plan O** | Progressive per-body discovery (grav-strain proximity + Discovery/Orbital/Surface scans), Orrery/Flight orbit gating, uniform procedural Tree View thumbnails + gridded orbs, rotatable Planetary Surface View (from Orrery/Tree), deterministic surface POIs/wrecks/geysers/vistas, realistic hydrology/waterfalls, instanced forests & cladistic alien fauna. | **Active Plan** | **Approved (M1–M4)** |
+| **[`P_PLAN_CONTROLLER_SUPPORT.md`](./P_PLAN_CONTROLLER_SUPPORT.md)** | **Plan P** | Positional `SDL_GameController` support (`SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS="0"`, dedicated `padBinding`/`padAxis` slots for KB/HOTAS coexistence), non-lettered Steam-style positional diamond glyphs, modifier-agnostic live hold-chord HUD overlay, 100% remappability (including UI nav & Confirm/Back swap), flight-state `RS` stick overrides, `East` tap boost latch, ImGui 1.92.8 D-pad UI navigation & calibration. | **UX / Input Pillar** | **Completed (M1–M6)** |
 | **[`D_PLAN_HACKING_INFILTRATION.md`](./D_PLAN_HACKING_INFILTRATION.md)** | **Plan D** | Line-of-sight `DatalinkScanner`, two-phase waveform/node-routing frequency-bypass puzzle, non-dockable orbital `Megaship` complexes, and settlement trespass escalation + Skimmer drones. | **Queued / Assets** | **Queued** |
 | **[`H_PLAN_CAPITAL_SHIPS_AND_EMPIRE_BUILDING.md`](./H_PLAN_CAPITAL_SHIPS_AND_EMPIRE_BUILDING.md)** | **Plan H** | Capital ships & mobile Fleet Carriers, multi-turret fire control, player modular station construction (extending Plan K `ConstructedStationRecord`), NPC Station Managers, closed-loop production chains & two-tier sector sovereignty. | **Endgame** | **Queued (Endgame)** |
 

@@ -2,6 +2,7 @@
 // Licensed under the terms of the GPL v3. See licenses/GPL-3.txt
 
 #include "SectorMap.h"
+#include "pigui/PiGui.h"
 
 #include "GameSaveError.h"
 #include "Input.h"
@@ -512,6 +513,8 @@ SystemPath SectorMap::NearestSystemToPos(const vector3f &pos)
 REGISTER_INPUT_BINDING(SectorMap)
 {
 	using namespace InputBindings;
+	using B = GamepadButtonId;
+	using A = GamepadAxisId;
 	auto *mapView = input->GetBindingPage("MapControls");
 	Input::BindingGroup *group;
 
@@ -522,17 +525,17 @@ REGISTER_INPUT_BINDING(SectorMap)
 	input->AddAxisBinding(name, group, InputBindings::Axis({}, { k1 }, { k2 }));
 
 	BINDING_GROUP(GeneralViewControls)
-	KEY_BINDING("BindResetOrientationAndZoom", SDLK_t, 0)
-	AXIS_BINDING("BindMapViewYaw", SDLK_KP_4, SDLK_KP_6)
-	AXIS_BINDING("BindMapViewPitch", SDLK_KP_8, SDLK_KP_2)
-	AXIS_BINDING("BindMapViewZoom", SDLK_KP_PLUS, SDLK_KP_MINUS)
+	input->AddActionBinding("BindResetOrientationAndZoom", group, InputBindings::Action({ SDLK_t }, {}, { KeyBinding::Gamepad(B::R3) }));
+	input->AddAxisBinding("BindMapViewYaw", group, InputBindings::Axis({}, { SDLK_KP_4 }, { SDLK_KP_6 }).WithPad(JoyAxis::Gamepad(A::RightX, 1)));
+	input->AddAxisBinding("BindMapViewPitch", group, InputBindings::Axis({}, { SDLK_KP_8 }, { SDLK_KP_2 }).WithPad(JoyAxis::Gamepad(A::RightY, 1)));
+	input->AddAxisBinding("BindMapViewZoom", group, InputBindings::Axis({}, { SDLK_KP_PLUS }, { SDLK_KP_MINUS }).WithPad({}, { KeyBinding::Gamepad(B::R2) }, { KeyBinding::Gamepad(B::L2) }));
 	AXIS_BINDING("BindMapViewMoveUp", SDLK_r, SDLK_f)
-	AXIS_BINDING("BindMapViewMoveLeft", SDLK_a, SDLK_d)
-	AXIS_BINDING("BindMapViewMoveForward", SDLK_w, SDLK_s)
+	input->AddAxisBinding("BindMapViewMoveLeft", group, InputBindings::Axis({}, { SDLK_a }, { SDLK_d }).WithPad(JoyAxis::Gamepad(A::LeftX, 1)));
+	input->AddAxisBinding("BindMapViewMoveForward", group, InputBindings::Axis({}, { SDLK_w }, { SDLK_s }).WithPad(JoyAxis::Gamepad(A::LeftY, 1)));
 
 	BINDING_GROUP(SectorMapViewControls)
-	KEY_BINDING("BindMapToggleSelectionFollowView", SDLK_RETURN, SDLK_KP_ENTER)
-	KEY_BINDING("BindMapWarpToSelectedSystem", SDLK_g, 0)
+	input->AddActionBinding("BindMapToggleSelectionFollowView", group, InputBindings::Action({ SDLK_RETURN }, { SDLK_KP_ENTER }, { KeyBinding::Gamepad(B::South) }));
+	input->AddActionBinding("BindMapWarpToSelectedSystem", group, InputBindings::Action({ SDLK_g }, {}, { KeyBinding::Gamepad(B::West) }));
 
 #undef KEY_BINDING
 #undef AXIS_BINDING
@@ -1584,14 +1587,16 @@ void SectorMap::Update(float frameTime)
 		m_zoomMovingTo -= wheel * ZOOM_SPEED * WHEEL_SENSITIVITY * zoomScale * input->GetMoveSpeedShiftModifier();
 	}
 
-	if (InputBindings.mapViewZoom->IsActive()) {
+	if (!PiGui::IsGamepadNavEnabled() && InputBindings.mapViewZoom->IsActive()) {
 		m_zoomMovingTo -= moveSpeed * frameTime * ZOOM_SPEED * 0.25f * zoomScale * InputBindings.mapViewZoom->GetValue();
 	}
 
 	m_zoomMovingTo = Clamp(m_zoomMovingTo, 0.1f, FAR_MAX);
 
-	if (InputBindings.mapViewYaw->IsActive()) m_rotZMovingTo += 0.5f * moveSpeed * InputBindings.mapViewYaw->GetValue();
-	if (InputBindings.mapViewPitch->IsActive()) m_rotXMovingTo += 0.5f * moveSpeed * InputBindings.mapViewPitch->GetValue();
+	if (!PiGui::IsGamepadNavEnabled()) {
+		if (InputBindings.mapViewYaw->IsActive()) m_rotZMovingTo += 0.5f * moveSpeed * InputBindings.mapViewYaw->GetValue();
+		if (InputBindings.mapViewPitch->IsActive()) m_rotXMovingTo += 0.5f * moveSpeed * InputBindings.mapViewPitch->GetValue();
+	}
 
 	// Capture mouse while middle-dragging (rotate) or right-dragging (view-plane pan)
 	const bool mmbDown = input->MouseButtonState(SDL_BUTTON_MIDDLE);

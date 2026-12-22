@@ -6,12 +6,15 @@
 
 #include "InputBindings.h"
 
+#include <SDL_gamecontroller.h>
 #include <SDL_joystick.h>
 #include <algorithm>
 #include <array>
-#include <vector>
 #include <map>
+#include <set>
 #include <string>
+#include <unordered_map>
+#include <vector>
 
 class IniConfig;
 
@@ -122,7 +125,33 @@ namespace Input {
 
 class Input::Manager {
 public:
+	enum class LastInputDevice : uint8_t {
+		MouseKeyboard = 0,
+		Gamepad = 1
+	};
+
+	struct HeldChordSlot {
+		std::string actionId;
+		InputBindings::KeyBinding activator;
+		InputBindings::KeyBinding extraModifier;
+	};
+
+	struct HeldChordInfo {
+		InputBindings::KeyBinding modifier;
+		double holdDuration = 0.0;
+		std::vector<HeldChordSlot> slots;
+	};
+
+	// Pure helper for analog-trigger virtual digital button hysteresis (unit-tested).
+	static bool StepTriggerHysteresis(bool currentState, float value, float pressThresh = 0.35f, float releaseThresh = 0.25f)
+	{
+		if (currentState)
+			return value > releaseThresh;
+		return value >= pressThresh;
+	}
+
 	Manager(IniConfig *config, SDL_Window *window);
+	~Manager();
 	void InitGame();
 
 	// Call this at the start of a frame, before passing SDL events in
@@ -192,6 +221,53 @@ public:
 	bool IsJoystickEnabled() { return joystickEnabled; }
 	void SetJoystickEnabled(bool state);
 
+	// Canonical positional gamepad state
+	int GetGamepadCount() const { return int(m_gameControllers.size()); }
+	bool GetGamepadButtonState(InputBindings::GamepadButtonId btn) const;
+	float GetGamepadAxisValue(InputBindings::GamepadAxisId axis) const;
+	float GetGamepadAxisRaw(InputBindings::GamepadAxisId axis) const;
+
+	LastInputDevice GetLastInputDevice() const { return m_lastInputDevice; }
+	void SetLastInputDevice(LastInputDevice dev) { m_lastInputDevice = dev; }
+
+	// Gamepad calibration & configuration
+	float GetGamepadDeadzone() const { return m_gamepadDeadzone; }
+	void SetGamepadDeadzone(float dz);
+	float GetGamepadCurve() const { return m_gamepadCurve; }
+	void SetGamepadCurve(float curve);
+	float GetGamepadChordOverlayDelay() const { return m_chordOverlayDelay; }
+	void SetGamepadChordOverlayDelay(float delay);
+	float GetGamepadTapMaxDuration() const { return m_tapMaxDuration; }
+	void SetGamepadTapMaxDuration(float dur);
+	bool GetGamepadLandingOverride() const { return m_gamepadLandingOverride; }
+	void SetGamepadLandingOverride(bool enabled);
+	bool GetGamepadSwapConfirmCancel() const { return m_gamepadSwapConfirmCancel; }
+	void SetGamepadSwapConfirmCancel(bool swap);
+	bool GetGamepadInvertAxis(const std::string &axisName) const;
+	void SetGamepadInvertAxis(const std::string &axisName, bool invert);
+
+	// Dynamic modifier-agnostic hold-chord introspection (for live HUD overlay)
+	bool GetHeldChordInfo(HeldChordInfo &out, double nowSec = -1.0) const;
+	bool GetLastChordFired(std::string &outActionId, double &outAgeSec, double nowSec = -1.0) const;
+
+	// Deterministic binding transition entry point (also used directly by unit tests)
+	void ProcessBindingTransition(const InputBindings::KeyBinding &kb, InputBindings::Response r, double nowSec);
+
+	// Update canonical gamepad button/axis state without dispatching flight bindings (used in UI_NAV mode)
+	void HandleGamepadStateOnly(const SDL_Event &ev);
+
+	// Clear any held chord modifier state (used when transitioning from FLIGHT into UI_NAV)
+	void ClearHeldChordModifiers();
+
+	// Called before ImGui event filtering so deliberate mouse/keyboard input always restores MouseKeyboard mode
+	bool NotifyRawEventForDeviceSwitch(const SDL_Event &ev);
+
+	// Apply a gamepad preset ("elite_expanse", "classic_pitch_roll", "clear_gamepad", "reset_all")
+	void ApplyGamepadPreset(const std::string &presetName);
+
+	// Check whether a specific SDL joystick instance is managed as a canonical GameController
+	bool IsManagedGameController(SDL_JoystickID id) const { return m_gameControllers.count(id) > 0; }
+
 	bool IsMouseYInvert() { return mouseYInvert; }
 	void SetMouseYInvert(bool state);
 
@@ -236,11 +312,22 @@ public:
 	sigc::signal<void, bool> onMouseWheel;
 
 private:
+	struct ModifierHoldState {
+		double pressTimeSec = 0.0;
+		bool chordConsumed = false;
+		bool held = false;
+	};
+
 	void RebuildInputFrames();
 	void UpdateMouseGrab();
 	bool GetModifierState(InputBindings::KeyChord *key);
 	bool GetBindingState(InputBindings::KeyBinding &key);
 	float GetAxisState(InputBindings::JoyAxis &axis);
+	void OpenGameController(int deviceIndex);
+	void CloseGameController(SDL_JoystickID instanceId);
+	void UpdateGamepadAxes();
+	void SyncUiConfirmCancelBindings();
+	double CurrentTimeSec() const;
 
 	SDL_Window *m_window;
 	IniConfig *m_config;
@@ -257,6 +344,24 @@ private:
 	bool joystickEnabled;
 	bool mouseYInvert;
 
+	std::unordered_map<SDL_JoystickID, SDL_GameController *> m_gameControllers;
+	std::array<bool, size_t(InputBindings::GamepadButtonId::COUNT)> m_padButtons{};
+	std::array<float, size_t(InputBindings::GamepadAxisId::COUNT)> m_padAxes{};
+	std::array<float, size_t(InputBindings::GamepadAxisId::COUNT)> m_padAxesRaw{};
+	LastInputDevice m_lastInputDevice = LastInputDevice::MouseKeyboard;
+	int m_accumMouseMotionForSwitch = 0;
+
+	float m_gamepadDeadzone = 0.15f;
+	float m_gamepadCurve = 1.4f;
+	float m_chordOverlayDelay = 0.25f;
+	float m_tapMaxDuration = 0.35f;
+	bool m_gamepadLandingOverride = true;
+	bool m_gamepadSwapConfirmCancel = false;
+	bool m_gamepadInvertPitch = false;
+	bool m_gamepadInvertYaw = false;
+	bool m_gamepadInvertRoll = false;
+	bool m_gamepadInvertHeadlook = false;
+
 	std::map<std::string, BindingPage> bindingPages;
 	std::map<std::string, InputBindings::Action> actionBindings;
 	std::map<std::string, InputBindings::Axis> axisBindings;
@@ -269,7 +374,12 @@ private:
 	std::vector<InputBindings::Axis *> m_activeAxes;
 
 	std::map<InputBindings::KeyBinding, bool> m_modifiers;
+	std::set<InputBindings::KeyBinding> m_dualRoleModifiers;
+	std::map<InputBindings::KeyBinding, ModifierHoldState> m_modifierHolds;
 	std::vector<InputBindings::KeyChord *> m_chords;
+	std::map<InputBindings::KeyChord *, std::string> m_chordActionIds;
+	std::string m_lastChordFiredId;
+	double m_lastChordFiredTime = -10.0;
 };
 
 #endif

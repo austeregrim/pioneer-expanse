@@ -4,6 +4,7 @@
 #pragma once
 
 #include "CameraController.h"
+#include "ConnectionTicket.h"
 #include "Input.h"
 #include "InputBindings.h"
 #include "ViewController.h"
@@ -44,6 +45,11 @@ public:
 	void SetFreelookLocked(bool locked);
 	bool ToggleFreelookLocked();
 
+	bool IsPadHeadlookActive() const { return m_padHeadlookActive; }
+	void SetPadHeadlookActive(bool active);
+	bool TogglePadHeadlook();
+	void CycleCameraMode();
+
 	sigc::signal<void> onChangeCamType;
 
 private:
@@ -67,8 +73,11 @@ private:
 	bool headtracker_input_priority;
 	bool m_mouseActive;
 	bool m_freelookLocked = false;
+	bool m_padHeadlookActive = false;
 	bool m_ignoreMouseLookUntilRelease = false;
 	Uint32 m_lastMiddleClickMs = 0;
+	ConnectionTicket m_toggleHeadlookConn;
+	ConnectionTicket m_cycleCameraModeConn;
 
 	void MouseWheel(bool up);
 
@@ -97,6 +106,7 @@ public:
 
 		Action *cycleCameraMode;
 		Action *resetCamera;
+		Action *toggleHeadlook;
 
 		void RegisterBindings() override;
 	} InputBindings;

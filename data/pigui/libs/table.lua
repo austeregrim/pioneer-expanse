@@ -61,7 +61,7 @@ function TableWidget.New(id, title, config)
             titleFont = config.titleFont or ui.fonts.orbiteer.xlarge,
             highlightColor = config.highlightColor or theme.colors.tableHighlight,
             selectionColor = config.selectionColor or theme.colors.tableSelection,
-            childFlags = config.childFlags or (config.borders and ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders' } or nil),
+            childFlags = config.childFlags or (config.borders and ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders', 'NavFlattened' } or ui.ChildFlags { 'NavFlattened' }),
         },
         funcs = {
             initTable = config.initTable or defaultFuncs.initTable,
@@ -128,6 +128,12 @@ function TableWidget:render()
             for key, item in self.funcs.iterator(self.items) do
 				startPos = ui.getCursorScreenPos() - Vector2(4, selOffset)
 
+				-- Focusable full-row selectable for D-pad navigation alongside existing columns
+				local rowSelected = (self.selectedItem == item)
+				local selActivated = ui.selectable("##tblrow_" .. tostring(key), rowSelected, { "SpanAllColumns", "AllowOverlap" }, Vector2(0, 0))
+				local rowFocused = ui.isItemFocused and ui.isItemFocused() or false
+				ui.sameLine(0, 0)
+
 				local highlightColor = self.funcs.renderItem(self, item, key)
 
 				highlightColor = highlightColor or self.style.highlightColor
@@ -140,9 +146,13 @@ function TableWidget:render()
 				-- endPos.y points to the beginning of the new row so to center the selection we also move it a bit higher
                 endPos.y = ui.getCursorScreenPos().y - selOffset
 
-                if ui.isWindowHovered() and ui.isMouseHoveringRect(startPos, endPos, false) then
+				if selActivated then
+					self.funcs.onClickItem(self, item, key)
+				end
+
+                if rowFocused or (ui.isWindowHovered() and ui.isMouseHoveringRect(startPos, endPos, false)) then
                     self.funcs.onMouseOverItem(self, item, key)
-                    if ui.isMouseClicked(0) then
+                    if ui.isMouseClicked(0) and not selActivated then
                         self.funcs.onClickItem(self, item, key)
                     end
 

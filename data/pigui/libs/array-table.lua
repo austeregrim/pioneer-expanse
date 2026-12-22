@@ -122,8 +122,12 @@ array_table.draw = function(id, tbl, iter, columns, extra)
 		widths[i] = math.max(widths[i], ui.calcTextSize(txt .. "--").x)
 	end
 	if #data > 0 then
-		for _,item in ipairs(data) do
+		for rowIdx,item in ipairs(data) do
 			top_left = ui.getCursorScreenPos()
+			local rowIsSel = callbacks and callbacks.isSelected and callbacks.isSelected(item[#columns + 1]) or false
+			local rowActivated = ui.selectable("##arow_" .. id .. "_" .. tostring(rowIdx), rowIsSel, { "SpanAllColumns", "AllowOverlap" }, Vector2(0, 0))
+			local rowFocused = ui.isItemFocused and ui.isItemFocused() or false
+			ui.sameLine(0, 0)
 			for i,_ in ipairs(columns) do
 				putCell(item[i], i, columns[i].fnc)
 				down_right = ui.getCursorScreenPos()
@@ -132,13 +136,18 @@ array_table.draw = function(id, tbl, iter, columns, extra)
 			end
 			down_right.y = ui.getCursorScreenPos().y - 2
 			top_left.y = top_left.y - 2
-			if callbacks and callbacks.isSelected and callbacks.isSelected(item[#columns + 1]) then
+			if rowIsSel then
 				table.insert(selected_boxes, { top_left, down_right })
 			end
-			if not highlight_box and ui.isWindowHovered() and ui.isMouseHoveringRect(top_left, down_right, false) then
+			if rowActivated and callbacks and callbacks.onClick then
+				callbacks.onClick(item[#columns + 1])
+			end
+			if rowFocused then
 				highlight_box = { top_left, down_right }
-				if ui.isMouseClicked(0) and callbacks and callbacks.onClick then
-					callbacks.onClick( item[#columns + 1] ) -- in the additional column we have saved the original row
+			elseif not highlight_box and ui.isWindowHovered() and ui.isMouseHoveringRect(top_left, down_right, false) then
+				highlight_box = { top_left, down_right }
+				if ui.isMouseClicked(0) and not rowActivated and callbacks and callbacks.onClick then
+					callbacks.onClick( item[#columns + 1] )
 				end
 			end
 		end

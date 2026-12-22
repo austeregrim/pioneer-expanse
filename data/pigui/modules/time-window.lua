@@ -15,7 +15,7 @@ local months = {"MONTH_JAN", "MONTH_FEB", "MONTH_MAR", "MONTH_APR", "MONTH_MAY",
 
 local window_height = timefont.size + button_size.y + ui.getItemSpacing().y + ui.getWindowPadding().y * 2
 
-local windowFlags = ui.WindowFlags {"NoDecoration", "NoMove", "NoSavedSettings", "NoFocusOnAppearing", "NoBringToFrontOnFocus", "NoBackground"}
+local windowFlags = ui.WindowFlags {"NoDecoration", "NoMove", "NoSavedSettings", "NoFocusOnAppearing", "NoBringToFrontOnFocus", "NoBackground", "NoNav"}
 
 local function displayTimeWindow()
 	-- HACK: Don't display the time window if we're in a bespoke view

@@ -230,6 +230,20 @@ ui.clearMouse = pigui.ClearMouse
 --
 ui.wantTextInput = pigui.WantTextInput
 
+ui.setGamepadNavEnabled = pigui.SetGamepadNavEnabled
+ui.isGamepadNavEnabled = pigui.IsGamepadNavEnabled
+ui.setBindCaptureActive = pigui.SetBindCaptureActive
+ui.isBindCaptureActive = pigui.IsBindCaptureActive
+ui.hasNavFocus = pigui.HasNavFocus
+ui.wasNavCancelConsumed = pigui.WasNavCancelConsumed
+ui.resetNavFocus = pigui.ResetNavFocus
+ui.setWindowFocus = pigui.SetWindowFocus
+ui.setItemDefaultFocus = pigui.SetItemDefaultFocus
+ui.isItemFocused = pigui.IsItemFocused
+ui.setKeyboardFocusHere = pigui.SetKeyboardFocusHere
+ui.pushItemFlagNoNav = pigui.PushItemFlagNoNav
+ui.popItemFlag = pigui.PopItemFlag
+
 ui.dataDirPath = pigui.DataDirPath
 ui.userDirPath = pigui.UserDirPath
 ui.addImage = pigui.AddImage

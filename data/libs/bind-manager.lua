@@ -30,10 +30,42 @@ end
 --
 --   string
 --
+local pad_button_names = {
+	PadSouth = "South",
+	PadEast = "East",
+	PadWest = "West",
+	PadNorth = "North",
+	PadSelect = "Select",
+	PadStart = "Start",
+	PadL3 = "L3",
+	PadR3 = "R3",
+	PadL1 = "L1",
+	PadR1 = "R1",
+	PadL2 = "L2",
+	PadR2 = "R2",
+	PadDpadUp = "D-Up",
+	PadDpadDown = "D-Down",
+	PadDpadLeft = "D-Left",
+	PadDpadRight = "D-Right",
+}
+
+local pad_axis_names = {
+	PadLeftX = "LS-X",
+	PadLeftY = "LS-Y",
+	PadRightX = "RS-X",
+	PadRightY = "RS-Y",
+	PadTriggerLeft = "L2 Axis",
+	PadTriggerRight = "R2 Axis",
+}
+
 function bindManager.getBindingDesc(bind)
 	if not bind then return end
 	if bind.key then
 		return Input.GetKeyName(bind.key)
+	elseif bind.padButton then
+		return pad_button_names[bind.padButton] or bind.padButton
+	elseif bind.padAxis then
+		return (bind.direction and bind.direction < 0 and "-" or "") .. (pad_axis_names[bind.padAxis] or bind.padAxis)
 	elseif bind.joystick and bind.hat then
 		return bindManager.joyAcronym(bind.joystick) .. linput.HAT .. bind.hat .. linput.DIRECTION .. bind.dir
 	elseif bind.joystick and bind.button then
@@ -43,6 +75,22 @@ function bindManager.getBindingDesc(bind)
 	elseif bind.mouse then
 		return linput.MOUSE .. (mouse_names[bind.mouse] or tostring(bind.mouse))
 	end
+end
+
+-- Returns an ordered array of canonical positional Pad* IDs for rendering positional glyphs
+function bindManager.getPadButtonIds(chord)
+	local ids = {}
+	if not chord or not chord.enabled then return ids end
+	if chord.modifier2 and chord.modifier2.padButton then
+		table.insert(ids, chord.modifier2.padButton)
+	end
+	if chord.modifier1 and chord.modifier1.padButton then
+		table.insert(ids, chord.modifier1.padButton)
+	end
+	if chord.activator and chord.activator.padButton then
+		table.insert(ids, chord.activator.padButton)
+	end
+	return ids
 end
 
 --

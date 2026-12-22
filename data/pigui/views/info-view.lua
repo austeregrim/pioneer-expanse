@@ -8,7 +8,7 @@ local TabView = require 'pigui.views.tab-view'
 local infoView = TabView.New("InfoView")
 infoView.windowPadding = ui.rescaleUI(Vector2(12, 12), Vector2(1920, 1080))
 
-local useWindowPadding = ui.ChildFlags { 'AlwaysUseWindowPadding' }
+local useWindowPadding = ui.ChildFlags { 'AlwaysUseWindowPadding', 'NavFlattened' }
 function infoView:renderTab(tabFn)
 	local panelStyleColors = {
 		WindowBg = ui.theme.styleColors.panel_900 or ui.theme.colors.windowBackground,

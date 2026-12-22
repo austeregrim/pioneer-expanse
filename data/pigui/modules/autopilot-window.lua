@@ -372,7 +372,7 @@ local function displayAutoPilotWindow()
 	local window_posx = ui.screenWidth/2 + ui.reticuleCircleRadius
 	local window_posy = ui.screenHeight - window_h
 	ui.setNextWindowPos(Vector2(window_posx, window_posy) , "Always")
-	ui.window("AutoPilot", {"NoTitleBar", "NoResize", "NoFocusOnAppearing", "NoBringToFrontOnFocus", "NoSavedSettings", "AlwaysAutoResize"},
+	ui.window("AutoPilot", {"NoTitleBar", "NoResize", "NoFocusOnAppearing", "NoBringToFrontOnFocus", "NoSavedSettings", "AlwaysAutoResize", "NoNav"},
 		function()
 			if current_view == "WorldView" then
 				ui.addCursorPos(Vector2(0, shift))

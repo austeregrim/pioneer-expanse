@@ -415,6 +415,9 @@ static LuaFlags<ImGuiWindowFlags_> window_flags = {
 	{ "NoDecoration", ImGuiWindowFlags_NoDecoration },
 	{ "NoInputs", ImGuiWindowFlags_NoInputs },
 	{ "NoCaptureMouse", ImGuiWindowFlags_NoCaptureMouse },
+	{ "NoNav", ImGuiWindowFlags_NoNav },
+	{ "NoNavInputs", ImGuiWindowFlags_NoNavInputs },
+	{ "NoNavFocus", ImGuiWindowFlags_NoNavFocus },
 };
 
 static LuaFlags<ImGuiChildFlags_> child_window_flags = {
@@ -1582,9 +1585,79 @@ static int l_pigui_text_link_open_url(lua_State *l)
 }
 
 
+static int l_pigui_set_gamepad_nav_enabled(lua_State *l)
+{
+	PiGui::SetGamepadNavEnabled(LuaPull<bool>(l, 1));
+	return 0;
+}
+
+static int l_pigui_is_gamepad_nav_enabled(lua_State *l)
+{
+	LuaPush<bool>(l, PiGui::IsGamepadNavEnabled());
+	return 1;
+}
+
+static int l_pigui_set_bind_capture_active(lua_State *l)
+{
+	PiGui::SetBindCaptureActive(LuaPull<bool>(l, 1));
+	return 0;
+}
+
+static int l_pigui_is_bind_capture_active(lua_State *l)
+{
+	LuaPush<bool>(l, PiGui::IsBindCaptureActive());
+	return 1;
+}
+
+static int l_pigui_has_nav_focus(lua_State *l)
+{
+	LuaPush<bool>(l, PiGui::HasNavFocus());
+	return 1;
+}
+
+static int l_pigui_was_nav_cancel_consumed(lua_State *l)
+{
+	LuaPush<bool>(l, PiGui::WasNavCancelConsumed());
+	return 1;
+}
+
+static int l_pigui_reset_nav_focus(lua_State *l)
+{
+	std::string name = LuaPull<std::string>(l, 1, "");
+	PiGui::ResetNavFocus(name.empty() ? nullptr : name.c_str());
+	return 0;
+}
+
+static int l_pigui_set_item_default_focus(lua_State *l)
+{
+	ImGui::SetItemDefaultFocus();
+	return 0;
+}
+
+static int l_pigui_is_item_focused(lua_State *l)
+{
+	LuaPush<bool>(l, ImGui::IsItemFocused());
+	return 1;
+}
+
+static int l_pigui_push_item_flag_no_nav(lua_State *l)
+{
+	bool v = LuaPull<bool>(l, 1, true);
+	ImGui::PushItemFlag(ImGuiItemFlags_NoNav, v);
+	return 0;
+}
+
+static int l_pigui_pop_item_flag(lua_State *l)
+{
+	ImGui::PopItemFlag();
+	return 0;
+}
+
 static int l_pigui_get_axisbinding(lua_State *l)
 {
 	PROFILE_SCOPED()
+
+	const bool padOnly = LuaPull<bool>(l, 1, false);
 
 	// Escape is used to clear an existing binding
 	if (ImGui::IsKeyDown(ImGuiKey_Escape)) {
@@ -1598,19 +1671,31 @@ static int l_pigui_get_axisbinding(lua_State *l)
 		return 1;
 	}
 
-	// otherwise actually check the joystick
+	if (padOnly) {
+		using A = InputBindings::GamepadAxisId;
+		for (int i = int(A::LeftX); i < int(A::COUNT); ++i) {
+			const A ax = A(i);
+			const float val = Pi::input->GetGamepadAxisRaw(ax);
+			if (std::abs(val) > 0.45f) {
+				LuaPush(l, true);
+				LuaPush(l, InputBindings::JoyAxis::Gamepad(ax, val > 0.0f ? 1 : -1));
+				return 2;
+			}
+		}
+		lua_pushnil(l);
+		return 1;
+	}
+
+	// otherwise actually check non-controller raw joysticks
 	const auto &joysticks = Input::GetJoysticks();
 	InputBindings::JoyAxis binding = {};
 
 	for (unsigned id = 0; id < joysticks.size(); ++id) {
+		if (joysticks[id].joystick && Pi::input->IsManagedGameController(SDL_JoystickInstanceID(joysticks[id].joystick)))
+			continue;
 		const auto &axes = joysticks[id].axes;
 		for (size_t axis_num = 0; axis_num < axes.size(); axis_num++) {
 			float val = axes[axis_num].value;
-			// we will cut off the possible joystick noise, as well as the fact that
-			// the trigger in a relaxed position means -1.0
-			// TODO: Would be better if the input system had some tracking for
-			// "at-rest" axes and only evaluate ones that have changed their values
-			// during this frame.
 			if (std::abs(val) > 0.25 && std::abs(val) < 0.9) {
 				binding.axis = axis_num;
 				binding.joystickId = id;
@@ -1676,47 +1761,68 @@ static int l_pigui_get_keybinding(lua_State *l)
 	PROFILE_SCOPED()
 
 	auto bindState = LuaPull<InputBindings::KeyChord>(l, 1);
+	const bool padOnly = LuaPull<bool>(l, 2, false);
 	KeyBindings binds{};
 	int bind_count = 0;
 
-	// Collect the first MAX_KEYS keys, joystick buttons, mouse buttons
-
-	// keys
-	for (int i = 0; i < 512; i++) {
-		SDL_Scancode scancode = static_cast<SDL_Scancode>(i);
-		SDL_Keycode keycode = SDL_GetKeyFromScancode(scancode);
-		ImGuiKey key = ImGui_ImplSDL2_KeyEventToImGuiKey(keycode, scancode);
-
-		// KeyData uses ImGuiKeys, but we use SDL_Keycodes internally
-		if (key != ImGuiKey_None && ImGui::GetKeyData(key)->Down) {
-			binds[bind_count++] = keycode;
-			if (bind_count == MAX_BIND_KEYS) break;
+	if (padOnly) {
+		if (ImGui::IsKeyDown(ImGuiKey_Escape)) {
+			LuaPush(l, true);
+			lua_pushnil(l);
+			return 2;
 		}
-	}
-
-	// Escape is used to clear an existing binding
-	if (bind_count == 1 && binds[0].keycode == SDLK_ESCAPE) {
-		LuaPush(l, true);
-		lua_pushnil(l);
-		return 2;
-	}
-
-	// joysticks
-	if (Pi::input->IsJoystickEnabled() && bind_count < MAX_BIND_KEYS) {
-		KeyBindings joy_binds = get_joy_buttons();
-		for (int i = 0; joy_binds[i].Enabled() && bind_count < MAX_BIND_KEYS; ++i) {
-			binds[bind_count++] = joy_binds[i];
-		}
-	}
-
-	// mouse
-	if (bind_count < MAX_BIND_KEYS) {
-		for (int i = 0; i < 5; i++) {
-			if (ImGui::GetIO().MouseDown[i]) {
-				// imgui mouse button numbering different from sdl
-				const uint8_t imgui_to_sdl[] = { 1, 3, 2, 4, 5 };
-				binds[bind_count++] = InputBindings::KeyBinding::MouseButton(imgui_to_sdl[i]);
+		using B = InputBindings::GamepadButtonId;
+		for (int i = int(B::South); i < int(B::COUNT); ++i) {
+			const B btn = B(i);
+			if (Pi::input->GetGamepadButtonState(btn)) {
+				binds[bind_count++] = InputBindings::KeyBinding::Gamepad(btn);
 				if (bind_count == MAX_BIND_KEYS) break;
+			}
+		}
+		if (bind_count == 0) {
+			lua_pushnil(l);
+			return 1;
+		}
+	} else {
+		// Collect the first MAX_KEYS keys, non-controller joystick buttons, mouse buttons
+		for (int i = 0; i < 512; i++) {
+			SDL_Scancode scancode = static_cast<SDL_Scancode>(i);
+			SDL_Keycode keycode = SDL_GetKeyFromScancode(scancode);
+			ImGuiKey key = ImGui_ImplSDL2_KeyEventToImGuiKey(keycode, scancode);
+			if (key != ImGuiKey_None && ImGui::GetKeyData(key)->Down) {
+				binds[bind_count++] = keycode;
+				if (bind_count == MAX_BIND_KEYS) break;
+			}
+		}
+
+		// Escape is used to clear an existing binding
+		if (bind_count == 1 && binds[0].keycode == SDLK_ESCAPE) {
+			LuaPush(l, true);
+			lua_pushnil(l);
+			return 2;
+		}
+
+		// raw joysticks (skip canonical game controllers)
+		if (Pi::input->IsJoystickEnabled() && bind_count < MAX_BIND_KEYS) {
+			KeyBindings joy_binds = get_joy_buttons();
+			for (int i = 0; joy_binds[i].Enabled() && bind_count < MAX_BIND_KEYS; ++i) {
+				const int jid = joy_binds[i].joystick.id;
+				const auto &joys = Input::GetJoysticks();
+				if (jid >= 0 && jid < int(joys.size()) && joys[jid].joystick &&
+					Pi::input->IsManagedGameController(SDL_JoystickInstanceID(joys[jid].joystick)))
+					continue;
+				binds[bind_count++] = joy_binds[i];
+			}
+		}
+
+		// mouse
+		if (bind_count < MAX_BIND_KEYS) {
+			for (int i = 0; i < 5; i++) {
+				if (ImGui::GetIO().MouseDown[i]) {
+					const uint8_t imgui_to_sdl[] = { 1, 3, 2, 4, 5 };
+					binds[bind_count++] = InputBindings::KeyBinding::MouseButton(imgui_to_sdl[i]);
+					if (bind_count == MAX_BIND_KEYS) break;
+				}
 			}
 		}
 	}
@@ -4352,6 +4458,17 @@ void LuaObject<PiGui::Instance>::RegisterClass()
 		{ "SetNextWindowCollapsed", l_pigui_set_next_window_collapsed },
 		{ "SetNextWindowFocus", l_pigui_set_next_window_focus },
 		{ "SetWindowFocus", l_pigui_set_window_focus },
+		{ "SetGamepadNavEnabled", l_pigui_set_gamepad_nav_enabled },
+		{ "IsGamepadNavEnabled", l_pigui_is_gamepad_nav_enabled },
+		{ "SetBindCaptureActive", l_pigui_set_bind_capture_active },
+		{ "IsBindCaptureActive", l_pigui_is_bind_capture_active },
+		{ "HasNavFocus", l_pigui_has_nav_focus },
+		{ "WasNavCancelConsumed", l_pigui_was_nav_cancel_consumed },
+		{ "ResetNavFocus", l_pigui_reset_nav_focus },
+		{ "SetItemDefaultFocus", l_pigui_set_item_default_focus },
+		{ "IsItemFocused", l_pigui_is_item_focused },
+		{ "PushItemFlagNoNav", l_pigui_push_item_flag_no_nav },
+		{ "PopItemFlag", l_pigui_pop_item_flag },
 		{ "GetKeyBinding", l_pigui_get_keybinding },
 		{ "GetAxisBinding", l_pigui_get_axisbinding },
 		{ "PushStyleColor", l_pigui_push_style_color },

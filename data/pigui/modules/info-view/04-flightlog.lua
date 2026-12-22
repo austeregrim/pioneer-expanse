@@ -274,13 +274,6 @@ local logTable = Table.New("FlightLogTable", false, {
 					ui.icon(icons.distance, iconSize, textColor)
 					ui.sameLine()
 					ui.text(ui.Format.SystemPath(entry.systemp))
-
-					local bId = getBookmarkForPath(entry.systemp)
-					local bmTooltip = bId and "Bookmarked in Sector Map (Click to remove)" or "Bookmark system in Sector Map"
-					ui.sameLine(nil, 6)
-					if ui.iconButton("##bmListBtn_" .. tostring(item.idx), icons.bookmark, bmTooltip, bId ~= nil, Vector2(textHeight, textHeight), Vector2(1, 1)) then
-						toggleBookmarkForPath(entry.systemp, item.title)
-					end
 				end
 
 				local catBadge, catColor = getEntryCategoryBadge(eType, entry)

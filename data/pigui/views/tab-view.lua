@@ -130,7 +130,7 @@ function PiGuiTabView:SwitchTo(id)
 	print("View not found:", id)
 end
 
-local staticButtonFlags = ui.WindowFlags {"NoResize", "NoTitleBar", "NoMove", "NoFocusOnAppearing", "NoScrollbar", "NoScrollWithMouse"}
+local staticButtonFlags = ui.WindowFlags {"NoResize", "NoTitleBar", "NoMove", "NoFocusOnAppearing", "NoScrollbar", "NoScrollWithMouse", "NoNav"}
 local vCenter = Vector2(0.5, 0.5)
 local mainWindowFlags = ui.WindowFlags {"NoResize", "NoTitleBar"}
 
@@ -175,6 +175,7 @@ function PiGuiTabView.renderTabView(self, refresh)
 	-- refresh the tab if swapping back to the view or if the active tab changed
 	if self.activeRenderTab ~= self.currentTab or refresh then
 		self.activeRenderTab = self.currentTab
+		self._pendingFocus = true
 		self:refreshTab(self.currentTab)
 		tab = self.tabs[self.currentTab]
 		if not tab then return end
@@ -373,6 +374,59 @@ function PiGuiTabView.renderTabView(self, refresh)
 
 	drawTabBarGroup(self.name .. "-Buttons", leftTabs, self.buttonWindowPos or Vector2(viewWindowPadding.x, 0), Vector2(0, 0))
 	drawTabBarGroup(self.name .. "-ButtonsRight", rightTabs, Vector2(ui.screenWidth - viewWindowPadding.x, 0), Vector2(1, 0))
+
+	-- Controller tab cycling (BindUiTabPrev/Next), initial focus, and bottom positional legend bar
+	local okGn, gn = pcall(require, 'pigui.libs.gamepad-nav')
+	if okGn and gn then
+		if not gn.modalOpen then
+			if gn.isGamepadActive() then
+				if self._pendingFocus then
+					if ui.resetNavFocus then
+						ui.resetNavFocus(self.name .. "-Content")
+					elseif ui.setWindowFocus then
+						ui.setWindowFocus(self.name .. "-Content")
+					end
+					self._pendingFocus = false
+				elseif ui.hasNavFocus and not ui.hasNavFocus() then
+					if ui.setWindowFocus then ui.setWindowFocus(self.name .. "-Content") end
+				end
+			end
+			local step = gn.consumeTabStep()
+			if step ~= 0 and #self.tabs > 1 then
+				local allowed = {}
+				for _, entry in ipairs(leftTabs) do
+					table.insert(allowed, entry.index)
+				end
+				for _, entry in ipairs(rightTabs) do
+					table.insert(allowed, entry.index)
+				end
+				if #allowed > 1 then
+					local curPos = 1
+					for k, idx in ipairs(allowed) do
+						if idx == self.currentTab then curPos = k; break end
+					end
+					local nextPos = ((curPos - 1 + step) % #allowed) + 1
+					self:SwitchTo(self.tabs[allowed[nextPos]].id)
+					self._pendingFocus = true
+				end
+			elseif gn.consumeCancel() and (self.name == "InfoView" or self.name == "StationView")
+				and not self.escapeConsumed
+				and not (ui.wasNavCancelConsumed and ui.wasNavCancelConsumed()) then
+				Game.SetView("WorldView")
+			end
+		end
+
+		local prompts = {
+			{ action = "BindUiConfirm", label = "Select" },
+			{ action = "BindUiCancel", label = "Back" },
+			{ action = "BindUiTabPrev", label = "Prev Tab" },
+			{ action = "BindUiTabNext", label = "Next Tab" },
+		}
+		if self.name == "StationView" or (Game.player and (Game.player:IsDocked() or Game.player:IsLanded())) then
+			table.insert(prompts, { fallbackPad = "PadSelect", label = "+ D-Pad Time" })
+		end
+		gn.drawPromptBar(prompts, bottomUiMargin + ui.rescaleUI(4))
+	end
 
 	if ui.ctrlHeld() and ui.isKeyReleased(ui.keys.delete) then
 		if tab.debugReload then tab:debugReload() end

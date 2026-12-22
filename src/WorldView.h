@@ -53,6 +53,7 @@ public:
 	std::unique_ptr<ShipViewController> shipView;
 
 	int GetActiveWeapon() const;
+	int CycleActiveWeaponGroup(int direction);
 
 	std::tuple<double, double, double> CalculateHeadingPitchRoll(enum PlaneType);
 
@@ -163,6 +164,7 @@ private:
 	std::unique_ptr<WeatherEffects> m_weatherEffects;
 
 	bool m_labelsOn;
+	int m_activeWeaponGroup = 0;
 
 	ConnectionTicket m_onToggleHudModeCon;
 	ConnectionTicket m_onIncTimeAccelCon;

@@ -148,7 +148,7 @@ gameView.registerSidebarModule("field-fabricator", {
 				ChildBg = Color(22, 26, 34, 210),
 				Border  = Color(65, 75, 90, 170),
 			}, function()
-				ui.child("sfab_row_" .. row.recipeId, Vector2(-1, 0), nil, ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders', 'AutoResizeY' }, function()
+				ui.child("sfab_row_" .. row.recipeId, Vector2(-1, 0), nil, ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders', 'AutoResizeY', 'NavFlattened' }, function()
 					local rowW = ui.getContentRegion().x
 					ui.withFont(pionillium.details, function()
 						ui.alignTextToFramePadding()

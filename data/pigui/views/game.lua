@@ -89,6 +89,7 @@ function gameView:updateModules()
 end
 
 local getBodyIcon = require 'pigui.modules.flight-ui.body-icons'
+local gamepadNav = require 'pigui.libs.gamepad-nav'
 
 local function setTarget(body)
 	if body:IsShip() or body:IsMissile() then
@@ -316,6 +317,15 @@ ui.registerHandler('WorldView', function(delta_t, refresh)
 end)
 
 ui.registerHandler('game', function(delta_t)
+	local hasModal = (ui.isAnyModalOpen and ui.isAnyModalOpen())
+		or (ui.optionsWindow and ui.optionsWindow.isOpen)
+		or (ui.isRadialMenuOpen and ui.isRadialMenuOpen())
+		or false
+	local hasSidebar = (gameView.leftSidebar and gameView.leftSidebar:HasOpenModule())
+		or (gameView.rightSidebar and gameView.rightSidebar:HasOpenModule())
+		or false
+	gamepadNav.update(Game.CurrentView(), hasModal, hasSidebar)
+
 	if Game.IsScreenshotMode and Game.IsScreenshotMode() then
 		return
 	end

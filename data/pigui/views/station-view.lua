@@ -18,7 +18,8 @@ local TabView = require 'pigui.views.tab-view'
 
 local stationView
 
-local useWindowPadding = ui.ChildFlags { 'AlwaysUseWindowPadding' }
+local useWindowPadding = ui.ChildFlags { 'AlwaysUseWindowPadding', 'NavFlattened' }
+local statusBarFlags = ui.WindowFlags { 'NoNav' }
 
 if not stationView then
 	stationView = TabView.New("StationView")
@@ -49,7 +50,7 @@ if not stationView then
 
 		ui.withFont(pionillium.medlarge.name, self.style.fontSize, function()
 			ui.withStyleVars({WindowPadding = self.style.inventoryPadding, ItemSpacing = self.style.itemSpacing}, function()
-				ui.child("shipInventoryContainer", Vector2(0, 0), nil, useWindowPadding, function()
+				ui.child("shipInventoryContainer", Vector2(0, 0), statusBarFlags, ui.ChildFlags { 'AlwaysUseWindowPadding' }, function()
 					local moneyText = l.CASH .. ': ' ..  Format.Money(PlayerState.GetMoney())
 					local legalText = l.LEGAL_STATUS .. ': ' .. l[PlayerState.GetLegalStatus()]
 					local moneySize = ui.calcTextSize(moneyText) + self.style.inventoryPadding + self.style.itemSpacing

@@ -17,6 +17,7 @@
 
 #include <SDL_keyboard.h>
 #include <SDL_keycode.h>
+#include <sstream>
 
 using namespace InputBindings;
 
@@ -256,6 +257,7 @@ struct LuaInputAction : public LuaWrappable {
 	const char *getType() const { return "Action"; }
 	KeyChord getBinding() const { return getAction()->binding; }
 	KeyChord getBinding2() const { return getAction()->binding2; }
+	KeyChord getPadBinding() const { return getAction()->padBinding; }
 
 	void setBinding(KeyChord &bind)
 	{
@@ -271,6 +273,16 @@ struct LuaInputAction : public LuaWrappable {
 		auto *action = getAction();
 		if (action->binding2 != bind) {
 			action->binding2 = bind;
+			Pi::input->MarkBindingsDirty();
+		}
+	}
+
+	void setPadBinding(KeyChord &bind)
+	{
+		auto *action = getAction();
+		if (action->padBinding != bind || !action->m_padExplicit) {
+			action->padBinding = bind;
+			action->m_padExplicit = true;
 			Pi::input->MarkBindingsDirty();
 		}
 	}
@@ -345,7 +357,7 @@ struct LuaInputAction : public LuaWrappable {
 	bool isActive()
 	{
 		auto *action = getAction();
-		return action->binding.IsActive() || action->binding2.IsActive();
+		return action->binding.IsActive() || action->binding2.IsActive() || action->padBinding.IsActive();
 	}
 
 	/*
@@ -366,7 +378,7 @@ struct LuaInputAction : public LuaWrappable {
 	bool isJustActive()
 	{
 		auto *action = getAction();
-		return (action->binding.m_queuedEvents & 1) || (action->binding2.m_queuedEvents & 1);
+		return (action->binding.m_queuedEvents & 1) || (action->binding2.m_queuedEvents & 1) || (action->padBinding.m_queuedEvents & 1);
 	}
 
 	Action *getAction() const { return Pi::input->GetActionBinding(id); }
@@ -425,6 +437,9 @@ struct LuaInputAxis : public LuaWrappable {
 	JoyAxis getAxisBinding() const { return getAxis()->axis; }
 	KeyChord getNegative() const { return getAxis()->negative; }
 	KeyChord getPositive() const { return getAxis()->positive; }
+	JoyAxis getPadAxisBinding() const { return getAxis()->padAxis; }
+	KeyChord getPadNegative() const { return getAxis()->padNegative; }
+	KeyChord getPadPositive() const { return getAxis()->padPositive; }
 
 	void setAxisBinding(JoyAxis &axis)
 	{
@@ -446,6 +461,34 @@ struct LuaInputAxis : public LuaWrappable {
 		auto axis = getAxis();
 		if (axis->positive != chord) {
 			axis->positive = chord;
+			Pi::input->MarkBindingsDirty();
+		}
+	}
+
+	void setPadAxisBinding(JoyAxis &axis)
+	{
+		auto ax = getAxis();
+		ax->padAxis = axis;
+		ax->m_padExplicit = true;
+		Pi::input->MarkBindingsDirty();
+	}
+
+	void setPadNegative(KeyChord &chord)
+	{
+		auto axis = getAxis();
+		if (axis->padNegative != chord || !axis->m_padExplicit) {
+			axis->padNegative = chord;
+			axis->m_padExplicit = true;
+			Pi::input->MarkBindingsDirty();
+		}
+	}
+
+	void setPadPositive(KeyChord &chord)
+	{
+		auto axis = getAxis();
+		if (axis->padPositive != chord || !axis->m_padExplicit) {
+			axis->padPositive = chord;
+			axis->m_padExplicit = true;
 			Pi::input->MarkBindingsDirty();
 		}
 	}
@@ -928,8 +971,9 @@ static int l_input_register_action_binding(lua_State *l)
 
 	auto primary = LuaPull<InputBindings::KeyChord>(l, 3, {});
 	auto secondary = LuaPull<InputBindings::KeyChord>(l, 4, {});
+	auto pad = LuaPull<InputBindings::KeyChord>(l, 5, {});
 
-	Pi::input->AddActionBinding(id, group, InputBindings::Action(primary, secondary));
+	Pi::input->AddActionBinding(id, group, InputBindings::Action(primary, secondary, pad));
 
 	LuaPush<LuaInputAction>(l, id);
 	return 1;
@@ -961,8 +1005,11 @@ static int l_input_register_axis_binding(lua_State *l)
 	auto positive = LuaPull<InputBindings::KeyChord>(l, 3, {});
 	auto negative = LuaPull<InputBindings::KeyChord>(l, 4, {});
 	auto axis = LuaPull<InputBindings::JoyAxis>(l, 5, {});
+	auto padAxis = LuaPull<InputBindings::JoyAxis>(l, 6, {});
+	auto padPositive = LuaPull<InputBindings::KeyChord>(l, 7, {});
+	auto padNegative = LuaPull<InputBindings::KeyChord>(l, 8, {});
 
-	Pi::input->AddAxisBinding(id, group, InputBindings::Axis(axis, positive, negative));
+	Pi::input->AddAxisBinding(id, group, InputBindings::Axis(axis, positive, negative).WithPad(padAxis, padPositive, padNegative));
 
 	LuaPush<LuaInputAxis>(l, id);
 	return 1;
@@ -974,6 +1021,124 @@ static int l_input_disconnect_callback(lua_State *l)
 	return 0;
 }
 
+static int l_input_get_gamepad_count(lua_State *l)
+{
+	LuaPush<int>(l, Pi::input->GetGamepadCount());
+	return 1;
+}
+
+static int l_input_get_gamepad_button_state(lua_State *l)
+{
+	std::string_view name = LuaPull<std::string_view>(l, 1);
+	LuaPush<bool>(l, Pi::input->GetGamepadButtonState(GamepadButtonFromString(name)));
+	return 1;
+}
+
+static int l_input_get_gamepad_axis_value(lua_State *l)
+{
+	std::string_view name = LuaPull<std::string_view>(l, 1);
+	LuaPush<float>(l, Pi::input->GetGamepadAxisValue(GamepadAxisFromString(name)));
+	return 1;
+}
+
+static int l_input_get_gamepad_axis_raw(lua_State *l)
+{
+	std::string_view name = LuaPull<std::string_view>(l, 1);
+	LuaPush<float>(l, Pi::input->GetGamepadAxisRaw(GamepadAxisFromString(name)));
+	return 1;
+}
+
+static int l_input_get_last_input_device(lua_State *l)
+{
+	lua_pushstring(l, Pi::input->GetLastInputDevice() == Input::Manager::LastInputDevice::Gamepad ? "gamepad" : "mouse_kb");
+	return 1;
+}
+
+static int l_input_get_held_chord_info(lua_State *l)
+{
+	Input::Manager::HeldChordInfo info;
+	if (!Pi::input->GetHeldChordInfo(info)) {
+		lua_pushnil(l);
+		return 1;
+	}
+
+	LuaTable tbl(l);
+	if (info.modifier.type == KeyBinding::Type::GamepadButton) {
+		tbl.Set("modifier", GamepadButtonToString(info.modifier.padButton));
+	} else {
+		std::ostringstream oss;
+		oss << info.modifier;
+		tbl.Set("modifier", oss.str());
+	}
+	tbl.Set("holdDuration", info.holdDuration);
+	tbl.Set("delay", double(Pi::input->GetGamepadChordOverlayDelay()));
+
+	lua_newtable(l);
+	int idx = 1;
+	for (const auto &slot : info.slots) {
+		lua_newtable(l);
+		lua_pushstring(l, slot.actionId.c_str());
+		lua_setfield(l, -2, "actionId");
+		if (slot.activator.type == KeyBinding::Type::GamepadButton) {
+			lua_pushstring(l, GamepadButtonToString(slot.activator.padButton));
+			lua_setfield(l, -2, "activator");
+		} else {
+			std::ostringstream oss;
+			oss << slot.activator;
+			lua_pushstring(l, oss.str().c_str());
+			lua_setfield(l, -2, "activator");
+		}
+		if (slot.extraModifier.Enabled()) {
+			if (slot.extraModifier.type == KeyBinding::Type::GamepadButton) {
+				lua_pushstring(l, GamepadButtonToString(slot.extraModifier.padButton));
+				lua_setfield(l, -2, "extraModifier");
+			} else {
+				std::ostringstream oss;
+				oss << slot.extraModifier;
+				lua_pushstring(l, oss.str().c_str());
+				lua_setfield(l, -2, "extraModifier");
+			}
+		}
+		lua_rawseti(l, -2, idx++);
+	}
+	lua_setfield(l, -2, "slots");
+	return 1;
+}
+
+static int l_input_get_last_chord_fired(lua_State *l)
+{
+	std::string id;
+	double age = 0.0;
+	if (!Pi::input->GetLastChordFired(id, age)) {
+		lua_pushnil(l);
+		return 1;
+	}
+	LuaTable tbl(l);
+	tbl.Set("actionId", id);
+	tbl.Set("age", age);
+	return 1;
+}
+
+static int l_input_apply_gamepad_preset(lua_State *l)
+{
+	std::string name = LuaPull<std::string>(l, 1);
+	Pi::input->ApplyGamepadPreset(name);
+	return 0;
+}
+
+static int l_input_get_gamepad_deadzone(lua_State *l) { LuaPush<float>(l, Pi::input->GetGamepadDeadzone()); return 1; }
+static int l_input_set_gamepad_deadzone(lua_State *l) { Pi::input->SetGamepadDeadzone(LuaPull<float>(l, 1)); return 0; }
+static int l_input_get_gamepad_curve(lua_State *l) { LuaPush<float>(l, Pi::input->GetGamepadCurve()); return 1; }
+static int l_input_set_gamepad_curve(lua_State *l) { Pi::input->SetGamepadCurve(LuaPull<float>(l, 1)); return 0; }
+static int l_input_get_gamepad_chord_overlay_delay(lua_State *l) { LuaPush<float>(l, Pi::input->GetGamepadChordOverlayDelay()); return 1; }
+static int l_input_set_gamepad_chord_overlay_delay(lua_State *l) { Pi::input->SetGamepadChordOverlayDelay(LuaPull<float>(l, 1)); return 0; }
+static int l_input_get_gamepad_landing_override(lua_State *l) { LuaPush<bool>(l, Pi::input->GetGamepadLandingOverride()); return 1; }
+static int l_input_set_gamepad_landing_override(lua_State *l) { Pi::input->SetGamepadLandingOverride(LuaPull<bool>(l, 1)); return 0; }
+static int l_input_get_gamepad_swap_confirm_cancel(lua_State *l) { LuaPush<bool>(l, Pi::input->GetGamepadSwapConfirmCancel()); return 1; }
+static int l_input_set_gamepad_swap_confirm_cancel(lua_State *l) { Pi::input->SetGamepadSwapConfirmCancel(LuaPull<bool>(l, 1)); return 0; }
+static int l_input_get_gamepad_invert_axis(lua_State *l) { LuaPush<bool>(l, Pi::input->GetGamepadInvertAxis(LuaPull<std::string>(l, 1))); return 1; }
+static int l_input_set_gamepad_invert_axis(lua_State *l) { Pi::input->SetGamepadInvertAxis(LuaPull<std::string>(l, 1), LuaPull<bool>(l, 2)); return 0; }
+
 //==============================================================================
 
 void pi_lua_generic_push(lua_State *l, InputBindings::JoyAxis axis)
@@ -984,6 +1149,11 @@ void pi_lua_generic_push(lua_State *l, InputBindings::JoyAxis axis)
 	}
 
 	LuaTable axisTab(l);
+	if (axis.IsGamepad()) {
+		axisTab.Set("padAxis", GamepadAxisToString(axis.padAxis));
+		axisTab.Set("direction", axis.direction);
+		return;
+	}
 	axisTab.Set("joystick", axis.joystickId);
 	axisTab.Set("axis", axis.axis);
 	axisTab.Set("direction", axis.direction);
@@ -991,14 +1161,17 @@ void pi_lua_generic_push(lua_State *l, InputBindings::JoyAxis axis)
 
 void pi_lua_generic_pull(lua_State *l, int index, InputBindings::JoyAxis &out)
 {
-	if (!lua_istable(l, index)) {
-		out.joystickId = 0;
-		out.axis = 0;
-		out.direction = 0;
+	out = {};
+	if (!lua_istable(l, index))
 		return;
-	}
 
 	LuaTable axisTab(l, index);
+	if (axisTab.Get<bool>("padAxis")) {
+		const std::string name = axisTab.Get<std::string>("padAxis");
+		const int dir = axisTab.Get<int>("direction", 1);
+		out = JoyAxis::Gamepad(GamepadAxisFromString(name), dir < 0 ? -1 : 1);
+		return;
+	}
 	out.joystickId = axisTab.Get<int>("joystick");
 	out.axis = axisTab.Get<int>("axis");
 	out.direction = axisTab.Get<int>("direction");
@@ -1021,6 +1194,8 @@ void pi_lua_generic_push(lua_State *l, InputBindings::KeyBinding bind)
 		bindingTable.Set("joystick", bind.joystick.id);
 		bindingTable.Set("hat", bind.joystick.hat);
 		bindingTable.Set("dir", bind.joystick.button);
+	} else if (bind.type == KeyBinding::Type::GamepadButton) {
+		bindingTable.Set("padButton", GamepadButtonToString(bind.padButton));
 	} else {
 		bindingTable.Set("mouse", bind.mouse.button);
 	}
@@ -1036,6 +1211,9 @@ void pi_lua_generic_pull(lua_State *l, int index, InputBindings::KeyBinding &out
 	if (bindingTable.Get<bool>("key")) {
 		out.type = KeyBinding::Type::KeyboardKey;
 		out.keycode = bindingTable.Get<int>("key");
+	} else if (bindingTable.Get<bool>("padButton")) {
+		const std::string name = bindingTable.Get<std::string>("padButton");
+		out = KeyBinding::Gamepad(GamepadButtonFromString(name));
 	} else if (bindingTable.Get<bool>("button")) {
 		out.type = KeyBinding::Type::JoystickButton;
 		out.joystick.id = bindingTable.Get<int>("joystick");
@@ -1113,6 +1291,27 @@ void LuaInput::Register()
 		{ "RegisterAxisBinding", l_input_register_axis_binding },
 		{ "DisconnectCallback", l_input_disconnect_callback },
 
+		{ "GetGamepadCount", l_input_get_gamepad_count },
+		{ "GetGamepadButtonState", l_input_get_gamepad_button_state },
+		{ "GetGamepadAxisValue", l_input_get_gamepad_axis_value },
+		{ "GetGamepadAxisRaw", l_input_get_gamepad_axis_raw },
+		{ "GetLastInputDevice", l_input_get_last_input_device },
+		{ "GetHeldChordInfo", l_input_get_held_chord_info },
+		{ "GetLastChordFired", l_input_get_last_chord_fired },
+		{ "ApplyGamepadPreset", l_input_apply_gamepad_preset },
+		{ "GetGamepadDeadzone", l_input_get_gamepad_deadzone },
+		{ "SetGamepadDeadzone", l_input_set_gamepad_deadzone },
+		{ "GetGamepadCurve", l_input_get_gamepad_curve },
+		{ "SetGamepadCurve", l_input_set_gamepad_curve },
+		{ "GetGamepadChordOverlayDelay", l_input_get_gamepad_chord_overlay_delay },
+		{ "SetGamepadChordOverlayDelay", l_input_set_gamepad_chord_overlay_delay },
+		{ "GetGamepadLandingOverride", l_input_get_gamepad_landing_override },
+		{ "SetGamepadLandingOverride", l_input_set_gamepad_landing_override },
+		{ "GetGamepadSwapConfirmCancel", l_input_get_gamepad_swap_confirm_cancel },
+		{ "SetGamepadSwapConfirmCancel", l_input_set_gamepad_swap_confirm_cancel },
+		{ "GetGamepadInvertAxis", l_input_get_gamepad_invert_axis },
+		{ "SetGamepadInvertAxis", l_input_set_gamepad_invert_axis },
+
 		{ NULL, NULL }
 	};
 
@@ -1155,6 +1354,7 @@ void LuaInput::Register()
 		.AddMember("type", &LuaInputAction::getType)
 		.AddMember("binding", &LuaInputAction::getBinding, &LuaInputAction::setBinding)
 		.AddMember("binding2", &LuaInputAction::getBinding2, &LuaInputAction::setBinding2)
+		.AddMember("padBinding", &LuaInputAction::getPadBinding, &LuaInputAction::setPadBinding)
 		.AddFunction("SetPressed", &LuaInputAction::setPressed)
 		.AddFunction("SetReleased", &LuaInputAction::setReleased)
 		.AddFunction("IsActive", &LuaInputAction::isActive)
@@ -1170,6 +1370,9 @@ void LuaInput::Register()
 		.AddMember("axis", &LuaInputAxis::getAxisBinding, &LuaInputAxis::setAxisBinding)
 		.AddMember("positive", &LuaInputAxis::getPositive, &LuaInputAxis::setPositive)
 		.AddMember("negative", &LuaInputAxis::getNegative, &LuaInputAxis::setNegative)
+		.AddMember("padAxis", &LuaInputAxis::getPadAxisBinding, &LuaInputAxis::setPadAxisBinding)
+		.AddMember("padPositive", &LuaInputAxis::getPadPositive, &LuaInputAxis::setPadPositive)
+		.AddMember("padNegative", &LuaInputAxis::getPadNegative, &LuaInputAxis::setPadNegative)
 		.AddFunction("SetValue", &LuaInputAxis::setValue)
 		.AddFunction("GetValue", &LuaInputAxis::getValue)
 		.AddFunction("OnValueChanged", &LuaInputAxis::AddValueCallback);

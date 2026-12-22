@@ -23,7 +23,7 @@ local Color        = _G.Color
 
 local rescale       = ui.rescaleUI(Vector2(1, 1), Vector2(1920, 1080))
 local itemSpace     = Vector2(6 * rescale.x, 6 * rescale.y)
-local childFlags    = ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders' }
+local childFlags    = ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders', 'NavFlattened' }
 local noScrollFlags = ui.WindowFlags { 'NoScrollbar', 'NoScrollWithMouse' }
 
 local EquipCardWorkshop = EquipCard.New()
@@ -194,7 +194,7 @@ local function drawModulesLeftPaneContents(modules, selectedEntry, specs)
 	end)
 	ui.separator()
 
-	ui.child("ws_modules_scroll", Vector2(0, 0), nil, nil, function()
+	ui.child("ws_modules_scroll", Vector2(0, 0), nil, ui.ChildFlags { 'NavFlattened' }, function()
 		local grouped = {}
 		for _, m in ipairs(modules) do
 			if moduleFilter == "ALL" or m.availableHere then
@@ -270,7 +270,7 @@ local function drawModuleSummaryHeader(eq)
 		ChildBg = Color(20, 26, 34, 220),
 		Border  = (curMod and (curMod.tier or 0) > 0) and colors.econProfit or Color(70, 78, 92, 180),
 	}, function()
-		ui.child("ws_cur_spec", Vector2(-1, 0), nil, ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders', 'AutoResizeY' }, function()
+		ui.child("ws_cur_spec", Vector2(-1, 0), nil, ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders', 'AutoResizeY', 'NavFlattened' }, function()
 			if curMod and curMod.blueprintId and (curMod.tier or 0) > 0 then
 				local curBp = Workshops.BLUEPRINTS[curMod.blueprintId]
 				local pips = ""
@@ -330,7 +330,7 @@ local function drawBlueprintsRightPaneContents(station, player, specs, selectedE
 				ChildBg = Color(24, 28, 36, 225),
 				Border  = (curTier >= 3) and colors.econProfit or (bayActive and Color(75, 130, 185, 200) or Color(65, 70, 82, 160)),
 			}, function()
-				ui.child("ws_bp_card_" .. bp.id, Vector2(-1, 0), nil, ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders', 'AutoResizeY' }, function()
+				ui.child("ws_bp_card_" .. bp.id, Vector2(-1, 0), nil, ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders', 'AutoResizeY', 'NavFlattened' }, function()
 					local cardW = ui.getContentRegion().x
 
 					-- Title + Bay Badge
@@ -427,7 +427,7 @@ local function drawBlueprintsRightPaneContents(station, player, specs, selectedE
 					ChildBg = Color(28, 24, 30, 225),
 					Border  = isInstalled and colors.econProfit or (bayActive and Color(215, 145, 55, 200) or Color(65, 70, 82, 160)),
 				}, function()
-					ui.child("ws_exp_card_" .. ex.id, Vector2(-1, 0), nil, ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders', 'AutoResizeY' }, function()
+					ui.child("ws_exp_card_" .. ex.id, Vector2(-1, 0), nil, ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders', 'AutoResizeY', 'NavFlattened' }, function()
 						local cardW = ui.getContentRegion().x
 						ui.textColored(colors.white, ex.name)
 						local bayTag = isInstalled and "✓ Installed" or (bayActive and "✓ Syndicate Rig Active" or "Requires Syndicate / Frontier")
@@ -472,7 +472,7 @@ local function drawExchangeGiveList(player)
 	ui.textColored(colors.uiPrimaryLight, "GIVE (2 UNITS PER BATCH)")
 	ui.textColored(colors.fontDim, "Select a surplus material to trade away.")
 	ui.separator()
-	ui.child("ws_ex_from_scroll", Vector2(0, 0), nil, nil, function()
+	ui.child("ws_ex_from_scroll", Vector2(0, 0), nil, ui.ChildFlags { 'NavFlattened' }, function()
 		for _, mat in ipairs(Materials.LIST) do
 			local cnt = (player.GetMaterialCount and player:GetMaterialCount(mat.id)) or 0
 			local isSel = (exchangeFromId == mat.id)
@@ -483,15 +483,21 @@ local function drawExchangeGiveList(player)
 
 			local tl = Vector2(rowStart.x - 2 * rescale.x, rowStart.y)
 			local br = Vector2(rowStart.x + rowW, rowStart.y + rowH)
-			local hovered = ui.isWindowHovered() and ui.isMouseHoveringRect(tl, br, false)
-			if isSel then
-				ui.addRectFilled(tl, br, colors.tableSelection, 3, ui.RoundCornersAll)
-			elseif hovered then
-				ui.addRectFilled(tl, br, colors.tableHighlight, 3, ui.RoundCornersAll)
-			end
-			if hovered and ui.isMouseClicked(0) then
+			local selAct = ui.selectable("##ws_from_" .. mat.id, isSel, { "AllowOverlap" }, Vector2(rowW, rowH))
+			local focused = ui.isItemFocused and ui.isItemFocused() or false
+			local hovered = ui.isItemHovered()
+			if selAct then
 				exchangeFromId = mat.id
 			end
+			if isSel then
+				ui.addRectFilled(tl, br, colors.tableSelection, 3, ui.RoundCornersAll)
+			elseif hovered or focused then
+				ui.addRectFilled(tl, br, colors.tableHighlight, 3, ui.RoundCornersAll)
+			end
+			if focused then
+				ui.addRect(tl, br, colors.uiPrimaryLight, 3, ui.RoundCornersAll, 1.8)
+			end
+			ui.setCursorScreenPos(rowStart)
 
 			ui.addCursorPos(Vector2(2 * rescale.x, 3 * rescale.y))
 			MaterialIcons.DrawIcon(mat.id, 20 * rescale.x)
@@ -527,15 +533,21 @@ local function drawExchangeReceiveAndDesk(station, player)
 
 			local tl = Vector2(rowStart.x - 2 * rescale.x, rowStart.y)
 			local br = Vector2(rowStart.x + rowW, rowStart.y + rowH)
-			local hovered = ui.isWindowHovered() and ui.isMouseHoveringRect(tl, br, false)
-			if isSel then
-				ui.addRectFilled(tl, br, colors.tableSelection, 3, ui.RoundCornersAll)
-			elseif hovered then
-				ui.addRectFilled(tl, br, colors.tableHighlight, 3, ui.RoundCornersAll)
-			end
-			if hovered and ui.isMouseClicked(0) then
+			local selAct = ui.selectable("##ws_to_" .. mat.id, isSel, { "AllowOverlap" }, Vector2(rowW, rowH))
+			local focused = ui.isItemFocused and ui.isItemFocused() or false
+			local hovered = ui.isItemHovered()
+			if selAct then
 				exchangeToId = mat.id
 			end
+			if isSel then
+				ui.addRectFilled(tl, br, colors.tableSelection, 3, ui.RoundCornersAll)
+			elseif hovered or focused then
+				ui.addRectFilled(tl, br, colors.tableHighlight, 3, ui.RoundCornersAll)
+			end
+			if focused then
+				ui.addRect(tl, br, colors.uiPrimaryLight, 3, ui.RoundCornersAll, 1.8)
+			end
+			ui.setCursorScreenPos(rowStart)
 
 			ui.addCursorPos(Vector2(2 * rescale.x, 3 * rescale.y))
 			MaterialIcons.DrawIcon(mat.id, 20 * rescale.x)

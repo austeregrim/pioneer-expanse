@@ -706,10 +706,17 @@ function Outfitter:render()
 		self:refresh()
 	end
 
-	ui.child("##ListPane", Vector2(panelWidth, 0), ui.WindowFlags { 'NoScrollbar', 'NoScrollWithMouse' }, nil, function()
+	ui.child("##ListPane", Vector2(panelWidth, 0), ui.WindowFlags { 'NoScrollbar', 'NoScrollWithMouse' }, ui.ChildFlags { 'NavFlattened' }, function()
 
 		ui.withStyleVars({ FrameRounding = 4 }, function()
 			ui.withFont(orbiteer.heading, function()
+				local okGn, gn = pcall(require, 'pigui.libs.gamepad-nav')
+				if okGn and gn and gn.isGamepadActive() and not gn.modalOpen
+					and not (ui.wasNavCancelConsumed and ui.wasNavCancelConsumed())
+					and gn.consumeCancel() then
+					self:message("onClose")
+					ui.playSfx("Cancel")
+				end
 				if ui.iconButton("back", icons.decrease_thick, l.CLOSE, nil, nil, styles.IconButtonPadding * 1.5) then
 					self:message("onClose")
 				end
@@ -776,7 +783,7 @@ function Outfitter:render()
 			buttonLineHeight = numButtons * (getCustomButtonHeight() + btnSpacing.y) + btnSpacing.y * 3.0 + 6.0
 		end
 
-		local listChildFlags = ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders' }
+		local listChildFlags = ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders', 'NavFlattened' }
 		ui.child("##EquipmentList", Vector2(0, -buttonLineHeight), nil, listChildFlags, function()
 			if #self.equipmentList == 0 then
 				ui.spacing()

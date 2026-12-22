@@ -10,12 +10,15 @@
 
 #include <SDL.h>
 #include <SDL_events.h>
+#include <SDL_gamecontroller.h>
 #include <SDL_joystick.h>
 #include <SDL_mouse.h>
+#include <SDL_timer.h>
 
 #include <algorithm>
 #include <array>
 #include <regex>
+#include <unordered_set>
 #include <sstream>
 #include <type_traits>
 
@@ -187,7 +190,8 @@ void Input::AddJoystickID(SDL_JoystickID sdl_id, uint32_t internal_id)
 void Input::InitJoysticks(IniConfig *config)
 {
 	PROFILE_SCOPED()
-	SDL_Init(SDL_INIT_JOYSTICK);
+	SDL_SetHint(SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS, "0");
+	SDL_Init(SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER);
 
 	int joy_count = SDL_NumJoysticks();
 	Output("Initializing joystick subsystem.\n");
@@ -250,6 +254,7 @@ Manager::Manager(IniConfig *config, SDL_Window *window) :
 	keyModState(0),
 	mouseButton(),
 	mouseMotion(),
+	mouseWheel(0),
 	m_capturingMouse(false),
 	m_heldMouseButtons(0),
 	m_mouseGrabbed(false),
@@ -258,10 +263,75 @@ Manager::Manager(IniConfig *config, SDL_Window *window) :
 	m_enableBindings(true),
 	m_frameListChanged(false)
 {
-	joystickEnabled = (m_config->Int("EnableJoystick")) ? true : false;
-	mouseYInvert = (m_config->Int("InvertMouseY")) ? true : false;
+	if (m_config) {
+		joystickEnabled = (m_config->Int("EnableJoystick")) ? true : false;
+		mouseYInvert = (m_config->Int("InvertMouseY")) ? true : false;
+		m_gamepadDeadzone = Clamp(m_config->Float("GamepadDeadzone", 0.15f), 0.0f, 0.6f);
+		m_gamepadCurve = Clamp(m_config->Float("GamepadCurve", 1.4f), 0.5f, 3.0f);
+		m_chordOverlayDelay = Clamp(m_config->Float("GamepadChordOverlayDelay", 0.25f), 0.0f, 0.5f);
+		m_tapMaxDuration = Clamp(m_config->Float("GamepadTapMaxDuration", 0.35f), 0.15f, 0.8f);
+		m_gamepadLandingOverride = m_config->Int("GamepadLandingOverride", 1) != 0;
+		m_gamepadSwapConfirmCancel = m_config->Int("GamepadSwapConfirmCancel", 0) != 0;
+		m_gamepadInvertPitch = m_config->Int("GamepadInvertPitch", 0) != 0;
+		m_gamepadInvertYaw = m_config->Int("GamepadInvertYaw", 0) != 0;
+		m_gamepadInvertRoll = m_config->Int("GamepadInvertRoll", 0) != 0;
+		m_gamepadInvertHeadlook = m_config->Int("GamepadInvertHeadlook", 0) != 0;
 
-	Input::InitJoysticks(m_config);
+		Input::InitJoysticks(m_config);
+
+		const int joyCount = SDL_NumJoysticks();
+		for (int i = 0; i < joyCount; ++i) {
+			if (SDL_IsGameController(i))
+				OpenGameController(i);
+		}
+	}
+}
+
+Manager::~Manager()
+{
+	for (auto &pair : m_gameControllers) {
+		if (pair.second)
+			SDL_GameControllerClose(pair.second);
+	}
+	m_gameControllers.clear();
+}
+
+void Manager::OpenGameController(int deviceIndex)
+{
+	if (!SDL_IsGameController(deviceIndex))
+		return;
+	SDL_GameController *gc = SDL_GameControllerOpen(deviceIndex);
+	if (!gc)
+		return;
+	SDL_Joystick *js = SDL_GameControllerGetJoystick(gc);
+	if (!js) {
+		SDL_GameControllerClose(gc);
+		return;
+	}
+	SDL_JoystickID id = SDL_JoystickInstanceID(js);
+	auto it = m_gameControllers.find(id);
+	if (it != m_gameControllers.end() && it->second != gc)
+		SDL_GameControllerClose(it->second);
+	m_gameControllers[id] = gc;
+	Log::Info("Opened positional game controller '{}' (instance {})\n", SDL_GameControllerName(gc), id);
+}
+
+void Manager::CloseGameController(SDL_JoystickID instanceId)
+{
+	auto it = m_gameControllers.find(instanceId);
+	if (it != m_gameControllers.end()) {
+		if (it->second)
+			SDL_GameControllerClose(it->second);
+		m_gameControllers.erase(it);
+	}
+	m_padButtons.fill(false);
+	m_padAxes.fill(0.0f);
+	m_padAxesRaw.fill(0.0f);
+}
+
+double Manager::CurrentTimeSec() const
+{
+	return double(SDL_GetTicks64()) * 0.001;
 }
 
 void Manager::InitGame()
@@ -271,6 +341,10 @@ void Manager::InitGame()
 	keyModState = 0;
 	ClearMouse();
 	EnableBindings(true);
+	m_padButtons.fill(false);
+	m_padAxes.fill(0.0f);
+	m_padAxesRaw.fill(0.0f);
+	m_modifierHolds.clear();
 
 	// Force a rebuild of key chords and modifier state
 	m_frameListChanged = true;
@@ -348,6 +422,8 @@ void ClearInputFrameState(InputFrame *frame)
 		action->binding.m_queuedEvents = 0;
 		action->binding2.m_active = false;
 		action->binding2.m_queuedEvents = 0;
+		action->padBinding.m_active = false;
+		action->padBinding.m_queuedEvents = 0;
 
 		if (action->m_active) {
 			action->m_active = false;
@@ -360,6 +436,10 @@ void ClearInputFrameState(InputFrame *frame)
 		axis->negative.m_queuedEvents = false;
 		axis->positive.m_active = false;
 		axis->positive.m_queuedEvents = false;
+		axis->padNegative.m_active = false;
+		axis->padNegative.m_queuedEvents = false;
+		axis->padPositive.m_active = false;
+		axis->padPositive.m_queuedEvents = false;
 
 		if (axis->m_value != 0.0) {
 			axis->m_value = 0.0;
@@ -393,11 +473,13 @@ InputBindings::Action *Manager::AddActionBinding(const std::string &id, BindingG
 
 	group->bindings[id] = BindingGroup::ENTRY_ACTION;
 
-	// Load from the config
-	std::string config_str = m_config->String(s_InputIniSection, id.c_str(), "");
-	if (!config_str.empty()) {
-		std::string_view str(config_str);
-		str >> binding;
+	// Load from the config (if present)
+	if (m_config) {
+		std::string config_str = m_config->String(s_InputIniSection, id.c_str(), "");
+		if (!config_str.empty()) {
+			std::string_view str(config_str);
+			str >> binding;
+		}
 	}
 
 	return &(actionBindings[id] = binding);
@@ -411,11 +493,13 @@ InputBindings::Axis *Manager::AddAxisBinding(const std::string &id, BindingGroup
 
 	group->bindings[id] = BindingGroup::ENTRY_AXIS;
 
-	// Load from the config
-	std::string config_str = m_config->String(s_InputIniSection, id.c_str(), "");
-	if (!config_str.empty()) {
-		std::string_view str(config_str);
-		str >> binding;
+	// Load from the config (if present)
+	if (m_config) {
+		std::string config_str = m_config->String(s_InputIniSection, id.c_str(), "");
+		if (!config_str.empty()) {
+			std::string_view str(config_str);
+			str >> binding;
+		}
 	}
 
 	return &(axisBindings[id] = binding);
@@ -443,6 +527,8 @@ bool Manager::HasAxisBinding(const std::string &id) const
 
 void Manager::SaveActionBinding(InputBindings::Action *action, const std::string &id)
 {
+	if (!m_config)
+		return;
 	std::ostringstream buffer;
 	buffer << *action;
 
@@ -454,6 +540,8 @@ void Manager::SaveActionBinding(InputBindings::Action *action, const std::string
 
 void Manager::SaveAxisBinding(InputBindings::Axis *axis, const std::string &id)
 {
+	if (!m_config)
+		return;
 	std::ostringstream buffer;
 	buffer << *axis;
 
@@ -484,6 +572,8 @@ bool Manager::GetBindingState(InputBindings::KeyBinding &key)
 		return (JoystickHatState(key.joystick.id, key.joystick.hat) & key.joystick.button) == key.joystick.button;
 	case Type::MouseButton:
 		return MouseButtonState(key.mouse.button);
+	case Type::GamepadButton:
+		return GetGamepadButtonState(key.padButton);
 	default:
 		return false;
 	}
@@ -492,9 +582,136 @@ bool Manager::GetBindingState(InputBindings::KeyBinding &key)
 float Manager::GetAxisState(InputBindings::JoyAxis &axis)
 {
 	if (axis.direction == 0)
-		return 0.0; // disabled
+		return 0.0f; // disabled
+
+	if (axis.IsGamepad())
+		return GetGamepadAxisValue(axis.padAxis) * float(axis.direction);
 
 	return JoystickAxisState(axis.joystickId, axis.axis) * float(axis.direction);
+}
+
+bool Manager::GetGamepadButtonState(InputBindings::GamepadButtonId btn) const
+{
+	const size_t idx = size_t(btn);
+	if (idx == 0 || idx >= m_padButtons.size())
+		return false;
+	return m_padButtons[idx];
+}
+
+float Manager::GetGamepadAxisValue(InputBindings::GamepadAxisId axis) const
+{
+	const size_t idx = size_t(axis);
+	if (idx == 0 || idx >= m_padAxes.size())
+		return 0.0f;
+	return m_padAxes[idx];
+}
+
+float Manager::GetGamepadAxisRaw(InputBindings::GamepadAxisId axis) const
+{
+	const size_t idx = size_t(axis);
+	if (idx == 0 || idx >= m_padAxesRaw.size())
+		return 0.0f;
+	return m_padAxesRaw[idx];
+}
+
+void Manager::SetGamepadDeadzone(float dz)
+{
+	m_gamepadDeadzone = Clamp(dz, 0.0f, 0.6f);
+	if (m_config) {
+		m_config->SetFloat("GamepadDeadzone", m_gamepadDeadzone);
+		m_config->Save();
+	}
+	UpdateGamepadAxes();
+}
+
+void Manager::SetGamepadCurve(float curve)
+{
+	m_gamepadCurve = Clamp(curve, 0.5f, 3.0f);
+	if (m_config) {
+		m_config->SetFloat("GamepadCurve", m_gamepadCurve);
+		m_config->Save();
+	}
+	UpdateGamepadAxes();
+}
+
+void Manager::SetGamepadChordOverlayDelay(float delay)
+{
+	m_chordOverlayDelay = Clamp(delay, 0.0f, 0.5f);
+	if (m_config) {
+		m_config->SetFloat("GamepadChordOverlayDelay", m_chordOverlayDelay);
+		m_config->Save();
+	}
+}
+
+void Manager::SetGamepadTapMaxDuration(float dur)
+{
+	m_tapMaxDuration = Clamp(dur, 0.15f, 0.8f);
+	if (m_config) {
+		m_config->SetFloat("GamepadTapMaxDuration", m_tapMaxDuration);
+		m_config->Save();
+	}
+}
+
+void Manager::SetGamepadLandingOverride(bool enabled)
+{
+	m_gamepadLandingOverride = enabled;
+	if (m_config) {
+		m_config->SetInt("GamepadLandingOverride", enabled ? 1 : 0);
+		m_config->Save();
+	}
+}
+
+void Manager::SyncUiConfirmCancelBindings()
+{
+	using B = InputBindings::GamepadButtonId;
+	if (auto *confirm = GetActionBinding("BindUiConfirm"); confirm != &Input::nullAction) {
+		confirm->padBinding = InputBindings::KeyChord(InputBindings::KeyBinding::Gamepad(m_gamepadSwapConfirmCancel ? B::East : B::South));
+		confirm->m_padExplicit = true;
+		SaveActionBinding(confirm, "BindUiConfirm");
+	}
+	if (auto *cancel = GetActionBinding("BindUiCancel"); cancel != &Input::nullAction) {
+		cancel->padBinding = InputBindings::KeyChord(InputBindings::KeyBinding::Gamepad(m_gamepadSwapConfirmCancel ? B::South : B::East));
+		cancel->m_padExplicit = true;
+		SaveActionBinding(cancel, "BindUiCancel");
+	}
+	MarkBindingsDirty();
+}
+
+void Manager::SetGamepadSwapConfirmCancel(bool swap)
+{
+	m_gamepadSwapConfirmCancel = swap;
+	if (m_config) {
+		m_config->SetInt("GamepadSwapConfirmCancel", swap ? 1 : 0);
+		m_config->Save();
+	}
+	SyncUiConfirmCancelBindings();
+}
+
+bool Manager::GetGamepadInvertAxis(const std::string &axisName) const
+{
+	if (axisName == "pitch") return m_gamepadInvertPitch;
+	if (axisName == "yaw") return m_gamepadInvertYaw;
+	if (axisName == "roll") return m_gamepadInvertRoll;
+	if (axisName == "headlook") return m_gamepadInvertHeadlook;
+	return false;
+}
+
+void Manager::SetGamepadInvertAxis(const std::string &axisName, bool invert)
+{
+	if (axisName == "pitch") {
+		m_gamepadInvertPitch = invert;
+		if (m_config) m_config->SetInt("GamepadInvertPitch", invert ? 1 : 0);
+	} else if (axisName == "yaw") {
+		m_gamepadInvertYaw = invert;
+		if (m_config) m_config->SetInt("GamepadInvertYaw", invert ? 1 : 0);
+	} else if (axisName == "roll") {
+		m_gamepadInvertRoll = invert;
+		if (m_config) m_config->SetInt("GamepadInvertRoll", invert ? 1 : 0);
+	} else if (axisName == "headlook") {
+		m_gamepadInvertHeadlook = invert;
+		if (m_config) m_config->SetInt("GamepadInvertHeadlook", invert ? 1 : 0);
+	}
+	if (m_config) m_config->Save();
 }
 
 bool Manager::GetModifierState(InputBindings::KeyChord *chord)
@@ -598,49 +815,77 @@ void Manager::RebuildInputFrames()
 {
 	// Reset the list of active chords.
 	m_chords.clear();
+	m_chordActionIds.clear();
 	m_activeActions.clear();
 	m_activeAxes.clear();
+	m_dualRoleModifiers.clear();
 
 	bool hasModal = false;
+	std::unordered_set<InputBindings::Action *> seenActions;
+	std::unordered_set<InputBindings::Axis *> seenAxes;
+	std::unordered_set<InputBindings::KeyChord *> seenChords;
+	auto pushChord = [&](InputBindings::KeyChord *c, const std::string &id) {
+		if (!c || !c->Enabled()) return;
+		if (seenChords.insert(c).second) {
+			m_chords.push_back(c);
+			m_chordActionIds[c] = id;
+		}
+	};
+
 	for (auto *frame : reverse_container(m_inputFrames)) {
 		// Disable all frames that are masked by a modal frame
-		// We reset all binding state here, because otherwise state is orphaned when events come in
-		// while the modal is active and binding state no longer matches the actual hardware state
-		// TODO: track when a frame is activated / deactivated and update state there?
 		frame->active = !hasModal;
 		if (hasModal) {
 			ClearInputFrameState(frame);
 			continue;
 		}
 
-		// Push all enabled key chords onto the key chord stack.
+		auto lookupActionId = [this](const InputBindings::Action *target) -> std::string {
+			for (const auto &kv : actionBindings) {
+				if (&kv.second == target)
+					return kv.first;
+			}
+			return {};
+		};
+		auto lookupAxisId = [this](const InputBindings::Axis *target) -> std::string {
+			for (const auto &kv : axisBindings) {
+				if (&kv.second == target)
+					return kv.first;
+			}
+			return {};
+		};
+
+		// Push all enabled key chords onto the key chord stack (deduplicated across shared frames).
 		for (auto *action : frame->actions) {
 			if (!action->Enabled())
+				continue;
+			if (!seenActions.insert(action).second)
 				continue;
 
 			m_activeActions.push_back(action);
 			assert(m_activeActions.back() == action);
-			if (action->binding.Enabled())
-				m_chords.push_back(&action->binding);
-
-			if (action->binding2.Enabled())
-				m_chords.push_back(&action->binding2);
+			const std::string actionId = lookupActionId(action);
+			pushChord(&action->binding, actionId);
+			pushChord(&action->binding2, actionId);
+			pushChord(&action->padBinding, actionId);
 		}
 
 		for (auto *axis : frame->axes) {
 			if (!axis->Enabled())
 				continue;
+			if (!seenAxes.insert(axis).second)
+				continue;
 
 			m_activeAxes.push_back(axis);
-			if (axis->positive.Enabled())
-				m_chords.push_back(&axis->positive);
-
-			if (axis->negative.Enabled())
-				m_chords.push_back(&axis->negative);
+			const std::string axisId = lookupAxisId(axis);
+			pushChord(&axis->positive, axisId + "+");
+			pushChord(&axis->negative, axisId + "-");
+			pushChord(&axis->padPositive, axisId + "+");
+			pushChord(&axis->padNegative, axisId + "-");
 		}
 
 		// If we have a modal frame, it prevents input from passing through it to frames below
-		if (frame->modal) { // modal frame blocks all inputs below it
+		if (frame->modal) {
 			hasModal = true;
 		}
 	}
@@ -648,13 +893,18 @@ void Manager::RebuildInputFrames()
 	// Group all chords with the same number of modifiers together, in descending order.
 	std::sort(m_chords.begin(), m_chords.end(), [](const InputBindings::KeyChord *a, const InputBindings::KeyChord *b) { return *a < *b; });
 
-	// Reinitialize the modifier list, preserving key state.
+	// Reinitialize the modifier list (preserving held state) and collect dual-role modifiers.
+	// Any KeyBinding used as modifier1/modifier2 of ANY active chord is treated as a chord modifier.
 	m_modifiers.clear();
 	for (auto *chord : m_chords) {
-		if (chord->modifier1.Enabled())
+		if (chord->modifier1.Enabled()) {
 			m_modifiers.emplace(chord->modifier1, GetBindingState(chord->modifier1));
-		if (chord->modifier2.Enabled())
+			m_dualRoleModifiers.insert(chord->modifier1);
+		}
+		if (chord->modifier2.Enabled()) {
 			m_modifiers.emplace(chord->modifier2, GetBindingState(chord->modifier2));
+			m_dualRoleModifiers.insert(chord->modifier2);
+		}
 	}
 
 	m_frameListChanged = false;
@@ -675,19 +925,326 @@ static float applyDeadzoneAndCurve(const JoystickInfo::Axis &axis, float value)
 	return AnimationCurves::SmoothEasing(absVal, axis.curve) * sign;
 }
 
+static float applyGamepadDeadzoneAndCurve(float value, float deadzone, float curve, bool trigger)
+{
+	if (trigger) {
+		float v = Clamp(value, 0.0f, 1.0f);
+		if (v < 0.02f) return 0.0f;
+		return v;
+	}
+	float absVal = std::fabs(value);
+	float sign = value < 0.0f ? -1.0f : 1.0f;
+	if (absVal < deadzone) return 0.0f;
+	const float denom = std::max(0.01f, 1.0f - deadzone);
+	absVal = Clamp((absVal - deadzone) / denom, 0.0f, 1.0f);
+	return std::pow(absVal, curve) * sign;
+}
+
+void Manager::UpdateGamepadAxes()
+{
+	using A = InputBindings::GamepadAxisId;
+	for (size_t i = 1; i < size_t(A::COUNT); ++i) {
+		const bool isTrigger = (A(i) == A::TriggerLeft || A(i) == A::TriggerRight);
+		m_padAxes[i] = applyGamepadDeadzoneAndCurve(m_padAxesRaw[i], m_gamepadDeadzone, m_gamepadCurve, isTrigger);
+	}
+}
+
+void Manager::ProcessBindingTransition(const InputBindings::KeyBinding &kb, InputBindings::Response r, double nowSec)
+{
+	using namespace InputBindings;
+	if (!kb.Enabled() || r == Response::Ignored)
+		return;
+
+	if (m_frameListChanged)
+		RebuildInputFrames();
+
+	// 1. Update modifier held state first (unless we're checking whether a solo tap is dual-role)
+	auto modIt = m_modifiers.find(kb);
+	if (modIt != m_modifiers.end()) {
+		modIt->second = (r == Response::Pressed);
+	}
+
+	const bool isDualRoleMod = m_dualRoleModifiers.count(kb) > 0;
+	bool hasSoloChordForKb = false;
+	if (isDualRoleMod) {
+		for (auto *chord : m_chords) {
+			if (chord->activator == kb && !chord->modifier1.Enabled() && !chord->modifier2.Enabled()) {
+				hasSoloChordForKb = true;
+				break;
+			}
+		}
+	}
+
+	if (r == Response::Pressed) {
+		// Record hold start for dual-role chord modifiers so tap-vs-hold disambiguates cleanly.
+		if (isDualRoleMod) {
+			m_modifierHolds[kb] = { nowSec, /*chordConsumed=*/false, /*held=*/true };
+		}
+
+		// Evaluate chords in descending modifier count order.
+		// If kb is a dual-role modifier with a solo action, we still let multi-button chords
+		// where kb is the activator (while another modifier is held) fire immediately!
+		int num_keys_in_chord = 0;
+		for (auto *chord : m_chords) {
+			if (chord->activator != kb)
+				continue;
+
+			const int nKeys = keys_in_chord(chord);
+			if (nKeys == 1 && isDualRoleMod && hasSoloChordForKb) {
+				// Defer solo action of dual-role modifier until release.
+				continue;
+			}
+
+			if (chord->IsActive()) {
+				break;
+			}
+
+			if (nKeys < num_keys_in_chord)
+				break;
+
+			bool mod1 = chord->modifier1.Enabled() ? m_modifiers[chord->modifier1] : true;
+			bool mod2 = chord->modifier2.Enabled() ? m_modifiers[chord->modifier2] : true;
+			if (mod1 && mod2) {
+				chord->m_active = true;
+				chord->m_queuedEvents |= 1;
+				num_keys_in_chord = nKeys;
+
+				if (chord->modifier1.Enabled()) {
+					auto &mh = m_modifierHolds[chord->modifier1];
+					mh.chordConsumed = true;
+				}
+				if (chord->modifier2.Enabled()) {
+					auto &mh = m_modifierHolds[chord->modifier2];
+					mh.chordConsumed = true;
+				}
+
+				if (nKeys > 1) {
+					auto idIt = m_chordActionIds.find(chord);
+					if (idIt != m_chordActionIds.end() && !idIt->second.empty()) {
+						m_lastChordFiredId = idIt->second;
+						m_lastChordFiredTime = nowSec;
+					}
+				}
+			}
+		}
+	} else { // Released
+		for (auto *chord : m_chords) {
+			if (chord->activator == kb && chord->IsActive()) {
+				chord->m_active = false;
+				chord->m_queuedEvents |= 2;
+			}
+		}
+
+		if (isDualRoleMod) {
+			auto holdIt = m_modifierHolds.find(kb);
+			if (holdIt != m_modifierHolds.end() && holdIt->second.held) {
+				const bool consumed = holdIt->second.chordConsumed;
+				const double heldDur = nowSec - holdIt->second.pressTimeSec;
+				holdIt->second.held = false;
+
+				if (!consumed && hasSoloChordForKb && heldDur < m_tapMaxDuration) {
+					// Clean solo tap: synthesize a 1-frame Pressed + Released pulse.
+					for (auto *chord : m_chords) {
+						if (chord->activator == kb && !chord->modifier1.Enabled() && !chord->modifier2.Enabled()) {
+							chord->m_active = false;
+							chord->m_queuedEvents |= 3;
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+bool Manager::GetHeldChordInfo(HeldChordInfo &out, double nowSec) const
+{
+	if (nowSec < 0.0)
+		nowSec = CurrentTimeSec();
+
+	const InputBindings::KeyBinding *bestMod = nullptr;
+	double bestDur = -1.0;
+
+	for (const auto &kv : m_modifierHolds) {
+		if (!kv.second.held)
+			continue;
+		const double dur = std::max(0.0, nowSec - kv.second.pressTimeSec);
+		if (dur > bestDur) {
+			bestDur = dur;
+			bestMod = &kv.first;
+		}
+	}
+
+	if (!bestMod)
+		return false;
+
+	out.modifier = *bestMod;
+	out.holdDuration = bestDur;
+	out.slots.clear();
+
+	for (auto *chord : m_chords) {
+		const bool matchM1 = chord->modifier1.Enabled() && (chord->modifier1 == *bestMod);
+		const bool matchM2 = chord->modifier2.Enabled() && (chord->modifier2 == *bestMod);
+		if (!matchM1 && !matchM2)
+			continue;
+
+		HeldChordSlot slot;
+		auto idIt = m_chordActionIds.find(chord);
+		if (idIt != m_chordActionIds.end())
+			slot.actionId = idIt->second;
+		slot.activator = chord->activator;
+		if (matchM1 && chord->modifier2.Enabled())
+			slot.extraModifier = chord->modifier2;
+		else if (matchM2 && chord->modifier1.Enabled())
+			slot.extraModifier = chord->modifier1;
+
+		bool duplicate = false;
+		for (const auto &existing : out.slots) {
+			if (existing.actionId == slot.actionId &&
+				existing.activator == slot.activator &&
+				existing.extraModifier == slot.extraModifier) {
+				duplicate = true;
+				break;
+			}
+		}
+		if (!duplicate)
+			out.slots.push_back(std::move(slot));
+	}
+
+	return !out.slots.empty();
+}
+
+bool Manager::GetLastChordFired(std::string &outActionId, double &outAgeSec, double nowSec) const
+{
+	if (m_lastChordFiredId.empty())
+		return false;
+	if (nowSec < 0.0)
+		nowSec = CurrentTimeSec();
+	outAgeSec = nowSec - m_lastChordFiredTime;
+	if (outAgeSec < 0.0 || outAgeSec > 1.0)
+		return false;
+	outActionId = m_lastChordFiredId;
+	return true;
+}
+
+void Manager::ClearHeldChordModifiers()
+{
+	for (auto &kv : m_modifierHolds) {
+		kv.second.held = false;
+		kv.second.chordConsumed = true;
+	}
+	for (auto &kv : m_modifiers) {
+		if (kv.first.type == InputBindings::KeyBinding::Type::GamepadButton) {
+			kv.second = false;
+		}
+	}
+}
+
+void Manager::HandleGamepadStateOnly(const SDL_Event &event)
+{
+	using namespace InputBindings;
+	switch (event.type) {
+	case SDL_CONTROLLERDEVICEADDED:
+		OpenGameController(event.cdevice.which);
+		break;
+	case SDL_CONTROLLERDEVICEREMOVED:
+		CloseGameController(event.cdevice.which);
+		break;
+	case SDL_CONTROLLERBUTTONDOWN:
+	case SDL_CONTROLLERBUTTONUP: {
+		if (!joystickEnabled) return;
+		const GamepadButtonId btn = GamepadButtonFromSDL(event.cbutton.button);
+		if (btn == GamepadButtonId::Invalid) return;
+		const bool pressed = (event.type == SDL_CONTROLLERBUTTONDOWN);
+		m_padButtons[size_t(btn)] = pressed;
+		if (pressed) {
+			m_lastInputDevice = LastInputDevice::Gamepad;
+			m_accumMouseMotionForSwitch = 0;
+		} else {
+			const KeyBinding kb = KeyBinding::Gamepad(btn);
+			auto modIt = m_modifiers.find(kb);
+			if (modIt != m_modifiers.end())
+				modIt->second = false;
+			auto holdIt = m_modifierHolds.find(kb);
+			if (holdIt != m_modifierHolds.end()) {
+				holdIt->second.held = false;
+				holdIt->second.chordConsumed = true;
+			}
+		}
+		break;
+	}
+	case SDL_CONTROLLERAXISMOTION: {
+		if (!joystickEnabled) return;
+		const GamepadAxisId axId = GamepadAxisFromSDL(event.caxis.axis);
+		if (axId == GamepadAxisId::Invalid) return;
+		const bool isTrigger = (axId == GamepadAxisId::TriggerLeft || axId == GamepadAxisId::TriggerRight);
+		float norm = (event.caxis.value == -32768) ? -1.0f : (float(event.caxis.value) / 32767.0f);
+		norm = isTrigger ? Clamp(norm, 0.0f, 1.0f) : -norm;
+		m_padAxesRaw[size_t(axId)] = norm;
+		const float processed = applyGamepadDeadzoneAndCurve(norm, m_gamepadDeadzone, m_gamepadCurve, isTrigger);
+		m_padAxes[size_t(axId)] = processed;
+		if (std::fabs(processed) > 0.25f) {
+			m_lastInputDevice = LastInputDevice::Gamepad;
+			m_accumMouseMotionForSwitch = 0;
+		}
+		if (isTrigger) {
+			const GamepadButtonId trigBtn = (axId == GamepadAxisId::TriggerLeft) ? GamepadButtonId::L2 : GamepadButtonId::R2;
+			const bool wasDown = m_padButtons[size_t(trigBtn)];
+			const bool isDown = StepTriggerHysteresis(wasDown, processed);
+			m_padButtons[size_t(trigBtn)] = isDown;
+			if (isDown && !wasDown) {
+				m_lastInputDevice = LastInputDevice::Gamepad;
+				m_accumMouseMotionForSwitch = 0;
+			}
+		}
+		break;
+	}
+	default:
+		break;
+	}
+}
+
+bool Manager::NotifyRawEventForDeviceSwitch(const SDL_Event &event)
+{
+	switch (event.type) {
+	case SDL_MOUSEBUTTONDOWN:
+	case SDL_MOUSEWHEEL:
+	case SDL_KEYDOWN: {
+		const bool wasGamepad = (m_lastInputDevice == LastInputDevice::Gamepad);
+		m_lastInputDevice = LastInputDevice::MouseKeyboard;
+		m_accumMouseMotionForSwitch = 0;
+		return wasGamepad;
+	}
+	case SDL_MOUSEMOTION: {
+		if (m_lastInputDevice == LastInputDevice::Gamepad) {
+			m_accumMouseMotionForSwitch += std::abs(event.motion.xrel) + std::abs(event.motion.yrel);
+			if (m_accumMouseMotionForSwitch > 4) {
+				m_lastInputDevice = LastInputDevice::MouseKeyboard;
+				m_accumMouseMotionForSwitch = 0;
+				return true;
+			}
+		}
+		return false;
+	}
+	default:
+		return false;
+	}
+}
+
 void Manager::HandleSDLEvent(SDL_Event &event)
 {
 	using namespace InputBindings;
 
+	const double nowSec = CurrentTimeSec();
+
 	switch (event.type) {
 	case SDL_KEYDOWN:
-		// Set key state to "just pressed"
 		keyState[event.key.keysym.sym] = 1;
 		keyModState = event.key.keysym.mod;
+		m_lastInputDevice = LastInputDevice::MouseKeyboard;
+		m_accumMouseMotionForSwitch = 0;
 		onKeyPress.emit(&event.key.keysym);
 		break;
 	case SDL_KEYUP:
-		// Set key state to "just released"
 		keyState[event.key.keysym.sym] = 4;
 		keyModState = event.key.keysym.mod;
 		onKeyRelease.emit(&event.key.keysym);
@@ -695,6 +1252,8 @@ void Manager::HandleSDLEvent(SDL_Event &event)
 	case SDL_MOUSEBUTTONDOWN:
 		if (event.button.button < mouseButton.size()) {
 			mouseButton[event.button.button] = 1;
+			m_lastInputDevice = LastInputDevice::MouseKeyboard;
+			m_accumMouseMotionForSwitch = 0;
 			onMouseButtonDown.emit(event.button.button,
 				event.button.x, event.button.y);
 		}
@@ -709,14 +1268,84 @@ void Manager::HandleSDLEvent(SDL_Event &event)
 	case SDL_MOUSEWHEEL:
 		if (event.wheel.y != 0) {
 			mouseWheel = event.wheel.y;
-			onMouseWheel.emit(event.wheel.y > 0); // true = up
+			m_lastInputDevice = LastInputDevice::MouseKeyboard;
+			onMouseWheel.emit(event.wheel.y > 0);
 		}
 		break;
 	case SDL_MOUSEMOTION:
 		mouseMotion[0] += event.motion.xrel;
 		mouseMotion[1] += event.motion.yrel;
+		if (m_lastInputDevice == LastInputDevice::Gamepad) {
+			m_accumMouseMotionForSwitch += std::abs(event.motion.xrel) + std::abs(event.motion.yrel);
+			if (m_accumMouseMotionForSwitch > 8) {
+				m_lastInputDevice = LastInputDevice::MouseKeyboard;
+				m_accumMouseMotionForSwitch = 0;
+			}
+		}
 		break;
+	case SDL_CONTROLLERDEVICEADDED:
+		OpenGameController(event.cdevice.which);
+		return;
+	case SDL_CONTROLLERDEVICEREMOVED:
+		CloseGameController(event.cdevice.which);
+		return;
+	case SDL_CONTROLLERBUTTONDOWN:
+	case SDL_CONTROLLERBUTTONUP: {
+		if (!joystickEnabled)
+			return;
+		const GamepadButtonId btn = GamepadButtonFromSDL(event.cbutton.button);
+		if (btn == GamepadButtonId::Invalid)
+			return;
+		const bool pressed = (event.type == SDL_CONTROLLERBUTTONDOWN);
+		m_padButtons[size_t(btn)] = pressed;
+		if (pressed) {
+			m_lastInputDevice = LastInputDevice::Gamepad;
+			m_accumMouseMotionForSwitch = 0;
+		}
+		if (m_enableBindings)
+			ProcessBindingTransition(KeyBinding::Gamepad(btn), pressed ? Response::Pressed : Response::Released, nowSec);
+		return;
+	}
+	case SDL_CONTROLLERAXISMOTION: {
+		if (!joystickEnabled)
+			return;
+		const GamepadAxisId axId = GamepadAxisFromSDL(event.caxis.axis);
+		if (axId == GamepadAxisId::Invalid)
+			return;
+		const bool isTrigger = (axId == GamepadAxisId::TriggerLeft || axId == GamepadAxisId::TriggerRight);
+		float norm = (event.caxis.value == -32768) ? -1.0f : (float(event.caxis.value) / 32767.0f);
+		if (isTrigger) {
+			norm = Clamp(norm, 0.0f, 1.0f);
+		} else {
+			// Match Pioneer axis sign convention: left/up = positive, right/down = negative
+			norm = -norm;
+		}
+		m_padAxesRaw[size_t(axId)] = norm;
+		const float processed = applyGamepadDeadzoneAndCurve(norm, m_gamepadDeadzone, m_gamepadCurve, isTrigger);
+		m_padAxes[size_t(axId)] = processed;
+		if (std::fabs(processed) > 0.25f) {
+			m_lastInputDevice = LastInputDevice::Gamepad;
+			m_accumMouseMotionForSwitch = 0;
+		}
+		if (isTrigger) {
+			const GamepadButtonId trigBtn = (axId == GamepadAxisId::TriggerLeft) ? GamepadButtonId::L2 : GamepadButtonId::R2;
+			const bool wasDown = m_padButtons[size_t(trigBtn)];
+			const bool isDown = StepTriggerHysteresis(wasDown, processed);
+			if (isDown != wasDown) {
+				m_padButtons[size_t(trigBtn)] = isDown;
+				if (isDown) {
+					m_lastInputDevice = LastInputDevice::Gamepad;
+					m_accumMouseMotionForSwitch = 0;
+				}
+				if (m_enableBindings)
+					ProcessBindingTransition(KeyBinding::Gamepad(trigBtn), isDown ? Response::Pressed : Response::Released, nowSec);
+			}
+		}
+		return;
+	}
 	case SDL_JOYAXISMOTION: {
+		if (IsManagedGameController(event.jaxis.which))
+			return; // Avoid double-dispatch on Linux for canonical game controllers
 		if (!GetJoysticks()[Input::JoystickFromID(event.jaxis.which)].joystick)
 			break;
 		auto &axis = GetJoysticks()[Input::JoystickFromID(event.jaxis.which)].axes[event.jaxis.axis];
@@ -725,19 +1354,34 @@ void Manager::HandleSDLEvent(SDL_Event &event)
 		if (axis.zeroToOne)
 			axis.value = applyDeadzoneAndCurve(axis, std::abs((value + 1.0f) * 0.5f));
 		else
-			// by convention, positive values are mapped to left/down, negative values right/up; so we flip them here
-			axis.value = applyDeadzoneAndCurve(axis, -value); // flip direction of physical axes from -left +right
+			axis.value = applyDeadzoneAndCurve(axis, -value);
+		if (std::fabs(axis.value) > 0.25f) {
+			m_lastInputDevice = LastInputDevice::Gamepad;
+			m_accumMouseMotionForSwitch = 0;
+		}
 	} break;
 	case SDL_JOYBUTTONUP:
 	case SDL_JOYBUTTONDOWN:
-		if (!GetJoysticks()[Input::JoystickFromID(event.jaxis.which)].joystick)
+		if (IsManagedGameController(event.jbutton.which))
+			return;
+		if (!GetJoysticks()[Input::JoystickFromID(event.jbutton.which)].joystick)
 			break;
 		GetJoysticks()[Input::JoystickFromID(event.jbutton.which)].buttons[event.jbutton.button] = event.jbutton.state != 0;
+		if (event.type == SDL_JOYBUTTONDOWN) {
+			m_lastInputDevice = LastInputDevice::Gamepad;
+			m_accumMouseMotionForSwitch = 0;
+		}
 		break;
 	case SDL_JOYHATMOTION:
-		if (!GetJoysticks()[Input::JoystickFromID(event.jaxis.which)].joystick)
+		if (IsManagedGameController(event.jhat.which))
+			return;
+		if (!GetJoysticks()[Input::JoystickFromID(event.jhat.which)].joystick)
 			break;
 		GetJoysticks()[Input::JoystickFromID(event.jhat.which)].hats[event.jhat.hat] = event.jhat.value;
+		if (event.jhat.value != SDL_HAT_CENTERED) {
+			m_lastInputDevice = LastInputDevice::Gamepad;
+			m_accumMouseMotionForSwitch = 0;
+		}
 		break;
 	case SDL_JOYDEVICEADDED: {
 		int device_id = event.jdevice.which;
@@ -748,7 +1392,6 @@ void Manager::HandleSDLEvent(SDL_Event &event)
 		}
 		int id = JoystickFromGUID(SDL_JoystickGetGUID(newJoystick));
 		if (id >= 0) {
-			// this joystick is in the list, but not connected
 			JoystickInfo &state = GetJoysticks()[id];
 			state.joystick = newJoystick;
 			state.buttons.resize(SDL_JoystickNumButtons(state.joystick));
@@ -756,7 +1399,6 @@ void Manager::HandleSDLEvent(SDL_Event &event)
 			int instance_id = SDL_JoystickInstanceID(state.joystick);
 			AddJoystickID(instance_id, id);
 		} else {
-			// brand new joystick, never plugged in
 			JoystickInfo state = loadJoystick(newJoystick, Pi::config);
 			int instance_id = SDL_JoystickInstanceID(state.joystick);
 			AddJoystickID(instance_id, m_joysticks.size());
@@ -769,60 +1411,25 @@ void Manager::HandleSDLEvent(SDL_Event &event)
 		GetJoysticks()[id].joystick = nullptr;
 	} break;
 	default:
-		// Don't process non-input events any further.
 		return;
 	}
 
-	// if bindings are disabled, don't process the event any further
 	if (!m_enableBindings)
 		return;
 
-	// Update the modifier status from this event
+	// Update modifiers and chords for keyboard/mouse/raw-joystick events via the same engine.
 	for (auto &pair : m_modifiers) {
 		auto r = pair.first.Matches(event);
 		if (r != Response::Ignored) {
-			pair.second = r == Response::Pressed ? true : false;
+			ProcessBindingTransition(pair.first, r, nowSec);
+			return;
 		}
 	}
-
-	// If the event matches one of the key chords we care about, update that chord
-	int num_keys_in_chord = 0;
 	for (auto *chord : m_chords) {
-		Response activator = chord->activator.Matches(event);
-		if (activator == Response::Ignored)
-			continue;
-
-		if (chord->IsActive()) {
-			// Another press event came in for a key that's currently pressed right now.
-			// This should be sufficiently rare that it won't be happening.
-			if (activator == Response::Pressed)
-				break;
-			else { // clear the active state, continue processing the release event
-				chord->m_active = false;
-				// in case of a press-release sequence in the same frame, make sure to properly send updates.
-				chord->m_queuedEvents |= 2;
-			}
-		} else {
-			// Key-release event for a non-active chord. Don't handle it, but pass it on so
-			// another key chord (with fewer / different modifiers) can handle it.
-			if (activator == Response::Released)
-				continue;
-
-			// Break here to prevent CTRL+ALT+X from activating <CTRL>+X / <ALT>+X / <NONE>+X
-			// when there's a CTRL+ALT+X binding
-			if (keys_in_chord(chord) < num_keys_in_chord)
-				break;
-
-			bool mod1 = chord->modifier1.Enabled() ? m_modifiers[chord->modifier1] : true;
-			bool mod2 = chord->modifier2.Enabled() ? m_modifiers[chord->modifier2] : true;
-			if (mod1 && mod2) {
-				// Modifiers are pressed, we can activate the chord.
-				chord->m_active = true;
-				// in the case of a press-release in the same frame, make sure to properly send updates
-				chord->m_queuedEvents |= 1;
-				// all copies of this chord should be notified, but don't propagate to chords with fewer modifiers
-				num_keys_in_chord = keys_in_chord(chord);
-			}
+		auto r = chord->activator.Matches(event);
+		if (r != Response::Ignored) {
+			ProcessBindingTransition(chord->activator, r, nowSec);
+			return;
 		}
 	}
 }
@@ -838,40 +1445,167 @@ void Manager::DispatchEvents()
 	}
 
 	for (auto *action : m_activeActions) {
-		// if we have queued events for this binding, make sure to
-		uint8_t queued = action->binding.m_queuedEvents | action->binding2.m_queuedEvents;
+		uint8_t queued = action->binding.m_queuedEvents | action->binding2.m_queuedEvents | action->padBinding.m_queuedEvents;
 		if (queued) {
 			bool wasActive = action->m_active;
-			bool nowActive = action->binding.IsActive() || action->binding2.IsActive();
+			bool nowActive = action->binding.IsActive() || action->binding2.IsActive() || action->padBinding.IsActive();
 			action->m_active = nowActive;
 
-			// if at least one of the bindings was pressed this frame and the action was not
-			// previously active, call the pressed event
-			if (queued & 1 && !wasActive)
+			// Handle synthetic 1-frame tap pulse (queued has both press and release bits)
+			if ((queued & 1) && (queued & 2) && !wasActive && !nowActive) {
 				action->onPressed.emit();
-
-			// if at least one of the bindings was released this frame but are not pressed currently,
-			// call the released event
-			if (queued & 2 && !nowActive)
 				action->onReleased.emit();
+			} else {
+				if ((queued & 1) && !wasActive)
+					action->onPressed.emit();
+				if ((queued & 2) && !nowActive)
+					action->onReleased.emit();
+			}
 
-			// clear queued events
-			action->binding.m_queuedEvents = action->binding2.m_queuedEvents = 0;
+			action->binding.m_queuedEvents = action->binding2.m_queuedEvents = action->padBinding.m_queuedEvents = 0;
 		}
 	}
 
 	for (auto *axis : m_activeAxes) {
-		float value = GetAxisState(axis->axis);
+		float value = GetAxisState(axis->axis) + GetAxisState(axis->padAxis);
 
 		value += axis->positive.IsActive();
 		value -= axis->negative.IsActive();
+		value += axis->padPositive.IsActive();
+		value -= axis->padNegative.IsActive();
 		value += axis->m_manualValue;
 
 		value = Clamp(value, -1.0f, 1.0f);
-		if (value != 0.0 || axis->m_value != 0.0) {
+		if (value != 0.0f || axis->m_value != 0.0f) {
 			axis->m_value = value;
 			axis->onAxisValue.emit(value);
 		}
+	}
+}
+
+void Manager::ApplyGamepadPreset(const std::string &presetName)
+{
+	using B = InputBindings::GamepadButtonId;
+	using A = InputBindings::GamepadAxisId;
+	using KB = InputBindings::KeyBinding;
+	using KC = InputBindings::KeyChord;
+	using JA = InputBindings::JoyAxis;
+
+	auto setActPad = [this](const std::string &id, KC chord) {
+		auto it = actionBindings.find(id);
+		if (it == actionBindings.end()) return;
+		it->second.padBinding = chord;
+		it->second.m_padExplicit = true;
+		SaveActionBinding(&it->second, id);
+	};
+	auto setAxPad = [this](const std::string &id, JA ax, KC pos = {}, KC neg = {}) {
+		auto it = axisBindings.find(id);
+		if (it == axisBindings.end()) return;
+		it->second.padAxis = ax;
+		it->second.padPositive = pos;
+		it->second.padNegative = neg;
+		it->second.m_padExplicit = true;
+		SaveAxisBinding(&it->second, id);
+	};
+
+	if (presetName == "clear_gamepad") {
+		for (auto &kv : actionBindings) {
+			kv.second.padBinding = {};
+			kv.second.m_padExplicit = true;
+			SaveActionBinding(&kv.second, kv.first);
+		}
+		for (auto &kv : axisBindings) {
+			kv.second.padAxis = {};
+			kv.second.padPositive = {};
+			kv.second.padNegative = {};
+			kv.second.m_padExplicit = true;
+			SaveAxisBinding(&kv.second, kv.first);
+		}
+		MarkBindingsDirty();
+		return;
+	}
+
+	if (presetName == "elite_expanse" || presetName == "classic_pitch_roll" || presetName == "reset_all") {
+		const bool classic = (presetName == "classic_pitch_roll");
+		if (classic) {
+			setAxPad("BindAxisPitch", JA::Gamepad(A::LeftY, 1));
+			setAxPad("BindAxisRoll", JA::Gamepad(A::LeftX, 1));
+			setAxPad("BindAxisYaw", JA::Gamepad(A::RightX, 1));
+			setAxPad("BindAxisThrustUp", JA::Gamepad(A::RightY, 1));
+		} else {
+			setAxPad("BindAxisPitch", JA::Gamepad(A::LeftY, 1));
+			setAxPad("BindAxisYaw", JA::Gamepad(A::LeftX, 1));
+			setAxPad("BindAxisRoll", JA::Gamepad(A::RightX, 1));
+			setAxPad("BindAxisThrustUp", JA::Gamepad(A::RightY, 1));
+		}
+		setAxPad("BindLandingThrustLeft", JA::Gamepad(A::RightX, 1));
+		setAxPad("BindLandingThrustUp", JA::Gamepad(A::RightY, 1));
+		setAxPad("BindSpeedControl", {}, KC(KB::Gamepad(B::R1)), KC(KB::Gamepad(B::L1)));
+
+		setActPad("BindPrimaryFire", KC(KB::Gamepad(B::R2)));
+		setActPad("BindSecondaryFire", KC(KB::Gamepad(B::L2)));
+		setActPad("BindThrottleZeroOr75", KC(KB::Gamepad(B::R1), KB::Gamepad(B::L1)));
+
+		setActPad("BindToggleCruise", KC(KB::Gamepad(B::DpadUp)));
+		setActPad("BindKillRot", KC(KB::Gamepad(B::DpadDown)));
+		setActPad("BindDecreaseTimeAcceleration", KC(KB::Gamepad(B::DpadLeft)));
+		setActPad("BindIncreaseTimeAcceleration", KC(KB::Gamepad(B::DpadRight)));
+		setActPad("BindDeployChaff", KC(KB::Gamepad(B::L2), KB::Gamepad(B::East)));
+		setActPad("BindDeployHeatSink", KC(KB::Gamepad(B::R2), KB::Gamepad(B::East)));
+		setActPad("BindTargetRadial", KC(KB::Gamepad(B::L2), KB::Gamepad(B::South)));
+		setActPad("BindSmartAutopilot", KC(KB::Gamepad(B::R2), KB::Gamepad(B::North)));
+
+		setActPad("BindTargetObject", KC(KB::Gamepad(B::South)));
+		setActPad("BindSublightBoostToggle", KC(KB::Gamepad(B::East)));
+		setActPad("BindToggleHardpoints", KC(KB::Gamepad(B::West)));
+		setActPad("BindFrameShiftDrive", KC(KB::Gamepad(B::North)));
+
+		setActPad("BindCycleSubsystemsNext", KC(KB::Gamepad(B::DpadUp), KB::Gamepad(B::South)));
+		setActPad("BindSelectHighestThreat", KC(KB::Gamepad(B::DpadDown), KB::Gamepad(B::South)));
+		setActPad("BindCycleTargetsNext", KC(KB::Gamepad(B::DpadLeft), KB::Gamepad(B::South)));
+		setActPad("BindCycleHostiles", KC(KB::Gamepad(B::DpadRight), KB::Gamepad(B::South)));
+		setActPad("BindRadarZoomIn", KC(KB::Gamepad(B::L1), KB::Gamepad(B::South)));
+		setActPad("BindRadarZoomOut", KC(KB::Gamepad(B::R1), KB::Gamepad(B::South)));
+
+		setActPad("BindToggleTransponder", KC(KB::Gamepad(B::L1), KB::Gamepad(B::East)));
+		setActPad("BindTriggerECM", KC(KB::Gamepad(B::R1), KB::Gamepad(B::East)));
+		setActPad("BindToggleRotationDamping", KC(KB::Gamepad(B::DpadUp), KB::Gamepad(B::East)));
+		setActPad("BindToggleLandingGear", KC(KB::Gamepad(B::DpadDown), KB::Gamepad(B::East)));
+		setActPad("BindToggleShipLights", KC(KB::Gamepad(B::DpadLeft), KB::Gamepad(B::East)));
+		setActPad("BindCycleCameraMode", KC(KB::Gamepad(B::DpadRight), KB::Gamepad(B::East)));
+
+		setActPad("BindCycleFireGroupPrev", KC(KB::Gamepad(B::L1), KB::Gamepad(B::West)));
+		setActPad("BindCycleFireGroupNext", KC(KB::Gamepad(B::R1), KB::Gamepad(B::West)));
+		setActPad("BindOpenCommsOrStation", KC(KB::Gamepad(B::DpadUp), KB::Gamepad(B::West)));
+		setActPad("BindOpenInfoView", KC(KB::Gamepad(B::DpadDown), KB::Gamepad(B::West)));
+		setActPad("BindFocusLeftSidebar", KC(KB::Gamepad(B::DpadLeft), KB::Gamepad(B::West)));
+		setActPad("BindFocusRightSidebar", KC(KB::Gamepad(B::DpadRight), KB::Gamepad(B::West)));
+
+		setActPad("BindDiscoveryScan", KC(KB::Gamepad(B::L1), KB::Gamepad(B::North)));
+		setActPad("BindOpenSurfaceOrScanner", KC(KB::Gamepad(B::R1), KB::Gamepad(B::North)));
+		setActPad("BindToggleSupercruise", KC(KB::Gamepad(B::DpadDown), KB::Gamepad(B::North)));
+		setActPad("BindOpenSectorMap", KC(KB::Gamepad(B::DpadLeft), KB::Gamepad(B::North)));
+		setActPad("BindOpenSystemMap", KC(KB::Gamepad(B::DpadRight), KB::Gamepad(B::North)));
+
+		setActPad("BindToggleHeadlook", KC(KB::Gamepad(B::R3)));
+		setActPad("BindToggleShipInternals", KC(KB::Gamepad(B::Select)));
+		setActPad("BindOpenGameMenu", KC(KB::Gamepad(B::Start)));
+
+		setActPad("BindUiConfirm", KC(KB::Gamepad(m_gamepadSwapConfirmCancel ? B::East : B::South)));
+		setActPad("BindUiCancel", KC(KB::Gamepad(m_gamepadSwapConfirmCancel ? B::South : B::East)));
+		setActPad("BindUiTabPrev", KC(KB::Gamepad(B::L1)));
+		setActPad("BindUiTabNext", KC(KB::Gamepad(B::R1)));
+		setActPad("BindUiPanePrev", KC(KB::Gamepad(B::L2)));
+		setActPad("BindUiPaneNext", KC(KB::Gamepad(B::R2)));
+		setActPad("BindUiSecondary", KC(KB::Gamepad(B::West)));
+		setActPad("BindUiQuickAction", KC(KB::Gamepad(B::North)));
+		setActPad("BindUiMenu", KC(KB::Gamepad(B::Start)));
+
+		if (m_config) {
+			m_config->SetString("GamepadPreset", presetName);
+			m_config->Save();
+		}
+		MarkBindingsDirty();
 	}
 }
 

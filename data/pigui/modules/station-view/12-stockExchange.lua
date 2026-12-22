@@ -24,8 +24,8 @@ local selectedTimeframe = "30D" -- "7D", "14D", "30D", "ALL"
 local chartMode = "AREA"        -- "AREA" or "CANDLES"
 local statusMessage = nil
 local statusTime = 0
-local childFlags = ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders' }
-local summaryChildFlags = ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders', 'AutoResizeY' }
+local childFlags = ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders', 'NavFlattened' }
+local summaryChildFlags = ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders', 'AutoResizeY', 'NavFlattened' }
 local noScrollWinFlags = ui.WindowFlags { 'NoScrollbar', 'NoScrollWithMouse' }
 
 local MEGACORP_SORT_KEYS = {
@@ -487,7 +487,7 @@ local function drawStockExchange()
 			end
 			ui.separator()
 
-			ui.child("##megacorpRows", Vector2(0, 0), nil, nil, function()
+			ui.child("##megacorpRows", Vector2(0, 0), nil, ui.ChildFlags { 'NavFlattened' }, function()
 				ui.columns(5, "##megacorpCols", true)
 				ui.text("TICKER") ui.nextColumn()
 				ui.text("CONGLOMERATE") ui.nextColumn()
@@ -534,7 +534,7 @@ local function drawStockExchange()
 			end
 			ui.separator()
 
-			ui.child("##localRows", Vector2(0, 0), nil, nil, function()
+			ui.child("##localRows", Vector2(0, 0), nil, ui.ChildFlags { 'NavFlattened' }, function()
 				ui.columns(5, "##localCols", true)
 				ui.text("TICKER") ui.nextColumn()
 				ui.text("ENTERPRISE") ui.nextColumn()
@@ -583,7 +583,7 @@ local function drawStockExchange()
 			if #holdingRows == 0 then
 				ui.textColored(colors.fontDim, "No active holdings in portfolio.")
 			else
-				ui.child("##portfolioRows", Vector2(0, 0), nil, nil, function()
+				ui.child("##portfolioRows", Vector2(0, 0), nil, ui.ChildFlags { 'NavFlattened' }, function()
 					ui.columns(6, "##portfolioCols", true)
 					ui.text("TICKER") ui.nextColumn()
 					ui.text("HOLDING") ui.nextColumn()

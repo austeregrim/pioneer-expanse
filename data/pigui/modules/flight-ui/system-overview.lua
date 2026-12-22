@@ -31,7 +31,10 @@ end
 
 function systemOverview:onBodyContextMenu(sbody, body)
 	if not body then return end
-	ui.openDefaultRadialMenu("systemoverviewspacetargets", body)
+	local okGn, gn = pcall(require, 'pigui.libs.gamepad-nav')
+	local isPad = okGn and gn and gn.isGamepadActive()
+	local pos = isPad and Vector2(ui.screenWidth * 0.5, ui.screenHeight * 0.5) or nil
+	ui.openDefaultRadialMenu("systemoverviewspacetargets", body, pos, nil, isPad)
 end
 
 gameView.registerSidebarModule("system-overview", {

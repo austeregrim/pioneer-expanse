@@ -101,7 +101,7 @@ local function button_comms(current_view)
 	end
 end
 
-local windowFlags = ui.WindowFlags {"NoTitleBar", "NoResize", "NoFocusOnAppearing", "NoBringToFrontOnFocus", "NoScrollbar", "NoBackground"}
+local windowFlags = ui.WindowFlags {"NoTitleBar", "NoResize", "NoFocusOnAppearing", "NoBringToFrontOnFocus", "NoScrollbar", "NoBackground", "NoNav"}
 
 local function displayFxWindow()
 	if not ui.shouldDrawUI() or ui.optionsWindow.isOpen then return end

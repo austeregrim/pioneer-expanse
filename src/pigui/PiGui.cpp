@@ -3,9 +3,12 @@
 
 #include "PiGui.h"
 #include "FileSystem.h"
+#include "Input.h"
 #include "JsonUtils.h"
 #include "Pi.h"
 #include "PiGuiRenderer.h"
+
+#include <SDL_mouse.h>
 
 #include "core/Log.h"
 #include "core/TaskGraph.h"
@@ -34,6 +37,199 @@ using namespace PiGui;
 
 namespace {
 	std::vector<Graphics::Texture *> m_svg_textures;
+	bool s_gamepadNavEnabled = false;
+	bool s_bindCaptureActive = false;
+	bool s_cursorHiddenForGamepad = false;
+	bool s_fedGamepadKeysLastFrame = false;
+	bool s_navCancelConsumed = false;
+
+	bool isPadChordHeld(const InputBindings::KeyChord &chord)
+	{
+		if (!Pi::input || !chord.Enabled())
+			return false;
+		auto held = [](const InputBindings::KeyBinding &kb) {
+			if (!kb.Enabled()) return true;
+			if (kb.type == InputBindings::KeyBinding::Type::GamepadButton)
+				return Pi::input->GetGamepadButtonState(kb.padButton);
+			return false;
+		};
+		return held(chord.activator) && held(chord.modifier1) && held(chord.modifier2);
+	}
+
+	bool queryUiActionPadState(const char *actionId, InputBindings::GamepadButtonId fallback)
+	{
+		if (!Pi::input)
+			return false;
+		if (Pi::input->HasActionBinding(actionId)) {
+			const auto *act = Pi::input->GetActionBinding(actionId);
+			if (act && act->padBinding.Enabled())
+				return isPadChordHeld(act->padBinding);
+		}
+		return Pi::input->GetGamepadButtonState(fallback);
+	}
+
+	void feedGamepadInputsToImGui(ImGuiIO &io, bool active)
+	{
+		using B = InputBindings::GamepadButtonId;
+		using A = InputBindings::GamepadAxisId;
+
+		const bool hasPad = (Pi::input && Pi::input->GetGamepadCount() > 0);
+		if (hasPad)
+			io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
+		else
+			io.BackendFlags &= ~ImGuiBackendFlags_HasGamepad;
+
+		if (!active || !hasPad) {
+			if (s_fedGamepadKeysLastFrame) {
+				s_fedGamepadKeysLastFrame = false;
+				const ImGuiKey keys[] = {
+					ImGuiKey_GamepadStart, ImGuiKey_GamepadBack,
+					ImGuiKey_GamepadFaceLeft, ImGuiKey_GamepadFaceRight,
+					ImGuiKey_GamepadFaceUp, ImGuiKey_GamepadFaceDown,
+					ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadDpadRight,
+					ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadDpadDown,
+					ImGuiKey_GamepadL1, ImGuiKey_GamepadR1,
+					ImGuiKey_GamepadL2, ImGuiKey_GamepadR2,
+					ImGuiKey_GamepadL3, ImGuiKey_GamepadR3,
+					ImGuiKey_GamepadLStickLeft, ImGuiKey_GamepadLStickRight,
+					ImGuiKey_GamepadLStickUp, ImGuiKey_GamepadLStickDown,
+					ImGuiKey_GamepadRStickLeft, ImGuiKey_GamepadRStickRight,
+					ImGuiKey_GamepadRStickUp, ImGuiKey_GamepadRStickDown,
+				};
+				for (ImGuiKey k : keys)
+					io.AddKeyAnalogEvent(k, false, 0.0f);
+			}
+			return;
+		}
+
+		s_fedGamepadKeysLastFrame = true;
+
+		if (ImGuiContext *g = ImGui::GetCurrentContext())
+			g->ConfigNavWindowingWithGamepad = false;
+
+		io.AddKeyEvent(ImGuiKey_GamepadFaceDown,  queryUiActionPadState("BindUiConfirm", B::South));
+		io.AddKeyEvent(ImGuiKey_GamepadFaceRight, queryUiActionPadState("BindUiCancel", B::East));
+		// West (Secondary) and North (QuickAction) are handled by Lua gamepadNav;
+		// feeding FaceLeft to ImGui triggers its built-in NavWindowing list popup.
+		io.AddKeyEvent(ImGuiKey_GamepadFaceLeft,  false);
+		io.AddKeyEvent(ImGuiKey_GamepadFaceUp,    false);
+		io.AddKeyEvent(ImGuiKey_GamepadStart,     Pi::input->GetGamepadButtonState(B::Start));
+		io.AddKeyEvent(ImGuiKey_GamepadBack,      Pi::input->GetGamepadButtonState(B::Select));
+		const bool selectHeld = Pi::input->GetGamepadButtonState(B::Select);
+		io.AddKeyEvent(ImGuiKey_GamepadDpadLeft,  !selectHeld && Pi::input->GetGamepadButtonState(B::DpadLeft));
+		io.AddKeyEvent(ImGuiKey_GamepadDpadRight, !selectHeld && Pi::input->GetGamepadButtonState(B::DpadRight));
+		io.AddKeyEvent(ImGuiKey_GamepadDpadUp,    Pi::input->GetGamepadButtonState(B::DpadUp));
+		io.AddKeyEvent(ImGuiKey_GamepadDpadDown,  Pi::input->GetGamepadButtonState(B::DpadDown));
+		io.AddKeyEvent(ImGuiKey_GamepadL1,        Pi::input->GetGamepadButtonState(B::L1));
+		io.AddKeyEvent(ImGuiKey_GamepadR1,        Pi::input->GetGamepadButtonState(B::R1));
+		io.AddKeyEvent(ImGuiKey_GamepadL3,        Pi::input->GetGamepadButtonState(B::L3));
+		io.AddKeyEvent(ImGuiKey_GamepadR3,        Pi::input->GetGamepadButtonState(B::R3));
+
+		const float l2 = Clamp(Pi::input->GetGamepadAxisValue(A::TriggerLeft), 0.0f, 1.0f);
+		const float r2 = Clamp(Pi::input->GetGamepadAxisValue(A::TriggerRight), 0.0f, 1.0f);
+		io.AddKeyAnalogEvent(ImGuiKey_GamepadL2, l2 > 0.1f, l2);
+		io.AddKeyAnalogEvent(ImGuiKey_GamepadR2, r2 > 0.1f, r2);
+
+		// Input::Manager convention: +LeftX = Left, -LeftX = Right, +LeftY = Up, -LeftY = Down
+		const float lx = Pi::input->GetGamepadAxisValue(A::LeftX);
+		const float ly = Pi::input->GetGamepadAxisValue(A::LeftY);
+		const float rx = Pi::input->GetGamepadAxisValue(A::RightX);
+		const float ry = Pi::input->GetGamepadAxisValue(A::RightY);
+
+		io.AddKeyAnalogEvent(ImGuiKey_GamepadLStickLeft,  lx > 0.1f,  Clamp(lx, 0.0f, 1.0f));
+		io.AddKeyAnalogEvent(ImGuiKey_GamepadLStickRight, lx < -0.1f, Clamp(-lx, 0.0f, 1.0f));
+		io.AddKeyAnalogEvent(ImGuiKey_GamepadLStickUp,    ly > 0.1f,  Clamp(ly, 0.0f, 1.0f));
+		io.AddKeyAnalogEvent(ImGuiKey_GamepadLStickDown,  ly < -0.1f, Clamp(-ly, 0.0f, 1.0f));
+
+		io.AddKeyAnalogEvent(ImGuiKey_GamepadRStickLeft,  rx > 0.1f,  Clamp(rx, 0.0f, 1.0f));
+		io.AddKeyAnalogEvent(ImGuiKey_GamepadRStickRight, rx < -0.1f, Clamp(-rx, 0.0f, 1.0f));
+		io.AddKeyAnalogEvent(ImGuiKey_GamepadRStickUp,    ry > 0.1f,  Clamp(ry, 0.0f, 1.0f));
+		io.AddKeyAnalogEvent(ImGuiKey_GamepadRStickDown,  ry < -0.1f, Clamp(-ry, 0.0f, 1.0f));
+	}
+}
+
+bool PiGui::HasNavFocus()
+{
+	ImGuiContext *g = ImGui::GetCurrentContext();
+	return g && g->NavWindow != nullptr && !(g->NavWindow->Flags & ImGuiWindowFlags_NoNav);
+}
+
+bool PiGui::WasNavCancelConsumed()
+{
+	return s_navCancelConsumed;
+}
+
+void PiGui::ResetNavFocus(const char *windowName)
+{
+	ImGuiContext *g = ImGui::GetCurrentContext();
+	if (!g) return;
+	ImGuiWindow *win = (windowName && windowName[0]) ? ImGui::FindWindowByName(windowName) : g->NavWindow;
+	if (!win) {
+		ImGui::SetWindowFocus(windowName);
+		return;
+	}
+	ImGui::SetWindowFocus(windowName);
+	g->NavWindow = win;
+	g->NavId = 0;
+	win->NavLastIds[0] = 0;
+	g->NavInitRequest = true;
+	g->NavInitRequestFromMove = false;
+	g->NavInitResult.Clear();
+	g->NavAnyRequest = true;
+	g->NavCursorVisible = true;
+}
+
+void PiGui::SetGamepadNavEnabled(bool enabled)
+{
+	if (enabled && !s_gamepadNavEnabled && Pi::input) {
+		Pi::input->ClearHeldChordModifiers();
+	}
+	s_gamepadNavEnabled = enabled;
+}
+
+bool PiGui::IsGamepadNavEnabled()
+{
+	return s_gamepadNavEnabled && !s_bindCaptureActive;
+}
+
+void PiGui::SetBindCaptureActive(bool active)
+{
+	s_bindCaptureActive = active;
+}
+
+bool PiGui::IsBindCaptureActive()
+{
+	return s_bindCaptureActive;
+}
+
+void PiGui::SyncMousePosFromSDL()
+{
+	int mx = 0, my = 0;
+	SDL_GetMouseState(&mx, &my);
+	ImGui::GetIO().AddMousePosEvent(float(mx), float(my));
+	s_cursorHiddenForGamepad = false;
+	if (!Pi::input || !Pi::input->IsCapturingMouse())
+		SDL_ShowCursor(SDL_ENABLE);
+}
+
+void Instance::SetGamepadNavEnabled(bool enabled)
+{
+	PiGui::SetGamepadNavEnabled(enabled);
+}
+
+bool Instance::IsGamepadNavEnabled() const
+{
+	return PiGui::IsGamepadNavEnabled();
+}
+
+void Instance::SetBindCaptureActive(bool active)
+{
+	PiGui::SetBindCaptureActive(active);
+}
+
+bool Instance::IsBindCaptureActive() const
+{
+	return PiGui::IsBindCaptureActive();
 }
 
 std::vector<Graphics::Texture *> &PiGui::GetSVGTextures()
@@ -495,6 +691,9 @@ void Instance::Init(Graphics::Renderer *renderer)
 	// Pointer confinement during drags is handled by Input::Manager via SDL_SetWindowMouseGrab;
 	// ImGui's SDL_CaptureMouse on X11 calls XGrabPointer without confine_to and breaks window confinement.
 	ImGui_ImplSDL2_SetMouseCaptureMode(ImGui_ImplSDL2_MouseCaptureMode_Disabled);
+	ImGui_ImplSDL2_SetGamepadMode(ImGui_ImplSDL2_GamepadMode_Manual, nullptr, 0);
+	// Input::Manager owns all SDL_GameController devices; PiGui::NewFrame feeds remapped ImGuiKey_Gamepad* directly.
+	ImGui_ImplSDL2_SetGamepadMode(ImGui_ImplSDL2_GamepadMode_Manual, nullptr, 0);
 	switch (m_renderer->GetRendererType()) {
 	default:
 	case Graphics::RENDERER_DUMMY:
@@ -546,6 +745,9 @@ void Instance::Init(Graphics::Renderer *renderer)
 	io.ConfigErrorRecovery = true;
 	io.ConfigErrorRecoveryEnableTooltip = true;
 	io.ConfigErrorRecoveryEnableAssert = false;
+
+	// High-contrast Expanse focus cursor for D-pad UI navigation
+	ImGui::GetStyle().Colors[ImGuiCol_NavCursor] = ImColor(80, 220, 255, 255);
 
 	io.FontDefault = GetFont("pionillium");
 }
@@ -616,11 +818,67 @@ void Instance::NewFrame()
 		m_instanceRenderer->NewFrame();
 		break;
 	}
+	// Dynamically gate Dear ImGui gamepad navigation BEFORE backend NewFrame
+	const bool navActive = (s_gamepadNavEnabled && !s_bindCaptureActive);
+	if (navActive) {
+		io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
+	} else {
+		io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableGamepad;
+	}
+
 	ImGui_ImplSDL2_NewFrame();
+	feedGamepadInputsToImGui(io, navActive);
+
+	// Hide OS cursor and prevent parked mouse pointer from fighting D-pad focus
+	const bool gamepadActive = (Pi::input && Pi::input->GetLastInputDevice() == Input::Manager::LastInputDevice::Gamepad);
+	if (gamepadActive) {
+		if (!s_cursorHiddenForGamepad) {
+			SDL_ShowCursor(SDL_DISABLE);
+			s_cursorHiddenForGamepad = true;
+		}
+		io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+	} else if (s_cursorHiddenForGamepad) {
+		s_cursorHiddenForGamepad = false;
+		if (!Pi::input || !Pi::input->IsCapturingMouse())
+			SDL_ShowCursor(SDL_ENABLE);
+	}
+
+	ImGuiWindow *prevNavWindow = nullptr;
+	ImGuiID prevActiveId = 0;
+	int prevPopupCount = 0;
+	ImGuiNavLayer prevNavLayer = ImGuiNavLayer_Main;
+	if (ImGuiContext *g = ImGui::GetCurrentContext()) {
+		prevNavWindow = g->NavWindow;
+		prevActiveId = g->ActiveId;
+		prevPopupCount = g->OpenPopupStack.Size;
+		prevNavLayer = g->NavLayer;
+	}
+
 	ImGui::NewFrame();
 
+	s_navCancelConsumed = false;
+	if (ImGuiContext *g = ImGui::GetCurrentContext()) {
+		if (prevActiveId != 0 && g->ActiveId == 0)
+			s_navCancelConsumed = true;
+		else if (prevPopupCount > g->OpenPopupStack.Size)
+			s_navCancelConsumed = true;
+		else if (prevNavLayer != ImGuiNavLayer_Main && g->NavLayer == ImGuiNavLayer_Main)
+			s_navCancelConsumed = true;
+		else if (prevNavWindow && g->NavWindow != prevNavWindow && prevNavWindow != prevNavWindow->RootWindow) {
+			const bool isOuterInfoWrapper = prevNavWindow->ParentWindow && prevNavWindow->ParentWindow == prevNavWindow->RootWindow
+				&& strstr(prevNavWindow->Name, "InfoContainer") != nullptr;
+			if (!isOuterInfoWrapper)
+				s_navCancelConsumed = true;
+		}
+	}
+
+	if (gamepadActive && navActive && GImGui) {
+		GImGui->NavCursorVisible = true;
+		GImGui->NavHighlightItemUnderNav = true;
+	}
+
 	m_renderer->CheckRenderErrors(__FUNCTION__, __LINE__);
-	ImGui::SetMouseCursor(ImGuiMouseCursor_Arrow);
+	ImGui::SetMouseCursor(gamepadActive ? ImGuiMouseCursor_None : ImGuiMouseCursor_Arrow);
 }
 
 void Instance::EndFrame()

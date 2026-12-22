@@ -25,6 +25,7 @@ namespace {
 REGISTER_INPUT_BINDING(ShipViewController)
 {
 	using namespace InputBindings;
+	using B = GamepadButtonId;
 
 	Input::BindingGroup *group = input->GetBindingPage("ShipView")->GetBindingGroup("GeneralViewControls");
 
@@ -43,8 +44,9 @@ REGISTER_INPUT_BINDING(ShipViewController)
 	input->AddActionBinding("BindTopCamera", group, Action({ SDLK_KP_9 }));
 	input->AddActionBinding("BindBottomCamera", group, Action({ SDLK_KP_3 }));
 
-	input->AddActionBinding("BindCycleCameraMode", group, Action({ SDLK_F1, SDLK_LCTRL }));
+	input->AddActionBinding("BindCycleCameraMode", group, Action({ SDLK_F1, SDLK_LCTRL }, {}, { KeyBinding::Gamepad(B::DpadRight), KeyBinding::Gamepad(B::East) }));
 	input->AddActionBinding("BindResetCamera", group, Action({ SDLK_HOME }));
+	input->AddActionBinding("BindToggleHeadlook", group, Action({}, {}, { KeyBinding::Gamepad(B::R3) }));
 }
 
 void ShipViewController::InputBinding::RegisterBindings()
@@ -66,6 +68,7 @@ void ShipViewController::InputBinding::RegisterBindings()
 
 	cycleCameraMode = AddAction("BindCycleCameraMode");
 	resetCamera = AddAction("BindResetCamera");
+	toggleHeadlook = AddAction("BindToggleHeadlook");
 }
 
 ShipViewController::ShipViewController(WorldView *v) :
@@ -76,6 +79,10 @@ ShipViewController::ShipViewController(WorldView *v) :
 	InputBindings(Pi::input)
 {
 	InputBindings.RegisterBindings();
+	m_toggleHeadlookConn = InputBindings.toggleHeadlook->onPressed.connect(
+		[this]() { this->TogglePadHeadlook(); });
+	m_cycleCameraModeConn = InputBindings.cycleCameraMode->onPressed.connect(
+		[this]() { this->CycleCameraMode(); });
 }
 
 ShipViewController::~ShipViewController()
@@ -152,6 +159,7 @@ void ShipViewController::Deactivated()
 			Pi::input->SetCapturingMouse(false);
 		}
 	}
+	m_padHeadlookActive = false;
 
 	m_onMouseWheelCon.disconnect();
 }
@@ -214,6 +222,39 @@ bool ShipViewController::ToggleFreelookLocked()
 	return m_freelookLocked;
 }
 
+void ShipViewController::SetPadHeadlookActive(bool active)
+{
+	m_padHeadlookActive = active;
+	if (!m_padHeadlookActive && !IsExteriorView() && m_internalCameraController) {
+		m_internalCameraController->SetSmoothingEnabled(true);
+		m_internalCameraController->SetRotationAngles({ 0.0f, 0.0f, 0.0f });
+	}
+}
+
+bool ShipViewController::TogglePadHeadlook()
+{
+	SetPadHeadlookActive(!m_padHeadlookActive);
+	Sound::PlaySfx("Click", 0.3, 0.3, false);
+	return m_padHeadlookActive;
+}
+
+void ShipViewController::CycleCameraMode()
+{
+	if (!Pi::game || Pi::game->IsPaused() || !Pi::player || Pi::player->IsDead())
+		return;
+	if (Pi::GetView() != Pi::game->GetWorldView())
+		return;
+	CamType next = CAM_INTERNAL;
+	switch (m_camType) {
+	case CAM_INTERNAL: next = CAM_EXTERNAL; break;
+	case CAM_EXTERNAL: next = CAM_SIDEREAL; break;
+	case CAM_SIDEREAL: next = CAM_FLYBY; break;
+	case CAM_FLYBY:    next = CAM_INTERNAL; break;
+	}
+	SetCamType(next);
+	Sound::PlaySfx("Click", 0.3, 0.3, false);
+}
+
 bool ShipViewController::IsExteriorView() const
 {
 	return m_camType != CAM_INTERNAL;
@@ -274,6 +315,14 @@ void ShipViewController::Update()
 			InputBindings.lookYaw->GetValue() * M_PI / 2.0,
 			0.0);
 
+		if (m_padHeadlookActive && Pi::input) {
+			const float invH = Pi::input->GetGamepadInvertAxis("headlook") ? -1.0f : 1.0f;
+			const float padYaw = Pi::input->GetGamepadAxisValue(InputBindings::GamepadAxisId::RightX);
+			const float padPitch = Pi::input->GetGamepadAxisValue(InputBindings::GamepadAxisId::RightY) * invH;
+			rotate.y += padYaw * float(M_PI * 0.55);
+			rotate.x += padPitch * float(M_PI * 0.40);
+		}
+
 		const HeadtrackingManager::State *headState = m_headtrackingManager->GetHeadState();
 		vector3f headRot = vector3f(
 			DEG2RAD(-headState->pitch),
@@ -282,6 +331,9 @@ void ShipViewController::Update()
 
 		if (headRot.LengthSqr() > 0.0001) {
 			cam->SetRotationAngles(headRot);
+			headtracker_input_priority = true;
+		} else if (m_padHeadlookActive) {
+			cam->SetRotationAngles(rotate);
 			headtracker_input_priority = true;
 		} else if (rotate.LengthSqr() > 0.0001) {
 			cam->SetRotationAngles(rotate);
@@ -295,6 +347,12 @@ void ShipViewController::Update()
 			-InputBindings.cameraPitch->GetValue(),
 			InputBindings.cameraYaw->GetValue(),
 			InputBindings.cameraRoll->GetValue());
+
+		if (m_padHeadlookActive && Pi::input) {
+			const float invH = Pi::input->GetGamepadInvertAxis("headlook") ? -1.0f : 1.0f;
+			rotate.y += double(Pi::input->GetGamepadAxisValue(InputBindings::GamepadAxisId::RightX)) * 1.4;
+			rotate.x += double(Pi::input->GetGamepadAxisValue(InputBindings::GamepadAxisId::RightY)) * 1.4 * invH;
+		}
 
 		rotate *= frameTime;
 
@@ -366,9 +424,10 @@ void ShipViewController::Update()
 			if (m_internalCameraController->GetMode() != InternalCameraController::MODE_FRONT)
 				m_internalCameraController->SetMode(InternalCameraController::MODE_FRONT);
 			m_freelookLocked = false;
+			m_padHeadlookActive = false;
 			m_internalCameraController->SetSmoothingEnabled(false);
 			m_internalCameraController->SetRotationAngles({ 0.0f, 0.0f, 0.0f });
-		} else if (!mouse_down && !headtracker_input_priority && !m_freelookLocked) {
+		} else if (!mouse_down && !headtracker_input_priority && !m_freelookLocked && !m_padHeadlookActive) {
 			m_internalCameraController->SetSmoothingEnabled(true);
 			m_internalCameraController->SetRotationAngles({ 0.0f, 0.0f, 0.0f });
 		}

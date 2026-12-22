@@ -4,6 +4,7 @@
 #include "InputBindings.h"
 #include "Input.h"
 #include <SDL_events.h>
+#include <SDL_gamecontroller.h>
 #include <SDL_joystick.h>
 #include "utils.h"
 
@@ -16,6 +17,108 @@ namespace Input {
 	int JoystickFromGUIDString(const std::string &guid);
 	std::string JoystickGUIDString(int joystickID);
 } // namespace Input
+
+const char *InputBindings::GamepadButtonToString(GamepadButtonId btn)
+{
+	switch (btn) {
+	case GamepadButtonId::South: return "PadSouth";
+	case GamepadButtonId::East: return "PadEast";
+	case GamepadButtonId::West: return "PadWest";
+	case GamepadButtonId::North: return "PadNorth";
+	case GamepadButtonId::Select: return "PadSelect";
+	case GamepadButtonId::Start: return "PadStart";
+	case GamepadButtonId::L3: return "PadL3";
+	case GamepadButtonId::R3: return "PadR3";
+	case GamepadButtonId::L1: return "PadL1";
+	case GamepadButtonId::R1: return "PadR1";
+	case GamepadButtonId::DpadUp: return "PadDpadUp";
+	case GamepadButtonId::DpadDown: return "PadDpadDown";
+	case GamepadButtonId::DpadLeft: return "PadDpadLeft";
+	case GamepadButtonId::DpadRight: return "PadDpadRight";
+	case GamepadButtonId::L2: return "PadL2";
+	case GamepadButtonId::R2: return "PadR2";
+	default: return "";
+	}
+}
+
+GamepadButtonId InputBindings::GamepadButtonFromString(std::string_view str)
+{
+	if (str == "PadSouth") return GamepadButtonId::South;
+	if (str == "PadEast") return GamepadButtonId::East;
+	if (str == "PadWest") return GamepadButtonId::West;
+	if (str == "PadNorth") return GamepadButtonId::North;
+	if (str == "PadSelect") return GamepadButtonId::Select;
+	if (str == "PadStart") return GamepadButtonId::Start;
+	if (str == "PadL3") return GamepadButtonId::L3;
+	if (str == "PadR3") return GamepadButtonId::R3;
+	if (str == "PadL1") return GamepadButtonId::L1;
+	if (str == "PadR1") return GamepadButtonId::R1;
+	if (str == "PadDpadUp") return GamepadButtonId::DpadUp;
+	if (str == "PadDpadDown") return GamepadButtonId::DpadDown;
+	if (str == "PadDpadLeft") return GamepadButtonId::DpadLeft;
+	if (str == "PadDpadRight") return GamepadButtonId::DpadRight;
+	if (str == "PadL2") return GamepadButtonId::L2;
+	if (str == "PadR2") return GamepadButtonId::R2;
+	return GamepadButtonId::Invalid;
+}
+
+GamepadButtonId InputBindings::GamepadButtonFromSDL(int sdlControllerButton)
+{
+	switch (sdlControllerButton) {
+	case SDL_CONTROLLER_BUTTON_A: return GamepadButtonId::South;
+	case SDL_CONTROLLER_BUTTON_B: return GamepadButtonId::East;
+	case SDL_CONTROLLER_BUTTON_X: return GamepadButtonId::West;
+	case SDL_CONTROLLER_BUTTON_Y: return GamepadButtonId::North;
+	case SDL_CONTROLLER_BUTTON_BACK: return GamepadButtonId::Select;
+	case SDL_CONTROLLER_BUTTON_START: return GamepadButtonId::Start;
+	case SDL_CONTROLLER_BUTTON_LEFTSTICK: return GamepadButtonId::L3;
+	case SDL_CONTROLLER_BUTTON_RIGHTSTICK: return GamepadButtonId::R3;
+	case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: return GamepadButtonId::L1;
+	case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: return GamepadButtonId::R1;
+	case SDL_CONTROLLER_BUTTON_DPAD_UP: return GamepadButtonId::DpadUp;
+	case SDL_CONTROLLER_BUTTON_DPAD_DOWN: return GamepadButtonId::DpadDown;
+	case SDL_CONTROLLER_BUTTON_DPAD_LEFT: return GamepadButtonId::DpadLeft;
+	case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: return GamepadButtonId::DpadRight;
+	default: return GamepadButtonId::Invalid;
+	}
+}
+
+const char *InputBindings::GamepadAxisToString(GamepadAxisId axis)
+{
+	switch (axis) {
+	case GamepadAxisId::LeftX: return "PadLeftX";
+	case GamepadAxisId::LeftY: return "PadLeftY";
+	case GamepadAxisId::RightX: return "PadRightX";
+	case GamepadAxisId::RightY: return "PadRightY";
+	case GamepadAxisId::TriggerLeft: return "PadTriggerLeft";
+	case GamepadAxisId::TriggerRight: return "PadTriggerRight";
+	default: return "";
+	}
+}
+
+GamepadAxisId InputBindings::GamepadAxisFromString(std::string_view str)
+{
+	if (str == "PadLeftX") return GamepadAxisId::LeftX;
+	if (str == "PadLeftY") return GamepadAxisId::LeftY;
+	if (str == "PadRightX") return GamepadAxisId::RightX;
+	if (str == "PadRightY") return GamepadAxisId::RightY;
+	if (str == "PadTriggerLeft") return GamepadAxisId::TriggerLeft;
+	if (str == "PadTriggerRight") return GamepadAxisId::TriggerRight;
+	return GamepadAxisId::Invalid;
+}
+
+GamepadAxisId InputBindings::GamepadAxisFromSDL(int sdlControllerAxis)
+{
+	switch (sdlControllerAxis) {
+	case SDL_CONTROLLER_AXIS_LEFTX: return GamepadAxisId::LeftX;
+	case SDL_CONTROLLER_AXIS_LEFTY: return GamepadAxisId::LeftY;
+	case SDL_CONTROLLER_AXIS_RIGHTX: return GamepadAxisId::RightX;
+	case SDL_CONTROLLER_AXIS_RIGHTY: return GamepadAxisId::RightY;
+	case SDL_CONTROLLER_AXIS_TRIGGERLEFT: return GamepadAxisId::TriggerLeft;
+	case SDL_CONTROLLER_AXIS_TRIGGERRIGHT: return GamepadAxisId::TriggerRight;
+	default: return GamepadAxisId::Invalid;
+	}
+}
 
 // Helper function to early-out in Matches()
 Response MatchType(const KeyBinding &k, const SDL_Event &ev)
@@ -46,6 +149,10 @@ Response MatchType(const KeyBinding &k, const SDL_Event &ev)
 		p = ev.type == SDL_MOUSEBUTTONDOWN;
 		r = ev.type == SDL_MOUSEBUTTONUP;
 		break;
+	case Type::GamepadButton:
+		p = ev.type == SDL_CONTROLLERBUTTONDOWN;
+		r = ev.type == SDL_CONTROLLERBUTTONUP;
+		break;
 	}
 
 	return p ? Response::Pressed : r ? Response::Released : Response::Ignored;
@@ -67,6 +174,8 @@ Response KeyBinding::Matches(const SDL_Event &ev) const
 		return cond ? r : Response::Ignored;
 	} else if (type == Type::MouseButton) {
 		return (mouse.button == ev.button.button) ? r : Response::Ignored;
+	} else if (type == Type::GamepadButton) {
+		return (GamepadButtonFromSDL(ev.cbutton.button) == padButton) ? r : Response::Ignored;
 	}
 
 	return Response::Ignored;
@@ -85,6 +194,8 @@ bool KeyBinding::operator==(const KeyBinding &rhs) const
 		return joystick.id == rhs.joystick.id && joystick.hat == rhs.joystick.hat && joystick.button == rhs.joystick.button;
 	else if (type == Type::MouseButton)
 		return mouse.button == rhs.mouse.button;
+	else if (type == Type::GamepadButton)
+		return padButton == rhs.padButton;
 	else
 		return true;
 }
@@ -111,6 +222,9 @@ bool KeyBinding::operator<(const KeyBinding &rhs) const
 	case Type::MouseButton:
 		ret_if_different(mouse.button);
 		break;
+	case Type::GamepadButton:
+		ret_if_different(padButton);
+		break;
 	default:
 		break;
 	}
@@ -123,6 +237,8 @@ Action &Action::operator=(const Action &rhs)
 {
 	binding = rhs.binding;
 	binding2 = rhs.binding2;
+	padBinding = rhs.padBinding;
+	m_padExplicit = rhs.m_padExplicit;
 	return *this;
 }
 
@@ -131,6 +247,10 @@ Axis &Axis::operator=(const Axis &rhs)
 	axis = rhs.axis;
 	positive = rhs.positive;
 	negative = rhs.negative;
+	padAxis = rhs.padAxis;
+	padPositive = rhs.padPositive;
+	padNegative = rhs.padNegative;
+	m_padExplicit = rhs.m_padExplicit;
 	return *this;
 }
 
@@ -153,10 +273,7 @@ bool consumeMatch(std::string_view &str, smatch &match_results, std::regex &reg)
 	return true;
 }
 
-// Key54 | JoyGUID/B3 JoyGUID/H4/2 | Mouse5
-// Less awful than iostreams, but still not elegant. That's C++ for you.
-// TODO: save joystick id->GUID mapping separately in the config file and
-// don't write them here to save space
+// Key54 | JoyGUID/B3 JoyGUID/H4/2 | Mouse5 | PadSouth
 std::string_view &InputBindings::operator>>(std::string_view &str, KeyBinding &out)
 {
 	static std::regex key_matcher("^Key(\\d+)");
@@ -164,16 +281,24 @@ std::string_view &InputBindings::operator>>(std::string_view &str, KeyBinding &o
 	static std::regex joystick_button("^/B(\\d+)");
 	static std::regex joystick_hat("^/H(\\d+)/(\\d+)");
 	static std::regex mouse_matcher("^Mouse(\\d+)");
+	static std::regex pad_matcher("^Pad([A-Za-z0-9]+)");
 
 	const auto begin = str.cbegin();
 	const auto end = str.cend();
 
-	// match_results[0].second should always point to the character after the
-	// parsed key binding unless the value present could not be parsed.
 	smatch match_results;
 	if (std::regex_search(begin, end, match_results, key_matcher)) {
 		out.type = KeyBinding::Type::KeyboardKey;
 		out.keycode = std::stoi(match_results[1]);
+	} else if (std::regex_search(begin, end, match_results, pad_matcher)) {
+		const std::string token = match_results[0].str();
+		const GamepadButtonId id = GamepadButtonFromString(token);
+		if (id != GamepadButtonId::Invalid) {
+			out.type = KeyBinding::Type::GamepadButton;
+			out.padButton = id;
+		} else {
+			out.type = KeyBinding::Type::Disabled;
+		}
 	} else if (std::regex_search(begin, end, match_results, joystick_matcher)) {
 		out.joystick.id = Input::JoystickFromGUIDString(match_results[1]);
 		const auto start = match_results[0].second;
@@ -191,19 +316,15 @@ std::string_view &InputBindings::operator>>(std::string_view &str, KeyBinding &o
 		out.mouse.button = std::stoi(match_results[1]);
 	} else {
 		out.type = KeyBinding::Type::Disabled;
-		// consume the disabled text if present.
 		std::regex_search(begin, end, match_results, disabled_matcher);
 	}
 
-	// return a string view containing the rest of the string
 	if (!match_results.empty())
 		str.remove_prefix(std::distance(begin, match_results[0].second));
 
 	return str;
 }
 
-// Serialize a KeyBinding into the output stream.
-// Writes nothing if the binding is disabled
 std::ostream &InputBindings::operator<<(std::ostream &str, const KeyBinding &in)
 {
 	switch (in.type) {
@@ -217,15 +338,18 @@ std::ostream &InputBindings::operator<<(std::ostream &str, const KeyBinding &in)
 				   << "/H" << int(in.joystick.hat) << "/" << int(in.joystick.button);
 	case KeyBinding::Type::MouseButton:
 		return str << "Mouse" << int(in.mouse.button);
+	case KeyBinding::Type::GamepadButton:
+		return str << GamepadButtonToString(in.padButton);
 	default:
 		return str;
 	}
 }
 
-// Match [-]JoyGUID/A4
+// Match [-]JoyGUID/A4 | [-]PadLeftX
 std::string_view &InputBindings::operator>>(std::string_view &str, JoyAxis &out)
 {
 	static std::regex joy_matcher("^Joy([^/]{32})/A(\\d+)");
+	static std::regex pad_axis_matcher("^Pad(LeftX|LeftY|RightX|RightY|TriggerLeft|TriggerRight)");
 	auto begin = str.cbegin();
 
 	bool reverse = !str.empty() && str[0] == '-';
@@ -233,11 +357,24 @@ std::string_view &InputBindings::operator>>(std::string_view &str, JoyAxis &out)
 		++begin;
 
 	smatch match_results;
-	if (std::regex_search(begin, str.cend(), match_results, joy_matcher)) {
+	if (std::regex_search(begin, str.cend(), match_results, pad_axis_matcher)) {
+		const GamepadAxisId id = GamepadAxisFromString(match_results[0].str());
+		if (id != GamepadAxisId::Invalid) {
+			out.padAxis = id;
+			out.joystickId = 0;
+			out.axis = 0;
+			out.direction = reverse ? -1 : 1;
+		} else {
+			out.padAxis = GamepadAxisId::Invalid;
+			out.direction = 0;
+		}
+	} else if (std::regex_search(begin, str.cend(), match_results, joy_matcher)) {
+		out.padAxis = GamepadAxisId::Invalid;
 		out.joystickId = Input::JoystickFromGUIDString(match_results[1]);
 		out.axis = std::stoi(match_results[2]);
 		out.direction = reverse ? -1 : 1;
 	} else {
+		out.padAxis = GamepadAxisId::Invalid;
 		std::regex_search(str.cbegin(), str.cend(), match_results, std::regex("^disabled"));
 		out.direction = 0;
 	}
@@ -248,19 +385,21 @@ std::string_view &InputBindings::operator>>(std::string_view &str, JoyAxis &out)
 	return str;
 }
 
-// [-]JoyGUID/A4
+// [-]JoyGUID/A4 | [-]PadLeftX
 std::ostream &InputBindings::operator<<(std::ostream &str, const JoyAxis &in)
 {
 	if (!in.Enabled())
 		return str << "disabled";
 
-	return str << (in.direction < 0.0 ? "-Joy" : "Joy")
+	if (in.IsGamepad())
+		return str << (in.direction < 0 ? "-" : "") << GamepadAxisToString(in.padAxis);
+
+	return str << (in.direction < 0 ? "-Joy" : "Joy")
 			   << Input::JoystickGUIDString(in.joystickId)
 			   << "/A" << int(in.axis);
 }
 
 // find a close paren, copy str into ret str, and return retstr
-// (for one-line failure case returns)
 std::string_view &findCloseParen(std::string_view &str, std::string_view &retstr, smatch &match_results)
 {
 	if (std::regex_search(str.cbegin(), str.cend(), match_results, std::regex("\\)")))
@@ -270,40 +409,27 @@ std::string_view &findCloseParen(std::string_view &str, std::string_view &retstr
 	return retstr;
 }
 
-// Parse KeyChord(Key53 + JoyGUID/B3 + Mouse1) | KeyChord(Mouse5)
+// Parse KeyChord(Key53 + JoyGUID/B3 + Mouse1) | KeyChord(PadDpadUp + PadSouth)
 std::string_view &InputBindings::operator>>(std::string_view &str, KeyChord &out)
 {
 	static std::regex key_chord("^KeyChord\\(\\s*");
 	static std::regex plus_sign("^\\s*\\+\\s*");
 	smatch match_results;
 
-	// Early-out for disabled key chord
 	if (consumeMatch(str, match_results, disabled_matcher)) {
-		// erase hardcoded defaults
-		// (since the binding is present in the configuration file)
 		out = KeyBinding{};
 		return str;
 	}
 
-	// make a copy of the string view so we can nondestructively consume matches.
 	std::string_view iterstr = str;
-
-	// ensure we read the KeyChord( opening
 	if (!consumeMatch(iterstr, match_results, key_chord))
 		return str;
 
-	// read the activator KeyBinding
 	iterstr >> out.activator;
-
-	// if the activator is disabled, early-out here.
-	// if we don't have a following plus sign, discard everything to the next close-paren
 	if (!out.activator.Enabled() || !consumeMatch(iterstr, match_results, plus_sign))
 		return findCloseParen(iterstr, str, match_results);
 
-	// read the first modifier
 	iterstr >> out.modifier1;
-
-	// ditto for the second modifier
 	if (!out.modifier1.Enabled() || !consumeMatch(iterstr, match_results, plus_sign))
 		return findCloseParen(iterstr, str, match_results);
 
@@ -312,7 +438,6 @@ std::string_view &InputBindings::operator>>(std::string_view &str, KeyChord &out
 	return findCloseParen(iterstr, str, match_results);
 }
 
-// KeyChord(Key54 + JoyGUID/B4 + JoyGUID/H1/3)
 std::ostream &InputBindings::operator<<(std::ostream &str, const KeyChord &in)
 {
 	if (!in.Enabled())
@@ -329,6 +454,7 @@ std::ostream &InputBindings::operator<<(std::ostream &str, const KeyChord &in)
 	return str;
 }
 
+// Parse 3-arg legacy InputAxis(axis, neg, pos) OR 6-arg InputAxis(axis, neg, pos, padAxis, padNeg, padPos)
 std::string_view &InputBindings::operator>>(std::string_view &str, Axis &out)
 {
 	static std::regex input_axis("^InputAxis\\(\\s*");
@@ -342,23 +468,39 @@ std::string_view &InputBindings::operator>>(std::string_view &str, Axis &out)
 
 	if (!consumeMatch(iterstr, match_results, comma_sep))
 		return findCloseParen(iterstr, str, match_results);
-
 	iterstr >> out.negative;
 
 	if (!consumeMatch(iterstr, match_results, comma_sep))
 		return findCloseParen(iterstr, str, match_results);
 	iterstr >> out.positive;
 
+	// Optional gamepad coexistence fields (preserve defaults on legacy 3-arg configs)
+	if (!consumeMatch(iterstr, match_results, comma_sep))
+		return findCloseParen(iterstr, str, match_results);
+	out.m_padExplicit = true;
+	iterstr >> out.padAxis;
+
+	if (!consumeMatch(iterstr, match_results, comma_sep))
+		return findCloseParen(iterstr, str, match_results);
+	iterstr >> out.padNegative;
+
+	if (!consumeMatch(iterstr, match_results, comma_sep))
+		return findCloseParen(iterstr, str, match_results);
+	iterstr >> out.padPositive;
+
 	return findCloseParen(iterstr, str, match_results);
 }
 
-// InputAxis(-JoyGUID/A3, KeyChord(Key32), KeyChord(Mouse5 + JoyGUID/H1/1))
-// InputAxis(disabled, disabled, disabled)
 std::ostream &InputBindings::operator<<(std::ostream &str, const Axis &in)
 {
-	return str << "InputAxis(" << in.axis << ", " << in.negative << ", " << in.positive << ")";
+	str << "InputAxis(" << in.axis << ", " << in.negative << ", " << in.positive;
+	if (in.m_padExplicit || in.padAxis.Enabled() || in.padPositive.Enabled() || in.padNegative.Enabled()) {
+		str << ", " << in.padAxis << ", " << in.padNegative << ", " << in.padPositive;
+	}
+	return str << ")";
 }
 
+// Parse 2-arg legacy InputAction(b1, b2) OR 3-arg InputAction(b1, b2, padBinding)
 std::string_view &InputBindings::operator>>(std::string_view &str, Action &out)
 {
 	static std::regex input_action("^InputAction\\(\\s*");
@@ -374,12 +516,20 @@ std::string_view &InputBindings::operator>>(std::string_view &str, Action &out)
 		return findCloseParen(iterstr, str, match_results);
 	iterstr >> out.binding2;
 
+	// Optional gamepad coexistence slot (preserve defaults on legacy 2-arg configs)
+	if (!consumeMatch(iterstr, match_results, comma_sep))
+		return findCloseParen(iterstr, str, match_results);
+	out.m_padExplicit = true;
+	iterstr >> out.padBinding;
+
 	return findCloseParen(iterstr, str, match_results);
 }
 
-// InputAction(KeyChord(Key53 + Mouse4), KeyChord(Mouse5 + JoyGUID/H1/1))
-// InputAction(disabled, disabled)
 std::ostream &InputBindings::operator<<(std::ostream &str, const Action &in)
 {
-	return str << "InputAction(" << in.binding << ", " << in.binding2 << ")";
+	str << "InputAction(" << in.binding << ", " << in.binding2;
+	if (in.m_padExplicit || in.padBinding.Enabled()) {
+		str << ", " << in.padBinding;
+	}
+	return str << ")";
 }

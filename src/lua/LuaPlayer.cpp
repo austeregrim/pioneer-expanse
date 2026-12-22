@@ -894,6 +894,30 @@ static int l_player_get_fsd_jump_boost(lua_State *l)
 	return 1;
 }
 
+static int l_player_is_landing_override_active(lua_State *l)
+{
+	Player *p = LuaObject<Player>::CheckFromLua(1);
+	PlayerShipController *psc = p ? p->GetPlayerController() : nullptr;
+	LuaPush<bool>(l, psc && psc->IsLandingOverrideActive());
+	return 1;
+}
+
+static int l_player_is_boost_latched(lua_State *l)
+{
+	Player *p = LuaObject<Player>::CheckFromLua(1);
+	PlayerShipController *psc = p ? p->GetPlayerController() : nullptr;
+	LuaPush<bool>(l, psc && psc->IsBoostLatched());
+	return 1;
+}
+
+static int l_player_is_pad_headlook_active(lua_State *l)
+{
+	Player *p = LuaObject<Player>::CheckFromLua(1);
+	PlayerShipController *psc = p ? p->GetPlayerController() : nullptr;
+	LuaPush<bool>(l, psc && psc->IsPadHeadlookActive());
+	return 1;
+}
+
 template <>
 const char *LuaObject<Player>::s_type = "Player";
 
@@ -956,6 +980,9 @@ void LuaObject<Player>::RegisterClass()
 		{ "GetAllConsumables", l_player_get_all_consumables },
 		{ "SetFsdJumpBoost", l_player_set_fsd_jump_boost },
 		{ "GetFsdJumpBoost", l_player_get_fsd_jump_boost },
+		{ "IsLandingOverrideActive", l_player_is_landing_override_active },
+		{ "IsBoostLatched", l_player_is_boost_latched },
+		{ "IsPadHeadlookActive", l_player_is_pad_headlook_active },
 		{ 0, 0 }
 	};
 

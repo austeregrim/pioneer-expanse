@@ -24,7 +24,7 @@ local pionillium = ui.fonts.pionillium
 local orbiteer = ui.fonts.orbiteer
 local Vector2 = _G.Vector2
 
-local childFlags = ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders' }
+local childFlags = ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders', 'NavFlattened' }
 local spacing = ui.rescaleUI(Vector2(10, 8), Vector2(1920, 1080))
 local listWidth = ui.rescaleUI(460, Vector2(1920, 1080))
 local commodityIconSize = Vector2(24.0, 20.0)
@@ -123,7 +123,7 @@ local function drawFleetShipList(localShips, totalFleetCount, station)
 		return
 	end
 
-	ui.child("##HangarShipListScroll", Vector2(0, 0), nil, nil, function()
+	ui.child("##HangarShipListScroll", Vector2(0, 0), nil, ui.ChildFlags { 'NavFlattened' }, function()
 		for _, entry in ipairs(localShips) do
 			if not selectedUid then
 				selectedUid = entry.uid
@@ -558,7 +558,7 @@ local function drawVaultModulesTab(station, vault)
 	local region = ui.getContentRegion()
 	local leftW = math.floor(region.x * 0.48)
 
-	ui.child("##VaultModulesListPane", Vector2(leftW, -1), function()
+	ui.child("##VaultModulesListPane", Vector2(leftW, -1), nil, ui.ChildFlags { 'NavFlattened' }, function()
 		ui.textColored(colors.fontDim, string.format("Stored Modules (%d / %d) — Select a module to inspect or sell:", #vMods, maxMods))
 		ui.spacing()
 		for _, data in ipairs(cards) do

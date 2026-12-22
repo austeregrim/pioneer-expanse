@@ -120,7 +120,7 @@ function StationSig:render(drawContentFn)
 
 	local contentPos = ui.getCursorScreenPos()
 	local contentSize = ui.getContentRegion()
-	ui.child("##stationSigContent_" .. tostring(self.id), contentSize, drawContentFn)
+	ui.child("##stationSigContent_" .. tostring(self.id), contentSize, nil, ui.ChildFlags { 'NavFlattened' }, drawContentFn)
 
 	if not verified and contentSize.x > 0 and contentSize.y > 0 then
 		ui.addRectFilled(contentPos, contentPos + contentSize, colors.windowBackground:opacity(0.35 * (1 - frac)), 0, ui.RoundCornersNone)

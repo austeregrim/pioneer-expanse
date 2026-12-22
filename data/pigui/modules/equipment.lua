@@ -24,7 +24,8 @@ local flags = ui.WindowFlags {
 	"NoFocusOnAppearing",
 	"NoBringToFrontOnFocus",
 	"NoBackground",
-	"AlwaysAutoResize"
+	"AlwaysAutoResize",
+	"NoNav"
 }
 
 local offVariant = {

@@ -62,6 +62,11 @@ namespace PiGui {
 
 		bool ProcessEvent(SDL_Event *event);
 
+		void SetGamepadNavEnabled(bool enabled);
+		bool IsGamepadNavEnabled() const;
+		void SetBindCaptureActive(bool active);
+		bool IsBindCaptureActive() const;
+
 	private:
 		friend struct PiSVGLoader;
 		struct SVGFontRasterized {
@@ -103,6 +108,15 @@ namespace PiGui {
 	{
 		return ImGui::GetIO().WantCaptureKeyboard;
 	}
+
+	void SetGamepadNavEnabled(bool enabled);
+	bool IsGamepadNavEnabled();
+	void SetBindCaptureActive(bool active);
+	bool IsBindCaptureActive();
+	bool HasNavFocus();
+	bool WasNavCancelConsumed();
+	void ResetNavFocus(const char *windowName);
+	void SyncMousePosFromSDL();
 
 	std::vector<Graphics::Texture *> &GetSVGTextures();
 	ImTextureID RenderSVG(Graphics::Renderer *renderer, std::string svgFilename, int width, int height);

@@ -13,7 +13,7 @@ local icons = ui.theme.icons
 local sc = ui.theme.styleColors
 local buttonSize = ui.theme.styles.MainButtonSize
 
-local flags = ui.WindowFlags { "NoDecoration", "NoMove", "NoSavedSettings", "NoFocusOnAppearing", "NoBringToFrontOnFocus", "NoBackground" }
+local flags = ui.WindowFlags { "NoDecoration", "NoMove", "NoSavedSettings", "NoFocusOnAppearing", "NoBringToFrontOnFocus", "NoBackground", "NoNav" }
 
 local offVariant = {
 	normal  = sc.panel_800:opacity(0.82),

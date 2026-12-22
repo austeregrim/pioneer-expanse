@@ -13954,6 +13954,16 @@ static bool ImGui::NavScoreItem(ImGuiNavItemData* result, const ImRect& nav_bb)
         cand.ClipWithFull(window->ClipRect); // This allows the scored item to not overlap other candidates in the parent window
     }
 
+    // Keep Up/Down navigation inside the current visual column/pane so tall split-panel UIs
+    // (e.g. Fleet Command, Engineering, Hangar) do not jump horizontally into sibling panes.
+    if (window != g.NavWindow && (g.NavMoveDir == ImGuiDir_Up || g.NavMoveDir == ImGuiDir_Down))
+    {
+        const ImRect& src_r = g.NavWindow->InnerRect;
+        const ImRect& dst_r = window->InnerRect;
+        if (!(dst_r.Min.x < src_r.Max.x && dst_r.Max.x > src_r.Min.x))
+            return false;
+    }
+
     // Compute distance between boxes
     // FIXME-NAV: Introducing biases for vertical navigation, needs to be removed.
     float dbx = NavScoreItemDistInterval(cand.Min.x, cand.Max.x, curr.Min.x, curr.Max.x);
@@ -14030,6 +14040,16 @@ static bool ImGui::NavScoreItem(ImGuiNavItemData* result, const ImRect& nav_bb)
 
     // Is it in the quadrant we're interested in moving to?
     bool new_best = false;
+    if (quadrant != move_dir && window != g.NavWindow && (move_dir == ImGuiDir_Left || move_dir == ImGuiDir_Right))
+    {
+        const bool strictly_right = (move_dir == ImGuiDir_Right) && (window->InnerRect.Min.x >= g.NavWindow->InnerRect.Max.x - 2.0f) && (dbx > 0.0f);
+        const bool strictly_left  = (move_dir == ImGuiDir_Left)  && (window->InnerRect.Max.x <= g.NavWindow->InnerRect.Min.x + 2.0f) && (dbx < 0.0f);
+        if (strictly_right || strictly_left)
+        {
+            quadrant = move_dir;
+            dist_box += 10000.0f;
+        }
+    }
     if (quadrant == move_dir)
     {
         // Does it beat the current best candidate?

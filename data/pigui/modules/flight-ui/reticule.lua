@@ -474,7 +474,10 @@ local function displayDetailData(target, data, radius, tooltip)
 
 		if ui.isItemClicked(1) or bindings.targetRadial.action:IsJustActive() then
 			local action_binding = bindings.targetRadial.action:IsActive() and bindings.targetRadial.action
-			ui.openDefaultRadialMenu("game", target, ui.getMousePos(), action_binding)
+			local okGn, gn = pcall(require, 'pigui.libs.gamepad-nav')
+			local isPad = okGn and gn and gn.isGamepadActive()
+			local pos = isPad and Vector2(ui.screenWidth * 0.5, ui.screenHeight * 0.5) or ui.getMousePos()
+			ui.openDefaultRadialMenu("game", target, pos, action_binding, isPad)
 		end
 
 		ui.setItemTooltip(tooltip)

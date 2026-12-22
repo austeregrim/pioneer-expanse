@@ -22,7 +22,7 @@ local ShipRegistry = require 'modules.ShipRegistry.ShipRegistry'
 local player = nil ---@type Player
 
 local scannerWindowFlags = ui.WindowFlags { "NoTitleBar", "NoResize",
-	"NoFocusOnAppearing", "NoBringToFrontOnFocus" }
+	"NoFocusOnAppearing", "NoBringToFrontOnFocus", "NoNav" }
 
 -- Format the mass in tonnes
 -- The ui.Format() function reformats the units whereas we always want to

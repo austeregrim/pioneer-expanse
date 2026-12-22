@@ -118,7 +118,7 @@ local function drawUniversalCartographics()
 			ui.spacing()
 
 			-- Scrollable list of unsold systems
-			ui.child("CartographyDataList", Vector2(0, 0), function()
+			ui.child("CartographyDataList", Vector2(0, 0), nil, ui.ChildFlags { 'NavFlattened' }, function()
 				if #unsoldList == 0 then
 					ui.spacing()
 					ui.textColored(colors.fontDim, "No unsold cartographic data stored on ship computer.")

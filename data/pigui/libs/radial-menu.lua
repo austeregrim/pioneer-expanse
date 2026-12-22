@@ -66,11 +66,11 @@ function ui.openRadialMenu(id, target, mouse_button, size, actions, padding, pos
 		actions = actions,
 		padding = padding or 0,
 		actionBinding = action_binding,
-		sticky = false,
+		sticky = (mouse_button < 0 and not action_binding),
 	}
 	-- ignore mouse button if input action passed
 	radialMenu.mouseButton = action_binding and -1 or mouse_button
-	if not action_binding then
+	if not action_binding and mouse_button >= 0 then
 		ui.clearMouse()
 	end
 	pigui.DisableMouseFacing(true)
@@ -279,7 +279,13 @@ local radial_menu_action_land = {
 	end
 }
 
-function ui.openDefaultRadialMenu(id, body, pos, action_binding)
+ui.engageAutopilotTo = engageAutopilotTo
+
+function ui.isRadialMenuOpen()
+	return radialMenu.id ~= nil
+end
+
+function ui.openDefaultRadialMenu(id, body, pos, action_binding, useGamepad)
 	if body then
 		local actions = {}
 		if body:IsShip() then
@@ -302,7 +308,12 @@ function ui.openDefaultRadialMenu(id, body, pos, action_binding)
 				end
 			end
 		end
-		ui.openRadialMenu(id, body, 1, defaultRadialMenuIconSize, actions, defaultRadialMenuPadding, pos, action_binding)
+		local okGn, gn = pcall(require, 'pigui.libs.gamepad-nav')
+		local isPad = useGamepad or (okGn and gn and gn.isGamepadActive())
+		if isPad and not pos then
+			pos = Vector2(ui.screenWidth * 0.5, ui.screenHeight * 0.5)
+		end
+		ui.openRadialMenu(id, body, isPad and -1 or 1, defaultRadialMenuIconSize, actions, defaultRadialMenuPadding, pos, action_binding)
 	end
 end
 
@@ -335,9 +346,25 @@ function ui.radialMenu(id)
 	local closeMenu = false
 	local selectedItem = 0
 
+	local okGn, gn = pcall(require, 'pigui.libs.gamepad-nav')
+	local isPadActive = okGn and gn and gn.isGamepadActive()
+
 	if radialMenu.actionBinding then
-		-- Keyboard or controller action binding: held to display, fires on release
+		-- Keyboard or controller action binding: held to display, fires on release.
+		-- If released with no slice hovered while using a gamepad, enter sticky mode
+		-- so the player can tap the chord and aim with Left Stick.
 		if radialMenu.actionBinding:IsActive() then
+			if isPadActive and gn.drawPromptBar then
+				gn.drawPromptBar({
+					{ action = "BindUiConfirm", label = "Execute" },
+					{ action = "BindUiCancel", label = "Cancel" },
+				})
+			end
+			return n
+		elseif n == 0 and isPadActive then
+			radialMenu.actionBinding = nil
+			radialMenu.mouseButton = -1
+			radialMenu.sticky = true
 			return n
 		else
 			closeMenu = true
@@ -365,8 +392,34 @@ function ui.radialMenu(id)
 				end
 			end
 		else
-			-- Sticky mode: menu stays open until clicked or dismissed
-			if ui.escapeKeyReleased(true) then
+			-- Sticky mode: menu stays open until clicked, confirmed, or dismissed
+			if isPadActive then
+				if gn.consumeCancel() then
+					closeMenu = true
+					selectedItem = 0
+				elseif gn.consumeConfirm() then
+					if n > 0 then
+						closeMenu = true
+						selectedItem = n
+					else
+						return n
+					end
+				elseif ui.escapeKeyReleased(true) then
+					closeMenu = true
+					selectedItem = 0
+				elseif ui.isMouseClicked(0) or (btn >= 0 and ui.isMouseClicked(btn)) then
+					closeMenu = true
+					selectedItem = n
+				else
+					if gn.drawPromptBar then
+						gn.drawPromptBar({
+							{ action = "BindUiConfirm", label = "Execute" },
+							{ action = "BindUiCancel", label = "Cancel" },
+						})
+					end
+					return n
+				end
+			elseif ui.escapeKeyReleased(true) then
 				closeMenu = true
 				selectedItem = 0
 			elseif ui.isMouseClicked(0) or (btn >= 0 and ui.isMouseClicked(btn)) then

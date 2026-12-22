@@ -31,6 +31,8 @@ local showTab = 'video'
 local binding_pages
 local keyCaptureBind
 local keyCaptureNum
+local keyCapturePadOnly = false
+local gamepadGlyphs = require 'pigui.libs.gamepad-glyphs'
 
 local function combo(label, selected, items, tooltip)
 	local color = colors.buttonBlue
@@ -484,15 +486,32 @@ local bindState = nil -- state, to capture the key combination
 captureBindingWindow = ModalWindow.New("CaptureBinding", function()
 	local info = keyCaptureBind
 	ui.text(bindManager.localizeBindingId(info.id))
-	ui.text(lui.PRESS_A_KEY_OR_CONTROLLER_BUTTON)
+	if keyCapturePadOnly then
+		ui.text("Hold modifier(s) + press controller button (or move stick/trigger). Start or Escape clears.")
+	else
+		ui.text(lui.PRESS_A_KEY_OR_CONTROLLER_BUTTON)
+	end
 
 	if info.type == 'Action' then
-		local desc = keyCaptureNum == 1 and info.binding or info.binding2
-		ui.text(desc.enabled and bindManager.getChordDesc(desc) or lc.NONE)
+		local curChord = (keyCaptureNum == 3) and info.padBinding or (keyCaptureNum == 1 and info.binding or info.binding2)
+		if keyCapturePadOnly and curChord and curChord.enabled then
+			local ids = bindManager.getPadButtonIds(curChord)
+			if #ids > 0 then
+				local p = ui.getCursorScreenPos()
+				local w = gamepadGlyphs.drawChord(p, ui.rescaleUI(24), ids)
+				ui.dummy(Vector2(w, ui.rescaleUI(26)))
+			else
+				ui.text(bindManager.getChordDesc(curChord))
+			end
+		else
+			ui.text((curChord and curChord.enabled) and bindManager.getChordDesc(curChord) or lc.NONE)
+		end
 
-		local set, bindingKey = Engine.pigui.GetKeyBinding(bindState)
+		local set, bindingKey = Engine.pigui.GetKeyBinding(bindState, keyCapturePadOnly)
 		if set then
-			if keyCaptureNum == 1 then
+			if keyCaptureNum == 3 then
+				info.padBinding = bindingKey
+			elseif keyCaptureNum == 1 then
 				info.binding = bindingKey
 			else
 				info.binding2 = bindingKey
@@ -500,22 +519,47 @@ captureBindingWindow = ModalWindow.New("CaptureBinding", function()
 		end
 		bindState = bindingKey
 	elseif info.type == 'Axis' then
-		local desc
 		if keyCaptureNum == 1 then
-			desc = bindManager.getBindingDesc(info.axis) or lc.NONE
-		else
-			desc = keyCaptureNum == 2 and info.positive or info.negative
-			desc = desc.enabled and bindManager.getChordDesc(desc) or lc.NONE
-		end
-		ui.text(desc)
-
-		if keyCaptureNum == 1 then
-			local set, bindingAxis = Engine.pigui.GetAxisBinding()
+			local desc = bindManager.getBindingDesc(info.axis) or lc.NONE
+			ui.text(desc)
+			local set, bindingAxis = Engine.pigui.GetAxisBinding(false)
 			if set then
 				info.axis = bindingAxis
 			end
+		elseif keyCaptureNum == 4 then
+			if info.padAxis and info.padAxis.padAxis then
+				gamepadGlyphs.inline(info.padAxis.padAxis, ui.rescaleUI(24))
+				ui.sameLine()
+			end
+			ui.text(bindManager.getBindingDesc(info.padAxis) or lc.NONE)
+			local set, bindingAxis = Engine.pigui.GetAxisBinding(true)
+			if set then
+				info.padAxis = bindingAxis
+			end
+		elseif keyCaptureNum == 5 or keyCaptureNum == 6 then
+			local curChord = (keyCaptureNum == 5) and info.padPositive or info.padNegative
+			local ids = bindManager.getPadButtonIds(curChord)
+			if #ids > 0 then
+				local p = ui.getCursorScreenPos()
+				local w = gamepadGlyphs.drawChord(p, ui.rescaleUI(24), ids)
+				ui.dummy(Vector2(w, ui.rescaleUI(26)))
+			else
+				ui.text(lc.NONE)
+			end
+			local set, bindingKey = Engine.pigui.GetKeyBinding(bindState, true)
+			if set then
+				if keyCaptureNum == 5 then
+					info.padPositive = bindingKey
+				else
+					info.padNegative = bindingKey
+				end
+			end
+			bindState = bindingKey
 		else
-			local set, bindingKey = Engine.pigui.GetKeyBinding(bindState)
+			local desc = keyCaptureNum == 2 and info.positive or info.negative
+			desc = (desc and desc.enabled) and bindManager.getChordDesc(desc) or lc.NONE
+			ui.text(desc)
+			local set, bindingKey = Engine.pigui.GetKeyBinding(bindState, false)
 			if set then
 				if keyCaptureNum == 2 then
 					info.positive = bindingKey
@@ -527,6 +571,23 @@ captureBindingWindow = ModalWindow.New("CaptureBinding", function()
 		end
 	end
 
+	ui.spacing()
+	optionTextButton("Clear", nil, true, function()
+		if info.type == 'Action' then
+			if keyCaptureNum == 3 then info.padBinding = { enabled = false }
+			elseif keyCaptureNum == 1 then info.binding = { enabled = false }
+			else info.binding2 = { enabled = false } end
+		elseif info.type == 'Axis' then
+			if keyCaptureNum == 1 then info.axis = nil
+			elseif keyCaptureNum == 2 then info.positive = { enabled = false }
+			elseif keyCaptureNum == 3 then info.negative = { enabled = false }
+			elseif keyCaptureNum == 4 then info.padAxis = nil
+			elseif keyCaptureNum == 5 then info.padPositive = { enabled = false }
+			elseif keyCaptureNum == 6 then info.padNegative = { enabled = false } end
+		end
+		bindState = nil
+	end)
+	ui.sameLine()
 	optionTextButton(lui.OK, nil, true, function()
 		Input.SaveBinding(info)
 		bindManager.updateBinding(info.id)
@@ -536,6 +597,16 @@ end, function (_, drawPopupFn)
 	ui.setNextWindowPosCenter('Always')
 	ui.withStyleColors({ PopupBg = ui.theme.colors.modalBackground }, drawPopupFn)
 end)
+captureBindingWindow.noCancelClose = true
+function captureBindingWindow:onOpen()
+	bindState = nil
+	if ui.setBindCaptureActive then ui.setBindCaptureActive(true) end
+end
+function captureBindingWindow:onClose()
+	keyCapturePadOnly = false
+	bindState = nil
+	if ui.setBindCaptureActive then ui.setBindCaptureActive(false) end
+end
 
 local function showSoundOptions()
 	local available_backends = Engine.GetAvailableSoundBackends()
@@ -665,16 +736,17 @@ end
 local function actionBinding(info)
 	local descs = {
 		bindManager.getChordDesc(info.binding),
-		bindManager.getChordDesc(info.binding2)
+		bindManager.getChordDesc(info.binding2),
+		bindManager.getChordDesc(info.padBinding)
 	}
 
 	if (ui.collapsingHeader(bindManager.localizeBindingId(info.id), {})) then
 		ui.columns(3,"##bindings",false)
-		ui.nextColumn()
 		ui.text(linput.TEXT_BINDING)
 		bindingTextButton((descs[1] or '')..'##'..info.id..'1', (descs[1] or ''), true, function()
 			keyCaptureBind = info
 			keyCaptureNum = 1
+			keyCapturePadOnly = false
 			captureBindingWindow:open()
 		end)
 		ui.nextColumn()
@@ -682,6 +754,15 @@ local function actionBinding(info)
 		bindingTextButton((descs[2] or '')..'##'..info.id..'2', (descs[2] or ''), true, function()
 			keyCaptureBind = info
 			keyCaptureNum = 2
+			keyCapturePadOnly = false
+			captureBindingWindow:open()
+		end)
+		ui.nextColumn()
+		ui.text("Gamepad")
+		bindingTextButton(((descs[3] ~= "" and descs[3]) or '—')..'##'..info.id..'pad', (descs[3] or ''), true, function()
+			keyCaptureBind = info
+			keyCaptureNum = 3
+			keyCapturePadOnly = true
 			captureBindingWindow:open()
 		end)
 		ui.columns(1,"",false)
@@ -690,7 +771,15 @@ end
 
 local function axisBinding(info)
 	local axis, positive, negative = info.axis, info.positive, info.negative
-	local descs = { bindManager.getBindingDesc(axis), bindManager.getChordDesc(positive), bindManager.getChordDesc(negative) }
+	local padAxis, padPositive, padNegative = info.padAxis, info.padPositive, info.padNegative
+	local descs = {
+		bindManager.getBindingDesc(axis),
+		bindManager.getChordDesc(positive),
+		bindManager.getChordDesc(negative),
+		bindManager.getBindingDesc(padAxis),
+		bindManager.getChordDesc(padPositive),
+		bindManager.getChordDesc(padNegative),
+	}
 
 	if (ui.collapsingHeader(bindManager.localizeBindingId(info.id), {})) then
 		ui.columns(3,"##axisjoybindings",false)
@@ -699,6 +788,7 @@ local function axisBinding(info)
 		bindingTextButton((descs[1] or '')..'##'..info.id..'axis', (descs[1] or ''), true, function()
 			keyCaptureBind = info
 			keyCaptureNum = 1
+			keyCapturePadOnly = false
 			captureBindingWindow:open()
 		end)
 		ui.nextColumn()
@@ -710,7 +800,25 @@ local function axisBinding(info)
 				info.axis = axis; Input.SaveBinding(info)
 			end
 		end
-		-- new row
+		-- Gamepad axis row
+		ui.nextColumn()
+		ui.text("Gamepad Axis:")
+		ui.nextColumn()
+		bindingTextButton(((descs[4] and descs[4] ~= "" and descs[4]) or '—')..'##'..info.id..'padaxis', (descs[4] or ''), true, function()
+			keyCaptureBind = info
+			keyCaptureNum = 4
+			keyCapturePadOnly = true
+			captureBindingWindow:open()
+		end)
+		ui.nextColumn()
+		if padAxis then
+			local c, inverted = ui.checkbox("Inverted##pad_"..info.id, padAxis.direction < 0, "Invert gamepad axis")
+			if c then
+				padAxis.direction = inverted and -1 or 1
+				info.padAxis = padAxis; Input.SaveBinding(info)
+			end
+		end
+		-- Keyboard positive / negative row
 		ui.nextColumn()
 		ui.text(linput.TEXT_KEY_BINDINGS)
 		ui.nextColumn()
@@ -718,6 +826,7 @@ local function axisBinding(info)
 		bindingTextButton((descs[2] or '')..'##'..info.id..'positive', (descs[2] or ''), true, function()
 			keyCaptureBind = info
 			keyCaptureNum = 2
+			keyCapturePadOnly = false
 			captureBindingWindow:open()
 		end)
 		ui.nextColumn()
@@ -725,6 +834,24 @@ local function axisBinding(info)
 		bindingTextButton((descs[3] or '')..'##'..info.id..'negative', (descs[3] or ''), true, function()
 			keyCaptureBind = info
 			keyCaptureNum = 3
+			keyCapturePadOnly = false
+			captureBindingWindow:open()
+		end)
+		-- Gamepad positive / negative chord row
+		ui.nextColumn()
+		ui.text("Gamepad +/-")
+		ui.nextColumn()
+		bindingTextButton(((descs[5] ~= "" and descs[5]) or '—')..'##'..info.id..'padpos', (descs[5] or ''), true, function()
+			keyCaptureBind = info
+			keyCaptureNum = 5
+			keyCapturePadOnly = true
+			captureBindingWindow:open()
+		end)
+		ui.nextColumn()
+		bindingTextButton(((descs[6] ~= "" and descs[6]) or '—')..'##'..info.id..'padneg', (descs[6] or ''), true, function()
+			keyCaptureBind = info
+			keyCaptureNum = 6
+			keyCapturePadOnly = true
 			captureBindingWindow:open()
 		end)
 		ui.columns(1,"",false)
@@ -852,6 +979,82 @@ local function showJoystickList(id)
 	ui.textColored(ui.theme.colors.fontDim, Input.GetJoystickName(id) .. ", " .. status)
 end
 
+local selectedPadPreset = 0
+local padPresetIds = { "elite_expanse", "classic_pitch_roll", "clear_gamepad", "reset_all" }
+local padPresetLabels = {
+	"Elite Expanse Default (LS Pitch/Yaw, RS Roll/Vert)",
+	"Classic Pitch/Roll (LS Pitch/Roll, RS Yaw/Vert)",
+	"Clear All Gamepad Bindings",
+	"Reset All to Default",
+}
+
+local function showGamepadCalibration()
+	if not Input.GetGamepadCount then return end
+	local gpCount = Input.GetGamepadCount()
+	ui.separator()
+	ui.withFont(pionillium.medium, function()
+		ui.text(string.format("Game Controller (Positional Diamond Layout) — %d connected", gpCount))
+	end)
+	ui.spacing()
+
+	local c
+	c, selectedPadPreset = combo("Controller Preset", selectedPadPreset, padPresetLabels, "Applies a canonical positional controller layout without altering keyboard/HOTAS bindings.")
+	ui.sameLine()
+	optionTextButton("Apply Preset", "Apply the selected controller preset", true, function()
+		Input.ApplyGamepadPreset(padPresetIds[selectedPadPreset + 1])
+	end)
+
+	local landingOverride = Input.GetGamepadLandingOverride()
+	c, landingOverride = checkbox("Landing Override (RS = Lateral / Vertical when gear down)", landingOverride)
+	if c then Input.SetGamepadLandingOverride(landingOverride) end
+
+	local swapConfirm = Input.GetGamepadSwapConfirmCancel()
+	c, swapConfirm = checkbox("Swap UI Confirm / Back (Nintendo-style)", swapConfirm, "Switches Confirm and Back between South (bottom) and East (right).")
+	if c then Input.SetGamepadSwapConfirmCancel(swapConfirm) end
+	ui.sameLine()
+	ui.text("Confirm:")
+	ui.sameLine()
+	gamepadGlyphs.inline(swapConfirm and "PadEast" or "PadSouth", ui.rescaleUI(20))
+	ui.sameLine()
+	ui.text("Back:")
+	ui.sameLine()
+	gamepadGlyphs.inline(swapConfirm and "PadSouth" or "PadEast", ui.rescaleUI(20))
+
+	ui.columns(2, "##gp_invert", false)
+	for _, ax in ipairs({ { "pitch", "Invert Pitch" }, { "yaw", "Invert Yaw" }, { "roll", "Invert Roll" }, { "headlook", "Invert Headlook" } }) do
+		local inv = Input.GetGamepadInvertAxis(ax[1])
+		c, inv = checkbox(ax[2], inv)
+		if c then Input.SetGamepadInvertAxis(ax[1], inv) end
+		ui.nextColumn()
+	end
+	ui.columns(1, "", false)
+
+	local dz, chg = ui.sliderFloat("Stick Deadzone", Input.GetGamepadDeadzone(), 0.0, 0.50, "%.2f")
+	if chg then Input.SetGamepadDeadzone(dz) end
+
+	local cv, chgC = ui.sliderFloat("Stick Curve", Input.GetGamepadCurve(), 0.5, 3.0, "%.2f")
+	if chgC then Input.SetGamepadCurve(cv) end
+
+	local od, chgD = ui.sliderFloat("Chord Overlay Delay (s)", Input.GetGamepadChordOverlayDelay(), 0.0, 0.50, "%.2f")
+	if chgD then Input.SetGamepadChordOverlayDelay(od) end
+
+	-- Live positional monitor
+	ui.spacing()
+	ui.textColored(colors.fontDim, "Live Positional Input Monitor:")
+	for _, id in ipairs({ "PadSouth", "PadEast", "PadWest", "PadNorth", "PadDpadUp", "PadDpadDown", "PadDpadLeft", "PadDpadRight", "PadL1", "PadR1", "PadL2", "PadR2", "PadL3", "PadR3", "PadSelect", "PadStart" }) do
+		local down = Input.GetGamepadButtonState(id)
+		local fg = down and Color(255, 230, 100, 255) or Color(145, 160, 175, 180)
+		local acc = down and Color(80, 220, 255, 255) or Color(110, 130, 150, 140)
+		gamepadGlyphs.inline(id, ui.rescaleUI(20), fg, acc)
+		ui.sameLine(0, 6)
+	end
+	ui.newLine()
+	ui.textColored(colors.fontDim, string.format("LS: %+.2f, %+.2f   RS: %+.2f, %+.2f   L2: %.2f   R2: %.2f",
+		Input.GetGamepadAxisValue("PadLeftX"), Input.GetGamepadAxisValue("PadLeftY"),
+		Input.GetGamepadAxisValue("PadRightX"), Input.GetGamepadAxisValue("PadRightY"),
+		Input.GetGamepadAxisValue("PadTriggerLeft"), Input.GetGamepadAxisValue("PadTriggerRight")))
+end
+
 local function showControlsOptions()
 	ui.text(lui.CONTROL_OPTIONS)
 
@@ -865,6 +1068,8 @@ local function showControlsOptions()
 
 	c,joystickEnabled = checkbox(lui.ENABLE_JOYSTICK, joystickEnabled)
 	if c then Input.SetJoystickEnabled(joystickEnabled) end
+
+	showGamepadCalibration()
 
 	-- list all the joysticks
 	local joystick_count = Input.GetJoystickCount()
@@ -1034,6 +1239,22 @@ ui.optionsWindow = ModalWindow.New("Options", function()
 			showTab = 'game'
 		end)
 	end)
+
+	-- Allow remappable L1/R1 controller tab switching in Options
+	if not captureBindingWindow.isOpen then
+		local okGn, gn = pcall(require, 'pigui.libs.gamepad-nav')
+		if okGn and gn then
+			local step = gn.consumeTabStep()
+			if step ~= 0 then
+				local order = { 'video', 'sound', 'language', 'controls', 'game' }
+				local cur = 1
+				for i, k in ipairs(order) do
+					if k == showTab then cur = i; break end
+				end
+				showTab = order[((cur - 1 + step) % #order) + 1]
+			end
+		end
+	end
 
 	ui.separator()
 

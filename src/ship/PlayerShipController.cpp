@@ -15,10 +15,12 @@
 #include "Space.h"
 #include "SystemView.h"
 #include "WorldView.h"
+#include "pigui/PiGui.h"
 #include "lua/LuaObject.h"
 #include "planet/AsteroidBeltField.h"
 #include "ship/GunManager.h"
 #include "ship/ShipController.h"
+#include "ship/ShipViewController.h"
 #include "ship/SublightBooster.h"
 #include "ship/SupercruiseController.h"
 #include "ship/Visibility.h"
@@ -149,50 +151,65 @@ struct PlayerShipController::Util {
 REGISTER_INPUT_BINDING(PlayerShipController)
 {
 	using namespace InputBindings;
+	using B = GamepadButtonId;
+	using A = GamepadAxisId;
 	auto controlsPage = Pi::input->GetBindingPage("ShipControls");
 
 	auto weaponsGroup = controlsPage->GetBindingGroup("Weapons");
-	input->AddActionBinding("BindTargetObject", weaponsGroup, Action({ SDLK_y }));
+	input->AddActionBinding("BindTargetObject", weaponsGroup, Action({ SDLK_y }, {}, { KeyBinding::Gamepad(B::South) }));
 	input->AddActionBinding("BindClearNavTarget", weaponsGroup, Action({ SDLK_y, SDLK_LSHIFT }));
-	input->AddActionBinding("BindCycleHostiles", weaponsGroup, Action({ SDLK_t }));
+	input->AddActionBinding("BindCycleHostiles", weaponsGroup, Action({ SDLK_t }, {}, { KeyBinding::Gamepad(B::DpadRight), KeyBinding::Gamepad(B::South) }));
+	input->AddActionBinding("BindSelectHighestThreat", weaponsGroup, Action({}, {}, { KeyBinding::Gamepad(B::DpadDown), KeyBinding::Gamepad(B::South) }));
 	input->AddActionBinding("BindClearCombatTarget", weaponsGroup, Action({ SDLK_t, SDLK_LSHIFT }));
-	input->AddActionBinding("BindCycleTargetsNext", weaponsGroup, Action({ SDLK_g }));
+	input->AddActionBinding("BindCycleTargetsNext", weaponsGroup, Action({ SDLK_g }, {}, { KeyBinding::Gamepad(B::DpadLeft), KeyBinding::Gamepad(B::South) }));
 	input->AddActionBinding("BindCycleTargetsPrev", weaponsGroup, Action({ SDLK_h }));
-	input->AddActionBinding("BindCycleSubsystemsNext", weaponsGroup, Action({ SDLK_RIGHTBRACKET }, { SDLK_z }));
+	input->AddActionBinding("BindCycleSubsystemsNext", weaponsGroup, Action({ SDLK_RIGHTBRACKET }, { SDLK_z }, { KeyBinding::Gamepad(B::DpadUp), KeyBinding::Gamepad(B::South) }));
 	input->AddActionBinding("BindCycleSubsystemsPrev", weaponsGroup, Action({ SDLK_LEFTBRACKET }));
-	input->AddActionBinding("BindPrimaryFire", weaponsGroup, Action({ SDLK_SPACE }));
-	input->AddActionBinding("BindSecondaryFire", weaponsGroup, Action({ SDLK_m }));
-	input->AddActionBinding("BindToggleHardpoints", weaponsGroup, Action({ SDLK_QUOTE }, { SDLK_u, SDLK_LSHIFT }));
-	input->AddActionBinding("BindDeployChaff", weaponsGroup, Action({ SDLK_c, SDLK_LSHIFT }));
-	input->AddActionBinding("BindDeployHeatSink", weaponsGroup, Action({ SDLK_v, SDLK_LSHIFT }));
-	input->AddActionBinding("BindTriggerECM", weaponsGroup, Action({ SDLK_e, SDLK_LSHIFT }));
+	input->AddActionBinding("BindPrimaryFire", weaponsGroup, Action({ SDLK_SPACE }, {}, { KeyBinding::Gamepad(B::R2) }));
+	input->AddActionBinding("BindSecondaryFire", weaponsGroup, Action({ SDLK_m }, {}, { KeyBinding::Gamepad(B::L2) }));
+	input->AddActionBinding("BindCycleFireGroupNext", weaponsGroup, Action({}, {}, { KeyBinding::Gamepad(B::R1), KeyBinding::Gamepad(B::West) }));
+	input->AddActionBinding("BindCycleFireGroupPrev", weaponsGroup, Action({}, {}, { KeyBinding::Gamepad(B::L1), KeyBinding::Gamepad(B::West) }));
+	input->AddActionBinding("BindToggleHardpoints", weaponsGroup, Action({ SDLK_QUOTE }, { SDLK_u, SDLK_LSHIFT }, { KeyBinding::Gamepad(B::West) }));
+	input->AddActionBinding("BindDeployChaff", weaponsGroup, Action({ SDLK_c, SDLK_LSHIFT }, {}, { KeyBinding::Gamepad(B::L2), KeyBinding::Gamepad(B::East) }));
+	input->AddActionBinding("BindDeployHeatSink", weaponsGroup, Action({ SDLK_v, SDLK_LSHIFT }, {}, { KeyBinding::Gamepad(B::R2), KeyBinding::Gamepad(B::East) }));
+	input->AddActionBinding("BindTriggerECM", weaponsGroup, Action({ SDLK_e, SDLK_LSHIFT }, {}, { KeyBinding::Gamepad(B::R1), KeyBinding::Gamepad(B::East) }));
 	input->AddActionBinding("BindCycleTurretMode", weaponsGroup, Action({ SDLK_r, SDLK_LSHIFT }));
 
 	auto flightGroup = controlsPage->GetBindingGroup("ShipOrient");
-	input->AddAxisBinding("BindAxisPitch", flightGroup, Axis({}, { SDLK_k }, { SDLK_i }));
-	input->AddAxisBinding("BindAxisYaw", flightGroup, Axis({}, { SDLK_u }, { SDLK_o }));
-	input->AddAxisBinding("BindAxisRoll", flightGroup, Axis({}, { SDLK_q }, { SDLK_e }));
-	input->AddActionBinding("BindKillRot", flightGroup, Action({ SDLK_p }, { SDLK_x }));
-	input->AddActionBinding("BindToggleRotationDamping", flightGroup, Action({ SDLK_c }));
+	input->AddAxisBinding("BindAxisPitch", flightGroup, Axis({}, { SDLK_k }, { SDLK_i }).WithPad(JoyAxis::Gamepad(A::LeftY, 1)));
+	input->AddAxisBinding("BindAxisYaw", flightGroup, Axis({}, { SDLK_u }, { SDLK_o }).WithPad(JoyAxis::Gamepad(A::LeftX, 1)));
+	input->AddAxisBinding("BindAxisRoll", flightGroup, Axis({}, { SDLK_q }, { SDLK_e }).WithPad(JoyAxis::Gamepad(A::RightX, 1)));
+	input->AddActionBinding("BindKillRot", flightGroup, Action({ SDLK_p }, { SDLK_x }, { KeyBinding::Gamepad(B::DpadDown) }));
+	input->AddActionBinding("BindToggleRotationDamping", flightGroup, Action({ SDLK_c }, {}, { KeyBinding::Gamepad(B::DpadUp), KeyBinding::Gamepad(B::East) }));
+	input->AddActionBinding("BindToggleShipLights", flightGroup, Action({}, {}, { KeyBinding::Gamepad(B::DpadLeft), KeyBinding::Gamepad(B::East) }));
 
 	auto thrustGroup = controlsPage->GetBindingGroup("ManualControl");
 	input->AddAxisBinding("BindAxisThrustForward", thrustGroup, Axis({}, { SDLK_w }, { SDLK_s }));
-	input->AddAxisBinding("BindAxisThrustUp", thrustGroup, Axis({}, { SDLK_r }, { SDLK_f }));
+	input->AddAxisBinding("BindAxisThrustUp", thrustGroup, Axis({}, { SDLK_r }, { SDLK_f }).WithPad(JoyAxis::Gamepad(A::RightY, 1)));
 	input->AddAxisBinding("BindAxisThrustLeft", thrustGroup, Axis({}, { SDLK_a }, { SDLK_d }));
 	input->AddActionBinding("BindThrustLowPower", thrustGroup, Action({ SDLK_LSHIFT }));
 
 	auto speedGroup = controlsPage->GetBindingGroup("SpeedControl");
-	input->AddAxisBinding("BindSpeedControl", speedGroup, Axis({}, { SDLK_RETURN }, { SDLK_RSHIFT }));
-	input->AddActionBinding("BindToggleCruise", speedGroup, Action({ SDLK_v }));
+	input->AddAxisBinding("BindSpeedControl", speedGroup, Axis({}, { SDLK_RETURN }, { SDLK_RSHIFT }).WithPad({}, { KeyBinding::Gamepad(B::R1) }, { KeyBinding::Gamepad(B::L1) }));
+	input->AddActionBinding("BindThrottleZeroOr75", speedGroup, Action({}, {}, { KeyBinding::Gamepad(B::R1), KeyBinding::Gamepad(B::L1) }));
+	input->AddActionBinding("BindToggleCruise", speedGroup, Action({ SDLK_v }, {}, { KeyBinding::Gamepad(B::DpadUp) }));
 	input->AddActionBinding("BindToggleSpeedLimiter", speedGroup, Action({ SDLK_l, SDLK_RALT }));
-	input->AddActionBinding("BindToggleSupercruise", speedGroup, Action({ SDLK_j }));
-	input->AddActionBinding("BindToggleTransponder", speedGroup, Action({ SDLK_BACKSLASH }));
+	input->AddActionBinding("BindToggleSupercruise", speedGroup, Action({ SDLK_j }, {}, { KeyBinding::Gamepad(B::DpadDown), KeyBinding::Gamepad(B::North) }));
+	input->AddActionBinding("BindFrameShiftDrive", speedGroup, Action({}, {}, { KeyBinding::Gamepad(B::North) }));
+	input->AddActionBinding("BindToggleTransponder", speedGroup, Action({ SDLK_BACKSLASH }, {}, { KeyBinding::Gamepad(B::L1), KeyBinding::Gamepad(B::East) }));
 	input->AddActionBinding("BindSublightBoost", speedGroup, Action({ SDLK_LALT }));
+	input->AddActionBinding("BindSublightBoostToggle", speedGroup, Action({}, {}, { KeyBinding::Gamepad(B::East) }));
 	input->AddActionBinding("BindTriggerBoostCell", speedGroup, Action({ SDLK_SEMICOLON }, { SDLK_LALT, SDLK_LSHIFT }));
 
 	auto landingGroup = controlsPage->GetBindingGroup("LandingControl");
-	input->AddActionBinding("BindToggleLandingGear", landingGroup, Action({ SDLK_n }));
+	input->AddActionBinding("BindToggleLandingGear", landingGroup, Action({ SDLK_n }, {}, { KeyBinding::Gamepad(B::DpadDown), KeyBinding::Gamepad(B::East) }));
 	input->AddAxisBinding("BindControlLandingGear", landingGroup, Axis());
+	input->AddAxisBinding("BindLandingThrustLeft", landingGroup, Axis().WithPad(JoyAxis::Gamepad(A::RightX, 1)));
+	input->AddAxisBinding("BindLandingThrustUp", landingGroup, Axis().WithPad(JoyAxis::Gamepad(A::RightY, 1)));
+	input->AddAxisBinding("BindLandingThrustForward", landingGroup, Axis());
+	input->AddAxisBinding("BindLandingPitch", landingGroup, Axis());
+	input->AddAxisBinding("BindLandingYaw", landingGroup, Axis());
+	input->AddAxisBinding("BindLandingRoll", landingGroup, Axis());
 }
 
 PlayerShipController::PlayerShipController() :
@@ -230,6 +247,9 @@ PlayerShipController::PlayerShipController() :
 	m_toggleCruise = InputBindings.toggleCruise->onPressed.connect(
 		sigc::mem_fun(this, &PlayerShipController::ToggleCruise));
 
+	m_throttleZeroOr75 = InputBindings.throttleZeroOr75->onPressed.connect(
+		sigc::mem_fun(this, &PlayerShipController::ThrottleZeroOr75));
+
 	m_toggleSpeedLimiter = InputBindings.toggleSpeedLimiter->onPressed.connect(
 		[this]() {
 			this->SetSpeedLimiterActive(!this->IsSpeedLimiterActive());
@@ -238,8 +258,30 @@ PlayerShipController::PlayerShipController() :
 	m_toggleSupercruise = InputBindings.toggleSupercruise->onPressed.connect(
 		sigc::mem_fun(this, &PlayerShipController::ToggleSupercruise));
 
+	m_frameShiftDrive = InputBindings.frameShiftDrive->onPressed.connect(
+		sigc::mem_fun(this, &PlayerShipController::TriggerFrameShiftDrive));
+
 	m_toggleTransponder = InputBindings.toggleTransponder->onPressed.connect(
 		sigc::mem_fun(this, &PlayerShipController::ToggleTransponder));
+
+	m_toggleShipLights = InputBindings.toggleShipLights->onPressed.connect(
+		sigc::mem_fun(this, &PlayerShipController::ToggleShipLights));
+
+	m_sublightBoostToggle = InputBindings.sublightBoostToggle->onPressed.connect(
+		[this]() {
+			if (m_boostLatched) {
+				m_boostLatched = false;
+				return;
+			}
+			if (!m_ship || this->AreControlsLocked() || m_ship->GetFlightState() != Ship::FLYING)
+				return;
+			SublightBooster *b = m_ship->GetSublightBooster();
+			if (!b || b->IsOverheated())
+				return;
+			if (b->GetCapacitor() > 0.05f || b->GetOverdriveTimer() > 0.0f) {
+				m_boostLatched = true;
+			}
+		});
 
 	m_triggerBoostCell = InputBindings.triggerBoostCell->onPressed.connect(
 		[this]() {
@@ -257,6 +299,9 @@ PlayerShipController::PlayerShipController() :
 	m_cycleHostiles = InputBindings.cycleHostiles->onPressed.connect (
 		sigc::mem_fun(this, &PlayerShipController::CycleHostiles));
 
+	m_selectHighestThreat = InputBindings.selectHighestThreat->onPressed.connect(
+		sigc::mem_fun(this, &PlayerShipController::SelectHighestThreat));
+
 	m_clearCombatTarget = InputBindings.clearCombatTarget->onPressed.connect(
 		sigc::mem_fun(this, &PlayerShipController::ClearCombatTarget));
 
@@ -271,6 +316,12 @@ PlayerShipController::PlayerShipController() :
 
 	m_cycleSubsystemsPrev = InputBindings.cycleSubsystemsPrev->onPressed.connect(
 		[this]() { this->CycleSubsystems(-1); });
+
+	m_cycleFireGroupNext = InputBindings.cycleFireGroupNext->onPressed.connect(
+		[this]() { this->CycleFireGroup(1); });
+
+	m_cycleFireGroupPrev = InputBindings.cycleFireGroupPrev->onPressed.connect(
+		[this]() { this->CycleFireGroup(-1); });
 
 	m_toggleLandingGear = InputBindings.toggleLandingGear->onPressed.connect(
 		sigc::mem_fun(this, &PlayerShipController::OnToggleLandingGear));
@@ -355,6 +406,7 @@ void PlayerShipController::InputBinding::RegisterBindings()
 	targetObject = AddAction("BindTargetObject");
 	clearNavTarget = AddAction("BindClearNavTarget");
 	cycleHostiles = AddAction("BindCycleHostiles");
+	selectHighestThreat = AddAction("BindSelectHighestThreat");
 	clearCombatTarget = AddAction("BindClearCombatTarget");
 	cycleTargetsNext = AddAction("BindCycleTargetsNext");
 	cycleTargetsPrev = AddAction("BindCycleTargetsPrev");
@@ -362,6 +414,8 @@ void PlayerShipController::InputBinding::RegisterBindings()
 	cycleSubsystemsPrev = AddAction("BindCycleSubsystemsPrev");
 	primaryFire = AddAction("BindPrimaryFire");
 	secondaryFire = AddAction("BindSecondaryFire");
+	cycleFireGroupNext = AddAction("BindCycleFireGroupNext");
+	cycleFireGroupPrev = AddAction("BindCycleFireGroupPrev");
 	toggleHardpoints = AddAction("BindToggleHardpoints");
 	deployChaff = AddAction("BindDeployChaff");
 	deployHeatSink = AddAction("BindDeployHeatSink");
@@ -374,6 +428,7 @@ void PlayerShipController::InputBinding::RegisterBindings()
 
 	killRot = AddAction("BindKillRot");
 	toggleRotationDamping = AddAction("BindToggleRotationDamping");
+	toggleShipLights = AddAction("BindToggleShipLights");
 
 	thrustForward = AddAxis("BindAxisThrustForward");
 	thrustLeft = AddAxis("BindAxisThrustLeft");
@@ -381,15 +436,24 @@ void PlayerShipController::InputBinding::RegisterBindings()
 	thrustLowPower = AddAction("BindThrustLowPower");
 
 	speedControl = AddAxis("BindSpeedControl");
+	throttleZeroOr75 = AddAction("BindThrottleZeroOr75");
 	toggleCruise = AddAction("BindToggleCruise");
 	toggleSpeedLimiter = AddAction("BindToggleSpeedLimiter");
 	toggleSupercruise = AddAction("BindToggleSupercruise");
+	frameShiftDrive = AddAction("BindFrameShiftDrive");
 	toggleTransponder = AddAction("BindToggleTransponder");
 	sublightBoost = AddAction("BindSublightBoost");
+	sublightBoostToggle = AddAction("BindSublightBoostToggle");
 	triggerBoostCell = AddAction("BindTriggerBoostCell");
 
 	toggleLandingGear = AddAction("BindToggleLandingGear");
 	controlLandingGear = AddAxis("BindControlLandingGear");
+	landingThrustLeft = AddAxis("BindLandingThrustLeft");
+	landingThrustUp = AddAxis("BindLandingThrustUp");
+	landingThrustForward = AddAxis("BindLandingThrustForward");
+	landingPitch = AddAxis("BindLandingPitch");
+	landingYaw = AddAxis("BindLandingYaw");
+	landingRoll = AddAxis("BindLandingRoll");
 }
 
 PlayerShipController::~PlayerShipController()
@@ -662,6 +726,7 @@ void PlayerShipController::StaticUpdate(const float timeStep)
 {
 	// call autopilot AI, if active
 	if (m_ship->AIIsActive()) {
+		m_boostLatched = false;
 		m_ship->AITimeStep(timeStep);
 		// the speed limiter should not work when the autopilot is working
 		if (IsSpeedLimiterActive()) SetSpeedLimiterActive(false);
@@ -760,6 +825,7 @@ void PlayerShipController::StaticUpdate(const float timeStep)
 	}
 
 	if (m_ship->GetFlightState() == Ship::SUPERCRUISE) {
+		m_boostLatched = false;
 		if (SublightBooster *b = m_ship->GetSublightBooster())
 			b->SetInputHeld(false);
 		SetFlightControlState(CONTROL_MANUAL);
@@ -787,7 +853,10 @@ void PlayerShipController::StaticUpdate(const float timeStep)
 
 	if (m_ship->GetFlightState() == Ship::FLYING) {
 		if (SublightBooster *b = m_ship->GetSublightBooster()) {
-			b->SetInputHeld(!AreControlsLocked() && InputBindings.sublightBoost->IsActive());
+			m_boostLatched = StepBoostLatch(m_boostLatched, true, m_ship->AIIsActive(), b->IsOverheated(), b->GetCapacitor(), b->GetOverdriveTimer());
+			b->SetInputHeld(!AreControlsLocked() && (InputBindings.sublightBoost->IsActive() || m_boostLatched));
+		} else {
+			m_boostLatched = false;
 		}
 
 		if (m_followTarget) {
@@ -895,6 +964,7 @@ void PlayerShipController::StaticUpdate(const float timeStep)
 		default: assert(0); break;
 		}
 	} else {
+		m_boostLatched = false;
 		SetFlightControlState(CONTROL_MANUAL);
 
 		// Release mouse-steering capture whenever we leave active flight (docked, landed, docking, hyperspace, etc.)
@@ -902,10 +972,13 @@ void PlayerShipController::StaticUpdate(const float timeStep)
 			ResetMouseCapture();
 		}
 
+		const float upThrustVal = IsLandingOverrideActive() && InputBindings.landingThrustUp && InputBindings.landingThrustUp->IsActive()
+			? InputBindings.landingThrustUp->GetValue()
+			: InputBindings.thrustUp->GetValue();
 		if (m_ship->GetFlightState() == Ship::LANDED &&
 			!Pi::game->IsPaused() && !m_ship->IsDead() && InputBindings.active &&
 			Pi::GetView() == Pi::game->GetWorldView() &&
-			InputBindings.thrustUp->IsActive() && InputBindings.thrustUp->GetValue() > 0.5f) {
+			upThrustVal > 0.5f) {
 			m_surfaceLiftoffHold += timeStep;
 			if (m_surfaceLiftoffHold >= 0.35f) {
 				m_surfaceLiftoffHold = 0.0f;
@@ -959,9 +1032,27 @@ static double clipmouse(double cur, double inp)
 	return inp;
 }
 
+bool PlayerShipController::IsLandingOverrideActive() const
+{
+	if (!Pi::input || !Pi::input->GetGamepadLandingOverride() || !m_ship)
+		return false;
+	return m_ship->GetWheelState() >= 0.05f || m_ship->GetFlightState() == Ship::LANDED;
+}
+
+bool PlayerShipController::IsPadHeadlookActive() const
+{
+	if (!Pi::game || !Pi::game->GetWorldView() || !Pi::game->GetWorldView()->shipView)
+		return false;
+	return Pi::game->GetWorldView()->shipView->IsPadHeadlookActive();
+}
+
 void PlayerShipController::PollControls(const float timeStep, int *mouseMotion, TotalDesiredAction &outParams)
 {
 	if (AreControlsLocked()) {
+		ResetMouseCapture();
+		return;
+	}
+	if (PiGui::IsGamepadNavEnabled() && Pi::input && Pi::input->GetLastInputDevice() == Input::Manager::LastInputDevice::Gamepad) {
 		ResetMouseCapture();
 		return;
 	}
@@ -971,13 +1062,47 @@ void PlayerShipController::PollControls(const float timeStep, int *mouseMotion, 
 	// at the moment we do not work with angle thrusters directly at all
 	outParams.desireAngVelFull = true;
 
-	if (IsAnyLinearThrusterKeyDown()) {
-		if (InputBindings.thrustForward->IsActive())
-			outParams.desiredLinear.z = -static_cast<double>(thrustPower) * InputBindings.thrustForward->GetValue();
-		if (InputBindings.thrustUp->IsActive())
-			outParams.desiredLinear.y = static_cast<double>(thrustPower) * InputBindings.thrustUp->GetValue();
-		if (InputBindings.thrustLeft->IsActive())
-			outParams.desiredLinear.x = -static_cast<double>(thrustPower) * InputBindings.thrustLeft->GetValue();
+	const bool landingOverride = IsLandingOverrideActive() && m_ship->GetFlightState() == Ship::FLYING;
+	const bool headlookActive = IsPadHeadlookActive();
+	const bool inSupercruise = (m_ship->GetFlightState() == Ship::SUPERCRUISE);
+
+	if (!inSupercruise) {
+		float thrFwd = InputBindings.thrustForward->GetValue();
+		float thrUp = InputBindings.thrustUp->GetValue();
+		float thrLeft = InputBindings.thrustLeft->GetValue();
+
+		// During Landing Override (gear down), RS switches from Roll/Vert to Lateral/Vert
+		if (landingOverride) {
+			if (InputBindings.landingThrustForward && InputBindings.landingThrustForward->IsActive())
+				thrFwd = InputBindings.landingThrustForward->GetValue();
+			if (InputBindings.landingThrustUp && InputBindings.landingThrustUp->IsActive())
+				thrUp = InputBindings.landingThrustUp->GetValue();
+			if (InputBindings.landingThrustLeft && InputBindings.landingThrustLeft->IsActive())
+				thrLeft = InputBindings.landingThrustLeft->GetValue();
+		}
+
+		// When Headlook is active, mask RS gamepad contributions from thrust
+		if (headlookActive && Pi::input) {
+			const float rsY = Pi::input->GetGamepadAxisValue(InputBindings::GamepadAxisId::RightY);
+			const float rsX = Pi::input->GetGamepadAxisValue(InputBindings::GamepadAxisId::RightX);
+			if (InputBindings.thrustUp->padAxis.IsGamepad() && InputBindings.thrustUp->padAxis.padAxis == InputBindings::GamepadAxisId::RightY)
+				thrUp -= rsY * InputBindings.thrustUp->padAxis.direction;
+			if (landingOverride && InputBindings.landingThrustUp && InputBindings.landingThrustUp->padAxis.padAxis == InputBindings::GamepadAxisId::RightY)
+				thrUp -= rsY * InputBindings.landingThrustUp->padAxis.direction;
+			if (landingOverride && InputBindings.landingThrustLeft && InputBindings.landingThrustLeft->padAxis.padAxis == InputBindings::GamepadAxisId::RightX)
+				thrLeft -= rsX * InputBindings.landingThrustLeft->padAxis.direction;
+		}
+
+		thrFwd = Clamp(thrFwd, -1.0f, 1.0f);
+		thrUp = Clamp(thrUp, -1.0f, 1.0f);
+		thrLeft = Clamp(thrLeft, -1.0f, 1.0f);
+
+		if (std::fabs(thrFwd) > 0.001f)
+			outParams.desiredLinear.z = -static_cast<double>(thrustPower) * thrFwd;
+		if (std::fabs(thrUp) > 0.001f)
+			outParams.desiredLinear.y = static_cast<double>(thrustPower) * thrUp;
+		if (std::fabs(thrLeft) > 0.001f)
+			outParams.desiredLinear.x = -static_cast<double>(thrustPower) * thrLeft;
 	}
 	// only linear thrust ^ is allowed in the system map
 	if (Pi::GetView() == Pi::game->GetSystemView()) return;
@@ -1042,10 +1167,40 @@ void PlayerShipController::PollControls(const float timeStep, int *mouseMotion, 
 		gunManager->SetGroupFiring(Pi::game->GetWorldView()->GetActiveWeapon(), true);
 	}
 
+	float wantPitch = InputBindings.pitch->GetValue();
+	float wantYaw = InputBindings.yaw->GetValue();
+	float wantRoll = InputBindings.roll->GetValue();
+
+	// Apply per-axis gamepad inversion cleanly without affecting keyboard/HOTAS
+	if (Pi::input) {
+		if (Pi::input->GetGamepadInvertAxis("pitch") && InputBindings.pitch->padAxis.IsGamepad())
+			wantPitch -= 2.0f * Pi::input->GetGamepadAxisValue(InputBindings.pitch->padAxis.padAxis) * InputBindings.pitch->padAxis.direction;
+		if (Pi::input->GetGamepadInvertAxis("yaw") && InputBindings.yaw->padAxis.IsGamepad())
+			wantYaw -= 2.0f * Pi::input->GetGamepadAxisValue(InputBindings.yaw->padAxis.padAxis) * InputBindings.yaw->padAxis.direction;
+		if (Pi::input->GetGamepadInvertAxis("roll") && InputBindings.roll->padAxis.IsGamepad())
+			wantRoll -= 2.0f * Pi::input->GetGamepadAxisValue(InputBindings.roll->padAxis.padAxis) * InputBindings.roll->padAxis.direction;
+
+		// Suppress RS-X from Roll when Landing Override or Headlook owns RS-X
+		if ((landingOverride || headlookActive) && InputBindings.roll->padAxis.IsGamepad() &&
+			InputBindings.roll->padAxis.padAxis == ::InputBindings::GamepadAxisId::RightX) {
+			const float rsX = Pi::input->GetGamepadAxisValue(::InputBindings::GamepadAxisId::RightX) * InputBindings.roll->padAxis.direction;
+			wantRoll -= Pi::input->GetGamepadInvertAxis("roll") ? -rsX : rsX;
+		}
+	}
+
+	if (landingOverride) {
+		if (InputBindings.landingPitch && InputBindings.landingPitch->IsActive())
+			wantPitch = InputBindings.landingPitch->GetValue();
+		if (InputBindings.landingYaw && InputBindings.landingYaw->IsActive())
+			wantYaw = InputBindings.landingYaw->GetValue();
+		if (InputBindings.landingRoll && InputBindings.landingRoll->IsActive())
+			wantRoll = InputBindings.landingRoll->GetValue();
+	}
+
 	vector3d wantAngVel = vector3d(
-		static_cast<double>(InputBindings.pitch->GetValue()) * thrustPower,
-		static_cast<double>(InputBindings.yaw->GetValue()) * thrustPower,
-		static_cast<double>(InputBindings.roll->GetValue()) * thrustPower);
+		static_cast<double>(Clamp(wantPitch, -1.0f, 1.0f)) * thrustPower,
+		static_cast<double>(Clamp(wantYaw, -1.0f, 1.0f)) * thrustPower,
+		static_cast<double>(Clamp(wantRoll, -1.0f, 1.0f)) * thrustPower);
 
 	// for any acceleration of time, the ship will turn at the same apparent speed
 	if (Pi::game->GetTimeAccel() != Game::TIMEACCEL_1X) {
@@ -1536,6 +1691,94 @@ void PlayerShipController::ToggleSupercruise()
 		return;
 	if (SupercruiseController *sc = m_ship->GetSupercruise()) {
 		sc->Toggle();
+	}
+}
+
+void PlayerShipController::TriggerFrameShiftDrive()
+{
+	if (!Pi::game || Pi::game->IsPaused() || !m_ship || Pi::player->IsDead())
+		return;
+	if (!InputBindings.active || (Pi::GetView() != Pi::game->GetWorldView() && Pi::GetView() != Pi::game->GetSystemView()))
+		return;
+	if (m_ship->IsHyperspaceActive()) {
+		m_ship->AbortHyperjump();
+		return;
+	}
+	if (m_ship->GetFlightState() == Ship::FLYING || m_ship->GetFlightState() == Ship::SUPERCRUISE) {
+		SupercruiseController *sc = m_ship->GetSupercruise();
+		if (!sc || sc->GetCooldown() <= 0.05f) {
+			// Delegate hyperjump eligibility (distinct target, fuel, range, legality) to Lua helper
+			const bool jumped = LuaObject<Player>::CallMethod<bool>(Pi::player, "TrySmartHyperjump");
+			if (jumped)
+				return;
+		}
+	}
+	ToggleSupercruise();
+}
+
+void PlayerShipController::ThrottleZeroOr75()
+{
+	if (!m_ship || AreControlsLocked())
+		return;
+	if (m_ship->GetFlightState() == Ship::SUPERCRUISE) {
+		if (SupercruiseController *sc = m_ship->GetSupercruise()) {
+			sc->SetThrottle(0.75);
+			sc->ShowStatusMessage("SUPERCRUISE THROTTLE: 75%", 2.0f);
+		}
+		return;
+	}
+	if (m_ship->GetFlightState() == Ship::FLYING) {
+		if (GetFlightControlState() == CONTROL_FIXSPEED) {
+			m_cruiseSpeed = 0.0;
+		} else {
+			SetFlightControlState(CONTROL_FIXHEADING_KILLROT);
+		}
+		if (SupercruiseController *sc = m_ship->GetSupercruise()) {
+			sc->ShowStatusMessage("THROTTLE: 0%", 1.8f);
+		}
+	}
+}
+
+void PlayerShipController::ToggleShipLights()
+{
+	if (!Pi::game || Pi::game->IsPaused() || !m_ship || Pi::player->IsDead())
+		return;
+	if (!InputBindings.active || Pi::GetView() != Pi::game->GetWorldView())
+		return;
+	if (m_ship->GetFlightState() == Ship::SUPERCRUISE || m_ship->GetFlightState() == Ship::HYPERSPACE)
+		return;
+	const bool fwdOn = m_ship->GetForwardLightsEnabled();
+	m_ship->SetForwardLightsEnabled(!fwdOn);
+	if (m_ship->GetWheelState() >= 0.05f || m_ship->GetFlightState() == Ship::LANDED || m_ship->GetFlightState() == Ship::DOCKED)
+		m_ship->SetLandingLightsEnabled(!fwdOn);
+	Sound::BodyMakeNoise(m_ship, "OK", 0.5f);
+	if (SupercruiseController *sc = m_ship->GetSupercruise()) {
+		sc->ShowStatusMessage(!fwdOn ? "SHIP LIGHTS: ON" : "SHIP LIGHTS: OFF", 1.8f);
+	}
+}
+
+void PlayerShipController::SelectHighestThreat()
+{
+	if (!InputBindings.active || !Pi::game || Pi::game->IsPaused() || !m_ship)
+		return;
+	Body *threat = Pi::player->GetSensors()->ChooseTarget(Sensors::TARGET_NEAREST_HOSTILE, nullptr);
+	SetCombatTarget(threat);
+	if (!threat) {
+		if (SupercruiseController *sc = m_ship->GetSupercruise()) {
+			sc->ShowStatusMessage("NO HOSTILE CONTACTS", 2.0f);
+		}
+	}
+}
+
+void PlayerShipController::CycleFireGroup(int direction)
+{
+	if (!m_ship || !Pi::game || !Pi::game->GetWorldView())
+		return;
+	const int newGroup = Pi::game->GetWorldView()->CycleActiveWeaponGroup(direction);
+	if (SupercruiseController *sc = m_ship->GetSupercruise()) {
+		char buf[48];
+		snprintf(buf, sizeof(buf), "FIRE GROUP %d", newGroup + 1);
+		sc->ShowStatusMessage(buf, 1.8f);
 	}
 }
 

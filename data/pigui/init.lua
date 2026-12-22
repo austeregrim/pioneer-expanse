@@ -15,5 +15,6 @@ require 'pigui.libs.buttons'
 require 'pigui.libs.radial-menu'
 require 'pigui.libs.gauge'
 require 'pigui.libs.notification'
+require 'pigui.libs.gamepad-nav'
 
 return ui
