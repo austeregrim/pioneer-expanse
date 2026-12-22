@@ -4,6 +4,7 @@
 local Game = require 'Game'
 local Event = require 'Event'
 local Format = require 'Format'
+local Input = require 'Input'
 local SystemPath = require 'SystemPath'
 local ShipDef = require 'ShipDef'
 local hyperJumpPlanner = require 'pigui.modules.hyperjump-planner'
@@ -672,6 +673,34 @@ local function getAutoRouteParams()
 	return autoRouteMaxJumpDist, autoRouteFindFuelStar, sLevel.maxLawlessness, fac
 end
 
+local edgeButtonsHeight = 0
+local prevPadR3 = false
+local lastFocusedPath = nil
+local lastFocusedTime = -100
+
+local function openSelectedSystemMap()
+	if not Game or not Game.systemView then return end
+	Game.systemView:SetSystemSelectionMode("SELECTED_SYSTEM")
+	Game.systemView:SetDisplayMode("Orrery")
+	Game.SetView("SystemView")
+	ui.playSfx("OK")
+end
+
+local function triggerAutoRouteToSelected()
+	local current = sectorView and sectorView:GetCurrentSystemPath()
+	local path = sectorView and sectorView:GetSelectedSystemPath()
+	if hyperJumpPlanner.isAutoRouting() then
+		hyperJumpPlanner.cancelAutoRoute()
+		ui.playSfx("Cancel")
+	elseif path and current and not path:IsSameSystem(current) then
+		local maxJump, fuelStar, maxLawless, faction = getAutoRouteParams()
+		hyperJumpPlanner.autoRoute(current, path, maxJump, fuelStar, maxLawless, faction)
+		ui.playSfx("OK")
+	else
+		ui.playSfx("Cancel")
+	end
+end
+
 ---@type UI.Sidebar.Module
 local infoView = {
 	active = true,
@@ -909,6 +938,10 @@ local infoView = {
 					end
 				end
 
+			end
+
+			if ui.button("Open System Map##openSelectedSysMap", Vector2(-1, 0)) then
+				openSelectedSystemMap()
 			end
 
 		end)
@@ -1596,6 +1629,7 @@ local function drawEdgeButtons()
 			end
 
 		end)
+		edgeButtonsHeight = ui.getWindowSize().y
 	end)
 
 end
@@ -1667,6 +1701,10 @@ ui.registerHandler("SectorView", function(delta_t, refresh)
 				if ui.setWindowFocus then ui.setWindowFocus(sb.id) end
 			end
 		end
+		local padR3 = Input.GetGamepadButtonState and (Input.GetGamepadButtonState("PadR3") == true) or false
+		local r3Pressed = padR3 and not prevPadR3
+		prevPadR3 = padR3
+
 		if gn.isGamepadActive() and gn.mapUiFocused then
 			local tabStep = gn.consumeTabStep()
 			if tabStep ~= 0 then
@@ -1686,6 +1724,26 @@ ui.registerHandler("SectorView", function(delta_t, refresh)
 					end
 				end
 			end
+		elseif gn.isGamepadActive() and not gn.mapUiFocused then
+			if r3Pressed then
+				triggerAutoRouteToSelected()
+			elseif gn.consumeSecondary() then
+				openSelectedSystemMap()
+			elseif gn.consumeConfirm() then
+				local path = sectorView:GetSelectedSystemPath()
+				if path then
+					local nowT = ui.getTime and ui.getTime() or os.clock()
+					if lastFocusedPath and lastFocusedPath:IsSameSystem(path) and (nowT - lastFocusedTime) < 2.5 then
+						lastFocusedPath = nil
+						openSelectedSystemMap()
+					else
+						sectorView:GetMap():GotoSystemPath(path)
+						lastFocusedPath = path
+						lastFocusedTime = nowT
+						ui.playSfx("OK")
+					end
+				end
+			end
 		end
 		if gn.consumeCancel() and not (ui.wasNavCancelConsumed and ui.wasNavCancelConsumed()) then
 			if gn.mapUiFocused then
@@ -1694,6 +1752,7 @@ ui.registerHandler("SectorView", function(delta_t, refresh)
 				Game.SetView("WorldView")
 			end
 		end
+		local promptYOffset = (edgeButtonsHeight > 0 and edgeButtonsHeight or (ui.theme.styles.MainButtonSize.y + ui.theme.styles.WindowPadding.y * 2)) + ui.rescaleUI(8)
 		if gn.mapUiFocused then
 			gn.drawPromptBar({
 				{ action = "BindUiQuickAction", label = "3D Map" },
@@ -1702,13 +1761,15 @@ ui.registerHandler("SectorView", function(delta_t, refresh)
 				{ action = "BindUiPaneNext", label = "Swap Side" },
 				{ action = "BindUiConfirm", label = "Select" },
 				{ action = "BindUiCancel", label = "Exit Panel" },
-			})
+			}, promptYOffset)
 		else
 			gn.drawPromptBar({
+				{ action = "BindUiConfirm", label = "Focus / 2x Map" },
+				{ action = "BindUiSecondary", label = "System Map" },
+				{ fallbackPad = "PadR3", label = hyperJumpPlanner.isAutoRouting() and "Cancel Route" or "Auto-Route" },
 				{ action = "BindUiQuickAction", label = "UI Panel" },
 				{ action = "BindUiCancel", label = "Back" },
-				{ action = "BindUiConfirm", label = "Select" },
-			})
+			}, promptYOffset)
 		end
 	end
 

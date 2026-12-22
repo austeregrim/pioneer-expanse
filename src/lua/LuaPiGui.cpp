@@ -260,6 +260,7 @@ static LuaFlags<ImGuiButtonFlags> button_flags = {
 	{ "PressedOnClick", ImGuiButtonFlags_PressedOnClick },
 	{ "PressedOnClickRelease", ImGuiButtonFlags_PressedOnClickRelease },
 	{ "PressedOnDoubleClick", ImGuiButtonFlags_PressedOnDoubleClick },
+	{ "EnableNav", ImGuiButtonFlags_EnableNav },
 };
 
 static LuaFlags<ImGuiTreeNodeFlags_> tree_node_flags = {
@@ -1396,7 +1397,7 @@ static int l_pigui_invisible_button(lua_State *l)
 	PROFILE_SCOPED()
 	std::string id = LuaPull<std::string>(l, 1);
 	ImVec2 size = LuaPull<ImVec2>(l, 2);
-	ImGuiButtonFlags flags = LuaPull<ImGuiButtonFlags_>(l, 3, ImGuiButtonFlags_None);
+	ImGuiButtonFlags flags = LuaPull<ImGuiButtonFlags_>(l, 3, ImGuiButtonFlags_None) | ImGuiButtonFlags_EnableNav;
 	bool ret = ImGui::InvisibleButton(id.c_str(), size, flags);
 	LuaPush<bool>(l, ret);
 	return 1;

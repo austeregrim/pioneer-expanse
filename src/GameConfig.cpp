@@ -58,10 +58,12 @@ GameConfig::GameConfig(const map_string &override_)
 	map["JoystickDeadzone"] = "0.2"; // 20% deadzone is common
 	map["GamepadDeadzone"] = "0.15";
 	map["GamepadCurve"] = "1.4";
-	map["GamepadChordOverlayDelay"] = "0.25";
+	map["GamepadChordOverlayDelay"] = "2.0";
 	map["GamepadTapMaxDuration"] = "0.35";
 	map["GamepadLandingOverride"] = "1";
 	map["GamepadSwapConfirmCancel"] = "0";
+	map["GamepadSwapFaceAB"] = "0";
+	map["GamepadSwapFaceXY"] = "0";
 	map["GamepadInvertPitch"] = "0";
 	map["GamepadInvertYaw"] = "0";
 	map["GamepadInvertRoll"] = "0";

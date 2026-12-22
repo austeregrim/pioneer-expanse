@@ -245,14 +245,39 @@ local function displayOnGlobeMarkers(state, bookmarks)
 		ui.addIcon(p2, icons.ship, shipCol, starportIconSize, ui.anchor.center, ui.anchor.center)
 		drawMarkerLabel(p2 + Vector2(ui.rescaleUI(12), 0), "SHIP", shipCol)
 	end
+
+	-- 6. Long-press pin charging ring (touch feedback)
+	if state.longPressProgress and state.longPressProgress > 0.02 then
+		local p = math.min(1.0, state.longPressProgress)
+		local c = Vector2(state.longPressX or 0, state.longPressY or 0)
+		local r = ui.rescaleUI(22 + (1.0 - p) * 14, Vector2(1200, 720))
+		ui.addCircle(c, r, Color(255, 200, 75, math.floor(100 + 155 * p)), 28, 2.5)
+		ui.addCircleFilled(c, ui.rescaleUI(4 + 4 * p, Vector2(1200, 720)), Color(255, 215, 95, 220), 14)
+	end
 end
 
 local function handleGlobeLeftClick(state, bookmarks)
-	if not ui.isWindowHovered() or not ui.isMouseClicked(0) then
-		return
+	if state.touchPinDropped then
+		clearLuaSelection()
+		ui.playSfx("OK")
 	end
-	local mp = ui.getMousePos()
-	local hitRadiusSq = ui.rescaleUI(20) * ui.rescaleUI(20)
+
+	local mp
+	local hitRadius
+	if ui.isMobile then
+		if not state.touchTap or not ui.isWindowHovered() then
+			return
+		end
+		mp = Vector2(state.touchTap.x, state.touchTap.y)
+		hitRadius = ui.rescaleUI(32, Vector2(1200, 720))
+	else
+		if not ui.isWindowHovered() or not ui.isMouseClicked(0) then
+			return
+		end
+		mp = ui.getMousePos()
+		hitRadius = ui.rescaleUI(20)
+	end
+	local hitRadiusSq = hitRadius * hitRadius
 
 	-- 1. Check visible bookmarks first
 	for _, entry in ipairs(bookmarks) do
@@ -309,8 +334,8 @@ local function handleGlobeLeftClick(state, bookmarks)
 		end
 	end
 
-	-- 3. Drop coordinate pin on rocky unlocked surface
-	if state.unlocked and not state.isGasGiant and Game.SelectPlanetSurfaceAtCursor then
+	-- 3. Drop coordinate pin on rocky unlocked surface (desktop click only; mobile uses 1-finger long press)
+	if not ui.isMobile and state.unlocked and not state.isGasGiant and Game.SelectPlanetSurfaceAtCursor then
 		if Game.SelectPlanetSurfaceAtCursor() then
 			clearLuaSelection()
 			ui.playSfx("OK")
@@ -628,7 +653,9 @@ local function displayPlanetSurfaceUI()
 			ui.spacing()
 			ui.separator()
 			ui.withFont(pionillium.small, function()
-				ui.textColored(colors.fontDim, "RMB Drag: Rotate | Wheel: Zoom | LMB: Pin / Select")
+				ui.textColored(colors.fontDim, ui.isMobile
+					and "Drag: Rotate | Pinch: Zoom | Hold: Pin | Tap Marker: Select"
+					or "RMB Drag: Rotate | Wheel: Zoom | LMB: Pin / Select")
 			end)
 		end)
 	end)
@@ -816,7 +843,9 @@ local function displayPlanetSurfaceUI()
 						ui.spacing()
 						ui.textWrapped(state.isGasGiant
 							and "Gas giant surface inspection is orbital-only."
-							or "Left-click the planet to drop a coordinate pin, or select a bookmark or starport below.")
+							or (ui.isMobile
+								and "Long-press the planet to drop a coordinate pin, or select a bookmark or starport below."
+								or "Left-click the planet to drop a coordinate pin, or select a bookmark or starport below."))
 					end
 				end)
 

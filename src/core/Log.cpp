@@ -128,7 +128,7 @@ void Log::Logger::WriteLog(Time::DateTime time, Severity sv, std::string_view ms
 		fflush(file);
 	}
 
-	if (sv <= m_maxMsgSeverity) {
+	if (sv <= m_maxMsgSeverity && sv != Severity::Fatal) {
 		uint32_t flags;
 		if (sv <= Severity::Error)
 			flags = SDL_MESSAGEBOX_ERROR;
@@ -137,8 +137,9 @@ void Log::Logger::WriteLog(Time::DateTime time, Severity sv, std::string_view ms
 		else
 			flags = SDL_MESSAGEBOX_INFORMATION;
 
+		const char *title = (sv <= Severity::Error) ? "Pioneer Error" : "Pioneer Warning";
 		// convert to std::string since we're going to be pausing the program here for the message box anyways
-		SDL_ShowSimpleMessageBox(flags, "Pioneer Warning", std::string(msg).c_str(), 0);
+		SDL_ShowSimpleMessageBox(flags, title, std::string(msg).c_str(), 0);
 	}
 }
 

@@ -268,10 +268,12 @@ Manager::Manager(IniConfig *config, SDL_Window *window) :
 		mouseYInvert = (m_config->Int("InvertMouseY")) ? true : false;
 		m_gamepadDeadzone = Clamp(m_config->Float("GamepadDeadzone", 0.15f), 0.0f, 0.6f);
 		m_gamepadCurve = Clamp(m_config->Float("GamepadCurve", 1.4f), 0.5f, 3.0f);
-		m_chordOverlayDelay = Clamp(m_config->Float("GamepadChordOverlayDelay", 0.25f), 0.0f, 0.5f);
+		m_chordOverlayDelay = Clamp(m_config->Float("GamepadChordOverlayDelay", 2.0f), 0.0f, 5.0f);
 		m_tapMaxDuration = Clamp(m_config->Float("GamepadTapMaxDuration", 0.35f), 0.15f, 0.8f);
 		m_gamepadLandingOverride = m_config->Int("GamepadLandingOverride", 1) != 0;
 		m_gamepadSwapConfirmCancel = m_config->Int("GamepadSwapConfirmCancel", 0) != 0;
+		m_gamepadSwapFaceAB = m_config->Int("GamepadSwapFaceAB", 0) != 0;
+		m_gamepadSwapFaceXY = m_config->Int("GamepadSwapFaceXY", 0) != 0;
 		m_gamepadInvertPitch = m_config->Int("GamepadInvertPitch", 0) != 0;
 		m_gamepadInvertYaw = m_config->Int("GamepadInvertYaw", 0) != 0;
 		m_gamepadInvertRoll = m_config->Int("GamepadInvertRoll", 0) != 0;
@@ -636,7 +638,7 @@ void Manager::SetGamepadCurve(float curve)
 
 void Manager::SetGamepadChordOverlayDelay(float delay)
 {
-	m_chordOverlayDelay = Clamp(delay, 0.0f, 0.5f);
+	m_chordOverlayDelay = Clamp(delay, 0.0f, 5.0f);
 	if (m_config) {
 		m_config->SetFloat("GamepadChordOverlayDelay", m_chordOverlayDelay);
 		m_config->Save();
@@ -685,6 +687,43 @@ void Manager::SetGamepadSwapConfirmCancel(bool swap)
 		m_config->Save();
 	}
 	SyncUiConfirmCancelBindings();
+}
+
+InputBindings::GamepadButtonId Manager::TranslateGamepadButton(int sdlControllerButton) const
+{
+	using B = InputBindings::GamepadButtonId;
+	B btn = InputBindings::GamepadButtonFromSDL(sdlControllerButton);
+	if (m_gamepadSwapFaceAB) {
+		if (btn == B::South) btn = B::East;
+		else if (btn == B::East) btn = B::South;
+	}
+	if (m_gamepadSwapFaceXY) {
+		if (btn == B::West) btn = B::North;
+		else if (btn == B::North) btn = B::West;
+	}
+	return btn;
+}
+
+void Manager::SetGamepadSwapFaceAB(bool swap)
+{
+	m_gamepadSwapFaceAB = swap;
+	if (m_config) {
+		m_config->SetInt("GamepadSwapFaceAB", swap ? 1 : 0);
+		m_config->Save();
+	}
+	m_padButtons.fill(false);
+	ClearHeldChordModifiers();
+}
+
+void Manager::SetGamepadSwapFaceXY(bool swap)
+{
+	m_gamepadSwapFaceXY = swap;
+	if (m_config) {
+		m_config->SetInt("GamepadSwapFaceXY", swap ? 1 : 0);
+		m_config->Save();
+	}
+	m_padButtons.fill(false);
+	ClearHeldChordModifiers();
 }
 
 bool Manager::GetGamepadInvertAxis(const std::string &axisName) const
@@ -978,7 +1017,7 @@ void Manager::ProcessBindingTransition(const InputBindings::KeyBinding &kb, Inpu
 	if (r == Response::Pressed) {
 		// Record hold start for dual-role chord modifiers so tap-vs-hold disambiguates cleanly.
 		if (isDualRoleMod) {
-			m_modifierHolds[kb] = { nowSec, /*chordConsumed=*/false, /*held=*/true };
+			m_modifierHolds[kb] = { nowSec, /*chordConsumed=*/false, /*held=*/true, /*suppressOverlay=*/false };
 		}
 
 		// Evaluate chords in descending modifier count order.
@@ -1011,10 +1050,14 @@ void Manager::ProcessBindingTransition(const InputBindings::KeyBinding &kb, Inpu
 
 				if (chord->modifier1.Enabled()) {
 					auto &mh = m_modifierHolds[chord->modifier1];
+					if (!mh.chordConsumed && (nowSec - mh.pressTimeSec) < double(m_chordOverlayDelay))
+						mh.suppressOverlay = true;
 					mh.chordConsumed = true;
 				}
 				if (chord->modifier2.Enabled()) {
 					auto &mh = m_modifierHolds[chord->modifier2];
+					if (!mh.chordConsumed && (nowSec - mh.pressTimeSec) < double(m_chordOverlayDelay))
+						mh.suppressOverlay = true;
 					mh.chordConsumed = true;
 				}
 
@@ -1065,7 +1108,7 @@ bool Manager::GetHeldChordInfo(HeldChordInfo &out, double nowSec) const
 	double bestDur = -1.0;
 
 	for (const auto &kv : m_modifierHolds) {
-		if (!kv.second.held)
+		if (!kv.second.held || kv.second.suppressOverlay)
 			continue;
 		const double dur = std::max(0.0, nowSec - kv.second.pressTimeSec);
 		if (dur > bestDur) {
@@ -1152,7 +1195,7 @@ void Manager::HandleGamepadStateOnly(const SDL_Event &event)
 	case SDL_CONTROLLERBUTTONDOWN:
 	case SDL_CONTROLLERBUTTONUP: {
 		if (!joystickEnabled) return;
-		const GamepadButtonId btn = GamepadButtonFromSDL(event.cbutton.button);
+		const GamepadButtonId btn = TranslateGamepadButton(event.cbutton.button);
 		if (btn == GamepadButtonId::Invalid) return;
 		const bool pressed = (event.type == SDL_CONTROLLERBUTTONDOWN);
 		m_padButtons[size_t(btn)] = pressed;
@@ -1300,7 +1343,7 @@ void Manager::HandleSDLEvent(SDL_Event &event)
 	case SDL_CONTROLLERBUTTONUP: {
 		if (!joystickEnabled)
 			return;
-		const GamepadButtonId btn = GamepadButtonFromSDL(event.cbutton.button);
+		const GamepadButtonId btn = TranslateGamepadButton(event.cbutton.button);
 		if (btn == GamepadButtonId::Invalid)
 			return;
 		const bool pressed = (event.type == SDL_CONTROLLERBUTTONDOWN);

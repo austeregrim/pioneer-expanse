@@ -243,6 +243,10 @@ public:
 	void SetGamepadLandingOverride(bool enabled);
 	bool GetGamepadSwapConfirmCancel() const { return m_gamepadSwapConfirmCancel; }
 	void SetGamepadSwapConfirmCancel(bool swap);
+	bool GetGamepadSwapFaceAB() const { return m_gamepadSwapFaceAB; }
+	void SetGamepadSwapFaceAB(bool swap);
+	bool GetGamepadSwapFaceXY() const { return m_gamepadSwapFaceXY; }
+	void SetGamepadSwapFaceXY(bool swap);
 	bool GetGamepadInvertAxis(const std::string &axisName) const;
 	void SetGamepadInvertAxis(const std::string &axisName, bool invert);
 
@@ -316,9 +320,11 @@ private:
 		double pressTimeSec = 0.0;
 		bool chordConsumed = false;
 		bool held = false;
+		bool suppressOverlay = false;
 	};
 
 	void RebuildInputFrames();
+	InputBindings::GamepadButtonId TranslateGamepadButton(int sdlControllerButton) const;
 	void UpdateMouseGrab();
 	bool GetModifierState(InputBindings::KeyChord *key);
 	bool GetBindingState(InputBindings::KeyBinding &key);
@@ -353,10 +359,12 @@ private:
 
 	float m_gamepadDeadzone = 0.15f;
 	float m_gamepadCurve = 1.4f;
-	float m_chordOverlayDelay = 0.25f;
+	float m_chordOverlayDelay = 2.0f;
 	float m_tapMaxDuration = 0.35f;
 	bool m_gamepadLandingOverride = true;
 	bool m_gamepadSwapConfirmCancel = false;
+	bool m_gamepadSwapFaceAB = false;
+	bool m_gamepadSwapFaceXY = false;
 	bool m_gamepadInvertPitch = false;
 	bool m_gamepadInvertYaw = false;
 	bool m_gamepadInvertRoll = false;

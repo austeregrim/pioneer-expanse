@@ -1699,8 +1699,23 @@ void PlayerShipController::SelectTarget()
 	} else {
 		if (GetCombatTarget())
 			SetCombatTarget(nullptr);
-		else
+		else if (GetNavTarget())
 			SetNavTarget(nullptr);
+		else {
+			Body *nearestStation = nullptr;
+			double bestDist = 100000.0;
+			for (Body *b : Pi::game->GetSpace()->GetBodies()) {
+				if (!b || b->IsDead() || b->GetType() != ObjectType::SPACESTATION)
+					continue;
+				const double dist = m_ship->GetPositionRelTo(b).Length();
+				if (dist < bestDist) {
+					bestDist = dist;
+					nearestStation = b;
+				}
+			}
+			if (nearestStation)
+				SetNavTarget(nearestStation);
+		}
 	}
 }
 

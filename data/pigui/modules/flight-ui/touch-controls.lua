@@ -367,8 +367,8 @@ end
 local function shouldShowFlightZones()
 	if state.mode == MODE_ON then return true end
 	if state.mode == MODE_OFF then return false end
-	local dev = Input.GetLastInputDevice and Input.GetLastInputDevice() or "MouseKeyboard"
-	return dev ~= "Gamepad"
+	local dev = Input.GetLastInputDevice and Input.GetLastInputDevice() or "mouse_kb"
+	return string.lower(tostring(dev)) ~= "gamepad"
 end
 
 local function drawTouchControls()
@@ -417,10 +417,19 @@ local function drawTouchControls()
 		end
 	end
 
+	local showZones = shouldShowFlightZones()
+	if state.mode == MODE_AUTO and not showZones then
+		clearInput(player)
+		for id, t in pairs(heldById) do
+			state.prevFingerIds[id] = true
+			state.prevTouches[id] = t
+		end
+		return
+	end
+
 	-- Top-right utility pills (clear of top toolbar)
 	local modePos = Vector2(screenW - 88 * s, 66 * s)
 	local modeSize = Vector2(76 * s, 30 * s)
-	local showZones = shouldShowFlightZones()
 	local modeLabel = (state.mode == MODE_AUTO and (showZones and "TCH:A" or "PAD:A"))
 		or (state.mode == MODE_ON and "TCH:ON")
 		or "TCH:OFF"

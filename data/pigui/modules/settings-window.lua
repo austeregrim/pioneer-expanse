@@ -1055,8 +1055,19 @@ local function showGamepadCalibration()
 	c, landingOverride = checkbox("Landing Override (RS = Lateral / Vertical when gear down)", landingOverride)
 	if c then Input.SetGamepadLandingOverride(landingOverride) end
 
+	if Input.GetGamepadSwapFaceAB then
+		local swapAB = Input.GetGamepadSwapFaceAB()
+		c, swapAB = checkbox("Fix Inverted South / East Hardware (Nintendo A/B)", swapAB, "Remaps hardware A/B so physical South is always South and physical East is always East across flight and UI.")
+		if c then Input.SetGamepadSwapFaceAB(swapAB) end
+	end
+	if Input.GetGamepadSwapFaceXY then
+		local swapXY = Input.GetGamepadSwapFaceXY()
+		c, swapXY = checkbox("Fix Inverted West / North Hardware (Nintendo X/Y)", swapXY, "Remaps hardware X/Y so physical West is always West and physical North is always North across flight and UI.")
+		if c then Input.SetGamepadSwapFaceXY(swapXY) end
+	end
+
 	local swapConfirm = Input.GetGamepadSwapConfirmCancel()
-	c, swapConfirm = checkbox("Swap UI Confirm / Back (Nintendo-style)", swapConfirm, "Switches Confirm and Back between South (bottom) and East (right).")
+	c, swapConfirm = checkbox("Swap UI Confirm / Back (East = Confirm)", swapConfirm, "UI preference only: makes physical East confirm and physical South go back in menus (does not fix inverted hardware).")
 	if c then Input.SetGamepadSwapConfirmCancel(swapConfirm) end
 	ui.sameLine()
 	ui.text("Confirm:")
@@ -1082,7 +1093,7 @@ local function showGamepadCalibration()
 	local cv, chgC = ui.sliderFloat("Stick Curve", Input.GetGamepadCurve(), 0.5, 3.0, "%.2f")
 	if chgC then Input.SetGamepadCurve(cv) end
 
-	local od, chgD = ui.sliderFloat("Chord Overlay Delay (s)", Input.GetGamepadChordOverlayDelay(), 0.0, 0.50, "%.2f")
+	local od, chgD = ui.sliderFloat("Chord Overlay Delay (s)", Input.GetGamepadChordOverlayDelay(), 0.0, 5.0, "%.2f")
 	if chgD then Input.SetGamepadChordOverlayDelay(od) end
 
 	-- Live positional monitor

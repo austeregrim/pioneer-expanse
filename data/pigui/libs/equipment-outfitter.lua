@@ -795,14 +795,16 @@ function Outfitter:render()
 					end
 				end)
 			else
-				for _, data in ipairs(self.equipmentList) do
+				for i, data in ipairs(self.equipmentList) do
 					local clicked = false
 					if data.isStored then
 						ui.withID("ov_" .. tostring(data.storedUid), function()
 							clicked = self:drawEquipmentItem(data, data == self.selectedEquip)
 						end)
 					else
-						clicked = self:drawEquipmentItem(data, data == self.selectedEquip)
+						ui.withID("mkt_" .. tostring(i), function()
+							clicked = self:drawEquipmentItem(data, data == self.selectedEquip)
+						end)
 					end
 
 					if clicked then

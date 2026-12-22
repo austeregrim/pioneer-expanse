@@ -178,60 +178,69 @@ Game::Game(const Json &jsonObj) :
 
 	// Preparing the Lua stuff
 	Pi::luaSerializer->InitTableRefs();
-	Pi::luaSerializer->LoadPersistent(jsonObj);
-
-	GalacticEconomy::LoadFromJson(jsonObj);
-	SurfaceFeatureGenerator::LoadFromJson(jsonObj);
-
-	// galaxy generator
-	m_galaxy = Galaxy::LoadFromJson(jsonObj);
-
 	try {
-		// game state
-		m_time = jsonObj["time"];
-		m_state = jsonObj["state"].get<State>();
+		Pi::luaSerializer->LoadPersistent(jsonObj);
 
-		m_wantHyperspace = jsonObj["want_hyperspace"];
-		m_hyperspaceProgress = jsonObj["hyperspace_progress"];
-		m_hyperspaceDuration = jsonObj["hyperspace_duration"];
-		m_hyperspaceEndTime = jsonObj["hyperspace_end_time"];
-		m_hasHyperspaceSourcePos = jsonObj.value("has_hyperspace_source_pos", false);
-		if (m_hasHyperspaceSourcePos && jsonObj.contains("hyperspace_source_pos") && jsonObj["hyperspace_source_pos"].is_array() && jsonObj["hyperspace_source_pos"].size() == 3) {
-			const Json &sp = jsonObj["hyperspace_source_pos"];
-			m_hyperspaceSourcePosLy = vector3f(sp[0].get<float>(), sp[1].get<float>(), sp[2].get<float>());
+		GalacticEconomy::LoadFromJson(jsonObj);
+		SurfaceFeatureGenerator::LoadFromJson(jsonObj);
+
+		// galaxy generator
+		m_galaxy = Galaxy::LoadFromJson(jsonObj);
+
+		try {
+			// game state
+			m_time = jsonObj["time"];
+			m_state = jsonObj["state"].get<State>();
+
+			m_wantHyperspace = jsonObj["want_hyperspace"];
+			m_hyperspaceProgress = jsonObj["hyperspace_progress"];
+			m_hyperspaceDuration = jsonObj["hyperspace_duration"];
+			m_hyperspaceEndTime = jsonObj["hyperspace_end_time"];
+			m_hasHyperspaceSourcePos = jsonObj.value("has_hyperspace_source_pos", false);
+			if (m_hasHyperspaceSourcePos && jsonObj.contains("hyperspace_source_pos") && jsonObj["hyperspace_source_pos"].is_array() && jsonObj["hyperspace_source_pos"].size() == 3) {
+				const Json &sp = jsonObj["hyperspace_source_pos"];
+				m_hyperspaceSourcePosLy = vector3f(sp[0].get<float>(), sp[1].get<float>(), sp[2].get<float>());
+			}
+			m_hardcore = jsonObj.value("hardcore", false);
+
+			// space, all the bodies and things
+			m_space.reset(new Space(this, m_galaxy, jsonObj, m_time));
+
+			unsigned int player = jsonObj["player"];
+			m_player.reset(static_cast<Player *>(m_space->GetBodyByIndex(player)));
+
+			assert(!m_player->IsDead()); // Pioneer does not support necromancy
+
+			// hyperspace clouds being brought over from the previous system
+			Json hyperspaceCloudArray = jsonObj["hyperspace_clouds"].get<Json::array_t>();
+			for (Uint32 i = 0; i < hyperspaceCloudArray.size(); i++) {
+				m_hyperspaceClouds.push_back(static_cast<HyperspaceCloud *>(Body::FromJson(hyperspaceCloudArray[i], 0)));
+			}
+
+			const Json &gameInfo = jsonObj["game_info"];
+			m_playedDuration = gameInfo.value("duration", 0.0);
+
+		} catch (Json::type_error &) {
+			throw SavedGameCorruptException();
 		}
-		m_hardcore = jsonObj.value("hardcore", false);
 
-		// space, all the bodies and things
-		m_space.reset(new Space(this, m_galaxy, jsonObj, m_time));
+		// views
+		LoadViewsFromJson(jsonObj);
 
-		unsigned int player = jsonObj["player"];
-		m_player.reset(static_cast<Player *>(m_space->GetBodyByIndex(player)));
+		// lua components
+		// the contents of m_space->m_bodies must not change until after this call
+		Pi::luaSerializer->LoadComponents(jsonObj, m_space.get());
 
-		assert(!m_player->IsDead()); // Pioneer does not support necromancy
-
-		// hyperspace clouds being brought over from the previous system
-		Json hyperspaceCloudArray = jsonObj["hyperspace_clouds"].get<Json::array_t>();
-		for (Uint32 i = 0; i < hyperspaceCloudArray.size(); i++) {
-			m_hyperspaceClouds.push_back(static_cast<HyperspaceCloud *>(Body::FromJson(hyperspaceCloudArray[i], 0)));
-		}
-
-		const Json &gameInfo = jsonObj["game_info"];
-		m_playedDuration = gameInfo.value("duration", 0.0);
-
-	} catch (Json::type_error &) {
-		throw SavedGameCorruptException();
+		// lua
+		Pi::luaSerializer->FromJson(jsonObj);
+	} catch (...) {
+		Pi::luaSerializer->UninitTableRefs();
+		if (m_space && m_player)
+			m_space->RemoveBody(m_player.get());
+		m_space.reset();
+		m_player.reset();
+		throw;
 	}
-
-	// views
-	LoadViewsFromJson(jsonObj);
-
-	// lua components
-	// the contents of m_space->m_bodies must not change until after this call
-	Pi::luaSerializer->LoadComponents(jsonObj, m_space.get());
-
-	// lua
-	Pi::luaSerializer->FromJson(jsonObj);
 
 	Pi::luaSerializer->UninitTableRefs();
 
@@ -252,6 +261,9 @@ void Game::ToJson(Json &jsonObj)
 	PROFILE_SCOPED()
 	// preparing the lua serializer
 	Pi::luaSerializer->InitTableRefs();
+	struct TableRefsGuard {
+		~TableRefsGuard() { Pi::luaSerializer->UninitTableRefs(); }
+	} tableRefsGuard;
 	Pi::luaSerializer->SavePersistent(jsonObj);
 
 	// version
@@ -378,8 +390,6 @@ void Game::ToJson(Json &jsonObj)
 	}
 
 	jsonObj["game_info"] = gameInfo;
-
-	Pi::luaSerializer->UninitTableRefs();
 
 	// Bring back camera frame:
 	if (have_cam_frame) m_gameViews->m_worldView->BeginCameraFrame();

@@ -1230,40 +1230,70 @@ isTargetableObject = function(obj)
 end
 
 local function makeSelectPopup()
-	ui.popup("system-view-select-popup", {"NoMove"}, function()
+	local drawItems = function()
 		if not select_popup_objects then return end
+		local isMob = ui.isMobile
+		local iconSz = isMob and ui.rescaleUI(Vector2(28, 28), Vector2(1200, 720)) or bodyIconSize
+		local rowSz = isMob and Vector2(ui.rescaleUI(260, Vector2(1200, 720)), ui.rescaleUI(40, Vector2(1200, 720))) or nil
+		local textFont = isMob and ui.fonts.pionillium.large or nil
+		if isMob then
+			ui.withFont(ui.fonts.pionillium.large, function()
+				ui.text("Select Object")
+			end)
+			ui.separator()
+		end
 		local currentSelRef = systemView:GetSelectedObject().ref
 		for i, obj in ipairs(select_popup_objects) do
 			if obj.type == Projectable.OBJECT and obj.ref then
 				local lbl = getLabel(obj)
 				if #lbl == 0 then lbl = "Unknown" end
-				ui.icon(getBodyIcon(obj, true, true), bodyIconSize, getColor(obj))
+				ui.icon(getBodyIcon(obj, true, true), iconSz, getColor(obj))
 				ui.sameLine()
-				ui.alignTextToLineHeight(bodyIconSize.y)
+				ui.alignTextToLineHeight(iconSz.y)
 				local drawSelectable = function()
-					if ui.selectable(lbl .. "##sv_sel_" .. tostring(i), obj.ref == currentSelRef, {}) then
+					if ui.selectable(lbl .. "##sv_sel_" .. tostring(i), obj.ref == currentSelRef, {}, rowSz) then
 						selectedObject = obj.ref
 						systemView:SetSelectedObject(obj.type, obj.base, obj.ref)
 					end
 				end
 				if isDebugOnlyShip(obj) then
 					ui.withFont(popupfont_italic, drawSelectable)
+				elseif textFont then
+					ui.withFont(textFont, drawSelectable)
 				else
 					drawSelectable()
 				end
 			end
 		end
-	end)
+	end
+	if ui.isMobile then
+		ui.withStyleVars({
+			WindowPadding = ui.rescaleUI(Vector2(16, 14), Vector2(1200, 720)),
+			ItemSpacing = ui.rescaleUI(Vector2(12, 10), Vector2(1200, 720)),
+		}, function()
+			ui.popup("system-view-select-popup", {"NoMove"}, drawItems)
+		end)
+	else
+		ui.popup("system-view-select-popup", {"NoMove"}, drawItems)
+	end
 end
 
 function makePopup()
-	ui.popup("system-view-ui-popup", function()
+	local drawItems = function()
 		if not popup_object then return end
+		local isMob = ui.isMobile
+		local iconSz = isMob and ui.rescaleUI(Vector2(28, 28), Vector2(1200, 720)) or bodyIconSize
+		local rowSz = isMob and Vector2(ui.rescaleUI(280, Vector2(1200, 720)), ui.rescaleUI(40, Vector2(1200, 720))) or nil
+		local textFont = isMob and ui.fonts.pionillium.large or nil
 		local isOrrery = systemView:GetDisplayMode() == "Orrery"
 		local combatTarget = player:GetCombatTarget()
 		local navTarget = Game.player:GetNavTarget()
 		if popup_objects and #popup_objects > 1 then
-			ui.text(lc.SET_AS_TARGET)
+			if textFont then
+				ui.withFont(textFont, function() ui.text(lc.SET_AS_TARGET) end)
+			else
+				ui.text(lc.SET_AS_TARGET)
+			end
 			ui.separator()
 			local hasShip = false
 			for i, obj in ipairs(popup_objects) do
@@ -1274,17 +1304,19 @@ function makePopup()
 						local isRemote = obj.base == Projectable.SYSTEMBODY and obj.ref.physicsBody == nil
 						local isNav = (isRemote and CrossSystemNav.IsPendingTarget(obj.ref))
 							or (not isRemote and ((obj.base == Projectable.SYSTEMBODY and obj.ref.physicsBody == navTarget) or (obj.ref == navTarget)))
-						ui.icon(getBodyIcon(obj, true, isOrrery), bodyIconSize, getColor(obj))
+						ui.icon(getBodyIcon(obj, true, isOrrery), iconSz, getColor(obj))
 						ui.sameLine()
-						ui.alignTextToLineHeight(bodyIconSize.y)
+						ui.alignTextToLineHeight(iconSz.y)
 						local drawTargetItem = function()
 							local itemLbl = isRemote and ((isNav and "✓ Queued: " or "Queue Cross-System: ") .. lbl) or lbl
-							if ui.selectable(itemLbl .. "##sv_tgt_" .. tostring(i), isNav, {}) then
+							if ui.selectable(itemLbl .. "##sv_tgt_" .. tostring(i), isNav, {}, rowSz) then
 								setObjectNavTarget(obj)
 							end
 						end
 						if isDebugOnlyShip(obj) then
 							ui.withFont(popupfont_italic, drawTargetItem)
+						elseif textFont then
+							ui.withFont(textFont, drawTargetItem)
 						else
 							drawTargetItem()
 						end
@@ -1300,13 +1332,15 @@ function makePopup()
 					if obj.type == Projectable.OBJECT and obj.base ~= Projectable.SYSTEMBODY and obj.ref and obj.ref:IsShip() then
 						local lbl = getLabel(obj)
 						local drawCombatItem = function()
-							if ui.selectable(lc.SET_AS_COMBAT_TARGET .. ": " .. lbl .. "##sv_cmb_" .. tostring(i), obj.ref == combatTarget, {}) then
+							if ui.selectable(lc.SET_AS_COMBAT_TARGET .. ": " .. lbl .. "##sv_cmb_" .. tostring(i), obj.ref == combatTarget, {}, rowSz) then
 								if navTarget == obj.ref then player:SetNavTarget(nil) end
 								player:SetCombatTarget(obj.ref)
 							end
 						end
 						if isDebugOnlyShip(obj) then
 							ui.withFont(popupfont_italic, drawCombatItem)
+						elseif textFont then
+							ui.withFont(textFont, drawCombatItem)
 						else
 							drawCombatItem()
 						end
@@ -1320,7 +1354,7 @@ function makePopup()
 						local lbl = getLabel(obj)
 						if #lbl == 0 then lbl = "Unknown" end
 						local drawCenterItem = function()
-							if ui.selectable(lc.CENTER .. ": " .. lbl .. "##sv_ctr_" .. tostring(i), false, {}) then
+							if ui.selectable(lc.CENTER .. ": " .. lbl .. "##sv_ctr_" .. tostring(i), false, {}, rowSz) then
 								selectedObject = obj.ref
 								systemView:SetSelectedObject(obj.type, obj.base, obj.ref)
 								systemView:ViewSelectedObject()
@@ -1328,6 +1362,8 @@ function makePopup()
 						end
 						if isDebugOnlyShip(obj) then
 							ui.withFont(popupfont_italic, drawCenterItem)
+						elseif textFont then
+							ui.withFont(textFont, drawCenterItem)
 						else
 							drawCenterItem()
 						end
@@ -1340,21 +1376,31 @@ function makePopup()
 		local isObject = popup_object.type == Projectable.OBJECT
 		local isSystemBody = isObject and popup_object.base == Projectable.SYSTEMBODY
 		local isShip = isObject and not isSystemBody and popup_object.ref:IsShip()
-		ui.icon(getBodyIcon(popup_object, true, isOrrery), bodyIconSize, getColor(popup_object))
+		ui.icon(getBodyIcon(popup_object, true, isOrrery), iconSz, getColor(popup_object))
 		ui.sameLine()
-		ui.alignTextToLineHeight(bodyIconSize.y)
+		ui.alignTextToLineHeight(iconSz.y)
 		if isDebugOnlyShip(popup_object) then
 			ui.withFont(popupfont_italic, function() ui.text(getLabel(popup_object)) end)
+		elseif textFont then
+			ui.withFont(textFont, function() ui.text(getLabel(popup_object)) end)
 		else
 			ui.text(getLabel(popup_object))
 		end
 		ui.separator()
+		local sel = function(lbl, active)
+			if textFont then
+				local clicked = false
+				ui.withFont(textFont, function() clicked = ui.selectable(lbl, active, {}, rowSz) end)
+				return clicked
+			end
+			return ui.selectable(lbl, active, {}, rowSz)
+		end
 		if isTargetableObject(popup_object) then
 			local isRemote = isSystemBody and popup_object.ref.physicsBody == nil
 			local isNav = (isRemote and CrossSystemNav.IsPendingTarget(popup_object.ref))
 				or (not isRemote and ((isSystemBody and popup_object.ref.physicsBody == navTarget) or (popup_object.ref == navTarget)))
 			local tgtLabel = isRemote and (isNav and "Clear Queued Cross-System Target" or "Queue Cross-System Target") or lc.SET_AS_TARGET
-			if ui.selectable(tgtLabel, isNav, {}) then
+			if sel(tgtLabel, isNav) then
 				if isRemote and isNav then
 					CrossSystemNav.ClearPendingTarget()
 					ui.playSfx("OK")
@@ -1363,14 +1409,14 @@ function makePopup()
 				end
 			end
 		end
-		if isShip and ui.selectable(lc.SET_AS_COMBAT_TARGET, false, {}) then
+		if isShip and sel(lc.SET_AS_COMBAT_TARGET, false) then
 			if navTarget == popup_object.ref then player:SetNavTarget(nil) end
 			player:SetCombatTarget(popup_object.ref)
 		end
 		if isSystemBody and popup_object.ref.type ~= "GRAVPOINT" and popup_object.ref.path then
 			local bmId = PlayerState.FindBookmarkByPath(popup_object.ref.path)
 			local bmLbl = bmId and ("Remove Bookmark: " .. popup_object.ref.name) or ("Bookmark: " .. popup_object.ref.name)
-			if ui.selectable(bmLbl, bmId ~= nil, {}) then
+			if sel(bmLbl, bmId ~= nil) then
 				if bmId then
 					PlayerState.RemoveBookmark(bmId)
 				else
@@ -1380,17 +1426,27 @@ function makePopup()
 			end
 		end
 		if isSystemBody and (popup_object.ref.superType == "ROCKY_PLANET" or popup_object.ref.superType == "GAS_GIANT") and Game.OpenPlanetSurfaceView then
-			if ui.selectable("Inspect Surface", false, {}) then
+			if sel("Inspect Surface", false) then
 				Game.OpenPlanetSurfaceView(popup_object.ref)
 				ui.playSfx("OK")
 			end
 		end
-		if isOrrery and ui.selectable(lc.CENTER, false, {}) then
+		if isOrrery and sel(lc.CENTER, false) then
 			selectedObject = popup_object.ref
 			systemView:SetSelectedObject(popup_object.type, popup_object.base, popup_object.ref)
 			systemView:ViewSelectedObject()
 		end
-	end)
+	end
+	if ui.isMobile then
+		ui.withStyleVars({
+			WindowPadding = ui.rescaleUI(Vector2(16, 14), Vector2(1200, 720)),
+			ItemSpacing = ui.rescaleUI(Vector2(12, 10), Vector2(1200, 720)),
+		}, function()
+			ui.popup("system-view-ui-popup", drawItems)
+		end)
+	else
+		ui.popup("system-view-ui-popup", drawItems)
+	end
 end
 
 local expanded_hover_body = nil -- body with expanded hover area (atlas view only)
@@ -1408,6 +1464,8 @@ local function displayOnScreenObjects()
 	local click_radius = collapse:length() * 0.5
 	if not isOrrery then
 		click_radius = collapse:length() * 0.8 / systemView:GetZoom()
+	elseif ui.isMobile then
+		click_radius = math.max(click_radius, ui.rescaleUI(24, Vector2(1200, 720)))
 	end
 	-- make click_radius sufficiently smaller than the cluster size
 	-- to prevent overlap of selection regions
@@ -1801,6 +1859,8 @@ local function displaySystemViewUI(delta_t, refresh)
 				Game.SetView("SectorView")
 			end
 		end
+		local edgeH = (Windows.edgeButtons and Windows.edgeButtons.size and Windows.edgeButtons.size.y > 0) and Windows.edgeButtons.size.y or (styles.MainButtonSize.y + styles.WindowPadding.y * 2)
+		local promptYOffset = edgeH + ui.rescaleUI(8)
 		if gn.mapUiFocused then
 			gn.drawPromptBar({
 				{ action = "BindUiQuickAction", label = "3D Map" },
@@ -1809,14 +1869,14 @@ local function displaySystemViewUI(delta_t, refresh)
 				{ action = "BindUiPaneNext", label = "Swap Side" },
 				{ action = "BindUiConfirm", label = "Select" },
 				{ action = "BindUiCancel", label = "Exit Panel" },
-			})
+			}, promptYOffset)
 		else
 			gn.drawPromptBar({
 				{ action = "BindUiConfirm", label = "Inspect / View" },
 				{ action = "BindUiSecondary", label = "Target Menu" },
 				{ action = "BindUiQuickAction", label = "UI Panel" },
 				{ action = "BindUiCancel", label = "Back" },
-			})
+			}, promptYOffset)
 		end
 	end
 

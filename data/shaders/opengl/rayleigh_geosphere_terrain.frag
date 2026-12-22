@@ -1794,13 +1794,15 @@ void main(void)
 		final.rgb += mutedHaze * hazeAtten * atmoVisMask;
 
 		// Atmospheric Fresnel limb halo strictly gated to orbital/space views (eliminates milky wash at low altitude)
-		float camAltRad = max(length(geosphereCenter) - 1.0, 0.0);
-		float orbitLimbFade = smoothstep(0.05, 0.25, camAltRad);
-		float NdotV = clamp(dot(tnorm, viewDir), 0.0, 1.0);
-		float limb = pow(max(1.0 - NdotV, 0.0), 3.2);
-		vec3 atmoTint = toLinear(mix(atmosColor.rgb, vec3(0.62, 0.86, 1.0), 0.35 + 0.30 * iceMask));
-		float litFactor = smoothstep(0.0, 0.16, maxSunLit) * pow(max(maxSunLit, 0.0), 0.55);
-		final.rgb += atmoTint * limb * litFactor * 0.82 * orbitLimbFade * atmoVisMask;
+		if (geosphereAtmosFogDensity > 0.0001) {
+			float camAltRad = max(length(geosphereCenter) - 1.0, 0.0);
+			float orbitLimbFade = smoothstep(0.05, 0.25, camAltRad);
+			float NdotV = clamp(dot(tnorm, viewDir), 0.0, 1.0);
+			float limb = pow(max(1.0 - NdotV, 0.0), 3.2);
+			vec3 atmoTint = toLinear(mix(atmosColor.rgb, vec3(0.62, 0.86, 1.0), 0.35 + 0.30 * iceMask));
+			float litFactor = smoothstep(0.0, 0.16, maxSunLit) * pow(max(maxSunLit, 0.0), 0.55);
+			final.rgb += atmoTint * limb * litFactor * 0.82 * orbitLimbFade * atmoVisMask;
+		}
 #endif
 #endif // NUM_LIGHTS > 0
 		vec3 fragPosM = varyingEyepos * metersPerViewUnit;

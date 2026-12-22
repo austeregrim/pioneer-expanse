@@ -113,6 +113,11 @@ public:
 	bool IsPlanetLoading() const { return m_isPlanetLoading; }
 	const std::string &GetLoadingStage() const { return m_loadingStage; }
 
+	bool ConsumeTouchPinDropped();
+	bool ConsumeTouchTap(vector2f &outPos);
+	float GetTouchLongPressProgress() const { return m_touchLongPressProgress; }
+	const vector2f &GetTouchLongPressPos() const { return m_touchHoldPos; }
+
 	// Pure geometry & classification helpers (unit-testable)
 	static vector3d LatLonToUnitDir(double latDeg, double lonDeg);
 	static void UnitDirToLatLon(const vector3d &dir, double &outLatDeg, double &outLonDeg);
@@ -154,6 +159,7 @@ private:
 	void DrawGraticule(const matrix3x3d &bodyToCam, double radius, bool fadeAtLimb);
 	void DrawSurveyScanEffect(class TerrainBody *tb, const matrix3x3d &bodyToCam, double planetRadius, bool unlocked);
 	void DrawRingSurveyScanEffect(const matrix3x3d &bodyToCam, double planetRadius);
+	bool RaycastSurfaceSample(float screenX, float screenY, Body *activeBody, const vector3d &primarySunDirBody, SurfaceSample &outSample) const;
 	void UpdateHoverAndPins(Body *activeBody, const vector3d &primarySunDirBody);
 	vector3d ComputePrimarySunDirBody(double simTime) const;
 
@@ -178,6 +184,20 @@ private:
 	bool m_showAtmosphere = true;
 	bool m_dragging = false;
 	float m_dragAccumPx = 0.0f;
+	bool m_touchRotateActive = false;
+	bool m_touchPinchActive = false;
+	bool m_touchHadMultiTouch = false;
+	bool m_touchLongPressFired = false;
+	bool m_touchPendingLongPress = false;
+	bool m_touchPinJustDropped = false;
+	bool m_touchPendingTap = false;
+	long long m_touchActiveId = -1;
+	vector2f m_touchLastPos = vector2f(0.0f);
+	vector2f m_touchHoldPos = vector2f(0.0f);
+	vector2f m_touchPendingLongPressPos = vector2f(0.0f);
+	vector2f m_touchPendingTapPos = vector2f(0.0f);
+	float m_touchLastDist = 0.0f;
+	float m_touchLongPressProgress = 0.0f;
 	float m_surveyScanPhase = 0.0f;
 
 	const SystemBody *m_graticuleCacheBody = nullptr;

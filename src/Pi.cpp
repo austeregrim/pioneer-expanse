@@ -1162,7 +1162,18 @@ void GameLoop::Update(float deltaTime)
 	update_time = perfTimer.milliseconds();
 
 	perfTimer.SoftReset();
-	Pi::GetApp()->BeginSceneRenderPass();
+	float sceneScaleOverride = -1.0f;
+#ifdef __ANDROID__
+	if (Pi::game && Pi::GetView() == Pi::game->GetSystemView() &&
+		Pi::game->GetSystemView()->GetDisplayMode() == SystemView::Mode::Orrery &&
+		Pi::renderer) {
+		const float baseScale = Pi::GetApp()->GetSceneResolutionScale();
+		const float winH = float(std::max(1, Pi::renderer->GetWindowHeight()));
+		const float orreryScale = Clamp(1080.0f / winH, 0.75f, 1.0f);
+		sceneScaleOverride = std::max(baseScale, orreryScale);
+	}
+#endif
+	Pi::GetApp()->BeginSceneRenderPass(sceneScaleOverride);
 	Pi::GetView()->Draw3D();
 	Pi::GetApp()->EndSceneRenderPass();
 	perfTimer.SoftStop();

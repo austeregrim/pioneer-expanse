@@ -73,17 +73,18 @@ void GuiApplication::SetSceneResolutionScale(float scale)
 	}
 }
 
-void GuiApplication::BeginSceneRenderPass()
+void GuiApplication::BeginSceneRenderPass(float scaleOverride)
 {
 	if (!m_renderer || !m_renderTarget)
 		return;
-	if (m_sceneResolutionScale >= 0.99f || m_renderTarget->GetDesc().numSamples > 0)
+	const float effectiveScale = (scaleOverride > 0.0f) ? std::clamp(scaleOverride, 0.25f, 1.0f) : m_sceneResolutionScale;
+	if (effectiveScale >= 0.99f || m_renderTarget->GetDesc().numSamples > 0)
 		return;
 
 	const int winW = m_renderTarget->GetDesc().width;
 	const int winH = m_renderTarget->GetDesc().height;
-	const int sceneW = std::max(1, int(std::lround(winW * m_sceneResolutionScale)));
-	const int sceneH = std::max(1, int(std::lround(winH * m_sceneResolutionScale)));
+	const int sceneW = std::max(1, int(std::lround(winW * effectiveScale)));
+	const int sceneH = std::max(1, int(std::lround(winH * effectiveScale)));
 	if (sceneW >= winW && sceneH >= winH)
 		return;
 

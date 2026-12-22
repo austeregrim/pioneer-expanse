@@ -12,6 +12,7 @@ local NewGameWindow = require("pigui.modules.new-game-window.class")
 local lui = Lang.GetResource("ui-core")
 
 local ui = require 'pigui'
+local Notification = require 'pigui.libs.notification'
 local gamepadNav = require 'pigui.libs.gamepad-nav'
 
 local colors = ui.theme.colors
@@ -47,10 +48,24 @@ local function quitGame()
 end
 
 local function continueGame()
+	local target
 	if Game.CanLoadGame('_exit') and ( Engine.GetAutosaveEnabled() or not Game.CanLoadGame('_quicksave') ) then
-		Game.LoadGame("_exit")
+		target = '_exit'
 	else
-		Game.LoadGame('_quicksave')
+		target = '_quicksave'
+	end
+
+	local ok, err = pcall(Game.LoadGame, target)
+	if not ok and target == '_exit' and Game.CanLoadGame('_quicksave') then
+		logWarning("Continue game failed for '_exit': " .. tostring(err) .. " — falling back to '_quicksave'")
+		target = '_quicksave'
+		ok, err = pcall(Game.LoadGame, target)
+	end
+	if not ok then
+		logWarning("Continue game failed for '" .. tostring(target) .. "': " .. tostring(err))
+		if Notification and Notification.add then
+			Notification.add(Notification.Type.Error, lui.COULD_NOT_LOAD_GAME .. tostring(target), tostring(err))
+		end
 	end
 end
 

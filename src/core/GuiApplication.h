@@ -37,7 +37,7 @@ public:
 
 	void SetSceneResolutionScale(float scale);
 	float GetSceneResolutionScale() const { return m_sceneResolutionScale; }
-	void BeginSceneRenderPass();
+	void BeginSceneRenderPass(float scaleOverride = -1.0f);
 	void EndSceneRenderPass();
 
 	const Graphics::Settings &GetGraphicsSettings() { return m_settings; }

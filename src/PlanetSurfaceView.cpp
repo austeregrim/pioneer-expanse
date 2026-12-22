@@ -29,6 +29,7 @@
 #include "imgui/imgui.h"
 #include "planet/WeatherSystem.h"
 
+#include <SDL_timer.h>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -225,10 +226,35 @@ bool PlanetSurfaceView::SelectPinAtHover()
 	return true;
 }
 
+bool PlanetSurfaceView::ConsumeTouchPinDropped()
+{
+	const bool dropped = m_touchPinJustDropped;
+	m_touchPinJustDropped = false;
+	return dropped;
+}
+
+bool PlanetSurfaceView::ConsumeTouchTap(vector2f &outPos)
+{
+	if (!m_touchPendingTap)
+		return false;
+	m_touchPendingTap = false;
+	outPos = m_touchPendingTapPos;
+	return true;
+}
+
 void PlanetSurfaceView::OnSwitchTo()
 {
 	m_dragging = false;
 	m_dragAccumPx = 0.0f;
+	m_touchRotateActive = false;
+	m_touchPinchActive = false;
+	m_touchHadMultiTouch = false;
+	m_touchLongPressFired = false;
+	m_touchPendingLongPress = false;
+	m_touchPinJustDropped = false;
+	m_touchPendingTap = false;
+	m_touchActiveId = -1;
+	m_touchLongPressProgress = 0.0f;
 	m_surveyScanPhase = 0.0f;
 	m_atmoToggleDir = 0;
 	m_atmoToggleLat = -1.3f;
@@ -240,6 +266,15 @@ void PlanetSurfaceView::OnSwitchFrom()
 {
 	m_dragging = false;
 	m_dragAccumPx = 0.0f;
+	m_touchRotateActive = false;
+	m_touchPinchActive = false;
+	m_touchHadMultiTouch = false;
+	m_touchLongPressFired = false;
+	m_touchPendingLongPress = false;
+	m_touchPinJustDropped = false;
+	m_touchPendingTap = false;
+	m_touchActiveId = -1;
+	m_touchLongPressProgress = 0.0f;
 	m_atmoToggleDir = 0;
 	m_atmoToggleLat = -1.3f;
 	m_lightFlashTimer = 0.0f;
@@ -488,6 +523,96 @@ void PlanetSurfaceView::Update()
 	} else {
 		m_dragging = false;
 		m_dragAccumPx = 0.0f;
+	}
+
+	// Touch gestures: 1-finger drag orbits, 2-finger pinch zooms, 1-finger long press (450 ms) pins a location, clean tap selects markers
+	m_touchLongPressProgress = 0.0f;
+	if (Pi::pigui) {
+		std::vector<PiGui::Instance::TouchPoint> activeTouches;
+		std::vector<PiGui::Instance::TouchPoint> releasedTouches;
+		for (const auto &tp : Pi::pigui->GetActiveTouches()) {
+			if (tp.released) releasedTouches.push_back(tp);
+			else activeTouches.push_back(tp);
+		}
+		const float dragThresh = std::max(12.0f, std::min(float(m_lastWinW), float(m_lastWinH)) * 0.014f);
+		if (activeTouches.size() >= 2) {
+			const vector2f p0(activeTouches[0].x, activeTouches[0].y);
+			const vector2f p1(activeTouches[1].x, activeTouches[1].y);
+			const float dist = std::max((p1 - p0).Length(), 10.0f);
+			if (!m_touchPinchActive) {
+				if (m_touchRotateActive || !ImGui::GetIO().WantCaptureMouse) {
+					m_touchPinchActive = true;
+					m_touchRotateActive = false;
+					m_touchHadMultiTouch = true;
+					m_touchLongPressFired = false;
+					m_touchLastDist = dist;
+				}
+			} else {
+				const double ratio = double(m_touchLastDist) / double(dist);
+				const double curAlt = std::max(0.002, m_distRadiiTo - m_surfaceRadii);
+				m_distRadiiTo = Clamp(m_surfaceRadii + curAlt * ratio, m_minDistRadii, 6.50);
+				m_touchLastDist = dist;
+			}
+		} else if (activeTouches.size() == 1) {
+			m_touchPinchActive = false;
+			if (!m_touchHadMultiTouch) {
+				const auto &t = activeTouches[0];
+				const float dxStart = t.x - t.startX;
+				const float dyStart = t.y - t.startY;
+				const float movedSq = dxStart * dxStart + dyStart * dyStart;
+				if (!m_touchRotateActive) {
+					if (!ImGui::GetIO().WantCaptureMouse) {
+						if (movedSq >= dragThresh * dragThresh) {
+							m_touchRotateActive = true;
+							m_touchActiveId = static_cast<long long>(t.id);
+							m_touchLastPos = vector2f(t.x, t.y);
+							m_touchLongPressFired = false;
+						} else if (!m_touchLongPressFired && IsFullSurfaceUnlocked() && !IsGasGiant()) {
+							const Uint32 heldMs = SDL_GetTicks() - t.downTicks;
+							m_touchHoldPos = vector2f(t.x, t.y);
+							if (heldMs >= 450) {
+								m_touchLongPressFired = true;
+								m_touchPendingLongPress = true;
+								m_touchPendingLongPressPos = vector2f(t.x, t.y);
+								m_touchLongPressProgress = 0.0f;
+							} else if (heldMs >= 100) {
+								m_touchLongPressProgress = Clamp(float(heldMs - 100) / 350.0f, 0.0f, 1.0f);
+							}
+						}
+					}
+				} else if (m_touchActiveId == static_cast<long long>(t.id)) {
+					const float dx = t.x - m_touchLastPos.x;
+					const float dy = t.y - m_touchLastPos.y;
+					m_touchLastPos = vector2f(t.x, t.y);
+					const double frontDist = std::max(0.01, m_distRadii - m_surfaceRadii);
+					const double pitchSens = 1.45 * 2.0 * frontDist * std::tan(DEG2RAD(double(kSurfaceFovY) * 0.5)) / double(std::max(400, m_lastWinH));
+					const double yawSens = pitchSens / std::max(0.35, std::cos(m_pitchRad));
+					m_yawTo -= double(dx) * yawSens;
+					m_pitchTo = Clamp(m_pitchTo + double(dy) * pitchSens, DEG2RAD(-85.0), DEG2RAD(85.0));
+				}
+			}
+		} else {
+			if (releasedTouches.size() == 1 && !m_touchHadMultiTouch && !m_touchRotateActive && !m_touchPinchActive && !m_touchLongPressFired) {
+				const auto &rt = releasedTouches[0];
+				const float dx = rt.x - rt.startX;
+				const float dy = rt.y - rt.startY;
+				if ((dx * dx + dy * dy) < (dragThresh * dragThresh)) {
+					m_touchPendingTap = true;
+					m_touchPendingTapPos = vector2f(rt.x, rt.y);
+				}
+			}
+			m_touchRotateActive = false;
+			m_touchPinchActive = false;
+			m_touchHadMultiTouch = false;
+			m_touchLongPressFired = false;
+			m_touchActiveId = -1;
+		}
+	} else {
+		m_touchRotateActive = false;
+		m_touchPinchActive = false;
+		m_touchHadMultiTouch = false;
+		m_touchLongPressFired = false;
+		m_touchActiveId = -1;
 	}
 
 	m_distRadiiTo = std::max(m_distRadiiTo, m_minDistRadii);
@@ -1413,6 +1538,92 @@ bool PlanetSurfaceView::ProjectRotatingOffset(const vector3d &localOffsetM, vect
 	return (ndcX >= -1.2 && ndcX <= 1.2 && ndcY >= -1.2 && ndcY <= 1.2);
 }
 
+bool PlanetSurfaceView::RaycastSurfaceSample(float screenX, float screenY, Body *activeBody, const vector3d &primarySunDirBody, SurfaceSample &outSample) const
+{
+	outSample = SurfaceSample{};
+	if (!m_sbody || m_lastWinW <= 0 || m_lastWinH <= 0)
+		return false;
+
+	const bool unlocked = IsFullSurfaceUnlocked();
+	TerrainBody *tb = (activeBody && activeBody->IsType(ObjectType::TERRAINBODY))
+		? static_cast<TerrainBody *>(activeBody)
+		: nullptr;
+	const bool isRocky = (m_sbody->GetSuperType() == SystemBody::SUPERTYPE_ROCKY_PLANET);
+
+	const double ndcX = (double(screenX) / double(m_lastWinW)) * 2.0 - 1.0;
+	const double ndcY = 1.0 - (double(screenY) / double(m_lastWinH)) * 2.0;
+	const double tanHalf = std::tan(DEG2RAD(double(kSurfaceFovY) * 0.5));
+	const double aspect = double(m_lastWinW) / double(m_lastWinH);
+
+	const vector3d rayCam = vector3d(ndcX * aspect * tanHalf, ndcY * tanHalf, -1.0).Normalized();
+	const vector3d rayBody = (m_lastBodyToCam.Transpose() * rayCam).Normalized();
+
+	double hitT = 0.0;
+	bool hitGlobe = false;
+	if (unlocked && isRocky && tb && m_surfaceRadii > 1.0005) {
+		hitGlobe = IntersectRaySphere(m_lastCamPosBody, rayBody, m_lastPlanetRadius * m_surfaceRadii, hitT);
+	}
+	if (!hitGlobe) {
+		hitGlobe = IntersectRaySphere(m_lastCamPosBody, rayBody, m_lastPlanetRadius, hitT);
+	}
+	if (!hitGlobe)
+		return false;
+
+	vector3d dir = (m_lastCamPosBody + rayBody * hitT).NormalizedSafe();
+
+	// Refine hit against terrain height for rocky planets
+	double surfR = m_lastPlanetRadius;
+	if (unlocked && isRocky && tb) {
+		for (int iter = 0; iter < 3; ++iter) {
+			surfR = std::max(m_lastPlanetRadius, tb->GetTerrainHeight(dir));
+			double tRef = 0.0;
+			if (IntersectRaySphere(m_lastCamPosBody, rayBody, surfR, tRef)) {
+				dir = (m_lastCamPosBody + rayBody * tRef).NormalizedSafe();
+			}
+		}
+		surfR = tb->GetTerrainHeight(dir);
+	}
+
+	double latDeg = 0.0, lonDeg = 0.0;
+	UnitDirToLatLon(dir, latDeg, lonDeg);
+
+	const double rawElevM = std::max(0.0, surfR - m_lastPlanetRadius);
+	const double datumM = (unlocked && isRocky && tb && tb->GetBaseSphere() && tb->GetBaseSphere()->GetTerrain())
+		? tb->GetBaseSphere()->GetTerrain()->GetDatumHeightInMeters()
+		: 0.0;
+	const double datumElevM = (surfR - m_lastPlanetRadius) - datumM;
+	double slopeDeg = 0.0;
+	if (unlocked && isRocky && tb) {
+		vector3d east, north, enuUp;
+		WeatherSystem::BuildLocalENU(dir, east, north, enuUp);
+		const double eps = Clamp(250.0 / std::max(m_lastPlanetRadius, 100.0), 1e-6, 0.002);
+		const double hE = tb->GetTerrainHeight((dir + east * eps).Normalized());
+		const double hW = tb->GetTerrainHeight((dir - east * eps).Normalized());
+		const double hN = tb->GetTerrainHeight((dir + north * eps).Normalized());
+		const double hS = tb->GetTerrainHeight((dir - north * eps).Normalized());
+		const double dHoriz = 2.0 * eps * m_lastPlanetRadius;
+		const double gx = (hE - hW) / dHoriz;
+		const double gy = (hN - hS) / dHoriz;
+		slopeDeg = RAD2DEG(std::atan(std::hypot(gx, gy)));
+	}
+
+	outSample.valid = true;
+	outSample.latDeg = latDeg;
+	outSample.lonDeg = lonDeg;
+	outSample.elevationM = rawElevM;
+	outSample.datumElevationM = datumElevM;
+	outSample.datumHeightM = datumM;
+	outSample.slopeDeg = slopeDeg;
+	outSample.pressureAtm = m_sbody->GetAtmPressure(rawElevM);
+	outSample.tempK = std::max(2.7, double(m_sbody->GetAverageTemp()) - (datumElevM * 0.0045) - std::abs(latDeg) * 0.28);
+	outSample.isDaylight = (dir.Dot(primarySunDirBody) > 0.0);
+	outSample.biome = ClassifySurfaceBiome(m_sbody, latDeg, datumElevM, slopeDeg);
+	outSample.unitDir = dir;
+	outSample.localOffsetM = dir * (std::max(surfR, m_lastPlanetRadius) + 50.0);
+	outSample.screenPos = vector2f(screenX, screenY);
+	return true;
+}
+
 void PlanetSurfaceView::UpdateHoverAndPins(Body *activeBody, const vector3d &primarySunDirBody)
 {
 	m_hoverSample = SurfaceSample{};
@@ -1431,75 +1642,19 @@ void PlanetSurfaceView::UpdateHoverAndPins(Body *activeBody, const vector3d &pri
 	// 1. Cursor raycast onto globe
 	if (!ImGui::GetIO().WantCaptureMouse && m_lastWinW > 0 && m_lastWinH > 0) {
 		const ImVec2 mp = ImGui::GetMousePos();
-		const double ndcX = (double(mp.x) / double(m_lastWinW)) * 2.0 - 1.0;
-		const double ndcY = 1.0 - (double(mp.y) / double(m_lastWinH)) * 2.0;
-		const double tanHalf = std::tan(DEG2RAD(double(kSurfaceFovY) * 0.5));
-		const double aspect = double(m_lastWinW) / double(m_lastWinH);
+		RaycastSurfaceSample(mp.x, mp.y, activeBody, primarySunDirBody, m_hoverSample);
+	}
 
-		const vector3d rayCam = vector3d(ndcX * aspect * tanHalf, ndcY * tanHalf, -1.0).Normalized();
-		const vector3d rayBody = (m_lastBodyToCam.Transpose() * rayCam).Normalized();
-
-		double hitT = 0.0;
-		bool hitGlobe = false;
-		if (unlocked && isRocky && tb && m_surfaceRadii > 1.0005) {
-			hitGlobe = IntersectRaySphere(m_lastCamPosBody, rayBody, m_lastPlanetRadius * m_surfaceRadii, hitT);
-		}
-		if (!hitGlobe) {
-			hitGlobe = IntersectRaySphere(m_lastCamPosBody, rayBody, m_lastPlanetRadius, hitT);
-		}
-		if (hitGlobe) {
-			vector3d dir = (m_lastCamPosBody + rayBody * hitT).NormalizedSafe();
-
-			// Refine hit against terrain height for rocky planets
-			double surfR = m_lastPlanetRadius;
-			if (unlocked && isRocky && tb) {
-				for (int iter = 0; iter < 3; ++iter) {
-					surfR = std::max(m_lastPlanetRadius, tb->GetTerrainHeight(dir));
-					double tRef = 0.0;
-					if (IntersectRaySphere(m_lastCamPosBody, rayBody, surfR, tRef)) {
-						dir = (m_lastCamPosBody + rayBody * tRef).NormalizedSafe();
-					}
-				}
-				surfR = tb->GetTerrainHeight(dir);
+	// 1b. Pending touch long-press pin placement
+	if (m_touchPendingLongPress) {
+		m_touchPendingLongPress = false;
+		SurfaceSample lpSample;
+		if (RaycastSurfaceSample(m_touchPendingLongPressPos.x, m_touchPendingLongPressPos.y, activeBody, primarySunDirBody, lpSample)) {
+			m_hoverSample = lpSample;
+			if (unlocked && !IsGasGiant()) {
+				m_selectedPin = lpSample;
+				m_touchPinJustDropped = true;
 			}
-
-			double latDeg = 0.0, lonDeg = 0.0;
-			UnitDirToLatLon(dir, latDeg, lonDeg);
-
-			const double rawElevM = std::max(0.0, surfR - m_lastPlanetRadius);
-			const double datumM = (unlocked && isRocky && tb && tb->GetBaseSphere() && tb->GetBaseSphere()->GetTerrain())
-				? tb->GetBaseSphere()->GetTerrain()->GetDatumHeightInMeters()
-				: 0.0;
-			const double datumElevM = (surfR - m_lastPlanetRadius) - datumM;
-			double slopeDeg = 0.0;
-			if (unlocked && isRocky && tb) {
-				vector3d east, north, enuUp;
-				WeatherSystem::BuildLocalENU(dir, east, north, enuUp);
-				const double eps = Clamp(250.0 / std::max(m_lastPlanetRadius, 100.0), 1e-6, 0.002);
-				const double hE = tb->GetTerrainHeight((dir + east * eps).Normalized());
-				const double hW = tb->GetTerrainHeight((dir - east * eps).Normalized());
-				const double hN = tb->GetTerrainHeight((dir + north * eps).Normalized());
-				const double hS = tb->GetTerrainHeight((dir - north * eps).Normalized());
-				const double dHoriz = 2.0 * eps * m_lastPlanetRadius;
-				const double gx = (hE - hW) / dHoriz;
-				const double gy = (hN - hS) / dHoriz;
-				slopeDeg = RAD2DEG(std::atan(std::hypot(gx, gy)));
-			}
-
-			m_hoverSample.valid = true;
-			m_hoverSample.latDeg = latDeg;
-			m_hoverSample.lonDeg = lonDeg;
-			m_hoverSample.elevationM = rawElevM;
-			m_hoverSample.datumElevationM = datumElevM;
-			m_hoverSample.datumHeightM = datumM;
-			m_hoverSample.slopeDeg = slopeDeg;
-			m_hoverSample.pressureAtm = m_sbody->GetAtmPressure(rawElevM);
-			m_hoverSample.tempK = std::max(2.7, double(m_sbody->GetAverageTemp()) - (datumElevM * 0.0045) - std::abs(latDeg) * 0.28);
-			m_hoverSample.isDaylight = (dir.Dot(primarySunDirBody) > 0.0);
-			m_hoverSample.biome = ClassifySurfaceBiome(m_sbody, latDeg, datumElevM, slopeDeg);
-			m_hoverSample.unitDir = dir;
-			m_hoverSample.localOffsetM = dir * (std::max(surfR, m_lastPlanetRadius) + 50.0);
-			m_hoverSample.screenPos = vector2f(mp.x, mp.y);
 		}
 	}
 
