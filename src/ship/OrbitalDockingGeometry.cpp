@@ -605,3 +605,51 @@ double ComputeSafeParkingOrbitRadius(
 	}
 	return orbR;
 }
+
+bool ShouldYieldInOrbitalHoldingQueue(
+	bool otherReadyToClaim,
+	bool otherIsLarge,
+	double otherSize,
+	double otherWaitSec,
+	bool selfIsLarge,
+	double selfSize,
+	double selfWaitSec)
+{
+	if (!otherReadyToClaim)
+		return false;
+	if (selfWaitSec >= 20.0)
+		return false;
+	if (selfWaitSec > otherWaitSec + 15.0)
+		return false;
+
+	return (otherIsLarge && !selfIsLarge) || (otherSize > selfSize * 1.30 + 3.0);
+}
+
+double ComputeOrbitalDockProgressMetric(
+	double axialDist,
+	double offAxisDist)
+{
+	return std::max(0.0, axialDist) + std::max(0.0, offAxisDist);
+}
+
+double ComputeBoundedDockAnimDuration(
+	double stageLengthMeters,
+	double averageVelocityMps)
+{
+	if (!std::isfinite(stageLengthMeters) || stageLengthMeters < 0.0)
+		return 0.1;
+
+	const double safeVel = (std::isfinite(averageVelocityMps) && averageVelocityMps > 0.1) ? averageVelocityMps : 0.1;
+	return std::clamp(stageLengthMeters / safeVel, 0.1, 120.0);
+}
+
+bool IsDockAnimFromPosValid(
+	const vector3d &fromPos,
+	double stationClipRadius)
+{
+	if (!std::isfinite(fromPos.x) || !std::isfinite(fromPos.y) || !std::isfinite(fromPos.z))
+		return false;
+
+	const double maxValidDist = std::max(stationClipRadius + 600.0, 2000.0);
+	return fromPos.Length() <= maxValidDist;
+}

@@ -43,6 +43,7 @@
 #include "ship/SupercruiseController.h"
 #include "utils.h"
 
+#include <cmath>
 #include <cstdio>
 
 SpaceStation::SpaceStation(const SystemBody *sbody) :
@@ -197,6 +198,9 @@ void SpaceStation::PostLoadFixup(Space *space)
 	ModelBody::PostLoadFixup(space);
 	for (Uint32 i = 0; i < m_shipDocking.size(); i++) {
 		auto &sd = m_shipDocking[i];
+		if (!std::isfinite(sd.stagePos)) {
+			sd.stagePos = 1.0;
+		}
 		sd.ship = static_cast<Ship *>(space->GetBodyByIndex(m_shipDocking[i].shipIndex));
 
 		if (!sd.ship) continue;
@@ -332,6 +336,23 @@ void SpaceStation::NotifyRemoved(const Body *const removedBody)
 			m_shipDocking[i].ship = nullptr;
 			m_shipDocking[i].stage = DockStage::NONE;
 			LockPort(i, false);
+		}
+	}
+}
+
+void SpaceStation::ReleaseShipFromBays(const Ship *ship)
+{
+	if (!ship) return;
+	if (m_corridorShip == ship)
+		m_corridorShip = nullptr;
+	for (Uint32 i = 0; i < m_shipDocking.size(); i++) {
+		if (m_shipDocking[i].ship == ship) {
+			m_shipDocking[i].ship = nullptr;
+			m_shipDocking[i].stagePos = 0.0;
+			m_shipDocking[i].fromPos = vector3d::Zero;
+			m_shipDocking[i].maxOffset = 0;
+			LockPort(i, false);
+			m_shipDocking[i].stage = DockStage::NONE;
 		}
 	}
 }
@@ -478,6 +499,9 @@ void SpaceStation::SetDocked(Ship *ship, const int bay)
 	m_shipDocking[bay].stagePos = 0.0;
 
 	// have to do this crap again in case it was called directly (Ship::SetDockWith())
+	if (ship->GetFrame() != GetFrame()) {
+		ship->SetFrame(GetFrame());
+	}
 	ship->SetFlightState(Ship::DOCKED);
 	ship->SetVelocity(vector3d(0.0));
 	ship->SetAngVelocity(vector3d(0.0));
@@ -782,7 +806,7 @@ bool SpaceStation::IsCorridorOccupied(const Ship *excludeShip) const
 
 	if (Pi::game && m_corridorShip) {
 		const double now = Pi::game->GetTime();
-		if (now > 0.0 && (now - m_lastLaunchTime) > 45.0) {
+		if (now > 0.0 && (now - m_lastLaunchTime) > 90.0) {
 			const_cast<SpaceStation*>(this)->m_corridorShip = nullptr;
 		}
 	}
@@ -815,16 +839,26 @@ bool SpaceStation::IsCorridorOccupied(const Ship *excludeShip) const
 		vector3d portPos, corridorDir, laneDir;
 		if (GetCorridorGeometry(portPos, corridorDir, laneDir)) {
 			const matrix3x3d stOrient = GetOrient();
-			const bool excludeIsDeparting = excludeShip && excludeShip->GetAICommand() && excludeShip->GetAICommand()->GetType() == AICommand::CMD_DEPART;
+			const bool excludeIsDeparting = excludeShip && excludeShip->GetAICommand() &&
+				excludeShip->GetAICommand()->GetType() == AICommand::CMD_DEPART &&
+				static_cast<const AICmdDepart *>(excludeShip->GetAICommand())->GetStation() == this;
 			const bool excludeIsLarge = excludeShip ? IsLargeCorridorShip(excludeShip) : false;
 			const double excludeSize = excludeShip ? std::max(excludeShip->GetClipRadius(), excludeShip->GetShipType() ? double(excludeShip->GetShipType()->hullMass) * 0.12 : 0.0) : 0.0;
-			const double excludeDist = excludeShip ? excludeShip->GetPositionRelTo(this).Length() : 0.0;
+			double excludeWaitSec = 0.0;
+			if (excludeShip && excludeShip->GetAICommand() && excludeShip->GetAICommand()->GetType() == AICommand::CMD_DOCK) {
+				const AICmdDock *exDock = static_cast<const AICmdDock *>(excludeShip->GetAICommand());
+				if (exDock->GetTarget() == this) {
+					excludeWaitSec = exDock->GetQueueWaitTimer();
+				}
+			}
 
 			Space::BodyNearList nearby = Pi::game->GetSpace()->GetBodiesMaybeNear(const_cast<SpaceStation*>(this), 2800.0);
 			for (Body *b : nearby) {
 				if (!b || b == excludeShip || !b->IsType(ObjectType::SHIP)) continue;
 				Ship *other = static_cast<Ship*>(b);
 				if (other->IsDead() || other->GetFlightState() == Ship::DOCKED ||
+					other->GetFlightState() == Ship::LANDED ||
+					other->GetFlightState() == Ship::SUPERCRUISE ||
 					other->GetFlightState() == Ship::HYPERSPACE || other->GetFlightState() == Ship::JUMPING)
 					continue;
 
@@ -833,8 +867,12 @@ bool SpaceStation::IsCorridorOccupied(const Ship *excludeShip) const
 				const vector3d otherCenterPos = portPos + otherAxialDist * corridorDir;
 				const double otherLateralDist = (otherPosInStation - otherCenterPos).Length();
 
-				const bool otherIsDeparting = (other->GetAICommand() && other->GetAICommand()->GetType() == AICommand::CMD_DEPART);
-				const bool otherIsDocking = (other->GetAICommand() && other->GetAICommand()->GetType() == AICommand::CMD_DOCK);
+				const bool otherIsDeparting = (other->GetAICommand() &&
+					other->GetAICommand()->GetType() == AICommand::CMD_DEPART &&
+					static_cast<const AICmdDepart *>(other->GetAICommand())->GetStation() == this);
+				const bool otherIsDocking = (other->GetAICommand() &&
+					other->GetAICommand()->GetType() == AICommand::CMD_DOCK &&
+					static_cast<const AICmdDock *>(other->GetAICommand())->GetTarget() == this);
 
 				// Right of way for ships leaving: any departing ship inside the station or within 1100m on the exit path
 				// blocks inbound ships from leaving their APPROACH1 holding queue
@@ -848,23 +886,24 @@ bool SpaceStation::IsCorridorOccupied(const Ship *excludeShip) const
 				}
 
 				if (!excludeIsDeparting && otherIsDocking) {
-					const bool otherIsHoldingQueue = static_cast<const AICmdDock *>(other->GetAICommand())->IsInHoldingQueue();
+					const AICmdDock *otherDock = static_cast<const AICmdDock *>(other->GetAICommand());
+					const bool otherIsHoldingQueue = otherDock->IsInHoldingQueue();
 					// Strict 1-at-a-time inbound corridor queue:
-					// If another inbound ship is already traversing the corridor inside 850m, wait at APPROACH1
-					if (!otherIsHoldingQueue && otherAxialDist < 850.0 && otherAxialDist > -200.0 && otherLateralDist < 130.0) {
+					// If another inbound ship is already traversing the corridor (including lateral centering from APPROACH1), wait at APPROACH1
+					if (!otherIsHoldingQueue && otherAxialDist < 1300.0 && otherAxialDist > -200.0 && otherLateralDist < 280.0) {
 						return true;
 					}
 
 					// Priority in the APPROACH1 holding queue: larger ships that are actually holding/ready with valid bay clearance have right of way
-					const double otherDist = other->GetPositionRelTo(this).Length();
 					if (otherIsHoldingQueue &&
-						otherAxialDist < 1400.0 && otherAxialDist > 200.0 && otherLateralDist < 300.0 &&
-						otherDist < 2000.0 && excludeDist > 1200.0 &&
-						GetMyDockingPort(other) >= 0 &&
-						other->GetVelocityRelTo(this).Length() < 40.0) {
+						otherDock->IsReadyToClaimCorridor(this) &&
+						otherAxialDist < 1400.0 && otherAxialDist > 200.0 && otherLateralDist < 320.0 &&
+						GetMyDockingPort(other) >= 0) {
 						const bool otherIsLarge = IsLargeCorridorShip(other);
 						const double otherSize = std::max(other->GetClipRadius(), other->GetShipType() ? double(other->GetShipType()->hullMass) * 0.12 : 0.0);
-						if ((otherIsLarge && !excludeIsLarge) || (otherSize > excludeSize * 1.30 + 3.0)) {
+						if (ShouldYieldInOrbitalHoldingQueue(
+								true, otherIsLarge, otherSize, otherDock->GetQueueWaitTimer(),
+								excludeIsLarge, excludeSize, excludeWaitSec)) {
 							return true;
 						}
 					}
@@ -940,6 +979,7 @@ bool SpaceStation::CanLaunch(const Ship *ship) const
 	// but must queue one-at-a-time behind preceding departing ships (< 650m) and yield to
 	// any inbound ship already committed inside the final 550m doorway throat (or large inbound ship < 1200m).
 	if (Pi::game && Pi::game->GetSpace()) {
+		const bool highAccelStep = (Pi::game->GetTimeStep() > 0.25f);
 		vector3d portPos, corridorDir, laneDir;
 		if (GetCorridorGeometry(portPos, corridorDir, laneDir)) {
 			const matrix3x3d stOrient = GetOrient();
@@ -955,6 +995,10 @@ bool SpaceStation::CanLaunch(const Ship *ship) const
 					return false;
 				}
 
+				if (highAccelStep) {
+					continue;
+				}
+
 				const vector3d otherPosInStation = other->GetPositionRelTo(this) * stOrient;
 				const double otherAxialDist = (otherPosInStation - portPos).Dot(corridorDir);
 				const vector3d otherCenterPos = portPos + otherAxialDist * corridorDir;
@@ -966,7 +1010,11 @@ bool SpaceStation::CanLaunch(const Ship *ship) const
 				}
 
 				const double throatDist = IsLargeCorridorShip(other) ? 1100.0 : 550.0;
-				if (!otherIsDeparting && otherAxialDist < throatDist && otherAxialDist > -150.0 && otherLateralDist < 90.0) {
+				const bool committedInbound = (otherAxialDist <= 0.0) ||
+					other->IsType(ObjectType::PLAYER) ||
+					(GetMyDockingPort(other) >= 0) ||
+					(otherAxialDist < 220.0);
+				if (!otherIsDeparting && committedInbound && otherAxialDist < throatDist && otherAxialDist > -150.0 && otherLateralDist < 90.0) {
 					return false; // Inbound vessel already committed to doorway throat
 				}
 			}
@@ -1061,6 +1109,13 @@ bool SpaceStation::LaunchShip(Ship *ship, const int bay)
 
 	m_doorAnimationStep = 0.3; // open door
 
+	if (ship->GetFrame() != GetFrame()) {
+		ship->SetFrame(GetFrame());
+	}
+	if (ship->GetPositionRelTo(this).Length() > std::max(GetClipRadius() + 300.0, 1000.0) ||
+		!std::isfinite(ship->GetPosition().LengthSqr())) {
+		PositionDockedShip(ship, bay);
+	}
 	sd.fromPos = (ship->GetPosition() - GetPosition()) * GetOrient(); // station space
 	sd.fromRot = Quaterniond::FromMatrix3x3(GetOrient().Transpose() * ship->GetOrient());
 
@@ -1288,6 +1343,9 @@ bool SpaceStation::BeginOrbitalDockingSequence(Ship *s)
 		return false;
 	}
 
+	if (s->GetFrame() != GetFrame()) {
+		s->SwitchToFrame(GetFrame());
+	}
 	shipDocking_t &sd = m_shipDocking[bay];
 	sd.ship = s;
 	sd.stagePos = 0;
@@ -1413,6 +1471,9 @@ bool SpaceStation::OnCollision(Body *b, Uint32 flags, double relVel)
 	// launch docking
 	// set up a control structure
 	// from now on, the location of the ship will be set by the station using this data
+	if (s->GetFrame() != GetFrame()) {
+		s->SwitchToFrame(GetFrame());
+	}
 	shipDocking_t &sd = m_shipDocking[bay];
 	sd.ship = s;
 	sd.stagePos = 0;
@@ -1522,9 +1583,41 @@ void SpaceStation::SwitchToStage(Uint32 bay, DockStage stage)
 
 void SpaceStation::DockingUpdate(const double timeStep)
 {
+	auto clearStaleBay = [&](Uint32 idx, shipDocking_t &slot) {
+		if (m_corridorShip == slot.ship)
+			m_corridorShip = nullptr;
+		slot.ship = nullptr;
+		slot.stagePos = 0.0;
+		slot.fromPos = vector3d::Zero;
+		slot.maxOffset = 0;
+		LockPort(idx, false);
+		slot.stage = DockStage::NONE;
+	};
+
 	for (Uint32 i = 0; i < m_shipDocking.size(); i++) {
 		shipDocking_t &dt = m_shipDocking[i];
 		if (!dt.ship) continue;
+
+		if (dt.ship->IsDead()) {
+			clearStaleBay(i, dt);
+			continue;
+		}
+		if ((dt.stage == DockStage::DOCKED || dt.stage == DockStage::HANGAR_STOWING || dt.stage == DockStage::HANGAR_UNSTOWING) &&
+			(dt.ship->GetFlightState() != Ship::DOCKED || dt.ship->GetDockedWith() != this)) {
+			clearStaleBay(i, dt);
+			continue;
+		}
+		if (SpaceStationType::IsUndockStage(dt.stage) &&
+			(dt.ship->GetFlightState() != Ship::UNDOCKING || (dt.ship->GetDockedWith() != nullptr && dt.ship->GetDockedWith() != this))) {
+			clearStaleBay(i, dt);
+			continue;
+		}
+		if ((dt.stage == DockStage::DOCK_ANIMATION_1 || dt.stage == DockStage::DOCK_ANIMATION_2 || dt.stage == DockStage::DOCK_ANIMATION_3 ||
+				dt.stage == DockStage::TOUCHDOWN || dt.stage == DockStage::LEVELING || dt.stage == DockStage::REPOSITION) &&
+			dt.ship->GetFlightState() != Ship::DOCKING) {
+			clearStaleBay(i, dt);
+			continue;
+		}
 
 		switch (dt.stage) {
 
@@ -1533,18 +1626,29 @@ void SpaceStation::DockingUpdate(const double timeStep)
 			SwitchToStage(i, DockStage::REPOSITION);
 			continue;
 
-		case DockStage::REPOSITION:
+		case DockStage::REPOSITION: {
 			// moving the ship if it is displaced too much
 			// until it is not displaced too much
 			// the ship should already be correctly aligned with the wheels with the pad
-			if (dt.fromPos.LengthSqr() > dt.maxOffset) {
-				const float MOVE_PER_FRAME = 0.1; // meter per frame
-				// with perfect alignmend fromPos is zero
-				dt.fromPos -= dt.fromPos.Normalized() * MOVE_PER_FRAME;
+			const double distSq = dt.fromPos.LengthSqr();
+			if (!std::isfinite(distSq)) {
+				dt.fromPos = vector3d::Zero;
+				SwitchToStage(i, DockStage::JUST_DOCK);
+				continue;
+			}
+			if (distSq > dt.maxOffset) {
+				const double moveStep = std::max(0.1, 6.0 * timeStep);
+				if (distSq <= moveStep * moveStep) {
+					dt.fromPos = vector3d::Zero;
+					SwitchToStage(i, DockStage::JUST_DOCK);
+				} else {
+					dt.fromPos -= dt.fromPos.Normalized() * moveStep;
+				}
 			} else {
 				SwitchToStage(i, DockStage::JUST_DOCK);
 			}
 			continue;
+		}
 
 		case DockStage::DOCKED:
 			continue;
@@ -1634,12 +1738,35 @@ void SpaceStation::DockingUpdate(const double timeStep)
 		}
 
 		// by default docking or undocking animation occurs
+		if (dt.ship->GetFrame() != GetFrame()) {
+			dt.ship->SetFrame(GetFrame());
+		}
+		if (!IsDockAnimFromPosValid(dt.fromPos, GetClipRadius())) {
+			if (SpaceStationType::IsUndockStage(dt.stage)) {
+				const matrix4x4d dockedTrans(m_type->GetStageTransform(i, DockStage::DOCKED));
+				dt.fromPos = dockedTrans.GetTranslate();
+				dt.fromRot = Quaterniond::FromMatrix3x3(dockedTrans.GetOrient());
+				dt.stagePos = Clamp(std::isfinite(dt.stagePos) ? dt.stagePos : 0.0, 0.0, 0.95);
+			} else {
+				const DockStage pStage = m_type->PivotStage(dt.stage);
+				const matrix4x4d stageTrans(m_type->GetStageTransform(i, pStage != DockStage::NONE ? pStage : DockStage::DOCKED));
+				dt.fromPos = stageTrans.GetTranslate();
+				dt.fromRot = Quaterniond::FromMatrix3x3(stageTrans.GetOrient());
+				dt.stagePos = 1.0;
+			}
+			PositionDockingShip(dt.ship, i);
+			dt.ship->SnapInterpTransform();
+		}
 
 		// next animation step
-		double stageDuration = SpaceStationType::IsDockStage(dt.stage) ?
-			GetDockAnimStageDuration(i, dt.stage) :
-			GetUndockAnimStageDuration(i, dt.stage);
-		dt.stagePos += timeStep / stageDuration;
+		if (!std::isfinite(dt.stagePos)) {
+			dt.stagePos = 1.0;
+		} else {
+			double stageDuration = SpaceStationType::IsDockStage(dt.stage) ?
+				GetDockAnimStageDuration(i, dt.stage) :
+				GetUndockAnimStageDuration(i, dt.stage);
+			dt.stagePos += timeStep / std::max(0.1, stageDuration);
+		}
 
 		// next animation stage
 		if (dt.stagePos > 1.0) {
@@ -1661,6 +1788,9 @@ void SpaceStation::DockingUpdate(const double timeStep)
 				SwitchToStage(i, DockStage::UNDOCK_END);
 				continue;
 			} else {
+				if (dt.ship->GetFrame() != GetFrame()) {
+					dt.ship->SetFrame(GetFrame());
+				}
 				dt.fromPos = (dt.ship->GetPosition() - GetPosition()) * GetOrient();
 				dt.fromRot = Quaterniond::FromMatrix3x3(GetOrient().Transpose() * dt.ship->GetOrient());
 				// continue dock or undock animation
@@ -1678,6 +1808,13 @@ void SpaceStation::DockingUpdate(const double timeStep)
 bool SpaceStation::LevelShip(Ship *ship, int bay, const float timeStep)
 {
 	shipDocking_t &dt = m_shipDocking[bay];
+	if (!std::isfinite(dt.fromPos.LengthSqr()) ||
+		!std::isfinite(dt.fromRot.w) || !std::isfinite(dt.fromRot.x) ||
+		!std::isfinite(dt.fromRot.y) || !std::isfinite(dt.fromRot.z)) {
+		dt.fromPos = vector3d::Zero;
+		dt.fromRot = Quaterniond(1.0, 0.0, 0.0, 0.0);
+		return true;
+	}
 
 	auto shipOrient = dt.fromRot.ToMatrix3x3<double>();
 	vector3d dist = dt.fromPos;
@@ -1689,7 +1826,11 @@ bool SpaceStation::LevelShip(Ship *ship, int bay, const float timeStep)
 		const double remainingAngle = acos(cosUp);
 		const double angle = -std::min(remainingAngle, 0.8 * double(timeStep));
 		vector3d rotAxis = dockingNormal.Cross(shipOrient.VectorY());
-		rotAxis = rotAxis.NormalizedSafe();
+		if (rotAxis.LengthSqr() < 1e-12) {
+			rotAxis = vector3d(1.0, 0.0, 0.0);
+		} else {
+			rotAxis = rotAxis.NormalizedSafe();
+		}
 
 		Quaterniond rot(angle, rotAxis);
 		dt.fromRot = (rot * dt.fromRot).Normalized();
@@ -1702,6 +1843,10 @@ bool SpaceStation::LevelShip(Ship *ship, int bay, const float timeStep)
 
 void SpaceStation::PositionDockingShip(Ship *ship, int bay) const
 {
+	if (!ship) return;
+	if (ship->GetFrame() != GetFrame()) {
+		ship->SetFrame(GetFrame());
+	}
 	const shipDocking_t &dt = m_shipDocking[bay];
 	DockStage pStage = m_type->PivotStage(dt.stage);
 	// the position of the ship at this stage is not controlled by the station
@@ -1738,6 +1883,10 @@ void SpaceStation::PositionDockingShip(Ship *ship, int bay) const
 
 void SpaceStation::PositionDockedShip(Ship *ship, int bay) const
 {
+	if (!ship) return;
+	if (ship->GetFrame() != GetFrame()) {
+		ship->SetFrame(GetFrame());
+	}
 	const shipDocking_t &dt = m_shipDocking[bay];
 	// pad placement in the world:
 	auto padTrans = GetBayTransform(bay);
@@ -1789,10 +1938,11 @@ void SpaceStation::TimeStepUpdate(const float timeStep)
 			m_navLights->SetColor(i + 1, NavLights::NAVLIGHT_YELLOW);
 			m_navLights->SetMask(i + 1, 0x55);
 		}
-		if ((dt.ship->GetFlightState() == Ship::DOCKED) &&
+		if ((dt.ship->GetFlightState() == Ship::DOCKED) && (dt.ship->GetDockedWith() == this) &&
 			(dt.stage == DockStage::DOCKED || dt.stage == DockStage::HANGAR_STOWING || dt.stage == DockStage::HANGAR_UNSTOWING)) { //docked or riding pad elevator
 			PositionDockedShip(dt.ship, i);
-		} else if (dt.ship->GetFlightState() == Ship::DOCKING || dt.ship->GetFlightState() == Ship::UNDOCKING) {
+		} else if ((dt.ship->GetFlightState() == Ship::DOCKING || dt.ship->GetFlightState() == Ship::UNDOCKING) &&
+			(!dt.ship->GetDockedWith() || dt.ship->GetDockedWith() == this)) {
 			PositionDockingShip(dt.ship, i);
 		}
 	}
@@ -1819,7 +1969,9 @@ void SpaceStation::TimeStepUpdate(const float timeStep)
 		}
 
 		if (m_corridorShip->IsDead() || m_corridorShip->GetFlightState() == Ship::HYPERSPACE ||
-			m_corridorShip->GetFlightState() == Ship::DOCKED || elapsed > 45.0 ||
+			m_corridorShip->GetFlightState() == Ship::DOCKED ||
+			(!m_corridorShip->IsType(ObjectType::PLAYER) && m_corridorShip->GetFlightState() == Ship::SUPERCRUISE) ||
+			elapsed > 90.0 ||
 			insideAndInbound || m_corridorShip->GetPositionRelTo(this).Length() > clearDist) {
 			m_corridorShip = nullptr;
 		}
@@ -1909,14 +2061,18 @@ bool SpaceStation::IsInsideStation(const Body *b) const
 	// Positive = outside the station in open space
 	const double axialDist = (posInStation - portPos).Dot(corridorDir);
 
-	// Perpendicular distance from the station central cylinder axis:
+	if (SceneGraph::Model *model = GetModel()) {
+		const float boundDist = model->DistanceFromPointToBound("interior", vector3f(posInStation));
+		if (std::isfinite(boundDist)) {
+			return (boundDist <= 10.0f && axialDist <= 10.0);
+		}
+	}
+
+	// Fallback when no interior bound capsule is defined on the model:
+	// Perpendicular distance from the station central cylinder axis
 	const vector3d axisPoint = portPos + axialDist * corridorDir;
 	const double offAxisDist = (posInStation - axisPoint).Length();
 
-	// Inside station condition:
-	// Ship is on the interior side of the mail slot (axialDist <= 10.0m margin),
-	// within the longitudinal depth of the docking cylinder (axialDist >= -1200.0m),
-	// and within the cylinder diameter (offAxisDist <= 200.0m).
 	if (axialDist <= 10.0 && axialDist >= -1200.0 && offAxisDist <= 200.0) {
 		return true;
 	}
@@ -2388,7 +2544,7 @@ double SpaceStation::GetDockAnimStageDuration(int bay, DockStage stage) const
 	vector3f p2 = m_type->GetStageTransform(bay, stage).GetTranslate();
 	float stageLength = (p2 - p1).Length();
 	float averageVelocity = stage == m_type->LastDockStage() ? 10 : 30; // m/s
-	return stageLength / averageVelocity;
+	return ComputeBoundedDockAnimDuration(double(stageLength), double(averageVelocity));
 }
 
 double SpaceStation::GetUndockAnimStageDuration(int bay, DockStage stage) const
@@ -2399,7 +2555,7 @@ double SpaceStation::GetUndockAnimStageDuration(int bay, DockStage stage) const
 	vector3f p2 = m_type->GetStageTransform(bay, stage).GetTranslate();
 	float stageLength = (p2 - p1).Length();
 	float averageVelocity = 10; // m/s
-	return stageLength / averageVelocity;
+	return ComputeBoundedDockAnimDuration(double(stageLength), double(averageVelocity));
 }
 
 bool SpaceStation::CalcInteriorLighting(const Body *b, Color4ub &sLight, double& sIntense) const

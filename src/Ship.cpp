@@ -2729,6 +2729,18 @@ bool Ship::TakeoverUndocking()
 void Ship::SetDockedWith(SpaceStation *s, int port)
 {
 	if (s) {
+		if (m_dockedWith && m_dockedWith != s) {
+			m_dockedWith->ReleaseShipFromBays(this);
+		}
+		if (Pi::game && Pi::game->GetSpace()) {
+			for (Body *stBody : Pi::game->GetSpace()->GetStations()) {
+				if (!stBody || stBody == s || !stBody->IsType(ObjectType::SPACESTATION)) continue;
+				SpaceStation *otherSt = static_cast<SpaceStation *>(stBody);
+				if (otherSt->GetMyDockingPort(this) >= 0) {
+					otherSt->ReleaseShipFromBays(this);
+				}
+			}
+		}
 		if (GetFrame() != s->GetFrame()) {
 			SetFrame(s->GetFrame());
 		}

@@ -227,4 +227,41 @@ double ComputeSafeParkingOrbitRadius(
 	double nonRotFrameRadius,
 	double massLockAlt);
 
+/**
+ * Determine whether a holding ship should yield corridor claim priority to another
+ * holding ship of larger size, with strict readiness and anti-starvation guarantees.
+ */
+bool ShouldYieldInOrbitalHoldingQueue(
+	bool otherReadyToClaim,
+	bool otherIsLarge,
+	double otherSize,
+	double otherWaitSec,
+	bool selfIsLarge,
+	double selfSize,
+	double selfWaitSec);
+
+/**
+ * Combined orbital docking approach progress metric (axial + lateral distance),
+ * ensuring pure lateral centering counts as steady forward progress.
+ */
+double ComputeOrbitalDockProgressMetric(
+	double axialDist,
+	double offAxisDist);
+
+/**
+ * Compute a bounded interior docking/undocking stage duration (s), preventing
+ * zero/NaN stalls or multi-day animations from cross-frame coordinates.
+ */
+double ComputeBoundedDockAnimDuration(
+	double stageLengthMeters,
+	double averageVelocityMps);
+
+/**
+ * Check that a captured docking/undocking animation starting offset is finite
+ * and within the station's local envelope (not a cross-frame coordinate).
+ */
+bool IsDockAnimFromPosValid(
+	const vector3d &fromPos,
+	double stationClipRadius);
+
 #endif /* _ORBITALDOCKINGGEOMETRY_H */
