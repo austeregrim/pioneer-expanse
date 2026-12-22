@@ -189,10 +189,12 @@ graph TD
   * `RG DDS` (`arm64-v8a`, Adreno GLES 3.2): on-device `data/` **`600 MB`**, `SceneResolutionScale=0.75` + crisp PiGui, StationView Lobby (`FLIGHT OPS // TELEMETRY` unclipped), Comms (0 Lua warnings), background/resume lifecycle (`Home → 3s → resume`) verified with pause + `_exit` autosave + audio suspend/resume, `TOTAL PSS 1,318 MB` (~1.26 GB; Native Heap `713 MB`, Graphics `561 MB`), 0 GL/Lua errors.
   * `x86_64` 3 GB RAM AVD (`medium_phone`, `MemTotal 3,048 MB`): `-PpioneerAbis=x86_64` APK compiled, installed, and loaded `613 MB` data cleanly; confirmed host Android Emulator GLES translator caps at GLES 3.0 (`196608`) without `GL_EXT_clip_control`, validating Pioneer: Expanse's GLES 3.2 hardware floor.
 
-### Milestone 3: Touch Flight Controls & Handheld Polish
-* [ ] Verify built-in handheld controller (`RG DDS`) and Plan P chord overlay on Android.
-* [ ] Implement 3-zone Touch Flight HUD feeding `PlayerShipController` (floating stick, 75%-detent throttle rail, strafe pad, tap-to-target, smart FSD/Fire/Autopilot, radial chord wheel).
-* [ ] Optional gyro fine-aim toggle.
+### Milestone 3: Touch Flight Controls & Handheld Polish *(Completed)*
+* [x] Verified built-in handheld controller (`RG DDS` `retrogame_joypad`) and Plan P chord overlay compatibility alongside simultaneous touchscreen input.
+* [x] Added raw `SDL_FINGER*` multi-touch finger tracking (`PiGui::GetActiveTouches()` / `ClearActiveTouches()`, `ui.getActiveTouches`) and enlarged mobile tap-to-target radius (`>= 36 * ui.uiScale`) in `game.lua`.
+* [x] Added `TouchFlightInput` + `SetTouchFlightInput()` / `ClearTouchFlightInput()` + lazy Android `SDL_SENSOR_GYRO` fine-aim (`SetGyroAimEnabled()` / `IsGyroAimEnabled()`, off by default) in `PlayerShipController.{h,cpp}` and exposed Player Lua helpers (`TriggerFrameShiftDrive`, `FireMissile`, `CycleFireGroup`, `ToggleShipLights`, `ToggleTransponder`).
+* [x] Implemented 3-zone Touch Flight HUD (`data/pigui/modules/flight-ui/touch-controls.lua`): far-left Throttle Rail (75% Blue Zone magnetic detent in Supercruise, center 0% stop in sublight), floating virtual stick (deadzone/power curve), gear-triggered context Strafe Pad, center-right drag Roll, right-thumb Smart FSD / AUTO / FIRE / BOOST / MSL / 8-sector hold-and-slide `SYS` radial wheel, and `TCH:A` / `STRF` pills (auto-hides on hardware gamepad input in `"auto"` mode).
+* [x] Verified live on `RG DDS` (`arm64-v8a`): crisp non-overlapping layout across Mars High Orbit launch & flight with 0 Lua/GL errors. *(Pre-existing non-M3 note: `Continue Game` hits `modules/Scout/ScanManager.lua:176: attempt to call method 'AddListener' (a nil value)` on `EquipSet` during `_exit` deserialization.)*
 
 ### Milestone 4: Touch PiGui, Gestures & Compact Mobile Layouts
 * [ ] DPI-aware `ui.rescaleUI`, `ui.getSafeInsets()`, ImGui touch padding & kinetic swipe-to-scroll.
