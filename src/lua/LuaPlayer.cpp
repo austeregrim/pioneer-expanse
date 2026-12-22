@@ -943,6 +943,30 @@ static int l_player_clear_touch_flight_input(lua_State *l)
 	return 0;
 }
 
+static int l_player_set_cruise_speed(lua_State *l)
+{
+	Player *p = LuaObject<Player>::CheckFromLua(1);
+	if (PlayerShipController *psc = p ? p->GetPlayerController() : nullptr)
+		psc->SetCruiseSpeed(LuaPull<double>(l, 2, 0.0));
+	return 0;
+}
+
+static int l_player_set_touch_aim_active(lua_State *l)
+{
+	Player *p = LuaObject<Player>::CheckFromLua(1);
+	if (PlayerShipController *psc = p ? p->GetPlayerController() : nullptr)
+		psc->SetTouchAimActive(lua_toboolean(l, 2) != 0);
+	return 0;
+}
+
+static int l_player_add_touch_aim_delta(lua_State *l)
+{
+	Player *p = LuaObject<Player>::CheckFromLua(1);
+	if (PlayerShipController *psc = p ? p->GetPlayerController() : nullptr)
+		psc->AddTouchAimDelta(LuaPull<float>(l, 2, 0.0f), LuaPull<float>(l, 3, 0.0f));
+	return 0;
+}
+
 static int l_player_trigger_fsd(lua_State *l)
 {
 	Player *p = LuaObject<Player>::CheckFromLua(1);
@@ -1076,6 +1100,9 @@ void LuaObject<Player>::RegisterClass()
 		{ "IsPadHeadlookActive", l_player_is_pad_headlook_active },
 		{ "SetTouchFlightInput", l_player_set_touch_flight_input },
 		{ "ClearTouchFlightInput", l_player_clear_touch_flight_input },
+		{ "SetCruiseSpeed", l_player_set_cruise_speed },
+		{ "SetTouchAimActive", l_player_set_touch_aim_active },
+		{ "AddTouchAimDelta", l_player_add_touch_aim_delta },
 		{ "TriggerFrameShiftDrive", l_player_trigger_fsd },
 		{ "ThrottleZeroOr75", l_player_throttle_zero_or_75 },
 		{ "FireMissile", l_player_fire_missile },

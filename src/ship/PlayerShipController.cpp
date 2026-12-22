@@ -487,6 +487,56 @@ void PlayerShipController::SetTouchFlightInput(float pitch, float yaw, float rol
 void PlayerShipController::ClearTouchFlightInput()
 {
 	m_touchInput = TouchFlightInput{};
+	m_touchAimActive = false;
+	m_touchAimDx = 0.0f;
+	m_touchAimDy = 0.0f;
+}
+
+void PlayerShipController::SetCruiseSpeed(double speed)
+{
+	if (!m_ship || !Pi::game || Pi::game->IsPaused() || Pi::player->IsDead() || !InputBindings.active)
+		return;
+	if (m_ship->GetFlightState() == Ship::SUPERCRUISE)
+		return;
+	if (m_ship->GetFlightState() == Ship::UNDOCKING && std::fabs(speed) > 1.0)
+		m_ship->TakeoverUndocking();
+	if (AreControlsLocked() || m_ship->GetFlightState() != Ship::FLYING)
+		return;
+	if (m_flightControlState != CONTROL_FIXSPEED) {
+		m_cruiseDirection = CRUISE_FWD;
+		SetFlightControlState(CONTROL_FIXSPEED);
+	} else if (m_cruiseDirection == CRUISE_UP && speed > 1.0) {
+		SetCruiseDirection(CRUISE_FWD);
+	}
+	if (m_speedLimiterActive && !(m_ship->GetSublightBooster() && m_ship->GetSublightBooster()->IsActive()))
+		speed = Clamp(speed, -m_speedLimit, m_speedLimit);
+	m_cruiseSpeed = Clamp(speed, -300000000.0, 300000000.0);
+	m_stickySpeedKey = false;
+}
+
+void PlayerShipController::SetTouchAimActive(bool active)
+{
+	if (active && !m_touchAimActive && m_ship && !m_disableMouseFacing) {
+		matrix3x3d rot = m_ship->GetOrientRelTo(Frame::GetFrame(m_ship->GetFrame())->GetNonRotFrame());
+		m_mouseDir = -rot.VectorZ();
+		m_touchAimDx = 0.0f;
+		m_touchAimDy = 0.0f;
+		if (m_followTarget && m_followMode == FOLLOW_ORI)
+			m_followTargetPrevOrient = m_followTarget->GetOrient();
+	}
+	if (!active) {
+		m_touchAimDx = 0.0f;
+		m_touchAimDy = 0.0f;
+	}
+	m_touchAimActive = active;
+}
+
+void PlayerShipController::AddTouchAimDelta(float dxNorm, float dyNorm)
+{
+	if (m_touchAimActive) {
+		m_touchAimDx += dxNorm;
+		m_touchAimDy += dyNorm;
+	}
 }
 
 void PlayerShipController::SetGyroAimEnabled(bool enabled)
@@ -823,6 +873,8 @@ void PlayerShipController::StaticUpdate(const float timeStep)
 					 std::fabs(m_touchInput.thrustFwd) > 0.25f || std::fabs(m_touchInput.thrustUp) > 0.25f ||
 					 std::fabs(m_touchInput.thrustLeft) > 0.25f)) {
 					takeover = true;
+				} else if (m_touchAimActive && (std::fabs(m_touchAimDx) > 0.02f || std::fabs(m_touchAimDy) > 0.02f)) {
+					takeover = true;
 				} else if (InputBindings.thrustForward->IsActive() || InputBindings.thrustUp->IsActive() || InputBindings.thrustLeft->IsActive()) {
 					takeover = true;
 				} else if (InputBindings.primaryFire->IsActive() || InputBindings.secondaryFire->IsActive() ||
@@ -848,6 +900,8 @@ void PlayerShipController::StaticUpdate(const float timeStep)
 				(std::fabs(m_touchInput.pitch) > 0.25f || std::fabs(m_touchInput.yaw) > 0.25f ||
 				 std::fabs(m_touchInput.thrustFwd) > 0.25f || std::fabs(m_touchInput.thrustUp) > 0.25f ||
 				 std::fabs(m_touchInput.thrustLeft) > 0.25f)) {
+				takeover = true;
+			} else if (m_touchAimActive && (std::fabs(m_touchAimDx) > 0.02f || std::fabs(m_touchAimDy) > 0.02f)) {
 				takeover = true;
 			} else if (InputBindings.thrustForward->IsActive() || InputBindings.thrustUp->IsActive() || InputBindings.thrustLeft->IsActive()) {
 				takeover = true;
@@ -1246,6 +1300,25 @@ void PlayerShipController::PollControls(const float timeStep, int *mouseMotion, 
 		m_mouseActive = false;
 	}
 
+	if (!m_mouseActive && m_touchAimActive && !m_disableMouseFacing) {
+		matrix3x3d rot = m_ship->GetOrientRelTo(Frame::GetFrame(m_ship->GetFrame())->GetNonRotFrame());
+		if (m_followTarget && m_followMode == FOLLOW_ORI) {
+			m_mouseDir = m_followTarget->GetOrient() * m_followTargetPrevOrient.Transpose() * m_mouseDir;
+			m_followTargetPrevOrient = m_followTarget->GetOrient();
+		}
+		vector3d objDir = m_mouseDir * rot;
+		const double sens = 2.4 * m_aimingSens;
+		const bool invertY = (Pi::input->IsMouseYInvert() ? !m_invertMouse : m_invertMouse);
+		double modx = clipmouse(objDir.x, double(m_touchAimDx) * sens);
+		double mody = clipmouse(objDir.y, double(m_touchAimDy) * sens * (invertY ? -1.0 : 1.0));
+		m_touchAimDx = 0.0f;
+		m_touchAimDy = 0.0f;
+		if (!is_zero_general(modx) || !is_zero_general(mody)) {
+			matrix3x3d mrot = matrix3x3d::RotateY(modx) * matrix3x3d::RotateX(mody);
+			m_mouseDir = (rot * (mrot * objDir)).Normalized();
+		}
+	}
+
 	if (gunManager &&
 		(InputBindings.primaryFire->IsActive() || (m_touchInput.active && m_touchInput.primaryFire) || (Pi::input->MouseButtonState(SDL_BUTTON_LEFT) && Pi::input->MouseButtonState(SDL_BUTTON_RIGHT)))) {
 		if (m_ship->GetFlightState() == Ship::FLYING && !m_ship->AreHardpointsDeployed()) {
@@ -1316,7 +1389,7 @@ void PlayerShipController::PollControls(const float timeStep, int *mouseMotion, 
 			wantAngVel[axis] = wantAngVel[axis] * Pi::game->GetInvTimeAccelRate();
 	}
 
-	if (m_mouseActive && !m_disableMouseFacing) {
+	if ((m_mouseActive || m_touchAimActive) && !m_disableMouseFacing) {
 		if (m_ship->GetFlightState() == Ship::SUPERCRUISE) {
 			// Supercruise steering is governed purely by the FSD (no sublight thruster inertia);
 			// directional mouse steers pitch and yaw only while roll remains manual.

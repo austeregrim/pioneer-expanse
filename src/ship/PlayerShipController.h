@@ -21,10 +21,11 @@ public:
 	void LoadFromJson(const Json &jsonObj) override;
 	void PostLoadFixup(Space *s) override;
 	void StaticUpdate(float timeStep) override;
-	bool IsMouseActive() const { return m_mouseActive; }
+	bool IsMouseActive() const { return m_mouseActive || m_touchAimActive; }
 	void SetDisableMouseFacing(bool disabled);
 	double GetCruiseSpeed() const override { return m_cruiseSpeed; }
 	void ChangeCruiseSpeed(double delta) override { m_cruiseSpeed += delta; }
+	void SetCruiseSpeed(double speed);
 	FlightControlState GetFlightControlState() const override { return m_flightControlState; }
 	vector3d GetMouseDir() const; // in local frame
 
@@ -79,6 +80,8 @@ public:
 
 	void SetTouchFlightInput(float pitch, float yaw, float roll, float thrFwd, float thrUp, float thrLeft, bool primaryFire, bool boostHeld);
 	void ClearTouchFlightInput();
+	void SetTouchAimActive(bool active);
+	void AddTouchAimDelta(float dxNorm, float dyNorm);
 	void SetGyroAimEnabled(bool enabled);
 	bool IsGyroAimEnabled() const { return m_gyroAimEnabled; }
 
@@ -284,6 +287,9 @@ private:
 	ConnectionTicket m_cycleTurretMode;
 	std::string m_targetSubsystemId;
 	TouchFlightInput m_touchInput;
+	bool m_touchAimActive = false;
+	float m_touchAimDx = 0.0f;
+	float m_touchAimDy = 0.0f;
 	bool m_gyroAimEnabled = false;
 	void *m_gyroSensor = nullptr;
 };
