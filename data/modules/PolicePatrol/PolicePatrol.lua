@@ -960,7 +960,10 @@ local function schedulePatrolUndock(ship, station, delaySec)
 	Timer:CallAt(Game.time + delaySec, function ()
 		if not Game.system or not ship or not ship:exists() then return end
 		if ship:GetFlightState() ~= "DOCKED" then return end
-		if target then return end
+		if target then
+			schedulePatrolUndock(ship, station, Engine.rand:Number(15, 30))
+			return
+		end
 		local port = ship:GetDockedWith() or station
 		if port and port:exists() then
 			if not port:CanLaunch(ship) or not ship:Undock() then

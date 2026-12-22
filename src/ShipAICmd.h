@@ -90,6 +90,8 @@ public:
 	virtual void OnDeleted(const Body *body);
 	SpaceStation *GetTarget() const { return m_target; }
 	bool IsInHoldingQueue() const { return m_state == eDockFlyToStart; }
+	bool IsReadyToClaimCorridor(const SpaceStation *station) const;
+	double GetQueueWaitTimer() const { return m_queueWaitTimer; }
 
 private:
 	enum EDockingStates {
@@ -135,6 +137,7 @@ public:
 	virtual void PostLoadFixup(Space *space);
 
 	virtual void OnDeleted(const Body *body);
+	const SpaceStation *GetStation() const { return m_station; }
 
 private:
 	enum EDepartingStates {

@@ -603,3 +603,62 @@ TEST_CASE("SafeParkingOrbitRadius")
 	CHECK(orbR >= std::max(physR, maxFeatR) + massLockAlt + 15000.0);
 	CHECK(orbR <= nonRotFrameR * 0.5);
 }
+
+TEST_CASE("OrbitalHoldingQueueAndProgress")
+{
+	SUBCASE("Non-ready larger ship never blocks a ready smaller holding ship")
+	{
+		CHECK_FALSE(ShouldYieldInOrbitalHoldingQueue(false, true, 60.0, 0.0, false, 15.0, 2.0));
+		CHECK_FALSE(ShouldYieldInOrbitalHoldingQueue(false, true, 60.0, 10.0, false, 15.0, 0.0));
+	}
+
+	SUBCASE("Ready larger ship gets priority over freshly arrived smaller ship")
+	{
+		CHECK(ShouldYieldInOrbitalHoldingQueue(true, true, 60.0, 1.0, false, 15.0, 2.0));
+		CHECK(ShouldYieldInOrbitalHoldingQueue(true, false, 30.0, 1.0, false, 15.0, 2.0));
+	}
+
+	SUBCASE("Starvation and queue-age cutoffs prevent permanent blocking of smaller ships")
+	{
+		// Smaller ship waiting >= 20s never yields
+		CHECK_FALSE(ShouldYieldInOrbitalHoldingQueue(true, true, 60.0, 25.0, false, 15.0, 20.0));
+		// Smaller ship arrived > 15s before larger ship never yields
+		CHECK_FALSE(ShouldYieldInOrbitalHoldingQueue(true, true, 60.0, 1.0, false, 15.0, 16.5));
+	}
+
+	SUBCASE("Equal-size ships never mutually yield")
+	{
+		CHECK_FALSE(ShouldYieldInOrbitalHoldingQueue(true, false, 20.0, 5.0, false, 20.0, 5.0));
+		CHECK_FALSE(ShouldYieldInOrbitalHoldingQueue(true, true, 60.0, 5.0, true, 60.0, 5.0));
+	}
+
+	SUBCASE("Orbital dock progress metric tracks pure lateral centering as well as axial ingress")
+	{
+		const double pStart = ComputeOrbitalDockProgressMetric(1080.0, 240.0);
+		const double pMidCentering = ComputeOrbitalDockProgressMetric(1080.0, 120.0);
+		const double pCentered = ComputeOrbitalDockProgressMetric(1080.0, 15.0);
+		const double pIngress = ComputeOrbitalDockProgressMetric(400.0, 5.0);
+		const double pDoorway = ComputeOrbitalDockProgressMetric(10.0, 0.0);
+
+		CHECK(pStart > pMidCentering);
+		CHECK(pMidCentering - pCentered > 100.0);
+		CHECK(pCentered > pIngress);
+		CHECK(pIngress > pDoorway);
+		CHECK(ComputeOrbitalDockProgressMetric(-15.0, 0.0) == doctest::Approx(0.0));
+	}
+
+	SUBCASE("Bounded dock animation duration and fromPos sanity prevent cross-frame 5-day locks")
+	{
+		CHECK(ComputeBoundedDockAnimDuration(120.0, 10.0) == doctest::Approx(12.0));
+		CHECK(ComputeBoundedDockAnimDuration(0.0, 10.0) == doctest::Approx(0.1));
+		CHECK(ComputeBoundedDockAnimDuration(-5.0, 10.0) == doctest::Approx(0.1));
+		CHECK(ComputeBoundedDockAnimDuration(std::numeric_limits<double>::quiet_NaN(), 10.0) == doctest::Approx(0.1));
+		// Cross-frame 4,278 km stage length from _exit save is capped cleanly at 120s
+		CHECK(ComputeBoundedDockAnimDuration(4278739.5, 10.0) == doctest::Approx(120.0));
+
+		CHECK(IsDockAnimFromPosValid(vector3d(0.0, -43.8, 18.1), 1300.0));
+		CHECK(IsDockAnimFromPosValid(vector3d(0.0, 0.0, 511.0), 1300.0));
+		CHECK_FALSE(IsDockAnimFromPosValid(vector3d(-2112850.5, -825905.2, -3627858.2), 1300.0));
+		CHECK_FALSE(IsDockAnimFromPosValid(vector3d(std::numeric_limits<double>::quiet_NaN(), 0.0, 0.0), 1300.0));
+	}
+}

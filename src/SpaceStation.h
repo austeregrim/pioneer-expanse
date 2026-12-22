@@ -70,6 +70,7 @@ public:
 	bool ClaimCorridor(Ship *ship);
 	double GetLaunchWaitTime() const;
 	void NotifyCorridorCleared(const Ship *ship);
+	void ReleaseShipFromBays(const Ship *ship);
 	void SetDocked(Ship *ship, const int port);
 	void SwapDockedShipsPort(const int oldPort, const int newPort);
 
