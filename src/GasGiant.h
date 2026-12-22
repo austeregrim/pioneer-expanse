@@ -68,6 +68,7 @@ private:
 	bool AddGPUGenResult(GasGiantJobs::SGPUGenResult *res);
 
 	static RefCountedPtr<GasPatchContext> s_patchContext;
+	static RefCountedPtr<GasPatchContext> s_thumbPatchContext;
 
 	static Graphics::RenderTarget *s_renderTarget;
 
@@ -89,6 +90,9 @@ private:
 	bool m_hasGpuJobRequest;
 
 	float m_timeDelay;
+	bool m_isThumbnailOnly = false;
+	int m_prebuiltGasThumbSize = 0;
+	std::unique_ptr<Color[]> m_prebuiltGasFaces[NUM_PATCHES];
 
 	vector3f m_ggParamsXYZ{ 0.0f, 0.0f, 0.5f }; // x: archetype (0=Jup,1=Sat,2=Ura,3=Nep), y: seed, z: turbulence
 	float m_ggBandScale = 5.5f;               // w of ggParams: broad layer count

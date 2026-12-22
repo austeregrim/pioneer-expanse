@@ -106,12 +106,12 @@ float AtmosLengthDensityProduct(vec3 a, vec3 b, float surfaceDensity, float len,
 
 	/* simple 6-tap raymarch through the atmosphere to sample an average density */
 	ldprod = surfaceDensity * (
-			exp(-invScaleHeight * (length(a)           -1.0)) +
-			exp(-invScaleHeight * (length(a + 0.2*dir) -1.0)) +
-			exp(-invScaleHeight * (length(a + 0.4*dir) -1.0)) +
-			exp(-invScaleHeight * (length(a + 0.6*dir) -1.0)) +
-			exp(-invScaleHeight * (length(a + 0.8*dir) -1.0)) +
-			exp(-invScaleHeight * (ln)));
+			exp(-invScaleHeight * max(length(a)           - 1.0, 0.0)) +
+			exp(-invScaleHeight * max(length(a + 0.2*dir) - 1.0, 0.0)) +
+			exp(-invScaleHeight * max(length(a + 0.4*dir) - 1.0, 0.0)) +
+			exp(-invScaleHeight * max(length(a + 0.6*dir) - 1.0, 0.0)) +
+			exp(-invScaleHeight * max(length(a + 0.8*dir) - 1.0, 0.0)) +
+			exp(-invScaleHeight * ln));
 
 	ldprod *= len;
 	return ldprod;

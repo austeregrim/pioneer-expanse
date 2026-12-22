@@ -55,15 +55,20 @@ void Planet::InitParams(const SystemBody *sbody)
 	SetPhysRadius(std::max(m_atmosphereRadius, GetMaxFeatureRadius() + 5000.0));
 	// NB: Below abandoned due to docking problems with low altitude orbiting space stations
 	// SetPhysRadius(std::max(m_atmosphereRadius, std::max(GetMaxFeatureRadius() * 2.0 + 2000, sbody->GetRadius() * 1.05)));
+	const bool isThumbMode = GeoSphere::IsThumbnailBakeMode();
 	if (sbody->HasRings()) {
 		SetClipRadius(sbody->GetRadius() * sbody->GetRings().maxRadius.ToDouble());
-		m_ringField.reset(new RingField(this));
+		if (!isThumbMode) {
+			m_ringField.reset(new RingField(this));
+		} else {
+			m_ringField.reset();
+		}
 	} else {
 		SetClipRadius(GetPhysRadius());
 		m_ringField.reset();
 	}
 
-	if (sbody->GetSuperType() == SystemBody::SUPERTYPE_ROCKY_PLANET) {
+	if (!isThumbMode && sbody->GetSuperType() == SystemBody::SUPERTYPE_ROCKY_PLANET) {
 		m_surfaceScatter.reset(new SurfaceScatter(this));
 		m_poiRenderer.reset(new SurfacePOIRenderer(this));
 	} else {
@@ -165,9 +170,10 @@ void Planet::GenerateRings(Graphics::Renderer *renderer)
 	Graphics::VertexArray ringVertices(RING_VERTEX_ATTRIBS);
 
 	// generate the ring geometry
+	const bool isThumbMode = GeoSphere::IsThumbnailBakeMode();
 	const float inner = sbody->GetRings().minRadius.ToFloat();
 	const float outer = sbody->GetRings().maxRadius.ToFloat();
-	int segments = 200;
+	int segments = isThumbMode ? 64 : 200;
 	for (int i = 0; i <= segments; ++i) {
 		const float a = (2.0f * float(M_PI)) * (float(i) / float(segments));
 		const float ca = cosf(a);
@@ -184,7 +190,7 @@ void Planet::GenerateRings(Graphics::Renderer *renderer)
 	//       this is something to do with mipmapping (probably mipmap generation going wrong)
 	//       (if the texture is generated without mipmaps then a 1xN texture works)
 	const int RING_TEXTURE_WIDTH = 4;
-	const int RING_TEXTURE_LENGTH = 512;
+	const int RING_TEXTURE_LENGTH = isThumbMode ? 128 : 512;
 	std::unique_ptr<Color, FreeDeleter> buf(
 		static_cast<Color *>(malloc(RING_TEXTURE_WIDTH * RING_TEXTURE_LENGTH * 4)));
 
@@ -280,16 +286,17 @@ void Planet::DrawGasGiantRings(Renderer *renderer, const matrix4x4d &modelView)
 
 void Planet::SubRender(Renderer *r, const matrix4x4d &viewTran, const vector3d &camPos)
 {
-	if (m_surfaceScatter) {
+	const bool isThumbRender = (GeoSphere::GetForceMaxDepth() >= 0);
+	if (!isThumbRender && m_surfaceScatter) {
 		Graphics::ScopedPerfPass pass(r, Graphics::PerfPass::SURFACE_SCATTER);
 		m_surfaceScatter->Render(r, viewTran, camPos);
 	}
-	if (m_poiRenderer) {
+	if (!isThumbRender && m_poiRenderer) {
 		m_poiRenderer->Render(r, viewTran, camPos);
 	}
 	if (GetSystemBody()->HasRings()) {
 		Graphics::ScopedPerfPass pass(r, Graphics::PerfPass::RINGS_BELTS);
-		if (m_ringField) {
+		if (!isThumbRender && m_ringField) {
 			m_ringField->Render(r, viewTran, camPos);
 		}
 		DrawGasGiantRings(r, viewTran);

@@ -27,6 +27,7 @@ struct AtlasBody3DParams {
 	vector2f ndcCenter;
 	float pixelRadius = 32.0f;
 	double simTime = 0.0; // In-system simulation time for real body spin & star positions
+	bool staticOrientation = false;
 };
 
 // Shared standalone planet/star renderer for offscreen thumbnails, Tree View live 3D, and Surface View.

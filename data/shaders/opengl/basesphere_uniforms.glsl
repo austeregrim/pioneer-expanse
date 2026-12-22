@@ -69,13 +69,27 @@ void CalcPlanetSpec(inout float spec, in Light light, in vec3 L, in vec3 N, in v
 // scaledPos: position of the pixel in view space, divided by the radius of the geosphere
 void CalcPlanetFogFactor(inout float ldprod, inout float fogFactor, in vec3 E, in vec3 surfacePos, in float dist)
 {
+	// Project triangle-chord sagitta back onto the analytical unit sphere so coarse
+	// planet meshes (e.g. Tree View 17x17 gas giants or 9x9 worlds) never dip below
+	// r = 1.0 and distort atmospheric optical depth on thin/cold atmospheres.
+	float effDist = dist;
+	vec3 b = surfacePos;
+	if (dot(b, b) < 1.0) {
+		vec2 unitHit = raySphereIntersect(geosphereCenter, E, 1.0);
+		if (unitHit.x > 0.0 && unitHit.x < effDist) {
+			effDist = unitHit.x;
+			b = effDist * E - geosphereCenter;
+		} else if (dot(b, b) > 1e-8) {
+			b = normalize(b);
+		}
+	}
+
 	// when does the eye ray intersect atmosphere
 	float atmosStart = raySphereIntersect(geosphereCenter, E, geosphereAtmosTopRad).x;
-	float atmosDist = (dist - atmosStart) * geosphereRadius;
+	float atmosDist = max(0.0, (effDist - atmosStart) * geosphereRadius);
 
 	// a&b scaled so length of 1.0 means planet surface.
 	vec3 a = atmosStart * E - geosphereCenter;
-	vec3 b = surfacePos;
 
 	ldprod = AtmosLengthDensityProduct(a, b, atmosColor.w*geosphereAtmosFogDensity, atmosDist, geosphereAtmosInvScaleHeight);
 	fogFactor = clamp(1.5 / exp(ldprod), 0.0, 1.0);

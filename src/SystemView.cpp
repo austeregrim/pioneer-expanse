@@ -9,18 +9,24 @@
 #include "AnimationCurves.h"
 #include "Background.h"
 #include "Game.h"
+#include "GasGiant.h"
+#include "GasGiantJobs.h"
 #include "GeoSphere.h"
 #include "HyperspaceCloud.h"
 #include "Input.h"
+#include "ModelCache.h"
 #include "Pi.h"
 #include "Planet.h"
 #include "Player.h"
+#include "Random.h"
 #include "SectorView.h"
 #include "Space.h"
+#include "SpaceStationType.h"
 #include "Star.h"
 #include "TerrainBody.h"
 #include "gameconsts.h"
 #include "ship/SupercruiseController.h"
+#include "terrain/Terrain.h"
 #include "graphics/VertexBuffer.h"
 #include "matrix4x4.h"
 #include "core/Log.h"
@@ -42,8 +48,114 @@
 #include "imgui/imgui.h"
 #include "profiler/Profiler.h"
 #include <SDL_keycode.h>
+#include <atomic>
 
 using namespace Graphics;
+
+struct SystemMapViewport::AtlasBodyPrepResult {
+	std::atomic<bool> done{ false };
+	BaseSphere::PrebuiltInitData initData;
+};
+
+namespace {
+
+vector3d GetAtlasSpherePointFromCorners(const double x, const double y, const vector3d *corners)
+{
+	return (corners[0] + x * (1.0 - y) * (corners[1] - corners[0]) + x * y * (corners[2] - corners[0]) + (1.0 - x) * y * (corners[3] - corners[0])).Normalized();
+}
+
+class AtlasLivePrepJob : public Job {
+public:
+	AtlasLivePrepJob(
+		RefCountedPtr<StarSystem> system,
+		const SystemBody *sbody,
+		std::shared_ptr<SystemMapViewport::AtlasBodyPrepResult> result,
+		bool atmosOnly,
+		int gasThumbSize) :
+		m_system(std::move(system)),
+		m_sbody(sbody),
+		m_result(std::move(result)),
+		m_atmosOnly(atmosOnly),
+		m_gasThumbSize(gasThumbSize)
+	{
+	}
+
+	void OnRun() override
+	{
+		if (m_sbody && m_result) {
+			const bool needsAtmos = (m_sbody->GetSuperType() != SystemBody::SUPERTYPE_STAR) &&
+				(m_sbody->HasAtmosphere() || m_sbody->GetSuperType() == SystemBody::SUPERTYPE_GAS_GIANT);
+			if (needsAtmos) {
+				m_sbody->CalcAtmosphereParams(m_result->initData.atmosParams);
+				m_result->initData.hasAtmosParams = true;
+			}
+
+			if (!m_atmosOnly) {
+				m_result->initData.terrain.Reset(Terrain::InstanceThumbnailTerrain(m_sbody));
+				if (m_result->initData.terrain.Valid()) {
+					if (m_sbody->GetSuperType() == SystemBody::SUPERTYPE_GAS_GIANT) {
+						const int dim = std::max(8, m_gasThumbSize);
+						const double fracStep = 1.0 / double(dim - 1);
+						const Terrain *pTerrain = m_result->initData.terrain.Get();
+						for (int i = 0; i < NUM_PATCHES; ++i) {
+							Color *colors = new Color[size_t(dim) * size_t(dim)];
+							const vector3d *corners = &GasGiantJobs::GetPatchFaces(i, 0);
+							for (int v = 0; v < dim; ++v) {
+								const double vstep = double(v) * fracStep;
+								for (int u = 0; u < dim; ++u) {
+									const double ustep = double(u) * fracStep;
+									const vector3d p = GetAtlasSpherePointFromCorners(ustep, vstep, corners);
+									const vector3d colour = pTerrain->GetColor(p, 0.0, p);
+									Color &col = colors[u + v * dim];
+									col.r = Uint8(Clamp(colour.x * 255.0, 0.0, 255.0));
+									col.g = Uint8(Clamp(colour.y * 255.0, 0.0, 255.0));
+									col.b = Uint8(Clamp(colour.z * 255.0, 0.0, 255.0));
+									col.a = 255;
+								}
+							}
+							m_result->initData.gasFaceColors[i].reset(colors);
+						}
+						m_result->initData.gasThumbSize = dim;
+					} else {
+						const vector3d probeDir(0.0, 1.0, 0.0);
+						double probeHeight = 0.0;
+						m_result->initData.terrain->GetHeights(&probeDir, &probeHeight, 1);
+					}
+				}
+			}
+		}
+		if (m_result) {
+			m_result->done.store(true, std::memory_order_release);
+		}
+	}
+
+	void OnFinish() override {}
+
+private:
+	RefCountedPtr<StarSystem> m_system;
+	const SystemBody *m_sbody = nullptr;
+	std::shared_ptr<SystemMapViewport::AtlasBodyPrepResult> m_result;
+	bool m_atmosOnly = false;
+	int m_gasThumbSize = 16;
+};
+
+std::string ResolveAtlasStationModelName(const SystemBody *sbody)
+{
+	if (!sbody)
+		return std::string();
+	const SpaceStationType *stType = nullptr;
+	const std::string &stationTypeName = sbody->GetSpaceStationType();
+	if (!stationTypeName.empty()) {
+		stType = SpaceStationType::FindByName(stationTypeName);
+	}
+	if (!stType) {
+		Random rand(sbody->GetSeed());
+		stType = SpaceStationType::RandomStationType(rand, false);
+	}
+	return stType ? stType->ModelName() : std::string();
+}
+
+} // namespace
 
 static constexpr Uint16 N_VERTICES_MAX = 100;
 static const float MIN_ZOOM = 1e-30f; // Just to avoid having 0
@@ -467,8 +579,7 @@ SystemMapViewport::SystemMapViewport(GuiApplication *app) :
 
 SystemMapViewport::~SystemMapViewport()
 {
-	m_atlasRemoteBodies.clear();
-	m_atlasRemoteWaitFrames.clear();
+	m_atlasEntries.clear();
 }
 
 void SystemMapViewport::AccelerateTime(float step)
@@ -536,11 +647,14 @@ RefCountedPtr<StarSystem> SystemMapViewport::GetCurrentSystem()
 
 void SystemMapViewport::SetCurrentSystem(RefCountedPtr<StarSystem> system)
 {
+	const bool sameSystem = (m_system.Get() == system.Get()) && (system.Get() != nullptr);
 	ClearSelectedObject();
 
 	m_system = system;
-	m_atlasRemoteBodies.clear();
-	m_atlasRemoteWaitFrames.clear();
+	if (!sameSystem) {
+		m_atlasEntries.clear();
+	}
+	m_atlasViewFrames = 0;
 
 	if (m_system) {
 		SystemBody *body = m_system->GetRootBody().Get();
@@ -1199,53 +1313,153 @@ void SystemMapViewport::RenderAtlasBody(const AtlasBodyLayout &layout, vector3f 
 
 		const bool onScreen = (std::abs(ndcCenter.x) <= 1.35f && std::abs(ndcCenter.y) <= 1.35f && rPx >= 2.0f);
 		if (onScreen && layout.body->GetSuperType() == SystemBody::SUPERTYPE_STARPORT) {
-			AtlasBody3DParams params;
-			params.ndcCenter = ndcCenter;
-			params.pixelRadius = rPx;
-			params.simTime = m_atlasAnimTime;
-			PlanetGlobeRenderer::RenderAtlasStationLive3D(m_renderer, m_system.Get(), layout.body, params);
+			bool drewStation = false;
+			const std::string modelName = ResolveAtlasStationModelName(layout.body);
+			const bool modelLoaded = !modelName.empty() && Pi::modelCache && Pi::modelCache->HasModel(modelName);
+			const bool allowColdLoad = !modelLoaded &&
+				m_atlasViewFrames >= 2 &&
+				(m_atlasFrameCounter - m_atlasLastColdStationFrame >= 3) &&
+				m_atlasCreatedThisFrame == 0 &&
+				m_atlasMaterialInitsThisFrame == 0;
+
+			if (modelLoaded || allowColdLoad) {
+				AtlasBody3DParams params;
+				params.ndcCenter = ndcCenter;
+				params.pixelRadius = rPx;
+				params.simTime = 0.0;
+				params.staticOrientation = true;
+				drewStation = PlanetGlobeRenderer::RenderAtlasStationLive3D(m_renderer, m_system.Get(), layout.body, params);
+				if (!modelLoaded) {
+					m_atlasLastColdStationFrame = m_atlasFrameCounter;
+					++m_atlasCreatedThisFrame;
+				}
+			}
+
+			if (!drewStation && m_atlasQuad && m_atlasGridOrbMat) {
+				m_renderer->SetProjection(atlasOrtho);
+				matrix4x4f orbTrans = matrix4x4f::Identity;
+				orbTrans.Translate(pos);
+				orbTrans.Scale(layout.radius * 1.19f);
+				m_renderer->SetTransform(cameraTrans * orbTrans);
+
+				m_atlasGridOrbMat->SetPushConstant("orbColor"_hash, vector3f(0.32f, 0.78f, 0.96f), 1.0f);
+				m_atlasGridOrbMat->SetPushConstant("orbParams"_hash, vector3f(float(m_atlasAnimTime), 0.0f, 0.0f), 0.0f);
+				m_renderer->DrawMesh(m_atlasQuad.get(), m_atlasGridOrbMat.get());
+			}
 		} else if (onScreen && layout.body->GetSuperType() != SystemBody::SUPERTYPE_STARPORT) {
 			const bool hasOrbitalVisual = !m_system || m_system->HasBodyOrbitalVisual(layout.body);
 			bool drewLive3D = false;
 
 			if (hasOrbitalVisual) {
 				Body *renderBody = nullptr;
-				bool isRemote = false;
+				int waitFrames = 0;
+				const bool isGasGiant = (layout.body->GetSuperType() == SystemBody::SUPERTYPE_GAS_GIANT);
 
-				if (Pi::game && Pi::game->GetSpace() && Pi::game->GetSpace()->GetStarSystem() &&
+				// Reuse ready live Space bodies for non-gas-giants (never touch unready live GasGiants)
+				if (!isGasGiant && Pi::game && Pi::game->GetSpace() && Pi::game->GetSpace()->GetStarSystem() &&
 					m_system && Pi::game->GetSpace()->GetStarSystem()->GetPath().IsSameSystem(m_system->GetPath())) {
-					renderBody = Pi::game->GetSpace()->FindBodyForPath(&layout.body->GetPath());
+					Body *candidate = Pi::game->GetSpace()->FindBodyForPath(&layout.body->GetPath());
+					if (candidate) {
+						TerrainBody *tbLive = candidate->IsType(ObjectType::TERRAINBODY)
+							? static_cast<TerrainBody *>(candidate)
+							: nullptr;
+						if (!tbLive || tbLive->IsBaseSphereReady()) {
+							renderBody = candidate;
+						}
+					}
 				}
 
-				if (!renderBody) {
-					isRemote = true;
-					auto it = m_atlasRemoteBodies.find(layout.body);
-					if (it != m_atlasRemoteBodies.end()) {
-						renderBody = it->second.get();
-					} else if (m_atlasRemoteCreatedThisFrame < 1) {
-						++m_atlasRemoteCreatedThisFrame;
+				auto countActivePreps = [&]() -> int {
+					int n = 0;
+					for (const auto &kv : m_atlasEntries) {
+						if (kv.second.prepResult && !kv.second.prepResult->done.load(std::memory_order_acquire))
+							++n;
+					}
+					return n;
+				};
+
+				if (renderBody) {
+					TerrainBody *tbLive = renderBody->IsType(ObjectType::TERRAINBODY)
+						? static_cast<TerrainBody *>(renderBody)
+						: nullptr;
+					const bool needsMat = tbLive && tbLive->GetBaseSphere() && !tbLive->GetBaseSphere()->GetSurfaceMaterial().Valid();
+					if (needsMat && layout.body->HasAtmosphere()) {
+						AtlasLiveEntry &entry = m_atlasEntries[layout.body];
+						if (!entry.atmosInjected) {
+							if (!entry.prepResult) {
+								if (countActivePreps() < 3) {
+									entry.liveAtmosOnly = true;
+									entry.prepResult = std::make_shared<AtlasBodyPrepResult>();
+									entry.prepJob = Pi::GetAsyncJobQueue()->Queue(new AtlasLivePrepJob(
+										m_system, layout.body, entry.prepResult, true, 16));
+								}
+								renderBody = nullptr;
+							} else if (!entry.prepResult->done.load(std::memory_order_acquire)) {
+								renderBody = nullptr;
+							} else {
+								if (entry.prepResult->initData.hasAtmosParams) {
+									tbLive->GetBaseSphere()->SetPrebuiltAtmosphereParams(entry.prepResult->initData.atmosParams);
+								}
+								entry.prepJob = Job::Handle();
+								entry.prepResult.reset();
+								entry.atmosInjected = true;
+							}
+						}
+					}
+					if (renderBody)
+						waitFrames = 90;
+				} else {
+					AtlasLiveEntry &entry = m_atlasEntries[layout.body];
+					if (!entry.ownedBody && !entry.prepResult) {
+						if (countActivePreps() < 3) {
+							const int gasThumbSize = m_renderer->IsEnhancedGraphicsEnabled() ? 16 : 32;
+							entry.liveAtmosOnly = false;
+							entry.prepResult = std::make_shared<AtlasBodyPrepResult>();
+							entry.prepJob = Pi::GetAsyncJobQueue()->Queue(new AtlasLivePrepJob(
+								m_system, layout.body, entry.prepResult, false, gasThumbSize));
+						}
+					} else if (!entry.ownedBody && entry.prepResult &&
+						entry.prepResult->done.load(std::memory_order_acquire) &&
+						m_atlasCreatedThisFrame < 1) {
+						++m_atlasCreatedThisFrame;
 						GeoSphere::SetThumbnailBakeMode(true);
+						BaseSphere::SetPrebuiltInitData(&entry.prepResult->initData);
 						Body *created = (layout.body->GetSuperType() == SystemBody::SUPERTYPE_STAR)
 							? static_cast<Body *>(new Star(layout.body))
 							: static_cast<Body *>(new Planet(layout.body));
+						BaseSphere::SetPrebuiltInitData(nullptr);
 						GeoSphere::SetThumbnailBakeMode(false);
 						created->SetLabel(layout.body->GetName());
-						m_atlasRemoteBodies.emplace(layout.body, std::unique_ptr<Body>(created));
-						m_atlasRemoteWaitFrames[layout.body] = 0;
-						renderBody = created;
+						entry.ownedBody.reset(created);
+						entry.prepJob = Job::Handle();
+						entry.prepResult.reset();
+						entry.waitFrames = 0;
+
+						TerrainBody *tbOwned = created->IsType(ObjectType::TERRAINBODY)
+							? static_cast<TerrainBody *>(created)
+							: nullptr;
+						if (tbOwned && tbOwned->GetBaseSphere()) {
+							tbOwned->GetBaseSphere()->EnsureInitialized();
+							tbOwned->GetBaseSphere()->Update();
+						}
+					}
+
+					if (entry.ownedBody) {
+						renderBody = entry.ownedBody.get();
+						TerrainBody *tbOwned = renderBody->IsType(ObjectType::TERRAINBODY)
+							? static_cast<TerrainBody *>(renderBody)
+							: nullptr;
+						if (tbOwned && tbOwned->GetBaseSphere()) {
+							tbOwned->GetBaseSphere()->EnsureInitialized();
+							tbOwned->GetBaseSphere()->Update();
+						}
+						++entry.waitFrames;
+						waitFrames = entry.waitFrames;
 					}
 				}
 
 				if (renderBody) {
 					TerrainBody *tb = renderBody->IsType(ObjectType::TERRAINBODY) ? static_cast<TerrainBody *>(renderBody) : nullptr;
-					if (tb && tb->GetBaseSphere()) {
-						tb->GetBaseSphere()->EnsureInitialized();
-						if (isRemote || (Pi::game && Pi::game->IsPaused())) {
-							tb->GetBaseSphere()->Update();
-						}
-					}
-					int &waitFrames = m_atlasRemoteWaitFrames[layout.body];
-					++waitFrames;
 					const bool ready = !tb || tb->IsBaseSphereReady() || (waitFrames >= 90 && tb->HasBaseSphereFallback());
 					const bool needsMaterialInit = tb && tb->GetBaseSphere() && !tb->GetBaseSphere()->GetSurfaceMaterial().Valid();
 					if (ready && (!needsMaterialInit || m_atlasMaterialInitsThisFrame < 1)) {
@@ -1254,7 +1468,8 @@ void SystemMapViewport::RenderAtlasBody(const AtlasBodyLayout &layout, vector3f 
 						AtlasBody3DParams params;
 						params.ndcCenter = ndcCenter;
 						params.pixelRadius = rPx;
-						params.simTime = m_time;
+						params.simTime = 0.0;
+						params.staticOrientation = true;
 						drewLive3D = PlanetGlobeRenderer::RenderAtlasBodyLive3D(m_renderer, m_system.Get(), renderBody, layout.body, params);
 					}
 				}
@@ -1281,7 +1496,9 @@ void SystemMapViewport::RenderAtlasBody(const AtlasBodyLayout &layout, vector3f 
 
 void SystemMapViewport::DrawAtlasView()
 {
-	m_atlasRemoteCreatedThisFrame = 0;
+	++m_atlasFrameCounter;
+	++m_atlasViewFrames;
+	m_atlasCreatedThisFrame = 0;
 	m_atlasMaterialInitsThisFrame = 0;
 
 	// Set up the perspective projection for the background stars

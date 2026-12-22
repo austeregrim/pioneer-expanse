@@ -38,10 +38,37 @@ struct BaseSphereDataBlock {
 static_assert(sizeof(BaseSphereDataBlock) == 192, "");
 
 std::unique_ptr<Graphics::Drawables::Sphere3D> BaseSphere::m_atmos;
+std::unique_ptr<Graphics::Drawables::Sphere3D> BaseSphere::m_atmosThumb;
+static BaseSphere::PrebuiltInitData *s_prebuiltInitData = nullptr;
+
+void BaseSphere::SetPrebuiltInitData(PrebuiltInitData *data)
+{
+	s_prebuiltInitData = data;
+}
+
+BaseSphere::PrebuiltInitData *BaseSphere::GetPrebuiltInitData()
+{
+	return s_prebuiltInitData;
+}
+
+void BaseSphere::SetPrebuiltAtmosphereParams(const AtmosphereParameters &ap)
+{
+	m_atmosphereParameters = ap;
+	m_hasPrebuiltAtmosParams = true;
+	m_lutReady = false;
+}
 
 BaseSphere::BaseSphere(const SystemBody *body) :
 	m_sbody(body),
-	m_terrain(Terrain::InstanceTerrain(body)) {}
+	m_terrain((s_prebuiltInitData && s_prebuiltInitData->terrain.Valid())
+			? s_prebuiltInitData->terrain
+			: RefCountedPtr<Terrain>(Terrain::InstanceTerrain(body)))
+{
+	if (s_prebuiltInitData && s_prebuiltInitData->hasAtmosParams) {
+		m_atmosphereParameters = s_prebuiltInitData->atmosParams;
+		m_hasPrebuiltAtmosParams = true;
+	}
+}
 
 BaseSphere::~BaseSphere() {}
 
@@ -69,6 +96,8 @@ bool BaseSphere::IsAtmosphereSuppressed()
 //static
 void BaseSphere::Uninit()
 {
+	m_atmosThumb.reset();
+	m_atmos.reset();
 	GeoSphere::UninitGeoSphere();
 	GasGiant::UninitGasGiant();
 }
@@ -102,7 +131,10 @@ void BaseSphere::DrawAtmosphereSurface(Graphics::Renderer *renderer,
 
 	renderer->SetTransform(matrix4x4f(modelView * matrix4x4d::ScaleMatrix(rad) * invrot));
 
-	m_atmos->Draw(renderer, mat.Get());
+	Graphics::Drawables::Sphere3D *sphere = (GeoSphere::GetForceMaxDepth() >= 0 && m_atmosThumb)
+		? m_atmosThumb.get()
+		: m_atmos.get();
+	sphere->Draw(renderer, mat.Get());
 
 	renderer->GetStats().AddToStatCount(Graphics::Stats::STAT_ATMOSPHERES, 1);
 }
@@ -221,11 +253,15 @@ void BaseSphere::ResetAtmosphereGeometry(Graphics::Renderer *renderer)
 		if (m_atmos) {
 			m_atmos.reset();
 		}
+		if (m_atmosThumb) {
+			m_atmosThumb.reset();
+		}
 
 		// 4 subdivision = 5112 verts, 15360 indices
 		// 5 subdivision = 20472 verts, 61440 indices
 		// Pi::detail.planets == 3 if High detail, 4 is Very high
 		int subdivisions = Pi::detail.planets >= 3 ? 5 : 4;
 		m_atmos.reset(new Graphics::Drawables::Sphere3D(renderer, subdivisions, 1.0f, Graphics::ATTRIB_POSITION));
+		m_atmosThumb.reset(new Graphics::Drawables::Sphere3D(renderer, 3, 1.0f, Graphics::ATTRIB_POSITION));
 	}
 }

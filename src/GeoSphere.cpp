@@ -1382,7 +1382,10 @@ void GeoSphere::Render(Graphics::Renderer *renderer, const matrix4x4d &modelView
 	// Enhanced Graphics: analytical ray-sphere dual-deck dynamic cloud layers (zero sagitta, visible from ground & orbit)
 	const int rawAtmoQual = Pi::config ? Clamp(Pi::config->Int("AtmosphereQuality", 3), 0, 4) : 3;
 	const int atmoQuality = (s_forceMaxDepth >= 0) ? std::min(rawAtmoQual, 1) : rawAtmoQual;
-	if (!BaseSphere::IsAtmosphereSuppressed() && renderer->IsEnhancedGraphicsEnabled() && atmoQuality > 0 && m_cloudMaterial.Valid() && m_cloudInsideMaterial.Valid() && m_cloudAboveMaterial.Valid() && m_cloudAboveInsideMaterial.Valid() && hasWeatherAtmo) {
+	const bool hasCloudMats = m_isThumbnailOnly
+		? m_cloudAboveMaterial.Valid()
+		: (m_cloudMaterial.Valid() && m_cloudInsideMaterial.Valid() && m_cloudAboveMaterial.Valid() && m_cloudAboveInsideMaterial.Valid());
+	if (!BaseSphere::IsAtmosphereSuppressed() && renderer->IsEnhancedGraphicsEnabled() && atmoQuality > 0 && hasCloudMats && hasWeatherAtmo) {
 		if (coverage > 0.05f && m_atmos) {
 			DeferredCloudState st;
 			st.valid = true;
@@ -1429,7 +1432,10 @@ void GeoSphere::RenderClouds(Graphics::Renderer *renderer, const DeferredCloudSt
 	const SystemBody *sbody = GetSystemBody();
 	const int rawAtmoQual = Pi::config ? Clamp(Pi::config->Int("AtmosphereQuality", 3), 0, 4) : 3;
 	const int atmoQuality = (s_forceMaxDepth >= 0) ? std::min(rawAtmoQual, 1) : rawAtmoQual;
-	if (!renderer->IsEnhancedGraphicsEnabled() || atmoQuality <= 0 || !m_cloudMaterial.Valid() || !m_cloudInsideMaterial.Valid() || !m_cloudAboveMaterial.Valid() || !m_cloudAboveInsideMaterial.Valid() || !m_atmos || st.coverage <= 0.05f)
+	const bool hasCloudMats = m_isThumbnailOnly
+		? m_cloudAboveMaterial.Valid()
+		: (m_cloudMaterial.Valid() && m_cloudInsideMaterial.Valid() && m_cloudAboveMaterial.Valid() && m_cloudAboveInsideMaterial.Valid());
+	if (!renderer->IsEnhancedGraphicsEnabled() || atmoQuality <= 0 || !hasCloudMats || !m_atmos || st.coverage <= 0.05f)
 		return;
 
 	const matrix4x4d &trans = st.trans;
@@ -1570,9 +1576,11 @@ void GeoSphere::RenderClouds(Graphics::Renderer *renderer, const DeferredCloudSt
 		const bool isAboveOrInside = (camAltM >= layerBotM);
 		const double driftRad = (layerType < 0.5f) ? m_lowerCloudDriftRad : m_upperCloudDriftRad;
 		const double morphPhase = (layerType < 0.5f) ? m_lowerCloudMorph : m_upperCloudMorph;
-		Graphics::Material *cloudMat = isAboveOrInside
-			? (isInsideBound ? m_cloudAboveInsideMaterial.Get() : m_cloudAboveMaterial.Get())
-			: (isInsideBound ? m_cloudInsideMaterial.Get() : m_cloudMaterial.Get());
+		Graphics::Material *cloudMat = m_isThumbnailOnly
+			? m_cloudAboveMaterial.Get()
+			: (isAboveOrInside
+					? (isInsideBound ? m_cloudAboveInsideMaterial.Get() : m_cloudAboveMaterial.Get())
+					: (isInsideBound ? m_cloudInsideMaterial.Get() : m_cloudMaterial.Get()));
 		cloudMat->SetPushConstant(s_cloudParamsName, vector3f(globalCov, seed + seedOff, camAlt), cloudRad);
 		cloudMat->SetPushConstant(s_cloudTintName, vector3f(
 			Clamp(0.78f + 0.22f * aCol.r, 0.0f, 1.0f),
@@ -1591,7 +1599,8 @@ void GeoSphere::RenderClouds(Graphics::Renderer *renderer, const DeferredCloudSt
 		cloudMat->SetPushConstant(s_atmoScanParamsName, st.atmoScanParams, 0.0f);
 
 		renderer->SetTransform(matrix4x4f(trans * matrix4x4d::ScaleMatrix(boundRadD)));
-		m_atmos->Draw(renderer, cloudMat);
+		Graphics::Drawables::Sphere3D *cloudSphere = (s_forceMaxDepth >= 0 && m_atmosThumb) ? m_atmosThumb.get() : m_atmos.get();
+		cloudSphere->Draw(renderer, cloudMat);
 	};
 
 	const double pressAtm = sbody ? std::max(0.0, sbody->GetAtmSurfacePressure()) : 1.0;
@@ -1623,7 +1632,9 @@ void GeoSphere::SetUpMaterials()
 	// XXX: this has to be synced with the vertex format used in GeoPatch
 	auto vtxFormat = GeoPatchContext::GetVertexFormatDesc();
 
-	GetSystemBody()->CalcAtmosphereParams(m_atmosphereParameters);
+	if (!m_hasPrebuiltAtmosParams) {
+		GetSystemBody()->CalcAtmosphereParams(m_atmosphereParameters);
+	}
 	// normal star has a different setup path than geosphere terrain does
 	if (GetSystemBody()->GetSuperType() == SystemBody::SUPERTYPE_STAR) {
 		Graphics::MaterialDescriptor surfDesc;
@@ -1814,6 +1825,15 @@ void GeoSphere::UploadPendingDem(Graphics::Renderer *renderer)
 
 void GeoSphere::CreateAtmosphereMaterial()
 {
+	if (m_atmosphereParameters.atmosDensity <= 0.0f) {
+		m_atmosphereMaterial.Reset();
+		m_cloudMaterial.Reset();
+		m_cloudInsideMaterial.Reset();
+		m_cloudAboveMaterial.Reset();
+		m_cloudAboveInsideMaterial.Reset();
+		return;
+	}
+
 	Graphics::RenderStateDesc rsd;
 	// atmosphere is blended over the background
 	rsd.blendMode = Graphics::BLEND_ALPHA_ONE;
@@ -1840,6 +1860,19 @@ void GeoSphere::CreateAtmosphereMaterial()
 		break;
 	}
 
+	const SystemBody *sbody = GetSystemBody();
+	const bool needsClouds = sbody &&
+		sbody->GetSuperType() != SystemBody::SUPERTYPE_STAR &&
+		sbody->GetType() != SystemBody::TYPE_BROWN_DWARF &&
+		sbody->GetAtmSurfaceDensity() > 0.08;
+	if (!needsClouds) {
+		m_cloudMaterial.Reset();
+		m_cloudInsideMaterial.Reset();
+		m_cloudAboveMaterial.Reset();
+		m_cloudAboveInsideMaterial.Reset();
+		return;
+	}
+
 	Graphics::RenderStateDesc cloudRsd;
 	cloudRsd.blendMode = Graphics::BLEND_ALPHA;
 	cloudRsd.cullMode = Graphics::CULL_BACK;
@@ -1851,6 +1884,19 @@ void GeoSphere::CreateAtmosphereMaterial()
 
 	Graphics::MaterialDescriptor cloudDesc;
 	cloudDesc.lighting = true;
+
+	Graphics::RenderStateDesc cloudAboveRsd = cloudRsd;
+	cloudAboveRsd.depthTest = false;
+	m_cloudAboveMaterial.Reset(Pi::renderer->CreateMaterial("planet_clouds", cloudDesc, cloudAboveRsd, atmosVtxFmt));
+	if (cloudTex) m_cloudAboveMaterial->SetTexture(s_cloudNoiseTexHash, cloudTex);
+
+	if (m_isThumbnailOnly) {
+		m_cloudMaterial.Reset();
+		m_cloudInsideMaterial.Reset();
+		m_cloudAboveInsideMaterial.Reset();
+		return;
+	}
+
 	m_cloudMaterial.Reset(Pi::renderer->CreateMaterial("planet_clouds", cloudDesc, cloudRsd, atmosVtxFmt));
 	if (cloudTex) m_cloudMaterial->SetTexture(s_cloudNoiseTexHash, cloudTex);
 
@@ -1858,11 +1904,6 @@ void GeoSphere::CreateAtmosphereMaterial()
 	cloudInsideRsd.cullMode = Graphics::CULL_FRONT;
 	m_cloudInsideMaterial.Reset(Pi::renderer->CreateMaterial("planet_clouds", cloudDesc, cloudInsideRsd, atmosVtxFmt));
 	if (cloudTex) m_cloudInsideMaterial->SetTexture(s_cloudNoiseTexHash, cloudTex);
-
-	Graphics::RenderStateDesc cloudAboveRsd = cloudRsd;
-	cloudAboveRsd.depthTest = false;
-	m_cloudAboveMaterial.Reset(Pi::renderer->CreateMaterial("planet_clouds", cloudDesc, cloudAboveRsd, atmosVtxFmt));
-	if (cloudTex) m_cloudAboveMaterial->SetTexture(s_cloudNoiseTexHash, cloudTex);
 
 	Graphics::RenderStateDesc cloudAboveInsideRsd = cloudInsideRsd;
 	cloudAboveInsideRsd.depthTest = false;
