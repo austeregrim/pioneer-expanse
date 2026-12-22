@@ -27,6 +27,7 @@ public:
 	ModelCache(Graphics::Renderer *);
 	~ModelCache();
 	SceneGraph::Model *FindModel(const std::string &);
+	bool HasModel(const std::string &name) const { return m_models.find(name) != m_models.end(); }
 	void Flush();
 
 private:

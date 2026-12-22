@@ -6,6 +6,7 @@
 #include "FileSystem.h"
 #include "Game.h"
 #include "GameConfig.h"
+#include "GeoSphere.h"
 #include "Pi.h"
 #include "galaxy/AtmosphereParameters.h"
 #include "graphics/Drawables.h"
@@ -24,6 +25,7 @@
 #include <atomic>
 
 RefCountedPtr<GasPatchContext> GasGiant::s_patchContext;
+RefCountedPtr<GasPatchContext> GasGiant::s_thumbPatchContext;
 Graphics::RenderTarget *GasGiant::s_renderTarget;
 
 namespace {
@@ -491,12 +493,24 @@ GasGiant::GasGiant(const SystemBody *body) :
 	m_tempCampos(0.0),
 	m_hasGpuJobRequest(false),
 	m_timeDelay(s_initialCPUDelayTime),
+	m_isThumbnailOnly(GeoSphere::IsThumbnailBakeMode()),
 	m_instanceId(s_nextGasGiantId.fetch_add(1, std::memory_order_relaxed))
 {
 	s_allGasGiants.emplace_back(this);
 
 	for (int i = 0; i < NUM_PATCHES; i++) {
 		m_hasJobRequest[i] = false;
+	}
+
+	if (m_isThumbnailOnly) {
+		if (BaseSphere::PrebuiltInitData *pre = BaseSphere::GetPrebuiltInitData()) {
+			if (pre->gasThumbSize > 0 && pre->gasFaceColors[0]) {
+				m_prebuiltGasThumbSize = pre->gasThumbSize;
+				for (int i = 0; i < NUM_PATCHES; ++i) {
+					m_prebuiltGasFaces[i] = std::move(pre->gasFaceColors[i]);
+				}
+			}
+		}
 	}
 
 	Random rng(GetSystemBody()->GetSeed() + 4609837);
@@ -677,6 +691,32 @@ void GasGiant::GenerateTexture()
 
 	const bool bEnableGPUJobs = (Pi::config->Int("EnableGPUJobs") == 1);
 
+	if (m_isThumbnailOnly && m_prebuiltGasThumbSize > 0 && m_prebuiltGasFaces[0]) {
+		const Uint32 thumbDim = Uint32(m_prebuiltGasThumbSize);
+		const vector2f texSize(1.0f, 1.0f);
+		const vector3f dataSize(float(thumbDim), float(thumbDim), 0.0f);
+		const Graphics::TextureDescriptor texDesc(
+			Graphics::TEXTURE_RGBA_8888,
+			dataSize, texSize, Graphics::LINEAR_CLAMP,
+			false, false, false, 0, Graphics::TEXTURE_CUBE_MAP);
+		m_surfaceTextureSmall.Reset(Pi::renderer->CreateTexture(texDesc));
+
+		Graphics::TextureCubeData tcd;
+		tcd.posX = m_prebuiltGasFaces[0].get();
+		tcd.negX = m_prebuiltGasFaces[1].get();
+		tcd.posY = m_prebuiltGasFaces[2].get();
+		tcd.negY = m_prebuiltGasFaces[3].get();
+		tcd.posZ = m_prebuiltGasFaces[4].get();
+		tcd.negZ = m_prebuiltGasFaces[5].get();
+		m_surfaceTextureSmall->Update(tcd, dataSize, Graphics::TEXTURE_RGBA_8888);
+		for (int i = 0; i < NUM_PATCHES; ++i) {
+			m_prebuiltGasFaces[i].reset();
+		}
+		m_prebuiltGasThumbSize = 0;
+		m_surfaceTexture = m_surfaceTextureSmall;
+		return;
+	}
+
 	// scope the small texture generation
 	{
 		const vector2f texSize(1.0f, 1.0f);
@@ -724,6 +764,11 @@ void GasGiant::GenerateTexture()
 		tcd.posZ = bufs[4].get();
 		tcd.negZ = bufs[5].get();
 		m_surfaceTextureSmall->Update(tcd, dataSize, Graphics::TEXTURE_RGBA_8888);
+	}
+
+	if (m_isThumbnailOnly) {
+		m_surfaceTexture = m_surfaceTextureSmall;
+		return;
 	}
 
 	// create small texture
@@ -895,7 +940,9 @@ void GasGiant::SetUpMaterials()
 	surfDesc.textures = 1;
 
 	//planetoid with atmosphere
-	GetSystemBody()->CalcAtmosphereParams(m_atmosphereParameters);
+	if (!m_hasPrebuiltAtmosParams) {
+		GetSystemBody()->CalcAtmosphereParams(m_atmosphereParameters);
+	}
 	assert(m_atmosphereParameters.atmosDensity > 0.0);
 	assert(m_surfaceTextureSmall.Valid() || m_surfaceTexture.Valid());
 
@@ -942,14 +989,18 @@ void GasGiant::BuildFirstPatches()
 	if (s_patchContext.Get() == nullptr) {
 		s_patchContext.Reset(new GasPatchContext(127));
 	}
+	if (m_isThumbnailOnly && s_thumbPatchContext.Get() == nullptr) {
+		s_thumbPatchContext.Reset(new GasPatchContext(17));
+	}
+	const RefCountedPtr<GasPatchContext> &ctx = (m_isThumbnailOnly && s_thumbPatchContext.Valid()) ? s_thumbPatchContext : s_patchContext;
 
 	using namespace GasGiantJobs;
-	m_patches[0].reset(new GasPatch(s_patchContext, this, p1, p2, p3, p4));
-	m_patches[1].reset(new GasPatch(s_patchContext, this, p4, p3, p7, p8));
-	m_patches[2].reset(new GasPatch(s_patchContext, this, p1, p4, p8, p5));
-	m_patches[3].reset(new GasPatch(s_patchContext, this, p2, p1, p5, p6));
-	m_patches[4].reset(new GasPatch(s_patchContext, this, p3, p2, p6, p7));
-	m_patches[5].reset(new GasPatch(s_patchContext, this, p8, p7, p6, p5));
+	m_patches[0].reset(new GasPatch(ctx, this, p1, p2, p3, p4));
+	m_patches[1].reset(new GasPatch(ctx, this, p4, p3, p7, p8));
+	m_patches[2].reset(new GasPatch(ctx, this, p1, p4, p8, p5));
+	m_patches[3].reset(new GasPatch(ctx, this, p2, p1, p5, p6));
+	m_patches[4].reset(new GasPatch(ctx, this, p3, p2, p6, p7));
+	m_patches[5].reset(new GasPatch(ctx, this, p8, p7, p6, p5));
 
 	GenerateTexture();
 }
@@ -974,12 +1025,16 @@ void GasGiant::InitGasGiant()
 	if (s_patchContext.Get() == nullptr) {
 		s_patchContext.Reset(new GasPatchContext(127));
 	}
+	if (s_thumbPatchContext.Get() == nullptr) {
+		s_thumbPatchContext.Reset(new GasPatchContext(17));
+	}
 	CreateRenderTarget(s_texture_size_gpu[Pi::detail.planets], s_texture_size_gpu[Pi::detail.planets]);
 }
 
 void GasGiant::UninitGasGiant()
 {
 	s_patchContext.Reset();
+	s_thumbPatchContext.Reset();
 }
 
 //static

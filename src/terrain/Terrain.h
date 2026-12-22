@@ -45,6 +45,7 @@ public:
 	};
 
 	static Terrain *InstanceTerrain(const SystemBody *body);
+	static Terrain *InstanceThumbnailTerrain(const SystemBody *body);
 
 	virtual ~Terrain();
 

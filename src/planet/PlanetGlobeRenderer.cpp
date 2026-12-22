@@ -231,7 +231,7 @@ PlanetThumbnailRenderResult PlanetGlobeRenderer::RenderBodyThumbnail(
 	if (isBlackHole) {
 		frameRadius = baseRadius * 3.8;
 	} else if (isStar) {
-		frameRadius = baseRadius * 1.65;
+		frameRadius = baseRadius * 1.85;
 	} else if (hasRings) {
 		frameRadius = std::max(baseRadius * 1.18, sbody->GetRings().maxRadius.ToDouble() * baseRadius * 1.08);
 	}
@@ -355,7 +355,7 @@ PlanetThumbnailRenderResult PlanetGlobeRenderer::RenderStationThumbnail(
 	const double halfFovRad = DEG2RAD(double(kFovY) * 0.5);
 	const double dist = (modelRadius * 1.45) / std::sin(halfFovRad);
 
-	SetupIsolatedFrontLitMultiStarLights(renderer, system, sbody, 0.0);
+	SetupIsolatedFrontLitMultiStarLights(renderer, nullptr, nullptr, 0.0);
 	renderer->SetAmbientColor(Color(44, 50, 58, 255));
 
 	const matrix4x4f mv =
@@ -439,14 +439,18 @@ bool PlanetGlobeRenderer::RenderAtlasBodyLive3D(
 		dist = std::max(baseRadius * 2.2, dist);
 	}
 
-	SetupIsolatedFrontLitMultiStarLights(renderer, system, sbody, params.simTime);
+	SetupIsolatedFrontLitMultiStarLights(renderer, system, sbody, params.staticOrientation ? 0.0 : params.simTime);
 	renderer->SetAmbientColor(Color(10, 12, 16, 255));
 
 	const double phase0 = sbody->HasRotationPhase() ? sbody->GetRotationPhaseAtStart() : 0.0;
 	const double rotPeriod = sbody->GetRotationPeriod();
 	const double orbPeriod = sbody->GetOrbit().Period();
 	double spinYaw = phase0;
-	if (sbody->IsRotating() && rotPeriod > 1e-3) {
+	if (params.staticOrientation) {
+		spinYaw = sbody->HasRotationPhase()
+			? sbody->GetRotationPhaseAtStart()
+			: (double(sbody->GetSeed() & 0xFFu) * (2.0 * M_PI / 256.0));
+	} else if (sbody->IsRotating() && rotPeriod > 1e-3) {
 		const bool isTidallyLocked = (orbPeriod > 1e-3) && (std::abs(rotPeriod - orbPeriod) / orbPeriod < 0.02);
 		if (!isTidallyLocked) {
 			const double omegaSynodic = (2.0 * M_PI / rotPeriod) - ((orbPeriod > 1e-3) ? (2.0 * M_PI / orbPeriod) : 0.0);

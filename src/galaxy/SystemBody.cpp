@@ -782,8 +782,6 @@ void SystemBody::CalcAtmosphereParams(AtmosphereParameters &params) const
 		//Output("%s: test intersections %lf, %lf\n", GetName().c_str(), tx1, tx2);
 	}
 
-	Output("%s: generating density model\n", GetName());
-
 	// Precompute 1D Rayleigh/Mie density profiles over [0, atmosHeight] so the
 	// 2D optical-depth raymarch does zero pow()/exp() calls in its inner loop.
 	constexpr int kLutSteps = 1024;

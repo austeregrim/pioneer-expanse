@@ -10,6 +10,7 @@
 #include "DeleteEmitter.h"
 #include "Frame.h"
 #include "Input.h"
+#include "JobQueue.h"
 #include "Orbit.h"
 #include "TransferPlanner.h"
 #include "enum_table.h"
@@ -260,6 +261,8 @@ private:
  */
 class SystemMapViewport {
 public:
+	struct AtlasBodyPrepResult;
+
 	SystemMapViewport(GuiApplication *app);
 	~SystemMapViewport();
 
@@ -311,7 +314,13 @@ public:
 	void SetVisibility(const std::string &param);
 	void SetZoomMode(bool enable);
 	void SetRotateMode(bool enable);
-	void SetDisplayMode(SystemView::Mode displayMode) { m_displayMode = displayMode; }
+	void SetDisplayMode(SystemView::Mode displayMode)
+	{
+		if (m_displayMode != displayMode && displayMode == SystemView::Mode::Atlas) {
+			m_atlasViewFrames = 0;
+		}
+		m_displayMode = displayMode;
+	}
 	void SetBackground(Background::Container *bg) { m_background = bg; }
 	void SetShowGravpoints(bool enabled) { m_showGravpoints = enabled; }
 
@@ -420,16 +429,27 @@ private:
 	bool m_realtime;
 	double m_timeStep;
 
+	struct AtlasLiveEntry {
+		std::unique_ptr<Body> ownedBody;
+		std::shared_ptr<AtlasBodyPrepResult> prepResult;
+		Job::Handle prepJob;
+		bool liveAtmosOnly = false;
+		bool atmosInjected = false;
+		int waitFrames = 0;
+	};
+
 	std::unique_ptr<Graphics::Drawables::Disk> m_bodyIcon;
 	std::unique_ptr<Graphics::MeshObject> m_atlasQuad;
 	std::unique_ptr<Graphics::Material> m_bodyMat;
 	std::unique_ptr<Graphics::Material> m_atlasMat;
 	std::unique_ptr<Graphics::Material> m_atlasGridOrbMat;
-	std::unordered_map<const SystemBody *, std::unique_ptr<Body>> m_atlasRemoteBodies;
-	std::unordered_map<const SystemBody *, int> m_atlasRemoteWaitFrames;
+	std::unordered_map<const SystemBody *, AtlasLiveEntry> m_atlasEntries;
 	double m_atlasAnimTime = 0.0;
-	int m_atlasRemoteCreatedThisFrame = 0;
+	int m_atlasCreatedThisFrame = 0;
 	int m_atlasMaterialInitsThisFrame = 0;
+	uint64_t m_atlasFrameCounter = 0;
+	uint64_t m_atlasViewFrames = 0;
+	uint64_t m_atlasLastColdStationFrame = 0;
 	std::unique_ptr<Graphics::Material> m_lineMat;
 	std::unique_ptr<Graphics::Material> m_gridMat;
 	std::unique_ptr<Graphics::Material> m_beltAnnulusMat;

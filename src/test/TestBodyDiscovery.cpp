@@ -14,9 +14,12 @@
 #include "galaxy/SystemBody.h"
 #include "gameconsts.h"
 #include "ship/SupercruiseController.h"
+#include "terrain/Terrain.h"
 
 #include <chrono>
 #include <cmath>
+#include <thread>
+#include <vector>
 
 namespace {
 
@@ -319,5 +322,87 @@ TEST_CASE("PlanetSurfaceViewMath")
 			CHECK(std::isfinite(ap.logDensityMapM[i]));
 		}
 		CHECK(elapsedMs < 50);
+	}
+
+	SUBCASE("InstanceThumbnailTerrain and CalcAtmosphereParams are deterministic and thread-safe")
+	{
+		RefCountedPtr<TestGalaxy> galaxy(new TestGalaxy());
+		Random rng(29);
+		RefCountedPtr<StarSystem::GeneratorAPI> sys(new StarSystem::GeneratorAPI(SystemPath(0, 0, 0, 0), galaxy, nullptr, rng));
+
+		CustomSystem csys;
+		csys.name = "Test Thumb Sys";
+		csys.seed = 29;
+		csys.numStars = 1;
+		csys.primaryType[0] = SystemBody::TYPE_STAR_G;
+
+		CustomSystemBody *cstar = new CustomSystemBody();
+		cstar->bodyData.m_name = "Test Star";
+		cstar->bodyData.m_type = SystemBody::TYPE_STAR_G;
+		cstar->bodyData.m_mass = fixed(1, 1);
+		cstar->bodyData.m_radius = fixed(1, 1);
+		cstar->bodyData.m_averageTemp = 5778;
+
+		CustomSystemBody *cearth = new CustomSystemBody();
+		cearth->bodyData.m_name = "Test Rocky";
+		cearth->bodyData.m_type = SystemBody::TYPE_PLANET_TERRESTRIAL;
+		cearth->bodyData.m_mass = fixed(1, 1);
+		cearth->bodyData.m_radius = fixed(1, 1);
+		cearth->bodyData.m_semiMajorAxis = fixed(1, 1);
+		cearth->bodyData.m_averageTemp = 288;
+		cearth->bodyData.m_volatileGas = fixed(1, 1);
+		cearth->bodyData.m_atmosOxidizing = fixed(95, 100);
+		cearth->bodyData.m_seed = 77;
+		cstar->children.push_back(cearth);
+		csys.sBody = cstar;
+		csys.bodies.push_back(cstar);
+		csys.bodies.push_back(cearth);
+
+		StarSystemCustomGenerator customGen;
+		REQUIRE(customGen.ApplyToSystem(rng, sys, &csys));
+		SystemBody *earth = sys->GetRootBody()->GetChildren()[0];
+		REQUIRE(earth != nullptr);
+
+		RefCountedPtr<Terrain> normalTerrain(Terrain::InstanceTerrain(earth));
+		RefCountedPtr<Terrain> thumbTerrain(Terrain::InstanceThumbnailTerrain(earth));
+		REQUIRE(normalTerrain.Valid());
+		REQUIRE(thumbTerrain.Valid());
+
+		const vector3d probeDir(0.25, 0.75, 0.61);
+		const vector3d unitProbe = probeDir.Normalized();
+		double hNormal = 0.0;
+		double hThumb = 0.0;
+		normalTerrain->GetHeights(&unitProbe, &hNormal, 1);
+		thumbTerrain->GetHeights(&unitProbe, &hThumb, 1);
+		CHECK(std::isfinite(hNormal));
+		CHECK(std::isfinite(hThumb));
+		CHECK(hThumb == doctest::Approx(hNormal));
+
+		constexpr int kThreads = 4;
+		std::vector<double> threadHeights(kThreads, -1.0);
+		std::vector<float> threadDensities(kThreads, -1.0f);
+		std::vector<std::thread> workers;
+		workers.reserve(kThreads);
+		for (int i = 0; i < kThreads; ++i) {
+			workers.emplace_back([&, i]() {
+				RefCountedPtr<Terrain> t(Terrain::InstanceThumbnailTerrain(earth));
+				double h = -1.0;
+				if (t.Valid()) {
+					t->GetHeights(&unitProbe, &h, 1);
+				}
+				AtmosphereParameters ap;
+				earth->CalcAtmosphereParams(ap);
+				threadHeights[i] = h;
+				threadDensities[i] = ap.atmosDensity;
+			});
+		}
+		for (auto &w : workers) {
+			w.join();
+		}
+		for (int i = 0; i < kThreads; ++i) {
+			CHECK(std::isfinite(threadHeights[i]));
+			CHECK(threadHeights[i] == doctest::Approx(hNormal));
+			CHECK(threadDensities[i] > 0.0f);
+		}
 	}
 }

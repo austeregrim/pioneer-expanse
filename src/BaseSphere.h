@@ -5,6 +5,7 @@
 #define _BASESPHERE_H
 
 #include "Camera.h"
+#include "Color.h"
 #include "galaxy/AtmosphereParameters.h"
 #include "graphics/Material.h"
 #include "terrain/Terrain.h"
@@ -20,6 +21,17 @@ namespace Graphics {
 
 class BaseSphere {
 public:
+	struct PrebuiltInitData {
+		RefCountedPtr<Terrain> terrain;
+		bool hasAtmosParams = false;
+		AtmosphereParameters atmosParams;
+		int gasThumbSize = 0;
+		std::unique_ptr<Color[]> gasFaceColors[6];
+	};
+
+	static void SetPrebuiltInitData(PrebuiltInitData *data);
+	static PrebuiltInitData *GetPrebuiltInitData();
+
 	BaseSphere(const SystemBody *body);
 	virtual ~BaseSphere();
 
@@ -56,6 +68,7 @@ public:
 
 	static void SetSuppressAtmosphere(bool suppress);
 	static bool IsAtmosphereSuppressed();
+	void SetPrebuiltAtmosphereParams(const AtmosphereParameters &ap);
 
 protected:
 	virtual void SetUpMaterials() = 0;
@@ -74,7 +87,9 @@ protected:
 
 	// atmosphere geometry
 	static std::unique_ptr<Graphics::Drawables::Sphere3D> m_atmos; // always created with the same parameters so can be shared by all atmospheres
+	static std::unique_ptr<Graphics::Drawables::Sphere3D> m_atmosThumb;
 	AtmosphereParameters m_atmosphereParameters;
+	bool m_hasPrebuiltAtmosParams = false;
 
 	RefCountedPtr<Graphics::Texture> m_densityTexture;
 	RefCountedPtr<Graphics::Texture> m_scatterTexture;

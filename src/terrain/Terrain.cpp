@@ -13,6 +13,40 @@
 #include "core/Log.h"
 #include "../galaxy/SystemBody.h"
 
+#include <cstring>
+#include <mutex>
+#include <unordered_map>
+
+namespace {
+	thread_local bool s_terrainThumbnailMode = false;
+
+	struct TerrainThumbnailModeGuard {
+		bool prev;
+		explicit TerrainThumbnailModeGuard(bool enable) :
+			prev(s_terrainThumbnailMode)
+		{
+			s_terrainThumbnailMode = enable;
+		}
+		~TerrainThumbnailModeGuard()
+		{
+			s_terrainThumbnailMode = prev;
+		}
+	};
+
+	struct CachedThumbHeightMap {
+		int width = 0;
+		int height = 0;
+		bool isI16 = false;
+		double heightScaling = 0.0;
+		double minh = 0.0;
+		std::vector<Sint16> dataI16;
+		std::vector<Uint16> dataU16;
+	};
+
+	std::mutex s_thumbHmapMutex;
+	std::unordered_map<std::string, CachedThumbHeightMap> s_thumbHmapCache;
+} // namespace
+
 // static instancer. selects the best height and color classes for the body
 Terrain *Terrain::InstanceTerrain(const SystemBody *body)
 {
@@ -133,6 +167,12 @@ Terrain *Terrain::InstanceTerrain(const SystemBody *body)
 	return gi(body);
 }
 
+Terrain *Terrain::InstanceThumbnailTerrain(const SystemBody *body)
+{
+	TerrainThumbnailModeGuard guard(true);
+	return InstanceTerrain(body);
+}
+
 static size_t bufread_or_die(void *ptr, size_t size, size_t nmemb, ByteRange &buf)
 {
 	size_t read_count = buf.read(static_cast<char *>(ptr), size, nmemb);
@@ -164,62 +204,176 @@ Terrain::Terrain(const SystemBody *body) :
 
 	// load the heightmap
 	if (!body->GetHeightMapFilename().empty()) {
-		RefCountedPtr<FileSystem::FileData> fdata = FileSystem::gameDataFiles.ReadFile(body->GetHeightMapFilename());
-		if (!fdata) {
-			Output("Error: could not open file '%s'\n", body->GetHeightMapFilename().c_str());
-			abort();
+		if (s_terrainThumbnailMode) {
+			const std::string cacheKey = body->GetHeightMapFilename() + "#" + std::to_string(body->GetHeightMapFractal());
+			CachedThumbHeightMap cached;
+			bool found = false;
+			{
+				std::lock_guard<std::mutex> lock(s_thumbHmapMutex);
+				auto it = s_thumbHmapCache.find(cacheKey);
+				if (it != s_thumbHmapCache.end()) {
+					cached = it->second;
+					found = true;
+				}
+			}
+
+			if (!found) {
+				RefCountedPtr<FileSystem::FileData> fdata = FileSystem::gameDataFiles.ReadFile(body->GetHeightMapFilename());
+				if (!fdata) {
+					Output("Error: could not open file '%s'\n", body->GetHeightMapFilename().c_str());
+					abort();
+				}
+
+				ByteRange databuf = fdata->AsByteRange();
+				int srcW = 0;
+				int srcH = 0;
+				switch (body->GetHeightMapFractal()) {
+				case 0: {
+					Uint16 v;
+					bufread_or_die(&v, 2, 1, databuf);
+					srcW = v;
+					bufread_or_die(&v, 2, 1, databuf);
+					srcH = v;
+					const Uint32 pixelArea = Uint32(srcW) * Uint32(srcH);
+					if (databuf.Size() < size_t(pixelArea) * sizeof(Sint16)) {
+						Output("Error: failed to read file (truncated)\n");
+						abort();
+					}
+					const Sint16 *srcPtr = reinterpret_cast<const Sint16 *>(databuf.begin);
+					const int dstW = std::max(1, std::min<int>(srcW, 256));
+					const int dstH = std::max(1, std::min<int>(srcH, 128));
+					cached.width = dstW;
+					cached.height = dstH;
+					cached.isI16 = true;
+					cached.dataI16.resize(size_t(dstW) * size_t(dstH));
+					for (int dy = 0; dy < dstH; ++dy) {
+						const int sy = (dy * srcH) / dstH;
+						for (int dx = 0; dx < dstW; ++dx) {
+							const int sx = (dx * srcW) / dstW;
+							cached.dataI16[size_t(dy) * size_t(dstW) + size_t(dx)] = srcPtr[size_t(sy) * size_t(srcW) + size_t(sx)];
+						}
+					}
+					break;
+				}
+
+				case 1:
+				case 2:
+				case 3: {
+					Uint16 v;
+					// XXX x and y reversed from above *sigh*
+					bufread_or_die(&v, 2, 1, databuf);
+					srcH = v;
+					bufread_or_die(&v, 2, 1, databuf);
+					srcW = v;
+
+					double te;
+					bufread_or_die(&te, 8, 1, databuf);
+					cached.heightScaling = te;
+					bufread_or_die(&te, 8, 1, databuf);
+					cached.minh = te;
+
+					const Uint32 pixelArea = Uint32(srcW) * Uint32(srcH);
+					if (databuf.Size() < size_t(pixelArea) * sizeof(Uint16)) {
+						Output("Error: failed to read file (truncated)\n");
+						abort();
+					}
+					const Uint16 *srcPtr = reinterpret_cast<const Uint16 *>(databuf.begin);
+					const int dstW = std::max(1, std::min<int>(srcW, 256));
+					const int dstH = std::max(1, std::min<int>(srcH, 128));
+					cached.width = dstW;
+					cached.height = dstH;
+					cached.isI16 = false;
+					cached.dataU16.resize(size_t(dstW) * size_t(dstH));
+					for (int dy = 0; dy < dstH; ++dy) {
+						const int sy = (dy * srcH) / dstH;
+						for (int dx = 0; dx < dstW; ++dx) {
+							const int sx = (dx * srcW) / dstW;
+							cached.dataU16[size_t(dy) * size_t(dstW) + size_t(dx)] = srcPtr[size_t(sy) * size_t(srcW) + size_t(sx)];
+						}
+					}
+					break;
+				}
+
+				default:
+					assert(0);
+				}
+
+				std::lock_guard<std::mutex> lock(s_thumbHmapMutex);
+				auto inserted = s_thumbHmapCache.emplace(cacheKey, cached);
+				if (!inserted.second)
+					cached = inserted.first->second;
+			}
+
+			m_heightMapSizeX = cached.width;
+			m_heightMapSizeY = cached.height;
+			m_heightScaling = cached.heightScaling;
+			m_minh = cached.minh;
+			const size_t area = size_t(m_heightMapSizeX) * size_t(m_heightMapSizeY);
+			if (cached.isI16) {
+				m_heightMapI16.reset(new Sint16[area]);
+				std::memcpy(m_heightMapI16.get(), cached.dataI16.data(), area * sizeof(Sint16));
+			} else {
+				m_heightMapU16.reset(new Uint16[area]);
+				std::memcpy(m_heightMapU16.get(), cached.dataU16.data(), area * sizeof(Uint16));
+			}
+		} else {
+			RefCountedPtr<FileSystem::FileData> fdata = FileSystem::gameDataFiles.ReadFile(body->GetHeightMapFilename());
+			if (!fdata) {
+				Output("Error: could not open file '%s'\n", body->GetHeightMapFilename().c_str());
+				abort();
+			}
+
+			ByteRange databuf = fdata->AsByteRange();
+
+			Sint16 minHMap = INT16_MAX, maxHMap = INT16_MIN;
+			Uint16 minHMapScld = UINT16_MAX, maxHMapScld = 0;
+
+			// XXX unify heightmap types
+			switch (body->GetHeightMapFractal()) {
+			case 0: {
+				Uint16 v;
+				bufread_or_die(&v, 2, 1, databuf);
+				m_heightMapSizeX = v;
+				bufread_or_die(&v, 2, 1, databuf);
+				m_heightMapSizeY = v;
+				const Uint32 heightmapPixelArea = (m_heightMapSizeX * m_heightMapSizeY);
+
+				m_heightMapI16.reset(new Sint16[heightmapPixelArea]);
+				bufread_or_die(m_heightMapI16.get(), sizeof(Sint16), heightmapPixelArea, databuf);
+				break;
+			}
+
+			case 1:
+			case 2:
+			case 3: {
+				Uint16 v;
+				// XXX x and y reversed from above *sigh*
+				bufread_or_die(&v, 2, 1, databuf);
+				m_heightMapSizeY = v;
+				bufread_or_die(&v, 2, 1, databuf);
+				m_heightMapSizeX = v;
+				const Uint32 heightmapPixelArea = (m_heightMapSizeX * m_heightMapSizeY);
+
+				// read height scaling and min height which are doubles
+				double te;
+				bufread_or_die(&te, 8, 1, databuf);
+				m_heightScaling = te;
+				bufread_or_die(&te, 8, 1, databuf);
+				m_minh = te;
+
+				m_heightMapU16.reset(new Uint16[heightmapPixelArea]);
+				bufread_or_die(m_heightMapU16.get(), sizeof(Uint16), heightmapPixelArea, databuf);
+				break;
+			}
+
+			default:
+				assert(0);
+			}
+			(void)minHMap;
+			(void)maxHMap;
+			(void)minHMapScld;
+			(void)maxHMapScld;
 		}
-
-		ByteRange databuf = fdata->AsByteRange();
-
-		Sint16 minHMap = INT16_MAX, maxHMap = INT16_MIN;
-		Uint16 minHMapScld = UINT16_MAX, maxHMapScld = 0;
-
-		// XXX unify heightmap types
-		switch (body->GetHeightMapFractal()) {
-		case 0: {
-			Uint16 v;
-			bufread_or_die(&v, 2, 1, databuf);
-			m_heightMapSizeX = v;
-			bufread_or_die(&v, 2, 1, databuf);
-			m_heightMapSizeY = v;
-			const Uint32 heightmapPixelArea = (m_heightMapSizeX * m_heightMapSizeY);
-
-			m_heightMapI16.reset(new Sint16[heightmapPixelArea]);
-			bufread_or_die(m_heightMapI16.get(), sizeof(Sint16), heightmapPixelArea, databuf);
-			break;
-		}
-
-		case 1:
-		case 2:
-		case 3: {
-			Uint16 v;
-			// XXX x and y reversed from above *sigh*
-			bufread_or_die(&v, 2, 1, databuf);
-			m_heightMapSizeY = v;
-			bufread_or_die(&v, 2, 1, databuf);
-			m_heightMapSizeX = v;
-			const Uint32 heightmapPixelArea = (m_heightMapSizeX * m_heightMapSizeY);
-
-			// read height scaling and min height which are doubles
-			double te;
-			bufread_or_die(&te, 8, 1, databuf);
-			m_heightScaling = te;
-			bufread_or_die(&te, 8, 1, databuf);
-			m_minh = te;
-
-			m_heightMapU16.reset(new Uint16[heightmapPixelArea]);
-			bufread_or_die(m_heightMapU16.get(), sizeof(Uint16), heightmapPixelArea, databuf);
-			break;
-		}
-
-		default:
-			assert(0);
-		}
-		(void)minHMap;
-		(void)maxHMap;
-		(void)minHMapScld;
-		(void)maxHMapScld;
 	}
 
 	m_sealevel = Clamp(body->GetVolatileLiquid(), 0.0, 1.0);
