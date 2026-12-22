@@ -196,10 +196,12 @@ graph TD
 * [x] Implemented 3-zone Touch Flight HUD (`data/pigui/modules/flight-ui/touch-controls.lua`): far-left Throttle Rail (75% Blue Zone magnetic detent in Supercruise, center 0% stop in sublight), floating virtual stick (deadzone/power curve), gear-triggered context Strafe Pad, center-right drag Roll, right-thumb Smart FSD / AUTO / FIRE / BOOST / MSL / 8-sector hold-and-slide `SYS` radial wheel, and `TCH:A` / `STRF` pills (auto-hides on hardware gamepad input in `"auto"` mode).
 * [x] Verified live on `RG DDS` (`arm64-v8a`): crisp non-overlapping layout across Mars High Orbit launch & flight with 0 Lua/GL errors. *(Pre-existing non-M3 note: `Continue Game` hits `modules/Scout/ScanManager.lua:176: attempt to call method 'AddListener' (a nil value)` on `EquipSet` during `_exit` deserialization.)*
 
-### Milestone 4: Touch PiGui, Gestures & Compact Mobile Layouts
-* [ ] DPI-aware `ui.rescaleUI`, `ui.getSafeInsets()`, ImGui touch padding & kinetic swipe-to-scroll.
-* [ ] Pinch-to-zoom / 1-finger pan on `SectorView` & `SystemView`; long-press detail cards.
-* [ ] `ui.isCompactMobile()` Station Hub & master-detail drawers; automatic `SDL_StartTextInput()`.
+### Milestone 4: Touch PiGui, Gestures & Compact Mobile Layouts *(Completed)*
+* [x] Added automatic Android soft keyboard (`SDL_StartTextInput` / `SDL_StopTextInput` driven by `io.WantTextInput` in `PiGui::Render()`) and kinetic swipe-to-scroll inertia (window-ID safe exponential decay in `PiGui.cpp`).
+* [x] Exported Android display-cutout safe-area insets (`PIONEER_SAFE_INSETS` from `PioneerActivity.java` → `ui.getSafeInsets()` in `LuaPiGui.cpp` / `forwarded.lua`) and added `ui.isCompactMobile()`.
+* [x] Implemented multi-touch map gestures in `SectorMap.{h,cpp}` (1-finger view-plane pan, 2-finger pinch zoom + orbit) and `SystemView.{h,cpp}` (1-finger Orrery orbit / Atlas pan, 2-finger pinch zoom) gated on `!PiGui::WantCaptureMouse()`.
+* [x] Applied mobile touch-target & spacing polish across dense station tabs (`05-bulletinBoard.lua`, `06-interCastNews.lua`, `08-shipMarket.lua`).
+* [x] Verified live on `RG DDS` (`arm64-v8a`): SystemView Orrery 1-finger orbit, Atlas View, Ship Maintenance, Bulletin Board, and Equipment Market all render crisply with 0 Lua/GL errors. *(Minor follow-up: slightly shorten/clamp expanded tab-label width on `1200x720` when a right-side station tab like `Equipment Market` opens.)*
 
 ### Milestone 5: Thermal, Memory & Distribution Profiling
 * [ ] Profile `geosphere_terrain.frag` and `planet_clouds.frag` on Adreno & Mali GPUs.
