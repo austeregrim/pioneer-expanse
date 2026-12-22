@@ -103,6 +103,7 @@ ui.isMouseClicked = pigui.IsMouseClicked
 ui.isMouseDoubleClicked = pigui.IsMouseDoubleClicked
 ui.isMouseDown = pigui.IsMouseDown
 ui.getMousePos = pigui.GetMousePos ---@type fun(): Vector2
+ui.getActiveTouches = pigui.GetActiveTouches ---@type fun(): table[]
 ui.getMouseWheel = pigui.GetMouseWheel
 ui.shouldDrawUI = pigui.ShouldDrawUI
 ui.getWindowPos = pigui.GetWindowPos ---@type fun(): Vector2

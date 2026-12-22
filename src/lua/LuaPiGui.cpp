@@ -22,6 +22,7 @@
 #include "Player.h"
 #include <SDL_keycode.h>
 #include <SDL_scancode.h>
+#include <SDL_timer.h>
 #include "Space.h"
 #include "TerrainBody.h"
 #include "gameconsts.h"
@@ -3698,6 +3699,33 @@ static int l_pigui_end_tab_item(lua_State *l)
 	return 0;
 }
 
+static int l_pigui_get_active_touches(lua_State *l)
+{
+	lua_newtable(l);
+	if (!Pi::pigui)
+		return 1;
+	const Uint32 now = SDL_GetTicks();
+	const auto &touches = Pi::pigui->GetActiveTouches();
+	int idx = 1;
+	for (const auto &tp : touches) {
+		lua_newtable(l);
+		lua_pushstring(l, std::to_string(static_cast<long long>(tp.id)).c_str());
+		lua_setfield(l, -2, "id");
+		lua_pushnumber(l, tp.x);
+		lua_setfield(l, -2, "x");
+		lua_pushnumber(l, tp.y);
+		lua_setfield(l, -2, "y");
+		lua_pushnumber(l, tp.startX);
+		lua_setfield(l, -2, "startX");
+		lua_pushnumber(l, tp.startY);
+		lua_setfield(l, -2, "startY");
+		lua_pushnumber(l, float(now - tp.downTicks) * 0.001f);
+		lua_setfield(l, -2, "age");
+		lua_rawseti(l, -2, idx++);
+	}
+	return 1;
+}
+
 static int l_pigui_clear_mouse(lua_State *l)
 {
 	PROFILE_SCOPED()
@@ -4689,6 +4717,7 @@ void LuaObject<PiGui::Instance>::RegisterClass()
 
 		{ "WantTextInput", l_pigui_want_text_input },
 		{ "ClearMouse", l_pigui_clear_mouse },
+		{ "GetActiveTouches", l_pigui_get_active_touches },
 		{ 0, 0 }
 	};
 

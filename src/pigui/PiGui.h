@@ -10,6 +10,8 @@
 #include <map>
 #include <string>
 #include <vector>
+#include <SDL_touch.h>
+#include <SDL_stdinc.h>
 
 union SDL_Event;
 
@@ -67,6 +69,18 @@ namespace PiGui {
 		void SetBindCaptureActive(bool active);
 		bool IsBindCaptureActive() const;
 
+		struct TouchPoint {
+			SDL_FingerID id = 0;
+			float x = 0.0f;
+			float y = 0.0f;
+			float startX = 0.0f;
+			float startY = 0.0f;
+			Uint32 downTicks = 0;
+		};
+
+		const std::vector<TouchPoint> &GetActiveTouches() const { return m_activeTouches; }
+		void ClearActiveTouches() { m_activeTouches.clear(); }
+
 	private:
 		friend struct PiSVGLoader;
 		struct SVGFontRasterized {
@@ -92,6 +106,7 @@ namespace PiGui {
 
 		ImGuiStyle m_debugStyle;
 		bool m_debugStyleActive;
+		std::vector<TouchPoint> m_activeTouches;
 
 		void LoadFontDefinitionFromFile(const std::string &filePath);
 

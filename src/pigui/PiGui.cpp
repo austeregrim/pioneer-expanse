@@ -9,6 +9,7 @@
 #include "PiGuiRenderer.h"
 
 #include <SDL_mouse.h>
+#include <SDL_timer.h>
 
 #include "core/Log.h"
 #include "core/TaskGraph.h"
@@ -777,6 +778,53 @@ bool Instance::ProcessEvent(SDL_Event *event)
 {
 	PROFILE_SCOPED()
 	ImGui_ImplSDL2_ProcessEvent(event);
+	if (event) {
+		const float winW = float(m_renderer ? m_renderer->GetWindowWidth() : 1280);
+		const float winH = float(m_renderer ? m_renderer->GetWindowHeight() : 720);
+		if (event->type == SDL_FINGERDOWN) {
+			const float px = event->tfinger.x * winW;
+			const float py = event->tfinger.y * winH;
+			bool updated = false;
+			for (auto &tp : m_activeTouches) {
+				if (tp.id == event->tfinger.fingerId) {
+					tp.x = px;
+					tp.y = py;
+					tp.startX = px;
+					tp.startY = py;
+					tp.downTicks = SDL_GetTicks();
+					updated = true;
+					break;
+				}
+			}
+			if (!updated) {
+				m_activeTouches.push_back({ event->tfinger.fingerId, px, py, px, py, SDL_GetTicks() });
+			}
+		} else if (event->type == SDL_FINGERMOTION) {
+			const float px = event->tfinger.x * winW;
+			const float py = event->tfinger.y * winH;
+			bool found = false;
+			for (auto &tp : m_activeTouches) {
+				if (tp.id == event->tfinger.fingerId) {
+					tp.x = px;
+					tp.y = py;
+					found = true;
+					break;
+				}
+			}
+			if (!found) {
+				m_activeTouches.push_back({ event->tfinger.fingerId, px, py, px, py, SDL_GetTicks() });
+			}
+		} else if (event->type == SDL_FINGERUP) {
+			m_activeTouches.erase(
+				std::remove_if(m_activeTouches.begin(), m_activeTouches.end(),
+					[fid = event->tfinger.fingerId](const TouchPoint &tp) { return tp.id == fid; }),
+				m_activeTouches.end());
+		} else if ((event->type == SDL_WINDOWEVENT &&
+			(event->window.event == SDL_WINDOWEVENT_FOCUS_LOST || event->window.event == SDL_WINDOWEVENT_MINIMIZED)) ||
+			event->type == SDL_APP_WILLENTERBACKGROUND) {
+			ClearActiveTouches();
+		}
+	}
 #ifdef __ANDROID__
 	if (event && ImGui::GetCurrentContext()) {
 		const float winH = float(m_renderer ? m_renderer->GetWindowHeight() : 720);
