@@ -3739,6 +3739,8 @@ static int l_pigui_get_active_touches(lua_State *l)
 		lua_setfield(l, -2, "startY");
 		lua_pushnumber(l, float(now - tp.downTicks) * 0.001f);
 		lua_setfield(l, -2, "age");
+		lua_pushboolean(l, tp.released);
+		lua_setfield(l, -2, "released");
 		lua_rawseti(l, -2, idx++);
 	}
 	return 1;

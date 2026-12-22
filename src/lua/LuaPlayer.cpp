@@ -951,6 +951,14 @@ static int l_player_trigger_fsd(lua_State *l)
 	return 0;
 }
 
+static int l_player_throttle_zero_or_75(lua_State *l)
+{
+	Player *p = LuaObject<Player>::CheckFromLua(1);
+	if (PlayerShipController *psc = p ? p->GetPlayerController() : nullptr)
+		psc->ThrottleZeroOr75();
+	return 0;
+}
+
 static int l_player_fire_missile(lua_State *l)
 {
 	Player *p = LuaObject<Player>::CheckFromLua(1);
@@ -1069,6 +1077,7 @@ void LuaObject<Player>::RegisterClass()
 		{ "SetTouchFlightInput", l_player_set_touch_flight_input },
 		{ "ClearTouchFlightInput", l_player_clear_touch_flight_input },
 		{ "TriggerFrameShiftDrive", l_player_trigger_fsd },
+		{ "ThrottleZeroOr75", l_player_throttle_zero_or_75 },
 		{ "FireMissile", l_player_fire_missile },
 		{ "CycleFireGroup", l_player_cycle_fire_group },
 		{ "ToggleShipLights", l_player_toggle_ship_lights },

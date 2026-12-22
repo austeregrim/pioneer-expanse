@@ -635,14 +635,19 @@ void PlayerShipController::FlightAssist(const float timeStep, TotalDesiredAction
 	// strafing:
 	// in CRUISE_FWD mode, the longitudinal strafe changes the 'cruise speed'
 	// in CRUISE_UP  mode, the vectical     strafe changes the 'cruise speed'
+	const bool touchFwdActive = m_touchInput.active && std::fabs(m_touchInput.thrustFwd) > 0.01f;
+	const bool touchUpActive = m_touchInput.active && std::fabs(m_touchInput.thrustUp) > 0.01f;
+	const bool touchLeftActive = m_touchInput.active && std::fabs(m_touchInput.thrustLeft) > 0.01f;
 	if (IsAnyLinearThrusterKeyDown()) {
 
 		vector3d strafe(0.0);												// requred velocity for strafe
 		double maxStrafeSpeed = m_speedLimiterActive ? m_speedLimit : 1000; // m/s
 
 		// Z
-		if (!m_stickySpeedKey && InputBindings.thrustForward->IsActive()) {
-			float itval = InputBindings.thrustForward->GetValue() * linearThrustPower;
+		if (!m_stickySpeedKey && (InputBindings.thrustForward->IsActive() || touchFwdActive)) {
+			float rawFwd = InputBindings.thrustForward->IsActive() ? InputBindings.thrustForward->GetValue() : 0.0f;
+			if (touchFwdActive) rawFwd = Clamp(rawFwd + m_touchInput.thrustFwd, -1.0f, 1.0f);
+			float itval = rawFwd * linearThrustPower;
 			power.z = fabs(itval);
 			double strafeZ = 0.0;
 			if (GetCruiseDirection() == CRUISE_UP && itval > 0.05f) {
@@ -667,8 +672,10 @@ void PlayerShipController::FlightAssist(const float timeStep, TotalDesiredAction
 		}
 
 		// Y
-		if (!m_stickySpeedKey && InputBindings.thrustUp->IsActive()) {
-			float itval = InputBindings.thrustUp->GetValue() * linearThrustPower;
+		if (!m_stickySpeedKey && (InputBindings.thrustUp->IsActive() || touchUpActive)) {
+			float rawUp = InputBindings.thrustUp->IsActive() ? InputBindings.thrustUp->GetValue() : 0.0f;
+			if (touchUpActive) rawUp = Clamp(rawUp + m_touchInput.thrustUp, -1.0f, 1.0f);
+			float itval = rawUp * linearThrustPower;
 			power.y = fabs(itval);
 			double strafeY = 0.0;
 			if (GetCruiseDirection() == CRUISE_UP) { // maintain speed along the vertical axis
@@ -687,8 +694,10 @@ void PlayerShipController::FlightAssist(const float timeStep, TotalDesiredAction
 		}
 
 		// X
-		if (InputBindings.thrustLeft->IsActive()) {
-			float itval = InputBindings.thrustLeft->GetValue() * linearThrustPower;
+		if (InputBindings.thrustLeft->IsActive() || touchLeftActive) {
+			float rawLeft = InputBindings.thrustLeft->IsActive() ? InputBindings.thrustLeft->GetValue() : 0.0f;
+			if (touchLeftActive) rawLeft = Clamp(rawLeft + m_touchInput.thrustLeft, -1.0f, 1.0f);
+			float itval = rawLeft * linearThrustPower;
 			strafe += -m_ship->GetOrient().VectorX() * maxStrafeSpeed * Util::sign(itval);
 			power.x = fabs(itval);
 		}
@@ -731,11 +740,11 @@ void PlayerShipController::FlightAssist(const float timeStep, TotalDesiredAction
 	// if 'cruise speed' is stuck at 0, here we will free it
 	if (m_stickySpeedKey && !InputBindings.speedControl->IsActive()) {
 		if (GetCruiseDirection() == CRUISE_FWD) {
-			if (!InputBindings.thrustForward->IsActive()) {
+			if (!InputBindings.thrustForward->IsActive() && !touchFwdActive) {
 				m_stickySpeedKey = false;
 			}
 		} else { // CRUISE_UP
-			if (!InputBindings.thrustUp->IsActive()) {
+			if (!InputBindings.thrustUp->IsActive() && !touchUpActive) {
 				m_stickySpeedKey = false;
 			}
 		}
@@ -808,6 +817,11 @@ void PlayerShipController::StaticUpdate(const float timeStep)
 			// Require a 0.2s grace interval after launch so the initial button click / press doesn't instantly cancel
 			if (player->GetTakeoffTimeElapsed() > 0.2f) {
 				if (IsAnyLinearThrusterKeyDown() || IsAnyAngularThrusterKeyDown()) {
+					takeover = true;
+				} else if (m_touchInput.active &&
+					(std::fabs(m_touchInput.pitch) > 0.25f || std::fabs(m_touchInput.yaw) > 0.25f ||
+					 std::fabs(m_touchInput.thrustFwd) > 0.25f || std::fabs(m_touchInput.thrustUp) > 0.25f ||
+					 std::fabs(m_touchInput.thrustLeft) > 0.25f)) {
 					takeover = true;
 				} else if (InputBindings.thrustForward->IsActive() || InputBindings.thrustUp->IsActive() || InputBindings.thrustLeft->IsActive()) {
 					takeover = true;
@@ -1444,8 +1458,12 @@ void PlayerShipController::FireMissile()
 		}
 		return;
 	}
-	if (!Pi::player->GetCombatTarget())
+	if (!Pi::player->GetCombatTarget()) {
+		if (SupercruiseController *sc = m_ship->GetSupercruise()) {
+			sc->ShowStatusMessage("NO COMBAT TARGET", 2.0f);
+		}
 		return;
+	}
 	if (m_ship->GetFlightState() == Ship::FLYING && !m_ship->AreHardpointsDeployed()) {
 		m_ship->SetHardpointsDeployed(true);
 	}

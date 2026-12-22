@@ -820,12 +820,13 @@ bool Instance::ProcessEvent(SDL_Event *event)
 					tp.startX = px;
 					tp.startY = py;
 					tp.downTicks = SDL_GetTicks();
+					tp.released = false;
 					updated = true;
 					break;
 				}
 			}
 			if (!updated) {
-				m_activeTouches.push_back({ event->tfinger.fingerId, px, py, px, py, SDL_GetTicks() });
+				m_activeTouches.push_back({ event->tfinger.fingerId, px, py, px, py, SDL_GetTicks(), false });
 			}
 		} else if (event->type == SDL_FINGERMOTION) {
 			const float px = event->tfinger.x * winW;
@@ -835,18 +836,30 @@ bool Instance::ProcessEvent(SDL_Event *event)
 				if (tp.id == event->tfinger.fingerId) {
 					tp.x = px;
 					tp.y = py;
+					tp.released = false;
 					found = true;
 					break;
 				}
 			}
 			if (!found) {
-				m_activeTouches.push_back({ event->tfinger.fingerId, px, py, px, py, SDL_GetTicks() });
+				m_activeTouches.push_back({ event->tfinger.fingerId, px, py, px, py, SDL_GetTicks(), false });
 			}
 		} else if (event->type == SDL_FINGERUP) {
-			m_activeTouches.erase(
-				std::remove_if(m_activeTouches.begin(), m_activeTouches.end(),
-					[fid = event->tfinger.fingerId](const TouchPoint &tp) { return tp.id == fid; }),
-				m_activeTouches.end());
+			const float px = event->tfinger.x * winW;
+			const float py = event->tfinger.y * winH;
+			bool found = false;
+			for (auto &tp : m_activeTouches) {
+				if (tp.id == event->tfinger.fingerId) {
+					tp.x = px;
+					tp.y = py;
+					tp.released = true;
+					found = true;
+					break;
+				}
+			}
+			if (!found) {
+				m_activeTouches.push_back({ event->tfinger.fingerId, px, py, px, py, SDL_GetTicks(), true });
+			}
 		} else if ((event->type == SDL_WINDOWEVENT &&
 			(event->window.event == SDL_WINDOWEVENT_FOCUS_LOST || event->window.event == SDL_WINDOWEVENT_MINIMIZED)) ||
 			event->type == SDL_APP_WILLENTERBACKGROUND) {
@@ -1059,6 +1072,12 @@ void Instance::EndFrame()
 	// Explicitly end frame, to show tooltips. Otherwise, they are shown at the next NextFrame,
 	// which might crash because the font atlas was rebuilt, and the old fonts were cached inside imgui.
 	ImGui::EndFrame();
+
+	// Purge touch points that were released during this frame (retained 1 frame so quick taps are never dropped).
+	m_activeTouches.erase(
+		std::remove_if(m_activeTouches.begin(), m_activeTouches.end(),
+			[](const TouchPoint &tp) { return tp.released; }),
+		m_activeTouches.end());
 }
 
 void Instance::Render()

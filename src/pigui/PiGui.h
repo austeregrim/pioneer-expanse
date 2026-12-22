@@ -76,6 +76,7 @@ namespace PiGui {
 			float startX = 0.0f;
 			float startY = 0.0f;
 			Uint32 downTicks = 0;
+			bool released = false;
 		};
 
 		const std::vector<TouchPoint> &GetActiveTouches() const { return m_activeTouches; }

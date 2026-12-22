@@ -5,9 +5,11 @@
 -- Automatically steps aside when Input.GetLastInputDevice() == "Gamepad" in "auto" mode
 -- so hardware handheld controls (Plan P + chord-overlay.lua) stay 100% uncluttered.
 
-local Engine = require 'Engine'
+local Comms = require 'Comms'
 local Game = require 'Game'
 local Input = require 'Input'
+local Lang = require 'Lang'
+local lc = Lang.GetResource("core")
 local ui = require 'pigui'
 local gameView = require 'pigui.views.game'
 
@@ -22,7 +24,7 @@ local MODE_OFF  = "off"
 local state = {
 	mode = MODE_AUTO,
 	strafeForced = false,
-	throttleVal = 0.0,       -- sublight [-1..1]
+	throttleVal = 0.0,       -- sublight [-1..1] spring-back lever
 	throttleFinger = nil,
 	stickFinger = nil,
 	stickAnchor = nil,
@@ -31,6 +33,8 @@ local state = {
 	fireFinger = nil,
 	boostFinger = nil,
 	sysFinger = nil,
+	sysSticky = false,
+	sysStartPos = nil,
 	sysCenter = nil,
 	sysHoverIdx = nil,
 	prevFingerIds = {},
@@ -67,6 +71,7 @@ end
 local function isAnyOverlayOpen()
 	if ui.optionsWindow and ui.optionsWindow.isOpen then return true end
 	if ui.isAnyModalOpen and ui.isAnyModalOpen() then return true end
+	if ui.isAnyPopupOpen and ui.isAnyPopupOpen() then return true end
 	if ui.isRadialMenuOpen and ui.isRadialMenuOpen() then return true end
 	if gameView.leftSidebar and gameView.leftSidebar:HasOpenModule() then return true end
 	if gameView.rightSidebar and gameView.rightSidebar:HasOpenModule() then return true end
@@ -75,59 +80,208 @@ end
 
 local function clearInput(player)
 	state.throttleFinger = nil
+	state.throttleVal = 0.0
 	state.stickFinger = nil
 	state.stickAnchor = nil
 	state.rollFinger = nil
 	state.fireFinger = nil
 	state.boostFinger = nil
 	state.sysFinger = nil
+	state.sysSticky = false
+	state.sysStartPos = nil
 	state.sysCenter = nil
 	state.sysHoverIdx = nil
+	state.prevFingerIds = {}
+	state.prevTouches = {}
 	if player and player.ClearTouchFlightInput then
 		player:ClearTouchFlightInput()
 	end
 end
 
 local SYS_SECTORS = {
-	{ label = "GEAR", fn = function(p) if p.ToggleWheel then p:ToggleWheel() elseif p.SetWheelDown then p:SetWheelDown(p:GetWheelState() < 0.5) end end },
-	{ label = "HPTS", fn = function(p) if p.ToggleHardpoints then p:ToggleHardpoints() end end },
-	{ label = "LGHT", fn = function(p) if p.ToggleShipLights then p:ToggleShipLights() end end },
-	{ label = "XPDR", fn = function(p) if p.ToggleTransponder then p:ToggleTransponder() end end },
-	{ label = "CHAF", fn = function(p) if p.DeployChaff then p:DeployChaff() end end },
-	{ label = "SINK", fn = function(p) if p.DeployHeatSink then p:DeployHeatSink() end end },
-	{ label = "GRP",  fn = function(p) if p.CycleFireGroup then p:CycleFireGroup(1) end end },
-	{ label = "GYRO", fn = function(p) if p.SetGyroAimEnabled and p.IsGyroAimEnabled then p:SetGyroAimEnabled(not p:IsGyroAimEnabled()) end end },
+	{ label = "GEAR", fn = function(p)
+		if p.ToggleWheelState then
+			p:ToggleWheelState()
+			return true
+		end
+		return false
+	end },
+	{ label = "HPTS", fn = function(p)
+		if p.ToggleHardpoints and p:GetFlightState() == "FLYING" then
+			p:ToggleHardpoints()
+			return true
+		end
+		Comms.Message("Hardpoints unavailable in current flight state.", "Flight Computer")
+		return false
+	end },
+	{ label = "LGHT", fn = function(p)
+		if p.ToggleShipLights then
+			p:ToggleShipLights()
+			return true
+		end
+		return false
+	end },
+	{ label = "XPDR", fn = function(p)
+		if p.ToggleTransponder then
+			p:ToggleTransponder()
+			return true
+		end
+		return false
+	end },
+	{ label = "CHAF", fn = function(p)
+		if p.GetChaffAmmo and p.DeployChaff then
+			local ammo = p:GetChaffAmmo()
+			if ammo and ammo > 0 then
+				p:DeployChaff()
+				return true
+			end
+		end
+		Comms.Message("No chaff launcher / ammo available.", "Flight Computer")
+		return false
+	end },
+	{ label = "SINK", fn = function(p)
+		if p.GetHeatSinkAmmo and p.DeployHeatSink then
+			local ammo = p:GetHeatSinkAmmo()
+			if ammo and ammo > 0 then
+				p:DeployHeatSink()
+				return true
+			end
+		end
+		Comms.Message("No heat sink / ammo available.", "Flight Computer")
+		return false
+	end },
+	{ label = "GRP", fn = function(p)
+		if p.CycleFireGroup then
+			p:CycleFireGroup(1)
+			return true
+		end
+		return false
+	end },
+	{ label = "GYRO", fn = function(p)
+		if p.SetGyroAimEnabled and p.IsGyroAimEnabled then
+			local nextState = not p:IsGyroAimEnabled()
+			p:SetGyroAimEnabled(nextState)
+			Comms.Message("Gyro fine-aim: " .. (nextState and "ON" or "OFF"), "Flight Computer")
+			return true
+		end
+		return false
+	end },
 }
+
+local function triggerSysSector(player, idx)
+	local sec = idx and SYS_SECTORS[idx]
+	if not sec then return end
+	local ok, result = pcall(sec.fn, player)
+	if ok and result ~= false then
+		ui.playSfx("OK")
+	else
+		ui.playSfx("Click")
+	end
+end
 
 local function triggerAutoAction(player, inSupercruise)
 	local navTarget = player:GetNavTarget()
 	local scAssist = player.IsSupercruiseAssistActive and player:IsSupercruiseAssistActive() or false
-	local aiActive = player.GetAICmdName and (player:GetAICmdName() ~= nil and player:GetAICmdName() ~= "") or false
+	local aiCmd = player.GetCurrentAICommand and player:GetCurrentAICommand() or nil
 
-	if scAssist or aiActive then
-		if scAssist and player.ToggleSupercruiseAssist then
+	if scAssist then
+		if player.SetSupercruiseAssist then
+			player:SetSupercruiseAssist(false, false)
+		elseif player.ToggleSupercruiseAssist then
 			player:ToggleSupercruiseAssist()
 		end
-		if aiActive and player.AIClearInstructions then
-			player:AIClearInstructions()
+		ui.playSfx("Click")
+		return
+	end
+
+	if player:GetFlightControlState() == "CONTROL_AUTOPILOT" or aiCmd ~= nil then
+		if player.CancelAI then
+			player:CancelAI()
 		end
-		ui.playSfx("Cancel")
+		player:SetFlightControlState("CONTROL_FIXSPEED")
+		ui.playSfx("Click")
 		return
 	end
 
 	if inSupercruise then
-		if navTarget and player.ToggleSupercruiseAssist then
+		if player.HasSupercruiseAssist and player:HasSupercruiseAssist() and navTarget and player.ToggleSupercruiseAssist then
 			player:ToggleSupercruiseAssist()
 			ui.playSfx("OK")
+		elseif not navTarget then
+			Game.AddCommsLogLine("Supercruise Assist: Select a navigation target first.")
+			ui.playSfx("Click")
+		else
+			Game.AddCommsLogLine("Supercruise Assist module not installed.")
+			ui.playSfx("Click")
 		end
-	elseif navTarget then
-		if navTarget:IsSpaceStation() and player.AIDockWith then
-			player:AIDockWith(navTarget)
-			ui.playSfx("OK")
-		elseif player.AIFlyTo then
-			player:AIFlyTo(navTarget)
+		return
+	end
+
+	if (player["autopilot_cap"] or 0) < 1 then
+		Game.AddCommsLogLine(lc.NO_AUTOPILOT_INSTALLED)
+		ui.playSfx("Click")
+		return
+	end
+
+	if not navTarget then
+		Game.AddCommsLogLine("Autopilot: No navigation target selected.")
+		ui.playSfx("Click")
+		return
+	end
+
+	if ui.engageAutopilotTo then
+		if navTarget:IsStation() then
+			ui.engageAutopilotTo(navTarget, "dock", function(p, t) p:AIDockWith(t) end)
+		elseif navTarget:IsShip() then
+			ui.engageAutopilotTo(navTarget, "flyto", function(p, t) p:AIFlyTo(t) end)
+		elseif navTarget.GetSystemBody and navTarget:GetSystemBody() then
+			local sb = navTarget:GetSystemBody()
+			if navTarget:isa("Planet") and sb.superType == "ROCKY_PLANET" and navTarget == player.frameBody and navTarget:DistanceTo(player) < sb.radius * 4 then
+				player:SetFlightControlState("CONTROL_AUTOPILOT")
+				player:AILand(navTarget)
+				ui.playSfx("OK")
+			else
+				ui.engageAutopilotTo(navTarget, "orbit", function(p, t) p:AIEnterLowOrbit(t) end)
+			end
+		else
+			ui.engageAutopilotTo(navTarget, "flyto", function(p, t) p:AIFlyTo(t) end)
+		end
+	elseif navTarget:IsStation() and player.AIDockWith then
+		player:AIDockWith(navTarget)
+		ui.playSfx("OK")
+	elseif player.AIFlyTo then
+		player:AIFlyTo(navTarget)
+		ui.playSfx("OK")
+	end
+end
+
+local function triggerLaunchOrFsd(player, flightState)
+	if flightState == "LANDED" then
+		local okIns, Insurance = pcall(require, 'modules.Insurance.Insurance')
+		local hasClaim = okIns and Insurance and Insurance.HasClaim and Insurance.HasClaim()
+		if hasClaim then
+			Comms.ImportantMessage("Launch denied: settle your open insurance claim at the Insurance & SAR office first.", "Flight Control")
+			Game.SetView("StationView")
+			local okSv, StationView = pcall(require, 'pigui.views.station-view')
+			if okSv and StationView and StationView.SwitchTo then
+				StationView:SwitchTo("insurance")
+			end
+			ui.playSfx("Click")
+			return
+		end
+		Game.SetTimeAcceleration("1x")
+		local AutoSave = require 'modules.AutoSave.AutoSave'
+		AutoSave.Save()
+		if player.BlastOff then
+			player:BlastOff()
 			ui.playSfx("OK")
 		end
+		return
+	end
+
+	if player.TriggerFrameShiftDrive then
+		player:TriggerFrameShiftDrive()
+		ui.playSfx("OK")
 	end
 end
 
@@ -159,7 +313,7 @@ local function drawTouchControls()
 	end
 
 	local flightState = player:GetFlightState()
-	local inFlight = (flightState == "FLYING" or flightState == "SUPERCRUISE" or flightState == "LANDED")
+	local inFlight = (flightState == "FLYING" or flightState == "SUPERCRUISE" or flightState == "LANDED" or flightState == "UNDOCKING")
 	if not inFlight or isAnyOverlayOpen() then
 		clearInput(player)
 		return
@@ -173,16 +327,23 @@ local function drawTouchControls()
 	local bThick = 1.5 * s
 	local touches = (ui.getActiveTouches and ui.getActiveTouches()) or {}
 
-	-- Build fast lookup of current touches & detect just-pressed / just-released fingers
+	-- Build fast lookup of current touches (retaining 1-frame released touches so quick taps never drop)
 	local curById = {}
+	local heldById = {}
 	local justDown = {}
+	local justUp = {}
 	for _, t in ipairs(touches) do
 		curById[t.id] = t
+		if not t.released then
+			heldById[t.id] = t
+		end
 		if not state.prevFingerIds[t.id] then
 			table.insert(justDown, t)
 		end
+		if t.released then
+			table.insert(justUp, t)
+		end
 	end
-	local justUp = {}
 	for id, oldT in pairs(state.prevTouches) do
 		if not curById[id] then
 			table.insert(justUp, oldT)
@@ -210,9 +371,7 @@ local function drawTouchControls()
 
 	if not showZones then
 		clearInput(player)
-		state.prevFingerIds = {}
-		state.prevTouches = {}
-		for id, t in pairs(curById) do
+		for id, t in pairs(heldById) do
 			state.prevFingerIds[id] = true
 			state.prevTouches[id] = t
 		end
@@ -225,8 +384,9 @@ local function drawTouchControls()
 
 	-- Layout rectangles (keep clear of top toolbar and scaled bottom bars on phones & tablets)
 	local railX0, railX1 = 12 * s, 56 * s
-	local railY0, railY1 = 122 * s, screenH - 148 * s
+	local railY0, railY1 = 122 * s, screenH - 178 * s
 	local railH = math.max(120 * s, railY1 - railY0)
+	local zeroRect = { x0 = railX0 - 2 * s, y0 = railY1 + 8 * s, w = (railX1 - railX0) + 4 * s, h = 28 * s }
 
 	local strfPillPos = Vector2(screenW - 174 * s, 68 * s)
 	local strfPillSize = Vector2(78 * s, 30 * s)
@@ -261,29 +421,72 @@ local function drawTouchControls()
 	local strfLt = { x0 = sBaseX, y0 = sBaseY + sBtn + sGap, w = sBtn, h = sBtn }
 	local strfRt = { x0 = sBaseX + (sBtn + sGap) * 2, y0 = sBaseY + sBtn + sGap, w = sBtn, h = sBtn }
 
+	local anyImGuiItemHovered = (ui.isAnyItemHovered and ui.isAnyItemHovered()) or false
+	local sysOuterR = 92.0 * s
+
 	-- Assign newly pressed fingers
 	for _, t in ipairs(justDown) do
+		if not handledIds[t.id] then
+			-- Sticky SYS radial menu accepts taps on any sector or dismisses on outside tap
+			if state.sysSticky and state.sysCenter then
+				local dx = t.startX - state.sysCenter.x
+				local dy = t.startY - state.sysCenter.y
+				local dist = math.sqrt(dx * dx + dy * dy)
+				if dist > 22.0 * s and dist <= sysOuterR + 14.0 * s then
+					local ang = math.atan2(dy, dx)
+					local norm = (ang + math.pi * 2.0 + math.pi / #SYS_SECTORS) % (math.pi * 2.0)
+					local idx = math.floor(norm / (math.pi * 2.0 / #SYS_SECTORS)) + 1
+					triggerSysSector(player, idx)
+					state.sysSticky = false
+					state.sysCenter = nil
+					state.sysHoverIdx = nil
+					handledIds[t.id] = true
+				else
+					state.sysSticky = false
+					state.sysCenter = nil
+					state.sysHoverIdx = nil
+					if inRect(t.startX, t.startY, sysRect.x0, sysRect.y0, sysRect.x0 + sysRect.w, sysRect.y0 + sysRect.h) then
+						handledIds[t.id] = true
+					end
+				end
+			end
+		end
+
 		if not handledIds[t.id] then
 			if (not inSupercruise) and inRect(t.startX, t.startY, strfPillPos.x, strfPillPos.y, strfPillPos.x + strfPillSize.x, strfPillPos.y + strfPillSize.y) then
 				state.strafeForced = not state.strafeForced
 				ui.playSfx("OK")
 				handledIds[t.id] = true
 			elseif inRect(t.startX, t.startY, fsdRect.x0, fsdRect.y0, fsdRect.x0 + fsdRect.w, fsdRect.y0 + fsdRect.h) then
-				if player.TriggerFrameShiftDrive then
-					player:TriggerFrameShiftDrive()
-					ui.playSfx("OK")
-				end
+				triggerLaunchOrFsd(player, flightState)
 				handledIds[t.id] = true
 			elseif inRect(t.startX, t.startY, autoRect.x0, autoRect.y0, autoRect.x0 + autoRect.w, autoRect.y0 + autoRect.h) then
 				triggerAutoAction(player, inSupercruise)
 				handledIds[t.id] = true
 			elseif inRect(t.startX, t.startY, sysRect.x0, sysRect.y0, sysRect.x0 + sysRect.w, sysRect.y0 + sysRect.h) then
 				state.sysFinger = t.id
+				state.sysSticky = false
+				state.sysStartPos = Vector2(t.startX, t.startY)
 				state.sysCenter = Vector2(sysRect.x0 - 20 * s, sysRect.y0 + sysRect.h + 44 * s)
 				state.sysHoverIdx = nil
 				handledIds[t.id] = true
+			elseif inRect(t.startX, t.startY, zeroRect.x0, zeroRect.y0, zeroRect.x0 + zeroRect.w, zeroRect.y0 + zeroRect.h) then
+				state.throttleVal = 0.0
+				state.throttleFinger = nil
+				if player.ThrottleZeroOr75 then
+					player:ThrottleZeroOr75()
+				elseif inSupercruise and player.SetSupercruiseThrottle then
+					player:SetSupercruiseThrottle(0.75)
+				end
+				ui.playSfx("OK")
+				handledIds[t.id] = true
 			elseif (not inSupercruise) and inRect(t.startX, t.startY, mslRect.x0, mslRect.y0, mslRect.x0 + mslRect.w, mslRect.y0 + mslRect.h) then
 				if player.FireMissile then
+					if not player:GetCombatTarget() then
+						ui.playSfx("Click")
+					else
+						ui.playSfx("OK")
+					end
 					player:FireMissile()
 				end
 				handledIds[t.id] = true
@@ -293,17 +496,17 @@ local function drawTouchControls()
 			elseif (not inSupercruise) and inRect(t.startX, t.startY, bstRect.x0, bstRect.y0, bstRect.x0 + bstRect.w, bstRect.y0 + bstRect.h) then
 				state.boostFinger = t.id
 				handledIds[t.id] = true
-			elseif inRect(t.startX, t.startY, railX0 - 8 * s, railY0 - 8 * s, railX1 + 12 * s, railY1 + 8 * s) then
+			elseif inRect(t.startX, t.startY, railX0 - 10 * s, railY0 - 10 * s, railX1 + 14 * s, railY1 + 6 * s) then
 				state.throttleFinger = t.id
 				handledIds[t.id] = true
 			elseif showStrafe and inRect(t.startX, t.startY, strfLt.x0, strfUp.y0, strfRt.x0 + strfRt.w, strfDn.y0 + strfDn.h) then
 				-- Handled per-frame by active touch inside each strafe pad
 				handledIds[t.id] = true
-			elseif (not state.stickFinger) and inRect(t.startX, t.startY, 68 * s, 110 * s, screenW * 0.44, screenH - 135 * s) then
+			elseif (not anyImGuiItemHovered) and (not state.stickFinger) and inRect(t.startX, t.startY, 68 * s, 110 * s, screenW * 0.44, screenH - 135 * s) then
 				state.stickFinger = t.id
 				state.stickAnchor = Vector2(t.startX, t.startY)
 				handledIds[t.id] = true
-			elseif (not state.rollFinger) and inRect(t.startX, t.startY, screenW * 0.44, 110 * s, screenW - 196 * s, screenH - 148 * s) then
+			elseif (not anyImGuiItemHovered) and (not state.rollFinger) and inRect(t.startX, t.startY, screenW * 0.44, 110 * s, screenW - 196 * s, screenH - 148 * s) then
 				state.rollFinger = t.id
 				state.rollStartX = t.startX
 				handledIds[t.id] = true
@@ -311,25 +514,7 @@ local function drawTouchControls()
 		end
 	end
 
-	-- Clear released fingers (and fire SYS radial selection on lift)
-	for _, oldT in ipairs(justUp) do
-		if state.throttleFinger == oldT.id then state.throttleFinger = nil end
-		if state.stickFinger == oldT.id then state.stickFinger = nil; state.stickAnchor = nil end
-		if state.rollFinger == oldT.id then state.rollFinger = nil end
-		if state.fireFinger == oldT.id then state.fireFinger = nil end
-		if state.boostFinger == oldT.id then state.boostFinger = nil end
-		if state.sysFinger == oldT.id then
-			if state.sysHoverIdx and SYS_SECTORS[state.sysHoverIdx] then
-				local ok = pcall(SYS_SECTORS[state.sysHoverIdx].fn, player)
-				if ok then ui.playSfx("OK") end
-			end
-			state.sysFinger = nil
-			state.sysCenter = nil
-			state.sysHoverIdx = nil
-		end
-	end
-
-	-- ── Zone 1A: Vertical Throttle Rail ─────────────────────────────────────
+	-- ── Zone 1A: Vertical Throttle Rail & Detent Pill ───────────────────────
 	local thrFwd = 0.0
 	local scThr = (player.GetSupercruiseThrottle and player:GetSupercruiseThrottle()) or 0.0
 	if state.throttleFinger and curById[state.throttleFinger] then
@@ -348,6 +533,9 @@ local function drawTouchControls()
 			if math.abs(v) < 0.08 then v = 0.0 end
 			state.throttleVal = v
 		end
+	elseif not inSupercruise then
+		-- Spring-back analog lever: Flight Assist holds the resulting cruise speed on release
+		state.throttleVal = 0.0
 	end
 	if not inSupercruise then
 		thrFwd = state.throttleVal
@@ -366,13 +554,27 @@ local function drawTouchControls()
 		ui.addStyledText(Vector2((railX0 + railX1) * 0.5, railY0 - 12 * s), ui.anchor.center, ui.anchor.center, string.format("%d%%", math.floor(scThr * 100 + 0.5)), Color(140, 225, 255, 240), btnFont)
 	else
 		local midY = railY0 + railH * 0.5
-		ui.addLine(Vector2(railX0 + 2 * s, midY), Vector2(railX1 - 2 * s, midY), Color(180, 205, 230, 170), 1.5 * s)
 		local frac = (clamp(state.throttleVal, -1.0, 1.0) + 1.0) * 0.5
 		local knobY = railY1 - railH * frac
-		local knobCol = (state.throttleVal > 0.01) and Color(90, 200, 255, 220) or ((state.throttleVal < -0.01) and Color(255, 155, 80, 220) or Color(200, 215, 230, 200))
+		if state.throttleVal > 0.01 then
+			ui.addRectFilled(Vector2(railX0 + 4 * s, knobY), Vector2(railX1 - 4 * s, midY), Color(55, 175, 255, 120), 3 * s, ui.RoundCornersAll)
+		elseif state.throttleVal < -0.01 then
+			ui.addRectFilled(Vector2(railX0 + 4 * s, midY), Vector2(railX1 - 4 * s, knobY), Color(255, 145, 65, 120), 3 * s, ui.RoundCornersAll)
+		end
+		ui.addLine(Vector2(railX0 + 2 * s, midY), Vector2(railX1 - 2 * s, midY), Color(180, 205, 230, 170), 1.5 * s)
+		local knobCol = (state.throttleVal > 0.01) and Color(90, 200, 255, 235) or ((state.throttleVal < -0.01) and Color(255, 155, 80, 235) or Color(200, 215, 230, 205))
 		ui.addRectFilled(Vector2(railX0 - 3 * s, knobY - 9 * s), Vector2(railX1 + 3 * s, knobY + 9 * s), knobCol, 5 * s, ui.RoundCornersAll)
 		ui.addStyledText(Vector2((railX0 + railX1) * 0.5, railY0 - 12 * s), ui.anchor.center, ui.anchor.center, "THR", Color(190, 215, 240, 220), btnFont)
 	end
+
+	drawPill(
+		Vector2(zeroRect.x0, zeroRect.y0), Vector2(zeroRect.w, zeroRect.h),
+		inSupercruise and "75%" or "0",
+		inSupercruise and Color(24, 68, 108, 195) or Color(32, 42, 60, 185),
+		inSupercruise and Color(110, 215, 255, 220) or Color(145, 170, 205, 195),
+		Color(235, 245, 255, 245),
+		btnFont, rPill, bThick
+	)
 
 	-- ── Zone 1B: Floating Virtual Flight Stick ──────────────────────────────
 	local pitch, yaw = 0.0, 0.0
@@ -440,28 +642,31 @@ local function drawTouchControls()
 
 	-- ── Zone 3: Right-Thumb Context Actions ─────────────────────────────────
 	local safeDrop = inSupercruise and player.IsSafeDisengageReady and player:IsSafeDisengageReady()
-	local fsdLabel = safeDrop and "SAFE DROP" or (inSupercruise and "DROP" or "SC / FSD")
+	local fsdLabel = (flightState == "LANDED" and "LAUNCH")
+		or (safeDrop and "SAFE DROP")
+		or (inSupercruise and "DROP" or "SC / FSD")
 	local fsdBg = safeDrop and Color(20, 135, 175, 225) or (inSupercruise and Color(135, 85, 25, 205) or Color(28, 65, 110, 195))
 	local fsdBorder = safeDrop and Color(120, 250, 255, 255) or (inSupercruise and Color(255, 190, 95, 230) or Color(105, 185, 255, 220))
 	drawPill(Vector2(fsdRect.x0, fsdRect.y0), Vector2(fsdRect.w, fsdRect.h), fsdLabel, fsdBg, fsdBorder, Color(245, 250, 255, 250), btnFont, rPill, bThick)
 
 	local scAssist = player.IsSupercruiseAssistActive and player:IsSupercruiseAssistActive() or false
-	local aiActive = player.GetAICmdName and (player:GetAICmdName() ~= nil and player:GetAICmdName() ~= "") or false
+	local aiCmd = player.GetCurrentAICommand and player:GetCurrentAICommand() or nil
+	local aiActive = scAssist or (player:GetFlightControlState() == "CONTROL_AUTOPILOT") or (aiCmd ~= nil)
 	local navTarget = player:GetNavTarget()
-	local autoLabel = (scAssist or aiActive) and "STOP AI"
+	local autoLabel = aiActive and "STOP AI"
 		or (inSupercruise and "SC AST")
-		or (navTarget and navTarget:IsSpaceStation() and "DOCK")
+		or (navTarget and navTarget:IsStation() and "DOCK")
 		or (navTarget and "FLY TO" or "AUTO")
 	drawPill(
 		Vector2(autoRect.x0, autoRect.y0), Vector2(autoRect.w, autoRect.h), autoLabel,
-		(scAssist or aiActive) and Color(120, 48, 36, 205) or Color(24, 48, 68, 175),
+		aiActive and Color(120, 48, 36, 205) or Color(24, 48, 68, 175),
 		Color(125, 195, 240, 190), Color(235, 245, 255, 240),
 		btnFont, rPill, bThick
 	)
 
 	drawPill(
 		Vector2(sysRect.x0, sysRect.y0), Vector2(sysRect.w, sysRect.h), "SYS",
-		state.sysFinger and Color(48, 110, 155, 225) or Color(26, 40, 62, 180),
+		(state.sysFinger or state.sysSticky) and Color(48, 110, 155, 225) or Color(26, 40, 62, 180),
 		Color(120, 200, 255, 200), Color(240, 248, 255, 245),
 		btnFont, rPill, bThick
 	)
@@ -488,22 +693,29 @@ local function drawTouchControls()
 		)
 	end
 
-	-- Hold-and-Slide Radial Wheel for SYS
-	if state.sysFinger and curById[state.sysFinger] and state.sysCenter then
-		local t = curById[state.sysFinger]
+	-- Hold-and-Slide OR Sticky-Tap Radial Wheel for SYS
+	if (state.sysFinger and curById[state.sysFinger] or state.sysSticky) and state.sysCenter then
 		local c = state.sysCenter
-		local rOuter = 92.0 * s
-		local dx = t.x - c.x
-		local dy = t.y - c.y
-		local dist = math.sqrt(dx * dx + dy * dy)
-		state.sysHoverIdx = nil
-		if dist > 22.0 * s then
-			local ang = math.atan2(dy, dx)
-			local norm = (ang + math.pi * 2.0 + math.pi / #SYS_SECTORS) % (math.pi * 2.0)
-			state.sysHoverIdx = math.floor(norm / (math.pi * 2.0 / #SYS_SECTORS)) + 1
+		if state.sysFinger and curById[state.sysFinger] then
+			local t = curById[state.sysFinger]
+			local movedDist = 0.0
+			if state.sysStartPos then
+				local mx = t.x - state.sysStartPos.x
+				local my = t.y - state.sysStartPos.y
+				movedDist = math.sqrt(mx * mx + my * my)
+			end
+			local dx = t.x - c.x
+			local dy = t.y - c.y
+			local dist = math.sqrt(dx * dx + dy * dy)
+			state.sysHoverIdx = nil
+			if movedDist >= 28.0 * s and dist > 22.0 * s then
+				local ang = math.atan2(dy, dx)
+				local norm = (ang + math.pi * 2.0 + math.pi / #SYS_SECTORS) % (math.pi * 2.0)
+				state.sysHoverIdx = math.floor(norm / (math.pi * 2.0 / #SYS_SECTORS)) + 1
+			end
 		end
-		ui.addCircleFilled(c, rOuter, Color(12, 20, 32, 210), 32)
-		ui.addCircle(c, rOuter, Color(100, 195, 255, 200), 32, 2.0 * s)
+		ui.addCircleFilled(c, sysOuterR, Color(12, 20, 32, 215), 32)
+		ui.addCircle(c, sysOuterR, Color(100, 195, 255, 210), 32, 2.0 * s)
 		for i, sec in ipairs(SYS_SECTORS) do
 			local a = (i - 1) * (math.pi * 2.0 / #SYS_SECTORS)
 			local lx = c.x + math.cos(a) * (62.0 * s)
@@ -516,15 +728,42 @@ local function drawTouchControls()
 		end
 	end
 
-	-- Push combined virtual axes into PlayerShipController
+	-- Push combined virtual axes into PlayerShipController (including 1-frame taps)
 	if player.SetTouchFlightInput then
 		player:SetTouchFlightInput(pitch, yaw, roll, thrFwd, thrUp, thrLeft, fireHeld, boostHeld)
 	end
 
-	-- Save touch snapshot for next frame edge detection
+	-- Clear released fingers AFTER pushing active inputs (and handle SYS tap-to-stick vs slide-to-fire)
+	for _, oldT in ipairs(justUp) do
+		if state.throttleFinger == oldT.id then
+			state.throttleFinger = nil
+			if not inSupercruise then
+				state.throttleVal = 0.0
+			end
+		end
+		if state.stickFinger == oldT.id then state.stickFinger = nil; state.stickAnchor = nil end
+		if state.rollFinger == oldT.id then state.rollFinger = nil end
+		if state.fireFinger == oldT.id then state.fireFinger = nil end
+		if state.boostFinger == oldT.id then state.boostFinger = nil end
+		if state.sysFinger == oldT.id then
+			if state.sysHoverIdx then
+				triggerSysSector(player, state.sysHoverIdx)
+				state.sysSticky = false
+				state.sysCenter = nil
+				state.sysHoverIdx = nil
+			else
+				-- Quick tap opens sticky wheel so player can tap any sector
+				state.sysSticky = true
+			end
+			state.sysFinger = nil
+			state.sysStartPos = nil
+		end
+	end
+
+	-- Save ONLY non-released touches for next frame edge detection
 	state.prevFingerIds = {}
 	state.prevTouches = {}
-	for id, t in pairs(curById) do
+	for id, t in pairs(heldById) do
 		state.prevFingerIds[id] = true
 		state.prevTouches[id] = t
 	end

@@ -1673,7 +1673,10 @@ void SystemMapViewport::HandleInput(float ft)
 
 	// Multi-touch gestures: 1-finger orbit (Orrery) / pan (Atlas), 2-finger pinch zoom
 	if (Pi::pigui && !PiGui::WantCaptureMouse()) {
-		const auto &touches = Pi::pigui->GetActiveTouches();
+		std::vector<PiGui::Instance::TouchPoint> touches;
+		for (const auto &tp : Pi::pigui->GetActiveTouches()) {
+			if (!tp.released) touches.push_back(tp);
+		}
 		if (touches.size() == 2) {
 			const vector2f p0(touches[0].x, touches[0].y);
 			const vector2f p1(touches[1].x, touches[1].y);

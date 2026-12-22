@@ -1924,5 +1924,5 @@ void main(void)
 		frag_color.rgb += LightFlashParams.rgb * LightFlashParams.w * flashFresnel;
 	}
 	frag_color.rgb *= max(sceneExposure, 0.01);
-	frag_color = toSRGB(1 - exp(-frag_color));
+	frag_color = toSRGB(1.0 - exp(-frag_color));
 }
