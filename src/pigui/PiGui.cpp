@@ -10,6 +10,10 @@
 
 #include <SDL_mouse.h>
 #include <SDL_timer.h>
+#ifdef __ANDROID__
+#include <SDL_keyboard.h>
+#include <cmath>
+#endif
 
 #include "core/Log.h"
 #include "core/TaskGraph.h"
@@ -770,7 +774,11 @@ namespace {
 		SDL_FingerID fingerId = -1;
 		float lastY = 0.0f;
 		float accumY = 0.0f;
+		float velY = 0.0f;
+		Uint32 lastTicks = 0;
+		ImGuiID targetWinId = 0;
 	} s_touchScroll;
+	static bool s_softKeyboardActive = false;
 }
 #endif
 
@@ -834,28 +842,47 @@ bool Instance::ProcessEvent(SDL_Event *event)
 			s_touchScroll.fingerId = event->tfinger.fingerId;
 			s_touchScroll.lastY = event->tfinger.y * winH;
 			s_touchScroll.accumY = 0.0f;
+			s_touchScroll.velY = 0.0f;
+			s_touchScroll.lastTicks = SDL_GetTicks();
+			s_touchScroll.targetWinId = 0;
 		} else if (event->type == SDL_FINGERMOTION && s_touchScroll.active && event->tfinger.fingerId == s_touchScroll.fingerId) {
 			const float curY = event->tfinger.y * winH;
 			const float dy = curY - s_touchScroll.lastY;
+			const Uint32 now = SDL_GetTicks();
+			const float dt = std::max(0.004f, float(now - s_touchScroll.lastTicks) * 0.001f);
 			s_touchScroll.lastY = curY;
+			s_touchScroll.lastTicks = now;
 			s_touchScroll.accumY += std::fabs(dy);
 			if (s_touchScroll.accumY > 8.0f) {
 				s_touchScroll.dragging = true;
 			}
 			if (s_touchScroll.dragging) {
+				const float instVel = Clamp(dy / dt, -3000.0f, 3000.0f);
+				s_touchScroll.velY = s_touchScroll.velY * 0.6f + instVel * 0.4f;
 				ImGuiContext *g = ImGui::GetCurrentContext();
 				ImGuiWindow *win = g->HoveredWindow;
 				while (win && win->ScrollMax.y <= 0.0f) {
 					win = win->ParentWindow;
 				}
 				if (win && win->ScrollMax.y > 0.0f && g->ActiveId == 0) {
+					s_touchScroll.targetWinId = win->ID;
 					ImGui::SetScrollY(win, Clamp(win->Scroll.y - dy, 0.0f, win->ScrollMax.y));
 				}
 			}
 		} else if (event->type == SDL_FINGERUP && s_touchScroll.active && event->tfinger.fingerId == s_touchScroll.fingerId) {
 			s_touchScroll.active = false;
+			if (!s_touchScroll.dragging || std::fabs(s_touchScroll.velY) < 60.0f) {
+				s_touchScroll.velY = 0.0f;
+			}
 			s_touchScroll.dragging = false;
 			s_touchScroll.fingerId = -1;
+		} else if ((event->type == SDL_WINDOWEVENT &&
+			(event->window.event == SDL_WINDOWEVENT_FOCUS_LOST || event->window.event == SDL_WINDOWEVENT_MINIMIZED)) ||
+			event->type == SDL_APP_WILLENTERBACKGROUND) {
+			s_touchScroll.active = false;
+			s_touchScroll.dragging = false;
+			s_touchScroll.velY = 0.0f;
+			s_touchScroll.targetWinId = 0;
 		}
 	}
 #endif
@@ -959,6 +986,27 @@ void Instance::NewFrame()
 
 	ImGui::NewFrame();
 
+#ifdef __ANDROID__
+	if (!s_touchScroll.active && s_touchScroll.targetWinId != 0 && std::fabs(s_touchScroll.velY) > 15.0f) {
+		if (ImGuiWindow *win = ImGui::FindWindowByID(s_touchScroll.targetWinId)) {
+			if (win->ScrollMax.y > 0.0f) {
+				const float dt = Clamp(io.DeltaTime, 0.0f, 0.05f);
+				ImGui::SetScrollY(win, Clamp(win->Scroll.y - s_touchScroll.velY * dt, 0.0f, win->ScrollMax.y));
+				s_touchScroll.velY *= std::exp(-6.0f * dt);
+			} else {
+				s_touchScroll.velY = 0.0f;
+				s_touchScroll.targetWinId = 0;
+			}
+		} else {
+			s_touchScroll.velY = 0.0f;
+			s_touchScroll.targetWinId = 0;
+		}
+	} else if (!s_touchScroll.active && std::fabs(s_touchScroll.velY) <= 15.0f) {
+		s_touchScroll.velY = 0.0f;
+		s_touchScroll.targetWinId = 0;
+	}
+#endif
+
 	s_navCancelConsumed = false;
 	if (ImGuiContext *g = ImGui::GetCurrentContext()) {
 		if (prevActiveId != 0 && g->ActiveId == 0)
@@ -997,6 +1045,19 @@ void Instance::Render()
 {
 	PROFILE_SCOPED()
 	EndFrame();
+
+#ifdef __ANDROID__
+	if (ImGui::GetCurrentContext()) {
+		const bool wantText = ImGui::GetIO().WantTextInput;
+		if (wantText && !s_softKeyboardActive) {
+			SDL_StartTextInput();
+			s_softKeyboardActive = true;
+		} else if (!wantText && s_softKeyboardActive) {
+			SDL_StopTextInput();
+			s_softKeyboardActive = false;
+		}
+	}
+#endif
 
 	// FIXME: renderer uses async command execution but imgui impl is still directly generating GL commands
 	m_renderer->FlushCommandBuffers();

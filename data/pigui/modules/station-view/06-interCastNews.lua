@@ -21,11 +21,11 @@ local Vector2 = _G.Vector2
 
 local rescaleVector = ui.rescaleUI(Vector2(1, 1), Vector2(1920, 1080), true)
 local widgetSizes = ui.rescaleUI({
-	itemSpacing = Vector2(14, 3),
-	itemInnerSpacing = Vector2(6, 3),
-	rowVerticalSpacing = Vector2(0, 3),
-	controlSpacing = Vector2(6, 6),
-	clearButtonWidth = 64,
+	itemSpacing = Vector2(14, ui.isMobile and 6 or 3),
+	itemInnerSpacing = Vector2(6, ui.isMobile and 5 or 3),
+	rowVerticalSpacing = Vector2(0, ui.isMobile and 8 or 3),
+	controlSpacing = Vector2(ui.isMobile and 8 or 6, ui.isMobile and 8 or 6),
+	clearButtonWidth = ui.isMobile and 80 or 64,
 	faceSize = Vector2(320, 360),
 }, Vector2(1920, 1080))
 
@@ -225,7 +225,7 @@ local newsTable = Table.New("NewsDispatchTable", false, {
 
 			ui.withStyleColors(flagBtnStyle, function()
 				local artId = tostring(art.id or key)
-				if ui.button(flagBtnText .. "##flg" .. artId, Vector2(22, 20)) then
+				if ui.button(flagBtnText .. "##flg" .. artId, ui.isMobile and Vector2(34, 30) or Vector2(22, 20)) then
 					if art.id then InterCast.ToggleFlagged(art.id) end
 				end
 			end)

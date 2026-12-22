@@ -240,6 +240,12 @@ private:
 	bool m_rotateView = false;
 	bool m_zoomView = false;
 	bool m_manualMove = false;
+	bool m_touchPanActive = false;
+	bool m_touchPinchActive = false;
+	long long m_touchPanId = -1;
+	vector2f m_touchLastPos = vector2f(0.0f);
+	vector2f m_touchLastMid = vector2f(0.0f);
+	float m_touchLastDist = 0.0f;
 
 	bool m_drawUninhabitedLabels = false;
 	bool m_drawUnchartedOverlay = false;

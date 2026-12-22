@@ -37,9 +37,9 @@ local vZero = Vector2(0,0)
 local widgetSizes = ui.rescaleUI({
 	iconSize = Vector2(34, 34),
 	dealerIconSize = Vector2(40, 40),
-	buyButton = Vector2(88, 32),
-	confirmButtonSize = Vector2(320, 40),
-	itemSpacing = Vector2(10, 4),
+	buyButton = Vector2(ui.isMobile and 96 or 88, ui.isMobile and 42 or 32),
+	confirmButtonSize = Vector2(320, ui.isMobile and 48 or 40),
+	itemSpacing = Vector2(10, ui.isMobile and 8 or 4),
 	headerHeight = 68,
 }, Vector2(1920, 1080))
 widgetSizes.iconSpacer = (widgetSizes.buyButton - widgetSizes.iconSize)/2

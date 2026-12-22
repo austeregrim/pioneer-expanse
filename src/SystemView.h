@@ -424,6 +424,11 @@ private:
 	vector3d m_trans;
 	vector3d m_transTo;
 	vector3d m_panOffset = vector3d(0.0);
+	bool m_touchDragActive = false;
+	bool m_touchPinchActive = false;
+	long long m_touchDragId = -1;
+	vector2f m_touchLastPos = vector2f(0.0f);
+	float m_touchLastDist = 0.0f;
 	double m_time;
 	double m_refTime;
 	bool m_realtime;

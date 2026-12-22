@@ -1671,6 +1671,56 @@ void SystemMapViewport::HandleInput(float ft)
 			m_rot_x_to += m_input.mapViewPitch->GetValue() * ft * 60;
 	}
 
+	// Multi-touch gestures: 1-finger orbit (Orrery) / pan (Atlas), 2-finger pinch zoom
+	if (Pi::pigui && !PiGui::WantCaptureMouse()) {
+		const auto &touches = Pi::pigui->GetActiveTouches();
+		if (touches.size() == 2) {
+			const vector2f p0(touches[0].x, touches[0].y);
+			const vector2f p1(touches[1].x, touches[1].y);
+			const float dist = std::max((p1 - p0).Length(), 10.0f);
+			if (!m_touchPinchActive) {
+				m_touchPinchActive = true;
+				m_touchDragActive = false;
+				m_touchLastDist = dist;
+			} else {
+				if (m_displayMode == SystemView::Mode::Orrery) {
+					m_zoomTo *= (dist / m_touchLastDist);
+				} else {
+					m_atlasZoomTo = Clamp(m_atlasZoomTo * (m_touchLastDist / dist), MIN_ATLAS_ZOOM, MAX_ATLAS_ZOOM);
+				}
+				m_touchLastDist = dist;
+			}
+		} else if (touches.size() == 1) {
+			m_touchPinchActive = false;
+			const auto &t = touches[0];
+			const float dxStart = t.x - t.startX;
+			const float dyStart = t.y - t.startY;
+			if (!m_touchDragActive && (dxStart * dxStart + dyStart * dyStart) >= 144.0f) {
+				m_touchDragActive = true;
+				m_touchDragId = static_cast<long long>(t.id);
+				m_touchLastPos = vector2f(t.x, t.y);
+			} else if (m_touchDragActive && m_touchDragId == static_cast<long long>(t.id)) {
+				const float dx = t.x - m_touchLastPos.x;
+				const float dy = t.y - m_touchLastPos.y;
+				m_touchLastPos = vector2f(t.x, t.y);
+				if (m_displayMode == SystemView::Mode::Orrery) {
+					m_rot_y_to += dx * 0.25f;
+					m_rot_x_to += dy * 0.25f;
+				} else {
+					const double pixToUnits = std::max(1.0, double(m_viewportSize.h) / double(m_atlasViewH));
+					m_atlasPosTo.x += double(dx) * m_atlasZoom / pixToUnits;
+					m_atlasPosTo.y += double(dy) * m_atlasZoom / pixToUnits;
+				}
+			}
+		} else {
+			m_touchDragActive = false;
+			m_touchPinchActive = false;
+		}
+	} else {
+		m_touchDragActive = false;
+		m_touchPinchActive = false;
+	}
+
 	m_rot_x_to = Clamp(m_rot_x_to, -80.0f, 80.0f);
 
 	int scroll = inputMgr->GetMouseWheel();

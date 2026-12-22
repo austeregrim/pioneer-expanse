@@ -3699,6 +3699,24 @@ static int l_pigui_end_tab_item(lua_State *l)
 	return 0;
 }
 
+static int l_pigui_get_safe_insets(lua_State *l)
+{
+	int left = 0, top = 0, right = 0, bottom = 0;
+	if (const char *env = std::getenv("PIONEER_SAFE_INSETS")) {
+		std::sscanf(env, "%d,%d,%d,%d", &left, &top, &right, &bottom);
+	}
+	lua_newtable(l);
+	lua_pushinteger(l, left);
+	lua_setfield(l, -2, "left");
+	lua_pushinteger(l, top);
+	lua_setfield(l, -2, "top");
+	lua_pushinteger(l, right);
+	lua_setfield(l, -2, "right");
+	lua_pushinteger(l, bottom);
+	lua_setfield(l, -2, "bottom");
+	return 1;
+}
+
 static int l_pigui_get_active_touches(lua_State *l)
 {
 	lua_newtable(l);
@@ -4718,6 +4736,7 @@ void LuaObject<PiGui::Instance>::RegisterClass()
 		{ "WantTextInput", l_pigui_want_text_input },
 		{ "ClearMouse", l_pigui_clear_mouse },
 		{ "GetActiveTouches", l_pigui_get_active_touches },
+		{ "GetSafeInsets", l_pigui_get_safe_insets },
 		{ 0, 0 }
 	};
 

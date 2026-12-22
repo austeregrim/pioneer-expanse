@@ -104,6 +104,10 @@ ui.isMouseDoubleClicked = pigui.IsMouseDoubleClicked
 ui.isMouseDown = pigui.IsMouseDown
 ui.getMousePos = pigui.GetMousePos ---@type fun(): Vector2
 ui.getActiveTouches = pigui.GetActiveTouches ---@type fun(): table[]
+ui.getSafeInsets = pigui.GetSafeInsets ---@type fun(): table
+ui.isCompactMobile = function()
+	return ui.isMobile and (ui.screenWidth < 1400 or ui.screenHeight < 860)
+end
 ui.getMouseWheel = pigui.GetMouseWheel
 ui.shouldDrawUI = pigui.ShouldDrawUI
 ui.getWindowPos = pigui.GetWindowPos ---@type fun(): Vector2

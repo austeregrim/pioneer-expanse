@@ -2,6 +2,7 @@
 // Licensed under the terms of the GPL v3. See licenses/GPL-3.txt
 
 #include "SectorMap.h"
+#include "Pi.h"
 #include "pigui/PiGui.h"
 
 #include "GameSaveError.h"
@@ -1650,6 +1651,66 @@ void SectorMap::Update(float frameTime)
 			m_pos += deltaSectors;
 			m_posMovingTo += deltaSectors;
 		}
+	}
+
+	// Multi-touch gestures: 1-finger drag pans view-plane, 2-finger pinch zooms + orbits
+	if (Pi::pigui && !PiGui::WantCaptureMouse()) {
+		const auto &touches = Pi::pigui->GetActiveTouches();
+		if (touches.size() == 2) {
+			const vector2f p0(touches[0].x, touches[0].y);
+			const vector2f p1(touches[1].x, touches[1].y);
+			const vector2f mid = (p0 + p1) * 0.5f;
+			const float dist = std::max((p1 - p0).Length(), 10.0f);
+			if (!m_touchPinchActive) {
+				m_touchPinchActive = true;
+				m_touchPanActive = false;
+				m_touchLastMid = mid;
+				m_touchLastDist = dist;
+			} else {
+				const float ratio = m_touchLastDist / dist;
+				m_zoomMovingTo = Clamp(m_zoomMovingTo * ratio, 0.1f, FAR_LIMIT);
+				const vector2f dMid = mid - m_touchLastMid;
+				m_rotZMovingTo += 0.25f * dMid.x;
+				m_rotXMovingTo += 0.25f * dMid.y;
+				m_touchLastMid = mid;
+				m_touchLastDist = dist;
+			}
+		} else if (touches.size() == 1) {
+			m_touchPinchActive = false;
+			const auto &t = touches[0];
+			const float dxStart = t.x - t.startX;
+			const float dyStart = t.y - t.startY;
+			if (!m_touchPanActive && (dxStart * dxStart + dyStart * dyStart) >= 144.0f) {
+				m_touchPanActive = true;
+				m_touchPanId = static_cast<long long>(t.id);
+				m_touchLastPos = vector2f(t.x, t.y);
+				m_posMovingTo = m_pos;
+				m_manualMove = false;
+			} else if (m_touchPanActive && m_touchPanId == static_cast<long long>(t.id)) {
+				const float dx = t.x - m_touchLastPos.x;
+				const float dy = t.y - m_touchLastPos.y;
+				m_touchLastPos = vector2f(t.x, t.y);
+				if (dx != 0.0f || dy != 0.0f) {
+					const matrix3x3f camOrient = PointOfView().GetOrient().Transpose();
+					const vector3f camRight = camOrient * vector3f(1.0f, 0.0f, 0.0f);
+					const vector3f camUp = camOrient * vector3f(0.0f, 1.0f, 0.0f);
+					const float camDist = 10.0f + 10.0f * m_zoom;
+					const float tanHalfFov = std::tan(DEG2RAD(20.0f));
+					const float viewportH = std::max(1.0f, m_size.y);
+					const float lyPerPixel = (2.0f * camDist * tanHalfFov) / viewportH;
+					const float sectorsPerPixel = lyPerPixel / Sector::SIZE;
+					const vector3f deltaSectors = (-camRight * dx + camUp * dy) * sectorsPerPixel;
+					m_pos += deltaSectors;
+					m_posMovingTo += deltaSectors;
+				}
+			}
+		} else {
+			m_touchPanActive = false;
+			m_touchPinchActive = false;
+		}
+	} else {
+		m_touchPanActive = false;
+		m_touchPinchActive = false;
 	}
 
 	m_rotXMovingTo = Clamp(m_rotXMovingTo, -170.0f, -10.0f);

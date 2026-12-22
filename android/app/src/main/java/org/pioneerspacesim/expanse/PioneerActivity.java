@@ -5,7 +5,9 @@ import android.os.Bundle;
 import android.system.ErrnoException;
 import android.system.Os;
 import android.util.Log;
+import android.view.DisplayCutout;
 import android.view.View;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 
 import org.libsdl.app.SDLActivity;
@@ -35,6 +37,7 @@ public class PioneerActivity extends SDLActivity {
             Os.setenv("PIONEER_USER_DIR", userDir.getAbsolutePath(), true);
             Os.setenv("PIONEER_DATA_DIR", dataDir.getAbsolutePath(), true);
             Os.setenv("PIONEER_LOCAL_DATA_ONLY", "1", true);
+            Os.setenv("PIONEER_SAFE_INSETS", "0,0,0,0", true);
             Log.i(TAG, "PIONEER_USER_DIR=" + userDir.getAbsolutePath());
             Log.i(TAG, "PIONEER_DATA_DIR=" + dataDir.getAbsolutePath());
         } catch (ErrnoException e) {
@@ -50,7 +53,27 @@ public class PioneerActivity extends SDLActivity {
         }
 
         super.onCreate(savedInstanceState);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            getWindow().getDecorView().setOnApplyWindowInsetsListener((v, insets) -> {
+                updateSafeInsets(insets);
+                return v.onApplyWindowInsets(insets);
+            });
+        }
         applyImmersiveMode();
+    }
+
+    private void updateSafeInsets(WindowInsets insets) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && insets != null) {
+            DisplayCutout cutout = insets.getDisplayCutout();
+            int l = cutout != null ? cutout.getSafeInsetLeft() : 0;
+            int t = cutout != null ? cutout.getSafeInsetTop() : 0;
+            int r = cutout != null ? cutout.getSafeInsetRight() : 0;
+            int b = cutout != null ? cutout.getSafeInsetBottom() : 0;
+            try {
+                Os.setenv("PIONEER_SAFE_INSETS", l + "," + t + "," + r + "," + b, true);
+            } catch (ErrnoException ignored) {
+            }
+        }
     }
 
     @Override
@@ -64,6 +87,9 @@ public class PioneerActivity extends SDLActivity {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) {
             applyImmersiveMode();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                updateSafeInsets(getWindow().getDecorView().getRootWindowInsets());
+            }
         }
     }
 
