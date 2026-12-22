@@ -37,6 +37,8 @@ PushConstant float spectralScanMode
 PushConstant vec4 DemParams
 PushConstant vec4 StrataParams
 PushConstant vec4 DemScanParams
+PushConstant vec4 AtmoScanParams
+PushConstant vec4 LightFlashParams
 
 Vertex "rayleigh_geosphere_terrain.vert"
 Fragment "rayleigh_geosphere_terrain.frag"

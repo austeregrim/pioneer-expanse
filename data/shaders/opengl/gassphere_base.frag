@@ -23,6 +23,7 @@ uniform vec4 ggSpectralInfo;// rgb: false-color spectral fingerprint, a: Sudarsk
 uniform float sceneExposure;
 uniform float starWhiteBalance;
 uniform float spectralScanMode;
+uniform vec4 LightFlashParams;
 
 out vec4 frag_color;
 
@@ -471,6 +472,10 @@ void main(void)
 		  (0.02-clamp(fogFactor,0.0,0.01))*diff*ldprod*sunset +
 		  (pow((1.0-pow(fogFactor,0.75)),256.0)*0.4*diff*atmosColor)*sunset +
 		vec4(limbGlow + thermalEmit, 0.0);
+	if (LightFlashParams.w > 0.002) {
+		float flashFresnel = 0.24 + 0.85 * pow(1.0 - NdotV, 2.0);
+		frag_color.rgb = clamp(frag_color.rgb + LightFlashParams.rgb * LightFlashParams.w * flashFresnel * 0.65, 0.0, 1.0);
+	}
 	if (abs(sceneExposure - 1.0) > 0.001) {
 		vec3 linGG = toLinear(clamp(frag_color.rgb, 0.0, 4.0)) * max(sceneExposure, 0.01);
 		frag_color.rgb = toSRGB(linGG / (vec3(1.0) + linGG * 0.25));

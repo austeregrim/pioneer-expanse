@@ -112,6 +112,9 @@ void PlanetSurfaceView::OpenForBody(RefCountedPtr<StarSystem> system, SystemBody
 		m_starportPins.clear();
 		m_viewMode = ViewMode::OPTICAL;
 		m_showAtmosphere = true;
+		m_atmoToggleDir = 0;
+		m_atmoToggleLat = -1.3f;
+		m_lightFlashTimer = 0.0f;
 		ResetCamera();
 	}
 }
@@ -151,13 +154,30 @@ bool PlanetSurfaceView::IsFullSurfaceUnlocked() const
 
 void PlanetSurfaceView::SetLightMode(LightMode mode)
 {
-	if (m_lightMode != mode && mode == LightMode::SURVEY) {
-		const double startLon = RAD2DEG(m_yawRad) - 55.0;
-		m_surveyScanPhase = float(std::fmod(startLon / 360.0 + 10.0, 1.0));
+	if (m_lightMode != mode) {
+		if (mode == LightMode::SURVEY) {
+			const double startLon = RAD2DEG(m_yawRad) - 55.0;
+			m_surveyScanPhase = float(std::fmod(startLon / 360.0 + 10.0, 1.0));
+			m_lightFlashColor = vector3f(0.16f, 1.00f, 0.48f);
+		} else {
+			m_lightFlashColor = vector3f(0.18f, 0.56f, 1.00f);
+		}
+		m_lightFlashTimer = 0.55f;
 	}
 	m_lightMode = mode;
 	if (m_lightMode != LightMode::SURVEY && m_viewMode == ViewMode::SPECTRAL) {
 		m_viewMode = ViewMode::OPTICAL;
+	}
+}
+
+void PlanetSurfaceView::SetShowAtmosphere(bool show)
+{
+	if (m_showAtmosphere != show) {
+		m_showAtmosphere = show;
+		if (m_sbody && m_sbody->HasAtmosphere() && !IsGasGiant()) {
+			m_atmoToggleDir = show ? 1 : -1;
+			m_atmoToggleLat = 1.045f;
+		}
 	}
 }
 
@@ -209,6 +229,9 @@ void PlanetSurfaceView::OnSwitchTo()
 	m_dragging = false;
 	m_dragAccumPx = 0.0f;
 	m_surveyScanPhase = 0.0f;
+	m_atmoToggleDir = 0;
+	m_atmoToggleLat = -1.3f;
+	m_lightFlashTimer = 0.0f;
 	GeoSphere::SetLODBias(2.2);
 }
 
@@ -216,6 +239,9 @@ void PlanetSurfaceView::OnSwitchFrom()
 {
 	m_dragging = false;
 	m_dragAccumPx = 0.0f;
+	m_atmoToggleDir = 0;
+	m_atmoToggleLat = -1.3f;
+	m_lightFlashTimer = 0.0f;
 	m_ownedRemoteBody.reset();
 	m_remoteWaitFrames = 0;
 	m_isPlanetLoading = false;
@@ -452,6 +478,12 @@ void PlanetSurfaceView::Update()
 	if (m_lightMode == LightMode::SURVEY) {
 		m_surveyScanPhase = std::fmod(m_surveyScanPhase + ft * (24.0f / 360.0f), 1.0f);
 	}
+	if (m_atmoToggleDir != 0) {
+		m_atmoToggleLat -= ft * (2.315f / 1.45f);
+		if (m_atmoToggleLat <= -1.27f)
+			m_atmoToggleDir = 0;
+	}
+	m_lightFlashTimer = std::max(0.0f, m_lightFlashTimer - ft);
 }
 
 void PlanetSurfaceView::DrawWireframeGlobe(const matrix3x3d &bodyToCam, double radius, bool drawInteriorCore)
@@ -1252,7 +1284,7 @@ void PlanetSurfaceView::Draw3D()
 			m_renderer->SetAmbientColor(Color(10, 12, 16, 255));
 		}
 
-		const bool suppressAtmo = (!m_showAtmosphere && !IsGasGiant());
+		const bool suppressAtmo = (!m_showAtmosphere && m_atmoToggleDir == 0 && !IsGasGiant());
 		if (suppressAtmo)
 			BaseSphere::SetSuppressAtmosphere(true);
 
@@ -1261,13 +1293,26 @@ void PlanetSurfaceView::Draw3D()
 		const int effViewMode = (m_viewMode == ViewMode::SPECTRAL && m_lightMode != LightMode::SURVEY) ? 0 : int(m_viewMode);
 		m_renderer->SetSpectralScanMode(unlocked ? effViewMode : 0);
 
+		float flashIntensity = 0.0f;
+		if (m_lightFlashTimer > 0.0f) {
+			const float u = Clamp(1.0f - (m_lightFlashTimer / 0.55f), 0.0f, 1.0f);
+			const float rise = Clamp(u / 0.12f, 0.0f, 1.0f);
+			const float smoothRise = rise * rise * (3.0f - 2.0f * rise);
+			const float decay = std::exp(-4.2f * std::max(0.0f, u - 0.10f));
+			flashIntensity = 0.85f * smoothRise * decay;
+		}
+		m_renderer->SetPlanetLightFlash(Color4f(m_lightFlashColor.x, m_lightFlashColor.y, m_lightFlashColor.z, flashIntensity));
+
 		GeoSphere::SetSurfaceScanRevealEnabled(true);
+		GeoSphere::SetAtmoToggleSweep((m_atmoToggleDir > 0) ? 2 : ((m_atmoToggleDir < 0) ? 3 : 0), m_atmoToggleLat);
 		TerrainBody::SetPreserveShrunkDepth(true);
 		activeBody->Render(m_renderer, nullptr, vector3d(0.0, 0.0, -camDist), matrix4x4d(bodyToCam));
 		m_renderer->FlushCommandBuffers();
-		m_lastRenderScale = tb ? TerrainBody::GetLastRenderScale() : 1.0;
 		TerrainBody::SetPreserveShrunkDepth(false);
+		GeoSphere::SetAtmoToggleSweep(0, -1.3f);
 		GeoSphere::SetSurfaceScanRevealEnabled(false);
+		m_renderer->SetPlanetLightFlash(Color4f(0.0f, 0.0f, 0.0f, 0.0f));
+		m_lastRenderScale = tb ? TerrainBody::GetLastRenderScale() : 1.0;
 
 		const int scanStage = (tb && tb->GetBaseSphere()) ? tb->GetBaseSphere()->GetSurfaceLoadStage() : 0;
 		if (scanStage == 1) {
@@ -1276,6 +1321,9 @@ void PlanetSurfaceView::Draw3D()
 		} else if (scanStage == 2) {
 			m_isPlanetLoading = true;
 			m_loadingStage = "SWEEP";
+		} else if (scanStage == 3) {
+			m_isPlanetLoading = true;
+			m_loadingStage = "ATMO_SWEEP";
 		} else {
 			m_isPlanetLoading = false;
 			m_loadingStage.clear();

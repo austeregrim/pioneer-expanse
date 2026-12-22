@@ -34,6 +34,8 @@ uniform float uTime;
 uniform float cloudQuality;
 uniform float sceneExposure;
 uniform float starWhiteBalance;
+uniform vec4 AtmoScanParams;
+uniform vec4 LightFlashParams;
 uniform sampler2D cloudNoiseTex;
 
 out vec4 frag_color;
@@ -230,6 +232,31 @@ void main(void)
 	vec3 hitFromCenterView = eyenorm * tSample - cloudCenter;
 	vec3 N = normalize(hitFromCenterView);
 	vec3 dir = normalize(vec3(dot(N, objAxisX), dot(N, objAxisY), dot(N, objAxisZ)));
+	vec3 dirRaw = dir;
+	float rawLatNorm = asin(clamp(dirRaw.y, -1.0, 1.0)) * 0.63661977;
+	float atmoVisMask = 1.0;
+	bool atmoSweepActive = (AtmoScanParams.z > 0.5);
+	if (AtmoScanParams.z >= 2.5) {
+		atmoVisMask = 1.0 - smoothstep(AtmoScanParams.y - 0.006, AtmoScanParams.y + 0.006, rawLatNorm);
+	} else if (AtmoScanParams.z >= 1.5) {
+		atmoVisMask = smoothstep(AtmoScanParams.y - 0.006, AtmoScanParams.y + 0.006, rawLatNorm);
+	}
+	if (atmoVisMask <= 0.002 && (!atmoSweepActive || rawLatNorm < AtmoScanParams.y - 0.006 || rawLatNorm > AtmoScanParams.y + 0.08)) {
+		discard;
+	}
+	bool cloudPixActive = (AtmoScanParams.x > 0.5) && ((AtmoScanParams.z < 0.5) || (AtmoScanParams.z < 1.5 && rawLatNorm <= AtmoScanParams.y));
+	if (cloudPixActive) {
+		float pixSteps = AtmoScanParams.x;
+		float uRaw = (atan(dirRaw.x, dirRaw.z) + 3.14159265) / 6.28318530;
+		float vRaw = (-asin(clamp(dirRaw.y, -1.0, 1.0)) + 1.57079632) / 3.14159265;
+		float uPix = (floor(uRaw * (2.0 * pixSteps)) + 0.5) / (2.0 * pixSteps);
+		float vPix = (floor(vRaw * pixSteps) + 0.5) / pixSteps;
+		float lonPix = uPix * 6.28318530 - 3.14159265;
+		float latPix = 1.57079632 - vPix * 3.14159265;
+		float cLatPix = cos(latPix);
+		dir = vec3(cLatPix * sin(lonPix), sin(latPix), cLatPix * cos(lonPix));
+		N = normalize(objAxisX * dir.x + objAxisY * dir.y + objAxisZ * dir.z);
+	}
 	vec3 V = -eyenorm;
 
 	// Blend physical km-scale cumulus/cirrus structure + local WeatherSystem coverage overhead before FBM
@@ -283,8 +310,9 @@ void main(void)
 	float zonalShear = -cos(lat * 4.712389);
 	float zonalBend = zonalShear * mix(0.24, 0.46, isUpperLayer) + rossby * mix(0.65, 1.35, isUpperLayer);
 	vec3 windDir = clRotateY(dir, driftAngle + zonalBend + seed);
-	vec3 dWindX = dFdx(windDir);
-	vec3 dWindY = dFdy(windDir);
+	vec3 windDirRaw = clRotateY(dirRaw, driftAngle + zonalBend + seed);
+	vec3 dWindX = dFdx(windDirRaw);
+	vec3 dWindY = dFdy(windDirRaw);
 	float tMorph = cloudMotion.y;
 
 	// High-altitude jetstream turbulent swirling & mid-latitude cyclonic eddies (opposing N/S Coriolis spin)
@@ -478,6 +506,21 @@ void main(void)
 
 	float layerOpacity = clamp(layerParams.w, 0.0, 1.0);
 	float maxAlpha = mix(0.94, 0.996, smoothstep(0.55, 0.90, effDensity) * smoothstep(0.45, 0.85, effCoverage) * (1.0 - isUpperLayer));
-	float alpha = clamp(effDensity * cloudTint.a * layerOpacity * horizonFade, 0.0, maxAlpha);
+	float alpha = clamp(effDensity * cloudTint.a * layerOpacity * horizonFade, 0.0, maxAlpha) * atmoVisMask;
+	if (LightFlashParams.w > 0.002) {
+		litColor += LightFlashParams.rgb * LightFlashParams.w * 0.35 * (0.4 + 0.6 * (1.0 - ndotv));
+	}
+	if (atmoSweepActive) {
+		float dBehindDeg = (rawLatNorm - AtmoScanParams.y) * 90.0;
+		if (dBehindDeg > -0.35 && dBehindDeg < 6.5) {
+			float leadEdge = exp(-pow(dBehindDeg / 0.24, 2.0));
+			float ribbonFade = (dBehindDeg >= 0.0 && dBehindDeg <= 6.2)
+				? pow(clamp(1.0 - dBehindDeg / 6.2, 0.0, 1.0), 1.85)
+				: 0.0;
+			vec3 holoGlow = vec3(0.58, 0.94, 1.0) * leadEdge * 0.75 + vec3(0.16, 0.78, 1.0) * ribbonFade * 0.30;
+			litColor += holoGlow;
+			alpha = max(alpha, leadEdge * 0.60 + ribbonFade * 0.22);
+		}
+	}
 	frag_color = vec4(clamp(litColor, 0.0, 1.0), alpha);
 }

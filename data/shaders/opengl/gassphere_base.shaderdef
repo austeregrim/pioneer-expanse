@@ -20,6 +20,7 @@ PushConstant vec4 ggSpectralInfo
 PushConstant float sceneExposure
 PushConstant float starWhiteBalance
 PushConstant float spectralScanMode
+PushConstant vec4 LightFlashParams
 
 Vertex "gassphere_base.vert"
 Fragment "gassphere_base.frag"

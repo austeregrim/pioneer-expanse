@@ -32,6 +32,8 @@ uniform float TerrainQuality;
 uniform vec4 DemParams;
 uniform vec4 StrataParams;
 uniform vec4 DemScanParams;
+uniform vec4 AtmoScanParams;
+uniform vec4 LightFlashParams;
 uniform float sceneExposure;
 uniform float starWhiteBalance;
 uniform float spectralScanMode;
@@ -663,6 +665,10 @@ void main(void)
 	vec4 diff = vec4(0.0);
 
 	float surfaceDist = dist * geosphereInvRadius;
+	float scanOverlayLat = 0.0;
+	float scanOverlayLon = 0.0;
+	float scanOverlayFootprint = 0.0;
+	float scanOverlayContour = 0.0;
 
 #ifdef TERRAIN_WITH_WATER
 	float specularReflection=0.0;
@@ -737,10 +743,6 @@ void main(void)
 	float pixCellMod = 1.0;
 	float pixGridTint = 0.0;
 	bool isPixelated = false;
-	float scanOverlayLat = 0.0;
-	float scanOverlayLon = 0.0;
-	float scanOverlayFootprint = 0.0;
-	float scanOverlayContour = 0.0;
 
 	float metersPerViewUnit = geosphereRadius * geosphereInvRadius;
 	float distMeters = dist * metersPerViewUnit;
@@ -772,7 +774,7 @@ void main(void)
 		vec3 pSphere = pSphereRaw;
 		float uPix = 0.0;
 		float vPix = 0.0;
-		if (DemScanParams.x > 0.5 || DemScanParams.z > 0.5) {
+		if (DemScanParams.x > 0.5 || DemScanParams.z > 0.5 || AtmoScanParams.z > 0.5) {
 			vec3 rawFlat = cross(dFdx(varyingEyepos), dFdy(varyingEyepos));
 			float flatLen = length(rawFlat);
 			float fragLatNorm = asin(clamp(pSphereRaw.y, -1.0, 1.0)) * 0.63661977;
@@ -1801,17 +1803,28 @@ void main(void)
 		vec4(1.0 - exp(-spotContrib * 0.85), 0.0);
 
 #ifdef ATMOSPHERE
+	float atmoVisMask = 1.0;
+	if (AtmoScanParams.z >= 1.5) {
+		float effLat = enhanced
+			? scanOverlayLat
+			: asin(clamp(dot(V, varyingObjY), -1.0, 1.0)) * 0.63661977;
+		if (AtmoScanParams.z >= 2.5) {
+			atmoVisMask = 1.0 - smoothstep(AtmoScanParams.y - 0.006, AtmoScanParams.y + 0.006, effLat);
+		} else {
+			atmoVisMask = smoothstep(AtmoScanParams.y - 0.006, AtmoScanParams.y + 0.006, effLat);
+		}
+	}
 	float landFogAtten = 1.0 - cloudShade * (0.58 + 0.22 * stormShade);
 	float fogCloudAtten = enhanced
 		? mix(landFogAtten, (1.0 - cloudShade * 0.65) * mix(0.18, 1.0, smoothstep(-0.12, 0.18, maxSunElev)), waterMask)
 		: 1.0;
 	frag_color +=
-		((1.0-fogFactor) * (diff*atmosColor) +
+		(((1.0-fogFactor) * (diff*atmosColor) +
 #ifdef TERRAIN_WITH_WATER
 		  diff * specularReflection * sunset +
 #endif
 		  (0.02-clamp(fogFactor,0.0,0.01))*diff*ldprod*sunset +	      //increase fog scatter
-		  (pow((1.0-pow(fogFactor,0.75)),256.0)*0.4*diff*atmosColor)*sunset) * fogCloudAtten;  //distant fog.
+		  (pow((1.0-pow(fogFactor,0.75)),256.0)*0.4*diff*atmosColor)*sunset) * fogCloudAtten) * atmoVisMask;  //distant fog.
 
 	if (enhanced && geosphereAtmosFogDensity > 0.0001) {
 		// Atmospheric Fresnel limb halo strictly gated to orbital/space views (eliminates milky wash at low altitude)
@@ -1821,7 +1834,7 @@ void main(void)
 		float limb = pow(max(1.0 - NdotV, 0.0), 3.1);
 		vec3 atmoTint = mix(atmosColor.rgb, vec3(0.65, 0.85, 1.0), 0.35 + 0.25 * iceMask);
 		float litFactor = smoothstep(0.0, 0.16, maxSunLit) * pow(max(maxSunLit, 0.0), 0.55);
-		frag_color.rgb += atmoTint * limb * litFactor * 0.72 * orbitLimbFade;
+		frag_color.rgb += atmoTint * limb * litFactor * 0.72 * orbitLimbFade * atmoVisMask;
 	}
 #endif //ATMOSPHERE
 
@@ -1882,6 +1895,53 @@ void main(void)
 				+ gridCol * gridIntensity;
 			frag_color.rgb = clamp(frag_color.rgb + surveyHolo * 0.75, 0.0, 1.0);
 		}
+	}
+	if (enhanced && AtmoScanParams.z > 0.5) {
+		float latDeg = scanOverlayLat * 90.0;
+		float scanLatDeg = AtmoScanParams.y * 90.0;
+		float dBehindDeg = latDeg - scanLatDeg;
+		if (dBehindDeg > -0.35 && dBehindDeg < 22.5) {
+			float lonDeg = scanOverlayLon * 57.2957795;
+			float cosLat = max(cos(radians(latDeg)), 0.12);
+			float degPerPxLat = max(scanOverlayFootprint * 57.2957795, 0.03);
+			float degPerPxLon = max(degPerPxLat / cosLat, 0.03);
+			float contour = scanOverlayContour;
+
+			float leadEdge = exp(-pow(dBehindDeg / 0.24, 2.0));
+			vec3 leadCol = mix(vec3(0.58, 0.94, 1.00), vec3(0.94, 0.99, 1.00), contour);
+
+			float ribbonFade = (dBehindDeg >= 0.0 && dBehindDeg <= 6.2)
+				? pow(clamp(1.0 - dBehindDeg / 6.2, 0.0, 1.0), 1.85)
+				: 0.0;
+			vec3 ribbonCol = mix(vec3(0.16, 0.78, 1.00), vec3(0.70, 0.96, 1.00), contour);
+
+			float wakeGrid = (dBehindDeg >= 0.0 && dBehindDeg <= 22.0)
+				? pow(clamp(1.0 - dBehindDeg / 22.0, 0.0, 1.0), 1.65)
+				: 0.0;
+			float dLat1 = abs(fract(latDeg + 0.5) - 0.5);
+			float dLat5 = abs(fract(latDeg * 0.2 + 0.5) - 0.5) * 5.0;
+			float dLon1 = abs(fract(lonDeg + 0.5) - 0.5);
+			float dLon5 = abs(fract(lonDeg * 0.2 + 0.5) - 0.5) * 5.0;
+			float poleMeridianFade = smoothstep(85.0, 74.0, abs(latDeg));
+			float latLine1 = 1.0 - smoothstep(0.0, max(degPerPxLat * 1.4, 0.055), dLat1);
+			float latLine5 = 1.0 - smoothstep(0.0, max(degPerPxLat * 1.7, 0.085), dLat5);
+			float lonLine1 = (1.0 - smoothstep(0.0, max(degPerPxLon * 1.4, 0.055), dLon1)) * poleMeridianFade;
+			float lonLine5 = (1.0 - smoothstep(0.0, max(degPerPxLon * 1.7, 0.085), dLon5)) * poleMeridianFade;
+			float minorGrid = max(latLine1, lonLine1);
+			float majorGrid = max(latLine5, lonLine5);
+			float gridIntensity = max(minorGrid * 0.42, majorGrid * 0.82) * wakeGrid * (0.65 + 0.85 * contour);
+			vec3 gridCol = mix(vec3(0.12, 0.68, 0.96), vec3(0.62, 0.92, 1.00), contour);
+
+			vec3 atmoHolo = leadCol * leadEdge * 1.15
+				+ ribbonCol * ribbonFade * (0.34 + 0.26 * contour)
+				+ gridCol * gridIntensity;
+			frag_color.rgb = clamp(frag_color.rgb + atmoHolo * 0.72, 0.0, 1.0);
+		}
+	}
+	if (LightFlashParams.w > 0.002) {
+		float flashNdotV = clamp(dot(normalize(varyingNormal), -normalize(varyingEyepos)), 0.0, 1.0);
+		float flashFresnel = 0.28 + 0.95 * pow(1.0 - flashNdotV, 2.0);
+		frag_color.rgb = clamp(frag_color.rgb + LightFlashParams.rgb * LightFlashParams.w * flashFresnel * 0.65, 0.0, 1.0);
 	}
 	if (abs(sceneExposure - 1.0) > 0.001) {
 		vec3 lin = toLinear(clamp(frag_color.rgb, 0.0, 4.0)) * max(sceneExposure, 0.01);

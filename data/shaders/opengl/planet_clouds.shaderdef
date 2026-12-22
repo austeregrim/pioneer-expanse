@@ -22,6 +22,8 @@ PushConstant float uTime
 PushConstant float cloudQuality
 PushConstant float sceneExposure
 PushConstant float starWhiteBalance
+PushConstant vec4 AtmoScanParams
+PushConstant vec4 LightFlashParams
 
 Buffer LightData binding=0
 Buffer DrawData binding=1
