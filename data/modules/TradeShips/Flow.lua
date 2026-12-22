@@ -1104,6 +1104,42 @@ Flow.processHangars = function()
 	end
 end
 
+Flow.requestPadClearance = function(station)
+	if not station or not station:exists() or not Core.ships then return false end
+	for ship, trader in pairs(Core.ships) do
+		if type(ship) == 'userdata' and ship:exists() and ship ~= Game.player then
+			if ship:GetFlightState() == 'DOCKED' and ship:GetDockedWith() == station then
+				if trader.status == 'docked' or trader.status == 'cowering' then
+					if trader.status == 'cowering' then
+						trader.attacker = nil
+						trader.status = 'docked'
+					end
+					local hangarDur = trader.hangarDuration or Engine.rand:Number(120, 420)
+					local okStow = station.StowShipInHangar and station:StowShipInHangar(ship)
+					if okStow then
+						trader.status = 'stowing'
+						trader.delay = nil
+						trader.fnc = nil
+						if Game.system and station.path then
+							ShipRegistry.MarkStowed(ship:GetLabel(), Game.system.path, station.path.bodyIndex, Game.time + hangarDur)
+						end
+						Core.log:add(ship, 'Clearing pad into hangar at ' .. station.label)
+						return true
+					elseif station.CanLaunch and station:CanLaunch(ship) and ship:Undock() then
+						trader.delay = nil
+						trader.fnc = nil
+						return true
+					else
+						Trader.assignTask(ship, Game.time + 2, 'doUndock')
+						return true
+					end
+				end
+			end
+		end
+	end
+	return false
+end
+
 Flow.recoverIdleTraders = function()
 	if not Core.ships or not Game.system then return end
 	local stars = Game.system:GetStars()
@@ -1135,6 +1171,43 @@ Flow.recoverIdleTraders = function()
 					trader.delay = nil
 					trader.fnc = nil
 					ship:AIDockWith(port)
+				end
+			elseif fs == 'DOCKED' then
+				local port = ship:GetDockedWith() or trader.starport
+				if trader.status == 'cowering' then
+					local att = trader.attacker and trader.attacker.ref
+					if not att or not att:exists() or ship:DistanceTo(att) > 100000 then
+						trader.attacker = nil
+						trader.status = 'docked'
+						local taskFn = (port and port:exists() and (port.freeDocks or 0) <= 2) and 'doStowHangar' or 'doUndock'
+						Trader.assignTask(ship, Game.time + Engine.rand:Number(5, 15), taskFn)
+					end
+				elseif trader.status == 'docked' or trader.status == 'unstowing' then
+					local missingTask = (trader.fnc == nil)
+					local overdueTask = (trader.delay ~= nil and Game.time > trader.delay + 120)
+					if trader.status == 'unstowing' and not overdueTask and not missingTask then
+						-- Allow active elevator unstow animation to finish
+					elseif missingTask or overdueTask then
+						if trader.status == 'unstowing' then
+							trader.status = 'docked'
+						end
+						local taskFn = (port and port:exists() and (port.freeDocks or 0) <= 2) and 'doStowHangar' or 'doUndock'
+						Trader.assignTask(ship, Game.time + Engine.rand:Number(5, 18), taskFn)
+					elseif trader.status == 'docked' and port and port:exists() and (port.freeDocks or 0) <= 1 and (trader.delay or 0) > Game.time + 60 then
+						local hangarDur = trader.hangarDuration or Engine.rand:Number(120, 420)
+						local okStow = port.StowShipInHangar and port:StowShipInHangar(ship)
+						if okStow then
+							trader.status = 'stowing'
+							trader.delay = nil
+							trader.fnc = nil
+							if Game.system and port.path then
+								ShipRegistry.MarkStowed(ship:GetLabel(), Game.system.path, port.path.bodyIndex, Game.time + hangarDur)
+							end
+							Core.log:add(ship, 'Congestion stow into hangar bay at ' .. port.label)
+						else
+							Trader.assignTask(ship, Game.time + Engine.rand:Number(5, 15), 'doUndock')
+						end
+					end
 				end
 			else
 				if fs == 'FLYING' then
@@ -1282,7 +1355,9 @@ Flow.run = function()
 			local route = localRoutes and #localRoutes > 0 and utils.chooseNormalized(localRoutes)
 			local chosenCorridor = nil
 
-			if ship_name and localRoutes and #localRoutes > 0 and Core.params.tradeNetwork and Engine.rand:Number(1) < 0.75 then
+			local sysStrain = (Economy.GetSystemStrainIndex and Game.system) and Economy.GetSystemStrainIndex(Game.system) or 0
+			local importCorridorChance = math.clamp(0.75 + sysStrain * 0.20, 0.75, 0.93)
+			if ship_name and localRoutes and #localRoutes > 0 and Core.params.tradeNetwork and Engine.rand:Number(1) < importCorridorChance then
 				local acceptableSet = {}
 				local localByPath = {}
 				for _, r in ipairs(localRoutes) do
@@ -1319,7 +1394,7 @@ Flow.run = function()
 						cloud = matchedHyper
 						route = localByPath[corr.toStationPath]
 						local destEi = Economy.GetStationStockEquilibriumFast(corr.toStationPath, corr.commodityId)
-						local capQty = math.max(2, math.min(math.floor(remoteStock * 0.45), math.max(2, math.floor(destEi * 0.35)), 60))
+						local capQty = math.max(4, math.min(math.floor(remoteStock * 0.45), math.max(8, math.floor(destEi * 0.40)), 240))
 						chosenCorridor = {
 							commodityId = corr.commodityId,
 							fromStationPath = corr.fromStationPath,

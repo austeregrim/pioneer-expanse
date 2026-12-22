@@ -85,6 +85,7 @@ local onShipEnterSystem = function (ship)
 		end
 	elseif Core.ships[ship] ~= nil then
 		local trader = Core.ships[ship]
+		trader.isInterstellarArrival = true
 		Core.log:add(ship, 'Entered '..Game.system.name..' from '..trader.from_path:GetStarSystem().name)
 		local destPort = trader.route and trader.route.to
 		if destPort and destPort:exists() and Trader.isStarportAcceptableForShip(destPort, ship) then
@@ -194,8 +195,10 @@ onShipDocked = function (ship, starport)
 	local wasMining = trader.fromMining == true
 	local commerceKind = wasMining and "NPC_MINE" or "NPC_TRADE"
 	local activeCorridor = trader.tradeCorridor
+	local wasInterstellarArrival = (trader.isInterstellarArrival == true)
 	trader.fromMining = nil
 	trader.tradeCorridor = nil
+	trader.isInterstellarArrival = nil
 
 	local accel = Game.GetTimeAcceleration and Game.GetTimeAcceleration() or "1x"
 	local highAccel = (accel == "1000x" or accel == "10000x")
@@ -215,14 +218,18 @@ onShipDocked = function (ship, starport)
 		if commodity and count > 0 then
 			local eiStock = Economy.GetStationStockEquilibriumFast(starport.path, name)
 			local curStock = starport:GetCommodityStock(commodity) or 0
-			local headroom = math.max(0, math.ceil(eiStock * 1.45) - curStock)
+			local maxFactor = (activeCorridor and activeCorridor.commodityId == name) and 1.85 or 1.45
+			local headroom = math.max(0, math.ceil(eiStock * maxFactor) - curStock)
 			local addQty = 0
 			if activeCorridor and activeCorridor.commodityId == name then
-				addQty = math.min(count, headroom, 60)
+				addQty = math.min(count, headroom, 240)
 			elseif wasMining then
 				addQty = math.min(math.max(1, math.floor(count * 0.5)), math.max(1, math.floor(eiStock * 0.20)), headroom)
-			elseif not highAccel and count >= 4 then
-				addQty = math.min(math.floor(count * 0.25), headroom)
+			elseif wasInterstellarArrival and not highAccel and count >= 4 then
+				local _, canBuyFromPlayer = Economy.GetStationTradePermissions(starport, name)
+				if canBuyFromPlayer then
+					addQty = math.min(math.floor(count * 0.35), math.max(2, math.floor(eiStock * 0.30)), headroom)
+				end
 			end
 			if addQty > 0 then
 				starport:AddCommodityStock(commodity, addQty)
@@ -345,7 +352,7 @@ local onShipUndocked = function (ship, starport)
 			if localRoute and portByPath[localRoute.toStationPath] then
 				local destPort = portByPath[localRoute.toStationPath]
 				local destEi = Economy.GetStationStockEquilibriumFast(destPort.path, localRoute.commodityId)
-				local qty = math.min(freeSpace, math.max(2, math.floor(availStock * 0.45)), math.max(2, math.floor(destEi * 0.35)), 60)
+				local qty = math.min(freeSpace, math.max(2, math.floor(availStock * 0.45)), math.max(2, math.floor(destEi * 0.40)), 240)
 				local added = Trader.addCorridorCargo(ship, localRoute.commodityId, qty)
 				if added > 0 then
 					local comm = Commodities[localRoute.commodityId]
@@ -364,10 +371,12 @@ local onShipUndocked = function (ship, starport)
 				end
 			end
 		end
-		-- Fallback: reposition empty (no phantom stock created/removed)
-		local destPort = otherPorts[Engine.rand:Integer(1, #otherPorts)]
-		trader.assignment = { type = 'interstation', to = destPort }
-		return
+		-- If local system is strained (no profitable local routes), hyperdrive ships should depart to export/trade elsewhere
+		if not drive or Engine.rand:Number(1) < 0.25 then
+			local destPort = otherPorts[Engine.rand:Integer(1, #otherPorts)]
+			trader.assignment = { type = 'interstation', to = destPort }
+			return
+		end
 	end
 
 	if not drive then
@@ -381,7 +390,7 @@ local onShipUndocked = function (ship, starport)
 		local exportCorr, availStock = TradeNetwork.PickLiveExportCorridor(network, starport.path, maxJumpRange)
 		if exportCorr then
 			local destEi = Economy.GetStationStockEquilibriumFast(exportCorr.toStationPath, exportCorr.commodityId)
-			local qty = math.min(freeSpace, math.max(2, math.floor(availStock * 0.45)), math.max(2, math.floor(destEi * 0.35)), 60)
+			local qty = math.min(freeSpace, math.max(2, math.floor(availStock * 0.45)), math.max(2, math.floor(destEi * 0.40)), 240)
 			local added = Trader.addCorridorCargo(ship, exportCorr.commodityId, qty)
 			if added > 0 then
 				local comm = Commodities[exportCorr.commodityId]

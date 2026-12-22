@@ -669,6 +669,7 @@ Trader.spawnInCloud = function(ship_name, cloud, route, dest_time, registryRec, 
 	end
 	Core.ships[ship] = {
 		status		= 'hyperspace',
+		isInterstellarArrival = true,
 		dest_time	= dest_time,
 		dest_path	= Game.system.path,
 		from_path	= cloud.from,
