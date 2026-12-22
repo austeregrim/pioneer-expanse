@@ -132,6 +132,7 @@ namespace PiGui {
 	bool HasNavFocus();
 	bool WasNavCancelConsumed();
 	void ResetNavFocus(const char *windowName);
+	void FocusLastItem();
 	void SyncMousePosFromSDL();
 	void TriggerAndroidBack();
 	bool ConsumeAndroidBack();

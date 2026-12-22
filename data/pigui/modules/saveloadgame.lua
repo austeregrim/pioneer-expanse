@@ -70,6 +70,11 @@ local colors = ui.theme.colors
 local icons = ui.theme.icons
 local cardBackgroundCol = ui.theme.buttonColors.card
 local cardSelectedCol = ui.theme.buttonColors.card_selected
+local deleteButtonColors = {
+	normal  = ui.theme.styleColors.danger_700,
+	hovered = ui.theme.styleColors.danger_500,
+	active  = ui.theme.styleColors.danger_300,
+}
 
 local style = ui.rescaleUI {
 	windowPadding = Vector2(16, 16),
@@ -107,6 +112,7 @@ SaveLoadWindow.Modes = {
 
 SaveLoadWindow.mode = SaveLoadWindow.Modes.Load
 SaveLoadWindow.selectedFile = nil
+SaveLoadWindow._focusActionButton = false
 SaveLoadWindow.searchStr = ""
 SaveLoadWindow.savePath = ""
 SaveLoadWindow.entryCache = {}
@@ -115,8 +121,8 @@ SaveLoadWindow.showAutosaves = false
 
 --==============================================================================
 
-local function mainButton(label, enabled, tooltip)
-	local variant = not enabled and ui.theme.buttonColors.disabled or nil
+local function mainButton(label, enabled, tooltip, activeVariant)
+	local variant = not enabled and ui.theme.buttonColors.disabled or activeVariant
 	local ret = ui.button(label, style.mainButtonSize, variant, tooltip)
 	return enabled and ret
 end
@@ -179,13 +185,17 @@ local function drawSaveEntryRow(entry, selected)
 
 	local clicked = ui.invisibleButton("##SaveGameEntry#" .. entry.name, size, { "PressedOnClickRelease", "PressedOnDoubleClick" })
 	local hovered = ui.isItemHovered()
+	local focused = ui.isItemFocused and ui.isItemFocused() or false
 	local active = ui.isItemActive()
 
 	ui.setCursorScreenPos(pos)
 
 	-- Draw the background of the whole save file
 	local backgroundColor = selected and cardSelectedCol or cardBackgroundCol
-	ui.addRectFilled(pos, pos + size, ui.getButtonColor(backgroundColor, hovered, active), 0, ui.RoundCornersNone)
+	ui.addRectFilled(pos, pos + size, ui.getButtonColor(backgroundColor, hovered or focused, active), 0, ui.RoundCornersNone)
+	if focused then
+		ui.addRect(pos, pos + size, colors.uiPrimaryLight or _G.Color(80, 220, 255, 255), 0, ui.RoundCornersNone, 2.0)
+	end
 
 	local indicatorColor = ui.theme.styleColors.danger_900
 
@@ -408,6 +418,7 @@ end
 
 function SaveLoadWindow:onOpen()
 	self.selectedFile = nil
+	self._focusActionButton = false
 	if self.mode == SaveLoadWindow.Modes.Save then
 		local defaultName = currentCampaignSaveName
 		if not defaultName or #defaultName == 0 then
@@ -423,6 +434,7 @@ end
 function SaveLoadWindow:onFileSelected(filename)
 	self.selectedFile = filename
 	self.savePath = filename
+	self._focusActionButton = (filename ~= nil)
 end
 
 function SaveLoadWindow:onSavePathChanged(savePath)
@@ -535,16 +547,24 @@ function SaveLoadWindow:drawSaveFooter()
 		if mainButton(wantRecovery and lui.RECOVER or lui.LOAD, self.selectedFile) then
 			self:message(wantRecovery and "recoverSelectedSave" or "loadSelectedSave")
 		end
+		if self._focusActionButton then
+			self._focusActionButton = false
+			if ui.focusLastItem then ui.focusLastItem() end
+		end
 	else
 		local active = self.savePath and #self.savePath > 0
 
 		if mainButton(lui.SAVE, active) then
 			self:message("saveToFilePath")
 		end
+		if self._focusActionButton then
+			self._focusActionButton = false
+			if ui.focusLastItem then ui.focusLastItem() end
+		end
 	end
 
 	ui.sameLine()
-	if mainButton(lui.DELETE, self.selectedFile) then
+	if mainButton(lui.DELETE, self.selectedFile, nil, deleteButtonColors) then
 		self:message("deleteSelectedSave")
 	end
 
@@ -602,7 +622,7 @@ function SaveLoadWindow:render()
 		local bottomLineHeight = ui.getButtonHeight(mainButtonFont) + windowSpacing.y * 2
 		local saveListSize = Vector2(0, ui.getContentRegion().y - bottomLineHeight)
 
-		ui.child("##SaveFileList", saveListSize, function()
+		ui.child("##SaveFileList", saveListSize, nil, ui.ChildFlags { 'NavFlattened' }, function()
 			self:drawSaveList()
 		end)
 

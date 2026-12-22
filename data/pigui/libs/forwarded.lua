@@ -249,6 +249,7 @@ ui.wasNavCancelConsumed = pigui.WasNavCancelConsumed
 ui.resetNavFocus = pigui.ResetNavFocus
 ui.setWindowFocus = pigui.SetWindowFocus
 ui.setItemDefaultFocus = pigui.SetItemDefaultFocus
+ui.focusLastItem = pigui.FocusLastItem
 ui.isItemFocused = pigui.IsItemFocused
 ui.setKeyboardFocusHere = pigui.SetKeyboardFocusHere
 ui.pushItemFlagNoNav = pigui.PushItemFlagNoNav

@@ -184,6 +184,14 @@ void PiGui::ResetNavFocus(const char *windowName)
 	g->NavCursorVisible = true;
 }
 
+void PiGui::FocusLastItem()
+{
+	ImGui::FocusItem();
+	if (ImGuiContext *g = ImGui::GetCurrentContext()) {
+		g->NavCursorVisible = true;
+	}
+}
+
 void PiGui::SetGamepadNavEnabled(bool enabled)
 {
 	if (enabled && !s_gamepadNavEnabled && Pi::input) {

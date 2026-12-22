@@ -1637,6 +1637,12 @@ static int l_pigui_set_item_default_focus(lua_State *l)
 	return 0;
 }
 
+static int l_pigui_focus_last_item(lua_State *l)
+{
+	PiGui::FocusLastItem();
+	return 0;
+}
+
 static int l_pigui_is_item_focused(lua_State *l)
 {
 	LuaPush<bool>(l, ImGui::IsItemFocused());
@@ -4551,6 +4557,7 @@ void LuaObject<PiGui::Instance>::RegisterClass()
 		{ "WasNavCancelConsumed", l_pigui_was_nav_cancel_consumed },
 		{ "ResetNavFocus", l_pigui_reset_nav_focus },
 		{ "SetItemDefaultFocus", l_pigui_set_item_default_focus },
+		{ "FocusLastItem", l_pigui_focus_last_item },
 		{ "IsItemFocused", l_pigui_is_item_focused },
 		{ "PushItemFlagNoNav", l_pigui_push_item_flag_no_nav },
 		{ "PopItemFlag", l_pigui_pop_item_flag },
