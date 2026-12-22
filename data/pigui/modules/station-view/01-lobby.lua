@@ -42,7 +42,7 @@ local widgetSizes = ui.rescaleUI({
 }, Vector2(1920, 1080))
 
 widgetSizes.itemSpacing = Vector2(math.ceil(widgetSizes.itemSpacing.x), math.ceil(widgetSizes.itemSpacing.y))
-widgetSizes.buttonLaunchSize = Vector2(widgetSizes.buttonSizeBase.x*5, widgetSizes.buttonSizeBase.y)
+widgetSizes.buttonLaunchSize = Vector2(widgetSizes.buttonSizeBase.x*5, ui.isMobile and 48 or widgetSizes.buttonSizeBase.y)
 
 local commsChildFlags = ui.ChildFlags { 'AlwaysUseWindowPadding', 'Borders' }
 
@@ -257,9 +257,12 @@ local function drawCivilAdministrationSection(station)
 	ui.spacing()
 
 	local availWidth = ui.getContentRegion().x
-	local col0Width = math.floor(availWidth * 0.50)
-	ui.columns(2, "LobbyCivilTaxCols", false)
-	ui.setColumnWidth(0, col0Width)
+	local stackCivilTax = ui.isMobile
+	if not stackCivilTax then
+		local col0Width = math.floor(availWidth * 0.50)
+		ui.columns(2, "LobbyCivilTaxCols", false)
+		ui.setColumnWidth(0, col0Width)
+	end
 
 	-- Left Column: Residency & Civic Allegiance
 	ui.group(function()
@@ -409,7 +412,13 @@ local function drawCivilAdministrationSection(station)
 		end
 	end)
 
-	ui.nextColumn()
+	if stackCivilTax then
+		ui.spacing()
+		ui.separator()
+		ui.spacing()
+	else
+		ui.nextColumn()
+	end
 
 	-- Right Column: Quarterly Tax Statements, Current Quarter Accrual & Payment
 	ui.group(function()
@@ -534,7 +543,9 @@ local function drawCivilAdministrationSection(station)
 		end
 	end)
 
-	ui.columns(1, "LobbyCivilTaxEnd", false)
+	if not stackCivilTax then
+		ui.columns(1, "LobbyCivilTaxEnd", false)
+	end
 
 	-- Financial Manager Section (Automated Quarterly Tax Settlement)
 	ui.spacing()
@@ -987,16 +998,21 @@ local function drawPlayerInfo()
 					ui.icon(icons.comms, Vector2(lineH), colors.uiPrimaryLight)
 					ui.sameLine()
 					ui.textColored(colors.uiPrimaryLight, "PORT-OPS // TRAFFIC-CTRL")
-					local rightText = "STARPORT FLIGHT OPERATIONS // TELEMETRY LINK"
-					local rw = ui.calcTextSize(rightText).x
-					ui.sameLine()
-					local avail = ui.getContentRegion().x
-					if avail > rw + 8 then
-						ui.addCursorPos(Vector2(avail - rw, 0))
-						ui.textColored(colors.fontDim, rightText)
-					else
+					local rightText = ui.isMobile and "FLIGHT OPS // TELEMETRY" or "STARPORT FLIGHT OPERATIONS // TELEMETRY LINK"
+					if ui.isMobile then
 						ui.newLine()
 						ui.textColored(colors.fontDim, rightText)
+					else
+						local rw = ui.calcTextSize(rightText).x
+						ui.sameLine()
+						local avail = ui.getContentRegion().x
+						if avail > rw + 8 then
+							ui.addCursorPos(Vector2(avail - rw, 0))
+							ui.textColored(colors.fontDim, rightText)
+						else
+							ui.newLine()
+							ui.textColored(colors.fontDim, rightText)
+						end
 					end
 				end)
 				ui.separator()

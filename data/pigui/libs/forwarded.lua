@@ -16,6 +16,10 @@ setmetatable(ui, {
 			return pigui.screen_width
 		elseif key == "screenHeight" then
 			return pigui.screen_height
+		elseif key == "isMobile" then
+			return pigui.is_mobile
+		elseif key == "uiScale" then
+			return pigui.ui_scale
 		end
 		return nil
 	end

@@ -147,6 +147,7 @@ namespace Graphics {
 		virtual void CheckRenderErrors(const char *func = nullptr, const int line = -1) const {}
 
 		virtual bool SupportsInstancing() = 0;
+		virtual bool SupportsCompressedTextures() const { return true; }
 
 		SDL_Window *GetSDLWindow() const { return m_window; }
 		virtual void OnWindowResized() {};

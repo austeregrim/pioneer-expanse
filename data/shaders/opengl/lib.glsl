@@ -61,7 +61,7 @@ float rayleighPhaseFunction(const float mu)
 	/*
 	 * Rayleigh phase function:
 	 */
-	return 3.f / (16.f * 3.141592) * (1 + mu * mu);
+	return 3.f / (16.f * 3.141592) * (1.0 + mu * mu);
 }
 
 #ifdef FRAGMENT_SHADER

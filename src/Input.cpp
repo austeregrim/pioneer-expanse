@@ -1208,7 +1208,10 @@ bool Manager::NotifyRawEventForDeviceSwitch(const SDL_Event &event)
 	switch (event.type) {
 	case SDL_MOUSEBUTTONDOWN:
 	case SDL_MOUSEWHEEL:
-	case SDL_KEYDOWN: {
+	case SDL_KEYDOWN:
+	case SDL_FINGERDOWN:
+	case SDL_FINGERMOTION:
+	case SDL_FINGERUP: {
 		const bool wasGamepad = (m_lastInputDevice == LastInputDevice::Gamepad);
 		m_lastInputDevice = LastInputDevice::MouseKeyboard;
 		m_accumMouseMotionForSwitch = 0;
@@ -1237,6 +1240,10 @@ void Manager::HandleSDLEvent(SDL_Event &event)
 	const double nowSec = CurrentTimeSec();
 
 	switch (event.type) {
+	case SDL_FINGERDOWN:
+		m_lastInputDevice = LastInputDevice::MouseKeyboard;
+		m_accumMouseMotionForSwitch = 0;
+		break;
 	case SDL_KEYDOWN:
 		keyState[event.key.keysym.sym] = 1;
 		keyModState = event.key.keysym.mod;

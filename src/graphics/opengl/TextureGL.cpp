@@ -13,10 +13,10 @@ namespace Graphics {
 		inline GLint GLInternalFormat(TextureFormat format)
 		{
 			switch (format) {
-			case TEXTURE_RGB_888: return GL_RGB;
-			case TEXTURE_RGBA_8888: return GL_RGBA;
-			case TEXTURE_RG_88: return GL_RG;
-			case TEXTURE_R8: return GL_RED;
+			case TEXTURE_RGB_888: return GL_RGB8;
+			case TEXTURE_RGBA_8888: return GL_RGBA8;
+			case TEXTURE_RG_88: return GL_RG8;
+			case TEXTURE_R8: return GL_R8;
 			case TEXTURE_R32F: return GL_R32F;
 			case TEXTURE_RG32F: return GL_RG32F;
 			case TEXTURE_DXT5: return GL_COMPRESSED_RGBA_S3TC_DXT5_EXT;
@@ -30,17 +30,22 @@ namespace Graphics {
 		//luminance/intensity is used for fonts, so we prefer not to compress them
 		inline GLint GLCompressedInternalFormat(TextureFormat format)
 		{
+#ifdef PIONEER_GLES
+			// Never request on-the-fly S3TC compression on GLES drivers
+			return GLInternalFormat(format);
+#else
 			switch (format) {
 			case TEXTURE_RGBA_8888: return GL_COMPRESSED_RGBA_S3TC_DXT5_EXT;
 			case TEXTURE_RGB_888: return GL_COMPRESSED_RGB_S3TC_DXT1_EXT;
-			case TEXTURE_RG_88: return GL_RG;
-			case TEXTURE_R8: return GL_RED;
+			case TEXTURE_RG_88: return GL_RG8;
+			case TEXTURE_R8: return GL_R8;
 			case TEXTURE_R32F: return GL_R32F;
 			case TEXTURE_RG32F: return GL_RG32F;
 			case TEXTURE_DXT5: return GL_COMPRESSED_RGBA_S3TC_DXT5_EXT;
 			case TEXTURE_DXT1: return GL_COMPRESSED_RGB_S3TC_DXT1_EXT;
 			default: assert(0); return 0;
 			}
+#endif
 		}
 
 		inline GLint GLImageFormat(TextureFormat format)
@@ -74,6 +79,7 @@ namespace Graphics {
 			switch (format) {
 			case TEXTURE_R32F: return GL_FLOAT;
 			case TEXTURE_RG32F: return GL_FLOAT;
+			case TEXTURE_DEPTH: return GL_FLOAT;
 			default: return GL_UNSIGNED_BYTE;
 			}
 		}
@@ -114,9 +120,15 @@ namespace Graphics {
 			// XXX(sturnclaw): multisample assumes an uncompressed, un-mipmapped 2d texture descriptor.
 			case GL_TEXTURE_2D_MULTISAMPLE: {
 				glTexParameteri(m_target, GL_TEXTURE_MAX_LEVEL, 0);
+#ifdef PIONEER_GLES
+				glTexStorage2DMultisample(
+					m_target, numSamples, GLInternalFormat(descriptor.format),
+					descriptor.dataSize.x, descriptor.dataSize.y, GL_TRUE);
+#else
 				glTexImage2DMultisample(
 					m_target, numSamples, GLInternalFormat(descriptor.format),
 					descriptor.dataSize.x, descriptor.dataSize.y, true); // must use fixedsamplelocations when mixed with renderbuffer
+#endif
 				CHECKERRORS();
 			} break;
 			case GL_TEXTURE_2D:

@@ -98,10 +98,17 @@ namespace Graphics {
 		//register the callback function, if the extension is available
 		static void Enable()
 		{
+#ifdef PIONEER_GLES
+			if (!HasGLExtension("GL_KHR_debug")) {
+				Output("GL_KHR_debug is not supported; GLDebug will not work\n");
+				return;
+			}
+#else
 			if (!glewIsSupported("GL_KHR_debug")) {
 				Output("GL_KHR_debug is not supported; GLDebug will not work\n");
 				return;
 			}
+#endif
 
 			glEnable(GL_DEBUG_OUTPUT);
 			glEnable(GL_DEBUG_OUTPUT_SYNCHRONOUS);
@@ -114,9 +121,15 @@ namespace Graphics {
 
 		static void Disable()
 		{
+#ifdef PIONEER_GLES
+			if (HasGLExtension("GL_KHR_debug")) {
+				glDisable(GL_DEBUG_OUTPUT);
+			}
+#else
 			if (glewIsSupported("GL_KHR_debug")) {
 				glDisable(GL_DEBUG_OUTPUT);
 			}
+#endif
 		}
 	};
 

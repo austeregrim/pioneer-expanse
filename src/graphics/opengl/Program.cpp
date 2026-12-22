@@ -18,10 +18,36 @@ namespace Graphics {
 
 	namespace OGL {
 
+#ifdef PIONEER_GLES
+		static const char *s_glslVersion =
+			"#version 320 es\n"
+			"precision highp float;\n"
+			"precision highp int;\n"
+			"precision highp sampler2D;\n"
+			"precision highp samplerCube;\n"
+			"precision highp sampler2DArray;\n";
+		static const char *s_glslVersionImplicit =
+			"#version 320 es\n"
+			"#extension GL_EXT_shader_implicit_conversions : enable\n"
+			"precision highp float;\n"
+			"precision highp int;\n"
+			"precision highp sampler2D;\n"
+			"precision highp samplerCube;\n"
+			"precision highp sampler2DArray;\n";
+		static const char *GetGlslPreamble()
+		{
+			static int s_hasImplicit = -1;
+			if (s_hasImplicit < 0)
+				s_hasImplicit = HasGLExtension("GL_EXT_shader_implicit_conversions") ? 1 : 0;
+			return s_hasImplicit ? s_glslVersionImplicit : s_glslVersion;
+		}
+#else
 		// #version 140 for OpenGL3.1
 		// #version 150 for OpenGL3.2
 		// #version 330 for OpenGL3.3
 		static const char *s_glslVersion = "#version 140\n";
+		static const char *GetGlslPreamble() { return s_glslVersion; }
+#endif
 
 		// Check and warn about compile & link errors
 		static bool check_glsl_errors(const char *filename, GLuint obj)
@@ -128,7 +154,7 @@ namespace Graphics {
 				const StringRange code(strCode.c_str(), strCode.size());
 
 				// Build the final shader text to be compiled
-				AppendSource(s_glslVersion);
+				AppendSource(GetGlslPreamble());
 				AppendSource(defines.c_str());
 				if (type == GL_VERTEX_SHADER) {
 					AppendSource("#define VERTEX_SHADER\n");
@@ -270,7 +296,9 @@ namespace Graphics {
 			// next available is layout (location = 10)
 
 			// TODO: setup fragment output locations from shaderdef attributes
+#ifndef PIONEER_GLES
 			glBindFragDataLocation(program, 0, "frag_color");
+#endif
 
 			glLinkProgram(program);
 			success = check_glsl_errors(def.name.c_str(), program);

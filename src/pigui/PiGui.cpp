@@ -749,13 +749,68 @@ void Instance::Init(Graphics::Renderer *renderer)
 	// High-contrast Expanse focus cursor for D-pad UI navigation
 	ImGui::GetStyle().Colors[ImGuiCol_NavCursor] = ImColor(80, 220, 255, 255);
 
+#ifdef __ANDROID__
+	{
+		ImGuiStyle &st = ImGui::GetStyle();
+		st.TouchExtraPadding = ImVec2(4.0f, 5.0f);
+		st.ScrollbarSize = 20.0f;
+		st.GrabMinSize = 22.0f;
+	}
+#endif
+
 	io.FontDefault = GetFont("pionillium");
 }
+
+#ifdef __ANDROID__
+namespace {
+	struct TouchScrollState {
+		bool active = false;
+		bool dragging = false;
+		SDL_FingerID fingerId = -1;
+		float lastY = 0.0f;
+		float accumY = 0.0f;
+	} s_touchScroll;
+}
+#endif
 
 bool Instance::ProcessEvent(SDL_Event *event)
 {
 	PROFILE_SCOPED()
 	ImGui_ImplSDL2_ProcessEvent(event);
+#ifdef __ANDROID__
+	if (event && ImGui::GetCurrentContext()) {
+		const float winH = float(m_renderer ? m_renderer->GetWindowHeight() : 720);
+		if (event->type == SDL_FINGERDOWN && !s_touchScroll.active) {
+			s_touchScroll.active = true;
+			s_touchScroll.dragging = false;
+			s_touchScroll.fingerId = event->tfinger.fingerId;
+			s_touchScroll.lastY = event->tfinger.y * winH;
+			s_touchScroll.accumY = 0.0f;
+		} else if (event->type == SDL_FINGERMOTION && s_touchScroll.active && event->tfinger.fingerId == s_touchScroll.fingerId) {
+			const float curY = event->tfinger.y * winH;
+			const float dy = curY - s_touchScroll.lastY;
+			s_touchScroll.lastY = curY;
+			s_touchScroll.accumY += std::fabs(dy);
+			if (s_touchScroll.accumY > 8.0f) {
+				s_touchScroll.dragging = true;
+			}
+			if (s_touchScroll.dragging) {
+				ImGuiContext *g = ImGui::GetCurrentContext();
+				ImGuiWindow *win = g->HoveredWindow;
+				while (win && win->ScrollMax.y <= 0.0f) {
+					win = win->ParentWindow;
+				}
+				if (win && win->ScrollMax.y > 0.0f && g->ActiveId == 0) {
+					ImGui::SetScrollY(win, Clamp(win->Scroll.y - dy, 0.0f, win->ScrollMax.y));
+				}
+			}
+		} else if (event->type == SDL_FINGERUP && s_touchScroll.active && event->tfinger.fingerId == s_touchScroll.fingerId) {
+			s_touchScroll.active = false;
+			s_touchScroll.dragging = false;
+			s_touchScroll.fingerId = -1;
+		}
+	}
+#endif
 	return false;
 }
 

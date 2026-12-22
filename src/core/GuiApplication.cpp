@@ -227,10 +227,13 @@ void GuiApplication::PollEvents()
 			continue;
 		}
 
-		// Always let deliberate mouse/keyboard events restore MouseKeyboard mode before ImGui filters them,
-		// so clicking a button right after using a gamepad lands accurately on the pointer.
+		// Always let deliberate mouse/keyboard/touch events restore MouseKeyboard mode before ImGui filters them,
+		// so clicking/tapping a button right after using a gamepad lands accurately on the pointer.
 		if (m_input && m_input->NotifyRawEventForDeviceSwitch(event)) {
-			PiGui::SyncMousePosFromSDL();
+			const bool isFingerEvent = (event.type == SDL_FINGERDOWN || event.type == SDL_FINGERMOTION || event.type == SDL_FINGERUP);
+			if (!isFingerEvent) {
+				PiGui::SyncMousePosFromSDL();
+			}
 		}
 
 		m_pigui->ProcessEvent(&event);

@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""Package a trimmed Pioneer: Expanse data/ directory for Android (Plan Z).
+
+Excludes desktop-only and unused directories:
+  - models/cockpits (294 MB; EnableCockpit=0)
+  - music/old (251 MB; legacy unused music)
+  - facegen (22 MB; replaced by Expanse SVG logos)
+  - Raw source mesh/art files (.obj, .dae, .gltf, .glb, .blend, .mtl, .xcf)
+
+Mobile optimizations (all enabled by default, with opt-out flags):
+  - Music pruning: MenuC2.ogg only (menu), Docked 3.ogg only (docked), 50% of others
+  - Music re-encode: 44100 Hz libvorbis -q:a 2 (~96 kbps VBR) cached in .android-asset-cache/
+  - Heightmaps: 2x2 box-averaged downsample (288 MB -> 72 MB)
+  - galaxy_4k.png: 4096x4096 -> 1024x1024 RGBA PNG (~19.9 MB -> ~1.5 MB)
+"""
+
+import argparse
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+EXCLUDED_DIRS = {
+    "models/cockpits",
+    "music/old",
+    "facegen",
+}
+
+EXCLUDED_EXTS = {
+    ".obj",
+    ".dae",
+    ".gltf",
+    ".glb",
+    ".blend",
+    ".mtl",
+    ".xcf",
+    ".psd",
+    ".bak",
+}
+
+EXCLUDED_NAMES = {
+    ".gitignore",
+    "Makefile.am",
+    "listdata.txt",
+    "pngfiles.txt",
+}
+
+PINNED_MUSIC = {
+    "menu": {"MenuC2.ogg"},
+    "docked": {"Docked 3.ogg"},
+}
+
+STORE_EXTS = {".png", ".jpg", ".jpeg", ".ogg", ".zip", ".gz"}
+
+# Heightmap fractal types matching src/terrain/Terrain.cpp:
+#   type 0 (earth, mars): <HH (w, h) + int16[w*h]
+#   type 1-3 (all others): <HHdd (h, w, heightScaling, minh) + uint16[h*w]
+TYPE0_HMAPS = {"earth.hmap", "mars.hmap"}
+
+
+def should_exclude(rel_posix: str, name: str, ext: str) -> bool:
+    for prefix in EXCLUDED_DIRS:
+        if rel_posix == prefix or rel_posix.startswith(prefix + "/"):
+            return True
+    if name in EXCLUDED_NAMES:
+        return True
+    if ext in EXCLUDED_EXTS:
+        return True
+    return False
+
+
+def build_music_keep_set(data_dir: Path) -> set[str]:
+    keep: set[str] = set()
+    music_core = data_dir / "music" / "core"
+    if not music_core.is_dir():
+        return keep
+    for cat_dir in sorted(p for p in music_core.iterdir() if p.is_dir()):
+        cat = cat_dir.name
+        tracks = sorted(p for p in cat_dir.iterdir() if p.is_file() and p.suffix.lower() == ".ogg")
+        if not tracks:
+            continue
+        if cat in PINNED_MUSIC:
+            pinned = [p for p in tracks if p.name in PINNED_MUSIC[cat]]
+            chosen = pinned if pinned else [tracks[0]]
+        else:
+            chosen = tracks[::2] or [tracks[0]]
+        for p in chosen:
+            keep.add(p.relative_to(data_dir).as_posix())
+    return keep
+
+
+def downsample_hmap(src: Path, dst: Path) -> None:
+    import numpy as np
+
+    raw = src.read_bytes()
+    d1, d2 = struct.unpack_from("<HH", raw, 0)
+    if src.name in TYPE0_HMAPS and len(raw) == 4 + d1 * d2 * 2:
+        w, h = d1, d2
+        arr = np.frombuffer(raw, dtype="<i2", offset=4).reshape((h, w)).astype(np.int32)
+        nh, nw = h // 2, w // 2
+        ds = (arr[: nh * 2, : nw * 2].reshape(nh, 2, nw, 2).mean(axis=(1, 3))).round().astype("<i2")
+        header = struct.pack("<HH", nw, nh)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_bytes(header + ds.tobytes())
+    elif len(raw) == 20 + d1 * d2 * 2:
+        h, w, scale, minh = struct.unpack_from("<HHdd", raw, 0)
+        arr = np.frombuffer(raw, dtype="<u2", offset=20).reshape((h, w)).astype(np.uint32)
+        nh, nw = h // 2, w // 2
+        ds = (arr[: nh * 2, : nw * 2].reshape(nh, 2, nw, 2).mean(axis=(1, 3))).round().astype("<u2")
+        header = struct.pack("<HHdd", nh, nw, scale, minh)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_bytes(header + ds.tobytes())
+    else:
+        raise ValueError(f"Unrecognized .hmap format: {src} ({len(raw)} bytes, dims=({d1},{d2}))")
+
+
+def reencode_ogg(src: Path, dst: Path, quality: str = "2") -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-v", "error",
+            "-i", str(src),
+            "-vn", "-c:a", "libvorbis", "-ar", "44100", "-q:a", quality,
+            str(dst),
+        ],
+        check=True,
+    )
+
+
+def downsample_galaxy_png(src: Path, dst: Path, size: int = 1024) -> None:
+    from PIL import Image
+
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    im = Image.open(src).convert("RGBA")
+    im = im.resize((size, size), Image.Resampling.LANCZOS)
+    im.save(dst, format="PNG", optimize=True)
+
+
+def get_cached_asset(src: Path, cache_root: Path, rel_posix: str, builder) -> Path:
+    cached = cache_root / rel_posix
+    if cached.exists() and cached.stat().st_mtime >= src.stat().st_mtime and cached.stat().st_size > 0:
+        return cached
+    builder(src, cached)
+    return cached
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Pack trimmed data/ zip for Android.")
+    parser.add_argument(
+        "--data-dir",
+        type=Path,
+        default=Path(__file__).resolve().parent.parent / "data",
+        help="Path to Pioneer data/ directory",
+    )
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=Path("/tmp/pioneer-data.zip"),
+        help="Output zip file path",
+    )
+    parser.add_argument(
+        "--cache-dir",
+        type=Path,
+        default=Path("/tmp/pioneer-android-asset-cache"),
+        help="Cache directory for downsampled/re-encoded mobile assets",
+    )
+    parser.add_argument("--full-music", action="store_true", help="Keep all active music tracks")
+    parser.add_argument("--no-reencode-music", action="store_true", help="Skip ffmpeg OGG re-encoding")
+    parser.add_argument("--no-downsample-heightmaps", action="store_true", help="Skip 2x .hmap downsampling")
+    parser.add_argument("--no-downsample-galaxy", action="store_true", help="Skip galaxy_4k.png resize")
+    args = parser.parse_args()
+
+    data_dir = args.data_dir.resolve()
+    if not data_dir.is_dir():
+        print(f"ERROR: data directory not found: {data_dir}", file=sys.stderr)
+        return 1
+
+    music_keep = None if args.full_music else build_music_keep_set(data_dir)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.cache_dir.mkdir(parents=True, exist_ok=True)
+
+    file_count = 0
+    total_raw = 0
+    saved_bytes = 0
+
+    with zipfile.ZipFile(args.output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
+        for root, dirs, files in os.walk(data_dir):
+            dirs.sort()
+            files.sort()
+            root_path = Path(root)
+            rel_root = root_path.relative_to(data_dir).as_posix()
+            if rel_root != "." and any(rel_root == p or rel_root.startswith(p + "/") for p in EXCLUDED_DIRS):
+                dirs[:] = []
+                continue
+
+            for fname in files:
+                fpath = root_path / fname
+                rel_posix = fpath.relative_to(data_dir).as_posix()
+                ext = fpath.suffix.lower()
+                if should_exclude(rel_posix, fname, ext):
+                    continue
+
+                orig_size = fpath.stat().st_size
+                src_to_pack = fpath
+
+                if rel_posix.startswith("music/core/") and ext == ".ogg":
+                    if music_keep is not None and rel_posix not in music_keep:
+                        saved_bytes += orig_size
+                        continue
+                    if not args.no_reencode_music:
+                        src_to_pack = get_cached_asset(fpath, args.cache_dir, rel_posix, reencode_ogg)
+                elif rel_posix.startswith("heightmaps/") and ext == ".hmap" and not args.no_downsample_heightmaps:
+                    src_to_pack = get_cached_asset(fpath, args.cache_dir, rel_posix, downsample_hmap)
+                elif rel_posix == "galaxy_4k.png" and not args.no_downsample_galaxy:
+                    src_to_pack = get_cached_asset(fpath, args.cache_dir, rel_posix, downsample_galaxy_png)
+
+                packed_size = src_to_pack.stat().st_size
+                saved_bytes += max(0, orig_size - packed_size)
+                compress = zipfile.ZIP_STORED if ext in STORE_EXTS else zipfile.ZIP_DEFLATED
+                zf.write(src_to_pack, arcname=rel_posix, compress_type=compress)
+                file_count += 1
+                total_raw += packed_size
+
+    zip_mb = args.output.stat().st_size / (1024 * 1024)
+    raw_mb = total_raw / (1024 * 1024)
+    print(f"Packed {file_count} files ({raw_mb:.1f} MB raw -> {zip_mb:.1f} MB zip, saved {saved_bytes / (1024 * 1024):.1f} MB) to {args.output}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

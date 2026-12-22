@@ -99,6 +99,11 @@ endif(APPLE)
 
 option(USE_SSE42 "Compile for SSE4.2 compatible microarchitectures (enables optimizations)" ${PIONEER_TARGET_INTEL})
 
+if (ANDROID OR NOT PIONEER_TARGET_INTEL)
+	set(USE_SSE42 OFF CACHE BOOL "" FORCE)
+	set(USE_AVX2 OFF CACHE BOOL "" FORCE)
+endif()
+
 if (USE_SSE42)
 	if (NOT MSVC)
 		add_compile_options("-msse4.2" "-mpopcnt")
@@ -193,10 +198,17 @@ endif (MINGW)
 
 option(WITH_OBJECTVIEWER "Include the object viewer in the build" ON)
 option(WITH_DEVKEYS "Include various extra keybindings for dev functions" ON)
+option(PIONEER_WITH_ASSIMP "Build with Assimp raw model importer" ON)
 option(USE_SYSTEM_LIBGLEW "Use the system's libglew" OFF)
 option(USE_SYSTEM_LIBLUA "Use the system's liblua" OFF)
 option(PROFILER_ENABLED "Build pioneer with profiling support built-in." OFF)
 option(REMOTE_LUA_REPL "Enable remote LUA console" OFF)
+
+if (ANDROID)
+	set(PIONEER_WITH_ASSIMP OFF CACHE BOOL "" FORCE)
+	set(BUILD_WITH_OPENAL OFF CACHE BOOL "" FORCE)
+	add_definitions(-DPIONEER_GLES=1)
+endif()
 
 if (REMOTE_LUA_REPL)
 	set(REMOTE_LUA_REPL_PORT 12345 CACHE STRING "TCP port for remote LUA console")
@@ -298,7 +310,9 @@ macro(define_pioneer_library library_name _src _header)
 	set_cxx_properties(${library_name})
 endmacro()
 
-if (MSVC)
+if (ANDROID)
+	include(android/thirdparty/CMakeLists.txt)
+elseif (MSVC)
 	include(msvc-defaults.cmake)
 else (MSVC)
 	find_package(PkgConfig REQUIRED)
@@ -306,23 +320,27 @@ else (MSVC)
 	pkg_check_modules(SDL2 REQUIRED sdl2)
 	pkg_check_modules(SDL2_IMAGE REQUIRED SDL2_image)
 
-	pkg_check_modules(ASSIMP REQUIRED assimp>=5.0)
+	if (PIONEER_WITH_ASSIMP)
+		pkg_check_modules(ASSIMP REQUIRED assimp>=5.0)
+	endif()
 	pkg_check_modules(SIGCPP REQUIRED sigc++-2.0)
 	pkg_check_modules(VORBISFILE REQUIRED vorbisfile)
-endif (MSVC)
+endif (ANDROID)
 
 find_package(Threads REQUIRED)
-find_package(Freetype REQUIRED)
-find_package(OpenGL REQUIRED COMPONENTS OpenGL)
-if(NOT TARGET OpenAL::OpenAL)
-	find_package(OpenAL)
-endif()
-if (CACHE{BUILD_WITH_OPENAL} AND NOT OpenAL_FOUND)
-	message(FATAL_ERROR "Requested BUILD_WITH_OPENAL=ON, but the library is not found")
-elseif(NOT DEFINED CACHE{BUILD_WITH_OPENAL} AND OpenAL_FOUND)
-	message(STATUS "Found OpenAL, building with support")
-	set(BUILD_WITH_OPENAL ON CACHE BOOL "Enable or disable support for OpenAL")
-endif()
+if (NOT ANDROID)
+	find_package(Freetype REQUIRED)
+	find_package(OpenGL REQUIRED COMPONENTS OpenGL)
+	if(NOT TARGET OpenAL::OpenAL)
+		find_package(OpenAL)
+	endif()
+	if (CACHE{BUILD_WITH_OPENAL} AND NOT OpenAL_FOUND)
+		message(FATAL_ERROR "Requested BUILD_WITH_OPENAL=ON, but the library is not found")
+	elseif(NOT DEFINED CACHE{BUILD_WITH_OPENAL} AND OpenAL_FOUND)
+		message(STATUS "Found OpenAL, building with support")
+		set(BUILD_WITH_OPENAL ON CACHE BOOL "Enable or disable support for OpenAL")
+	endif()
+endif (NOT ANDROID)
 
 set(FMT_INSTALL OFF CACHE BOOL "Enable install of libfmt" FORCE)
 
@@ -355,15 +373,17 @@ include_directories(
 # We don't want/need the GLU dependency
 add_definitions(-DGLEW_NO_GLU)
 
-if (NOT USE_SYSTEM_LIBGLEW)
-	add_subdirectory(contrib/glew)
-	add_library(GLEW::GLEW ALIAS glew)
-	include_directories(contrib/glew)
+if (NOT ANDROID)
+	if (NOT USE_SYSTEM_LIBGLEW)
+		add_subdirectory(contrib/glew)
+		add_library(GLEW::GLEW ALIAS glew)
+		include_directories(contrib/glew)
 
-	# Specify that we compile against a static build of Glew
-	# (required on Windows)
-	add_definitions(-DGLEW_STATIC)
-endif (NOT USE_SYSTEM_LIBGLEW)
+		# Specify that we compile against a static build of Glew
+		# (required on Windows)
+		add_definitions(-DGLEW_STATIC)
+	endif (NOT USE_SYSTEM_LIBGLEW)
+endif (NOT ANDROID)
 
 add_subdirectory(contrib/imgui)
 add_definitions(-DIMGUI_DEFINE_MATH_OPERATORS)
@@ -403,18 +423,22 @@ list(APPEND UNITTEST_SRC_FOLDERS
 	src/test)
 add_source_folders(UNITTEST UNITTEST_SRC_FOLDERS)
 
-add_executable(${PROJECT_NAME} WIN32 src/main.cpp ${RESOURCES})
-add_executable(unittest ${UNITTEST_CXX_FILES} src/versioningInfo.cpp)
-add_executable(modelcompiler src/modelcompiler.cpp)
-add_executable(savegamedump
-	src/savegamedump.cpp
-	src/JsonUtils.cpp
-	src/FileSystem.cpp
-	src/StringF.cpp
-	src/DateTime.cpp
-	src/Lang.cpp
-	${FILESYSTEM_CXX_FILES}
-)
+if (ANDROID)
+	add_library(main SHARED src/main.cpp)
+else()
+	add_executable(${PROJECT_NAME} WIN32 src/main.cpp ${RESOURCES})
+	add_executable(unittest ${UNITTEST_CXX_FILES} src/versioningInfo.cpp)
+	add_executable(modelcompiler src/modelcompiler.cpp)
+	add_executable(savegamedump
+		src/savegamedump.cpp
+		src/JsonUtils.cpp
+		src/FileSystem.cpp
+		src/StringF.cpp
+		src/DateTime.cpp
+		src/Lang.cpp
+		${FILESYSTEM_CXX_FILES}
+	)
+endif()
 
 find_program(NATURALDOCS NAMES naturaldocs)
 if (NATURALDOCS)
@@ -469,14 +493,40 @@ if (WIN32)
 	list(APPEND winLibs shlwapi psapi)
 endif (WIN32)
 
-add_subdirectory(src/editor)
+if (ANDROID)
+	set(pioneerLibs
+		pioneer-core
+		pioneer-lib
+		pioneer-lua
+		${FREETYPE_LIBRARIES}
+		${SDL2_LIBRARIES}
+		${SDL2_IMAGE_LIBRARIES}
+		${SIGCPP_LIBRARIES}
+		${VORBISFILE_LIBRARIES}
+		${LUA_LIBRARIES}
+		imgui
+		jenkins
+		picodds
+		profiler
+		Threads::Threads
+		GLESv3
+		EGL
+		android
+		log
+		z
+	)
+	target_link_libraries(main PRIVATE ${pioneerLibs})
+	set_cxx_properties(main)
+else()
+	add_subdirectory(src/editor)
 
-target_link_libraries(${PROJECT_NAME} LINK_PRIVATE ${pioneerLibs} ${winLibs})
-target_link_libraries(unittest LINK_PRIVATE ${pioneerLibs} ${winLibs})
-target_link_libraries(modelcompiler LINK_PRIVATE ${pioneerLibs} ${winLibs})
-target_link_libraries(savegamedump LINK_PRIVATE pioneer-core ${SDL2_IMAGE_LIBRARIES} ${winLibs})
+	target_link_libraries(${PROJECT_NAME} LINK_PRIVATE ${pioneerLibs} ${winLibs})
+	target_link_libraries(unittest LINK_PRIVATE ${pioneerLibs} ${winLibs})
+	target_link_libraries(modelcompiler LINK_PRIVATE ${pioneerLibs} ${winLibs})
+	target_link_libraries(savegamedump LINK_PRIVATE pioneer-core ${SDL2_IMAGE_LIBRARIES} ${winLibs})
 
-set_cxx_properties(${PROJECT_NAME} unittest modelcompiler savegamedump)
+	set_cxx_properties(${PROJECT_NAME} unittest modelcompiler savegamedump)
+endif()
 
 if(MSVC)
 	add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
@@ -511,9 +561,11 @@ else (MODELCOMPILER)
 	message(WARNING "No modelcompiler provided, models won't be optimized!")
 endif(MODELCOMPILER)
 
-install(TARGETS ${PROJECT_NAME} editor modelcompiler savegamedump
-	RUNTIME DESTINATION ${PIONEER_INSTALL_BINDIR}
-)
+if (NOT ANDROID)
+	install(TARGETS ${PROJECT_NAME} editor modelcompiler savegamedump
+		RUNTIME DESTINATION ${PIONEER_INSTALL_BINDIR}
+	)
+endif()
 
 if (MSVC)
 	file(GLOB win_libs ${CMAKE_SOURCE_DIR}/../pioneer-thirdparty/win32/bin/${MSVC_ARCH}/vs2019/*.dll)

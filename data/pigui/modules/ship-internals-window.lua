@@ -172,6 +172,9 @@ local windowFlags = ui.WindowFlags {"NoTitleBar", "NoResize", "NoFocusOnAppearin
 local function displayShipFunctionWindow()
 	if ui.optionsWindow.isOpen then return end
 	player = Game.player
+	if ui.isMobile and player and player:IsDocked() then
+		return
+	end
 	local current_view = Game.CurrentView()
 	local buttons = 3
 	local circleCount = 3 -- thrust, TWR, gravity
@@ -182,6 +185,12 @@ local function displayShipFunctionWindow()
 	local window_height = thrust_widget_size.y + ui.getWindowPadding().y * 2
 	local window_posx = ui.screenWidth/2 - ui.reticuleCircleRadius - window_width
 	local window_posy = ui.screenHeight - window_height
+	if ui.isMobile and ui.timeWindowSize then
+		local timeW = ui.timeWindowSize.x + 8
+		if window_posx < timeW then
+			window_posy = ui.screenHeight - ui.timeWindowSize.y - window_height - 4
+		end
+	end
 	ui.setNextWindowPos(Vector2(window_posx, window_posy), "Always")
 	ui.window("ShipFunctions", windowFlags, function()
 		if current_view == "WorldView" then

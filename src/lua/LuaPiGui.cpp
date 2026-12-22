@@ -10,6 +10,7 @@
 #include "EnumStrings.h"
 #include "Frame.h"
 #include "Game.h"
+#include "GameConfig.h"
 #include "HyperspaceCloud.h"
 #include "LuaColor.h"
 #include "LuaConstants.h"
@@ -3448,6 +3449,35 @@ static int l_attr_screen_width(lua_State *l)
 	return 1;
 }
 
+static int l_attr_is_mobile(lua_State *l)
+{
+#ifdef __ANDROID__
+	LuaPush<bool>(l, true);
+#else
+	LuaPush<bool>(l, false);
+#endif
+	return 1;
+}
+
+static int l_attr_ui_scale(lua_State *l)
+{
+	float scale = 1.0f;
+	if (Pi::config) {
+		scale = Pi::config->Float("UIScaleFactor");
+		if (scale <= 0.0f) scale = 1.0f;
+	}
+#ifdef __ANDROID__
+	if (scale <= 1.01f && Pi::renderer && Pi::renderer->GetWindowHeight() <= 850) {
+		// Compact 7" handheld/phone default for crisp touch readability
+		scale = 1.30f;
+	} else if (scale <= 1.01f) {
+		scale = 1.10f;
+	}
+#endif
+	LuaPush<float>(l, Clamp(scale, 0.75f, 2.0f));
+	return 1;
+}
+
 static int l_attr_key_ctrl(lua_State *l)
 {
 	LuaPush<bool>(l, ImGui::GetIO().KeyCtrl);
@@ -4666,6 +4696,8 @@ void LuaObject<PiGui::Instance>::RegisterClass()
 		{ "handlers", l_attr_handlers },
 		{ "screen_width", l_attr_screen_width },
 		{ "screen_height", l_attr_screen_height },
+		{ "is_mobile", l_attr_is_mobile },
+		{ "ui_scale", l_attr_ui_scale },
 		{ "key_ctrl", l_attr_key_ctrl },
 		{ "key_none", l_attr_key_none },
 		{ "key_shift", l_attr_key_shift },

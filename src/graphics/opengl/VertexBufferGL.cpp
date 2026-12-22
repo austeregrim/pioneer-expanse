@@ -150,10 +150,8 @@ namespace Graphics {
 			m_mapMode = mode;
 			if (m_usage == BUFFER_USAGE_STATIC) {
 				glBindBuffer(GL_ARRAY_BUFFER, m_buffer);
-				if (mode == BUFFER_MAP_READ)
-					return reinterpret_cast<Uint8 *>(glMapBuffer(GL_ARRAY_BUFFER, GL_READ_ONLY));
-				else if (mode == BUFFER_MAP_WRITE)
-					return reinterpret_cast<Uint8 *>(glMapBuffer(GL_ARRAY_BUFFER, GL_WRITE_ONLY));
+				const GLbitfield access = (mode == BUFFER_MAP_READ) ? GL_MAP_READ_BIT : (GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT);
+				return reinterpret_cast<Uint8 *>(glMapBufferRange(GL_ARRAY_BUFFER, 0, static_cast<size_t>(m_capacity) * m_stride, access));
 			}
 
 			return m_data;
@@ -195,7 +193,7 @@ namespace Graphics {
 
 			if (m_usage == BUFFER_USAGE_STATIC) {
 				glBindBuffer(GL_ARRAY_BUFFER, m_buffer);
-				return reinterpret_cast<uint8_t *>(glMapBufferRange(GL_ARRAY_BUFFER, start, range, mode == BUFFER_MAP_READ ? GL_READ_ONLY : GL_WRITE_ONLY));
+				return reinterpret_cast<uint8_t *>(glMapBufferRange(GL_ARRAY_BUFFER, start, range, mode == BUFFER_MAP_READ ? GL_MAP_READ_BIT : GL_MAP_WRITE_BIT));
 			}
 
 			return m_data + start;
@@ -304,10 +302,8 @@ namespace Graphics {
 			m_mapMode = mode;
 			if (GetUsage() == BUFFER_USAGE_STATIC) {
 				glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_buffer);
-				if (mode == BUFFER_MAP_READ)
-					return reinterpret_cast<Uint32 *>(glMapBuffer(GL_ELEMENT_ARRAY_BUFFER, GL_READ_ONLY));
-				else if (mode == BUFFER_MAP_WRITE)
-					return reinterpret_cast<Uint32 *>(glMapBuffer(GL_ELEMENT_ARRAY_BUFFER, GL_WRITE_ONLY));
+				const GLbitfield access = (mode == BUFFER_MAP_READ) ? GL_MAP_READ_BIT : (GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT);
+				return reinterpret_cast<Uint32 *>(glMapBufferRange(GL_ELEMENT_ARRAY_BUFFER, 0, static_cast<size_t>(m_capacity) * sizeof(Uint32), access));
 			}
 
 			return m_data;
@@ -320,10 +316,8 @@ namespace Graphics {
 			m_mapMode = mode;
 			if (GetUsage() == BUFFER_USAGE_STATIC) {
 				glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_buffer);
-				if (mode == BUFFER_MAP_READ)
-					return reinterpret_cast<Uint16 *>(glMapBuffer(GL_ELEMENT_ARRAY_BUFFER, GL_READ_ONLY));
-				else if (mode == BUFFER_MAP_WRITE)
-					return reinterpret_cast<Uint16 *>(glMapBuffer(GL_ELEMENT_ARRAY_BUFFER, GL_WRITE_ONLY));
+				const GLbitfield access = (mode == BUFFER_MAP_READ) ? GL_MAP_READ_BIT : (GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT);
+				return reinterpret_cast<Uint16 *>(glMapBufferRange(GL_ELEMENT_ARRAY_BUFFER, 0, static_cast<size_t>(m_capacity) * sizeof(Uint16), access));
 			}
 
 			return m_data16;

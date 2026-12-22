@@ -114,12 +114,29 @@ namespace Graphics {
 
 		Texture *CreateTexture(Renderer *r)
 		{
-			Texture *t = r->CreateTexture(GetDescriptor());
+			const TextureDescriptor &desc = GetDescriptor();
+			if (!r->SupportsCompressedTextures() && (desc.format == TEXTURE_DXT1 || desc.format == TEXTURE_DXT5)) {
+				TextureDescriptor rgbaDesc(
+					TEXTURE_RGBA_8888,
+					desc.dataSize,
+					desc.texSize,
+					desc.sampleMode,
+					true,  // generateMipmaps
+					false, // allowCompression
+					desc.useAnisotropicFiltering,
+					0,
+					desc.type);
+				Texture *t = r->CreateTexture(rgbaDesc);
+				UpdateTextureDecodedDXT(t);
+				return t;
+			}
+			Texture *t = r->CreateTexture(desc);
 			UpdateTexture(t);
 			return t;
 		}
 
 		void UpdateTexture(Texture *texture); // XXX pass src/dest rectangles
+		void UpdateTextureDecodedDXT(Texture *texture);
 		void PrepareSurface();
 		bool m_prepared;
 

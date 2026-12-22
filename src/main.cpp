@@ -35,11 +35,18 @@ extern "C" int main(int argc, char **argv)
 	Profiler::detect(argc, argv);
 #endif
 
+#if defined(__ANDROID__)
+	// Prevent Android accelerometer gravity (~1g) from firing SDL_JOYAXISMOTION
+	// every frame and forcing LastInputDevice::Gamepad (which hides/parks touch).
+	SDL_SetHint(SDL_HINT_ACCELEROMETER_AS_JOYSTICK, "0");
+	SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "1");
+#else
 	/* SDL2 does not enable Wayland by default, but we want to prefer it
 	 * when available, over X11 */
 	SDL_setenv("SDL_VIDEODRIVER", "windows,wayland,x11", 0);
+#endif
 
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
 	// On Linux systems with hybrid graphics (NVIDIA Optimus / PRIME),
 	// automatically detect dedicated NVIDIA/AMD GPU and enable offload so the game
 	// natively utilizes dedicated hardware without requiring launch wrappers.

@@ -12,6 +12,10 @@
 #include <algorithm>
 #include <cassert>
 #include <cerrno>
+#ifdef __ANDROID__
+#include <SDL_system.h>
+#include <android/log.h>
+#endif
 
 // on unix this is set from configure
 #ifndef PIONEER_DATA_DIR
@@ -53,7 +57,24 @@ namespace FileSystem {
 
 	static std::string FindUserDir()
 	{
-		std::string path = getenv("HOME");
+		if (const char *envUser = getenv("PIONEER_USER_DIR")) {
+			if (envUser[0] != '\0') {
+#ifdef __ANDROID__
+				__android_log_print(ANDROID_LOG_INFO, "Pioneer", "FindUserDir -> env: %s", envUser);
+#endif
+				return std::string(envUser);
+			}
+		}
+#ifdef __ANDROID__
+		if (const char *ext = SDL_AndroidGetExternalStoragePath()) {
+			std::string p = std::string(ext) + "/user";
+			__android_log_print(ANDROID_LOG_INFO, "Pioneer", "FindUserDir -> SDL ext: %s", p.c_str());
+			return p;
+		}
+#endif
+
+		const char *envHome = getenv("HOME");
+		std::string path = (envHome && envHome[0] != '\0') ? envHome : ".";
 		if (!path.empty() && (path[path.size() - 1] != '/')) {
 			path += '/';
 		}
@@ -81,6 +102,21 @@ namespace FileSystem {
 
 	static std::string FindDataDir()
 	{
+		if (const char *envData = getenv("PIONEER_DATA_DIR")) {
+			if (envData[0] != '\0') {
+#ifdef __ANDROID__
+				__android_log_print(ANDROID_LOG_INFO, "Pioneer", "FindDataDir -> env: %s", envData);
+#endif
+				return std::string(envData);
+			}
+		}
+#ifdef __ANDROID__
+		if (const char *ext = SDL_AndroidGetExternalStoragePath()) {
+			std::string p = std::string(ext) + "/data";
+			__android_log_print(ANDROID_LOG_INFO, "Pioneer", "FindDataDir -> SDL ext: %s", p.c_str());
+			return p;
+		}
+#endif
 #ifdef _XCODE
 		// On OSX, the data directory is located in the resources folder of the application
 		// bundle (Contents/Resources). Rather than using cwd (which is the cwd of the app.bundle

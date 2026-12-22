@@ -14,6 +14,9 @@
 #include <fmt/core.h>
 #include <fmt/format.h>
 #include <fmt/printf.h>
+#ifdef __ANDROID__
+#include <android/log.h>
+#endif
 
 namespace Log {
 	Logger s_defaultLog;
@@ -89,7 +92,16 @@ void Log::Logger::WriteLog(Time::DateTime time, Severity sv, std::string_view ms
 	/* Don't output to the console on Windows
 	   Builds on /subsystem:WINDOWS will not usually have a console
 	   and fmt::print will throw an exception in this case */
-#ifndef WIN32
+#ifdef __ANDROID__
+	if (sv <= m_maxSeverity) {
+		int prio = ANDROID_LOG_INFO;
+		if (sv <= Severity::Error) prio = ANDROID_LOG_ERROR;
+		else if (sv <= Severity::Warning) prio = ANDROID_LOG_WARN;
+		else if (sv >= Severity::Debug) prio = ANDROID_LOG_DEBUG;
+		std::string line(msg);
+		__android_log_print(prio, "Pioneer", "%s %s", svName.c_str(), line.c_str());
+	}
+#elif !defined(WIN32)
 	auto *outFile = (sv <= Severity::Warning ? stderr : stdout);
 
 	if (sv <= m_maxSeverity) {

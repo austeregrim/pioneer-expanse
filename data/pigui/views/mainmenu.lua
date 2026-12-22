@@ -18,7 +18,7 @@ local colors = ui.theme.colors
 local pionillium = ui.fonts.pionillium
 local orbiteer = ui.fonts.orbiteer
 
-local mainButtonSize = ui.rescaleUI(Vector2(400,46))
+local mainButtonSize = ui.isMobile and Vector2(340, 52) or ui.rescaleUI(Vector2(400,46))
 local mainButtonFont = pionillium.large
 
 local function mainTextButton(label, tooltip, enabled, callback)
@@ -96,7 +96,8 @@ local function showMainMenu()
 	local showContinue = canContinue()
 	local buttons = 4
 
-	local winPos = Vector2(ui.screenWidth - mainButtonSize.x - 100, ui.screenHeight/2 - (buttons * mainButtonSize.y)/2 - (2*mainButtonSize.y)/2 - 8)
+	local winMarginX = ui.isMobile and 48 or 100
+	local winPos = Vector2(ui.screenWidth - mainButtonSize.x - winMarginX, ui.screenHeight/2 - (buttons * mainButtonSize.y)/2 - (2*mainButtonSize.y)/2 - 8)
 
 	-- Logo where the title text previously was, sized to ~1/3 screen height
 	local logo = getMainLogo()
