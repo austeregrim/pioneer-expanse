@@ -1145,10 +1145,16 @@ bool Manager::GetHeldChordInfo(HeldChordInfo &out, double nowSec) const
 		return false;
 
 	out.modifier = *bestMod;
+	out.tapActionId.clear();
 	out.holdDuration = bestDur;
 	out.slots.clear();
 
 	for (auto *chord : m_chords) {
+		if (out.tapActionId.empty() && chord->activator == *bestMod && !chord->modifier1.Enabled() && !chord->modifier2.Enabled()) {
+			auto idIt = m_chordActionIds.find(chord);
+			if (idIt != m_chordActionIds.end() && !idIt->second.empty())
+				out.tapActionId = idIt->second;
+		}
 		const bool matchM1 = chord->modifier1.Enabled() && (chord->modifier1 == *bestMod);
 		const bool matchM2 = chord->modifier2.Enabled() && (chord->modifier2 == *bestMod);
 		if (!matchM1 && !matchM2)

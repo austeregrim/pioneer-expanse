@@ -292,3 +292,29 @@ TEST_CASE("Continuous axis hold buttons are never deferred as chord modifiers")
 	CHECK(speedAxis->padPositive.IsActive());
 	CHECK(speedAxis->GetValue() == doctest::Approx(1.0f));
 }
+
+TEST_CASE("GetHeldChordInfo reports solo tapActionId alongside hold chord slots")
+{
+	Input::Manager mgr(nullptr, nullptr);
+	Input::BindingGroup *grp = mgr.GetBindingPage("Test")->GetBindingGroup("Targeting");
+
+	auto *tapAct = mgr.AddActionBinding("TestTapAction", grp,
+		Action({}, {}, { KeyBinding::Gamepad(GamepadButtonId::South) }));
+	auto *holdAct = mgr.AddActionBinding("TestHoldChordAction", grp,
+		Action({}, {}, { KeyBinding::Gamepad(GamepadButtonId::DpadLeft), KeyBinding::Gamepad(GamepadButtonId::South) }));
+
+	Input::InputFrame frame(&mgr, false, "TestFrame");
+	frame.AddAction(tapAct);
+	frame.AddAction(holdAct);
+	mgr.AddInputFrame(&frame);
+
+	const KeyBinding kbSouth = KeyBinding::Gamepad(GamepadButtonId::South);
+	mgr.ProcessBindingTransition(kbSouth, Response::Pressed, 1.00);
+
+	Input::Manager::HeldChordInfo info;
+	CHECK(mgr.GetHeldChordInfo(info, 3.20));
+	CHECK(info.modifier == kbSouth);
+	CHECK(info.tapActionId == "TestTapAction");
+	REQUIRE(info.slots.size() == 1);
+	CHECK(info.slots[0].actionId == "TestHoldChordAction");
+}

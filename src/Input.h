@@ -138,6 +138,7 @@ public:
 
 	struct HeldChordInfo {
 		InputBindings::KeyBinding modifier;
+		std::string tapActionId;
 		double holdDuration = 0.0;
 		std::vector<HeldChordSlot> slots;
 	};

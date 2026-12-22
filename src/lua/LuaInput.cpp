@@ -1072,6 +1072,8 @@ static int l_input_get_held_chord_info(lua_State *l)
 	}
 	tbl.Set("holdDuration", info.holdDuration);
 	tbl.Set("delay", double(Pi::input->GetGamepadChordOverlayDelay()));
+	if (!info.tapActionId.empty())
+		tbl.Set("tapActionId", info.tapActionId);
 
 	lua_newtable(l);
 	int idx = 1;

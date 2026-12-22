@@ -277,6 +277,10 @@ Event.Register("onGameEnd", function()
 end)
 
 local SHORT_OVERLAY_LABELS = {
+	BindTargetObject          = "Target Ahead",
+	BindSublightBoostToggle   = "Sublight Boost",
+	BindToggleHardpoints      = "Hardpoints",
+	BindFrameShiftDrive       = "Hyperjump / Emerg.",
 	BindToggleSupercruise     = "Supercruise",
 	BindToggleTransponder     = "Transponder",
 	BindToggleRotationDamping = "Rot. Damping",
@@ -313,6 +317,15 @@ local function labelForAction(actionId)
 			return player:IsDocked() and "Station Services" or "Comms Log"
 		elseif actionId == "BindThrottleZeroOr75" then
 			return (player.IsSupercruiseActive and player:IsSupercruiseActive()) and "Throttle 75%" or "Throttle 0%"
+		elseif actionId == "BindFrameShiftDrive" then
+			if player.IsHyperspaceActive and player:IsHyperspaceActive() then
+				return "Abort Hyperjump"
+			end
+			local target = player.GetHyperspaceTarget and player:GetHyperspaceTarget()
+			if target and Game.system and not Game.system.path:IsSameSystem(target) then
+				return "Hyperjump"
+			end
+			return "Emergency Jump"
 		end
 	end
 	if SHORT_OVERLAY_LABELS[actionId] then
@@ -461,7 +474,20 @@ local function drawHoldChordOverlay()
 	local hasDpad = #dpad > 0
 	local hasOverflow = #overflow > 0
 
-	local panelW = slotW * 2 + centerGap + pad * 2
+	local hSz = ui.rescaleUI(30)
+	local headerFont = { name = "orbiteer", size = ui.rescaleUI(16) }
+	local tapFont = { name = "pionillium", size = pionillium.medlarge.size }
+	local headerTxt = "HOLD"
+	local headerTW = ui.calcTextSize(headerTxt, headerFont).x
+	local tapLabel = (info.tapActionId and info.tapActionId ~= "") and labelForAction(info.tapActionId) or nil
+	local sepTxt = "  |  "
+	local tapPrefix = "TAP: "
+	local sepW = tapLabel and ui.calcTextSize(sepTxt, tapFont).x or 0
+	local tapPrefixW = tapLabel and ui.calcTextSize(tapPrefix, tapFont).x or 0
+	local tapLabelW = tapLabel and ui.calcTextSize(tapLabel, tapFont).x or 0
+	local headerTotalW = hSz + 10 + headerTW + (tapLabel and (sepW + tapPrefixW + tapLabelW) or 0)
+
+	local panelW = math.max(slotW * 2 + centerGap + pad * 2, headerTotalW + pad * 2)
 	local panelH = headerH + pad * 2
 	if hasTriggerRow then panelH = panelH + slotH + gap end
 	if hasBumperRow then panelH = panelH + slotH + gap end
@@ -484,15 +510,26 @@ local function drawHoldChordOverlay()
 
 	local fg = Color(238, 245, 252, math.floor(250 * alpha))
 	local accent = Color(72, 210, 255, math.floor(255 * alpha))
+	local tapGold = Color(255, 215, 110, math.floor(255 * alpha))
+	local divCol = Color(72, 195, 255, math.floor(110 * alpha))
 
-	-- Header: held modifier positional glyph + HOLD
-	local hSz = ui.rescaleUI(30)
-	local headerFont = { name = "orbiteer", size = ui.rescaleUI(16) }
-	local headerTxt = "HOLD"
-	local headerTW = ui.calcTextSize(headerTxt, headerFont).x
-	local hStartX = cx - (hSz + 10 + headerTW) * 0.5
-	glyph.draw(Vector2(hStartX, tl.y + pad + (headerH - hSz) * 0.5 - 4), hSz, info.modifier, fg, accent)
-	ui.addStyledText(Vector2(hStartX + hSz + 10, tl.y + pad + headerH * 0.5 - 4), ui.anchor.left, ui.anchor.center, headerTxt, accent, headerFont)
+	-- Header: held modifier positional glyph + HOLD  |  TAP: <solo action>
+	local hCenterY = tl.y + pad + headerH * 0.5 - 4
+	local hStartX = cx - headerTotalW * 0.5
+	glyph.draw(Vector2(hStartX, hCenterY - hSz * 0.5), hSz, info.modifier, fg, accent)
+	local hx = hStartX + hSz + 10
+	ui.addStyledText(Vector2(hx, hCenterY), ui.anchor.left, ui.anchor.center, headerTxt, accent, headerFont)
+	if tapLabel then
+		hx = hx + headerTW
+		ui.addStyledText(Vector2(hx, hCenterY), ui.anchor.left, ui.anchor.center, sepTxt, divCol, tapFont)
+		hx = hx + sepW
+		ui.addStyledText(Vector2(hx, hCenterY), ui.anchor.left, ui.anchor.center, tapPrefix, tapGold, tapFont)
+		hx = hx + tapPrefixW
+		ui.addStyledText(Vector2(hx, hCenterY), ui.anchor.left, ui.anchor.center, tapLabel, fg, tapFont)
+	end
+
+	local divY = tl.y + pad + headerH - 6
+	ui.addLine(Vector2(tl.x + pad, divY), Vector2(br.x - pad, divY), divCol, 1.0)
 
 	local y = tl.y + pad + headerH
 
