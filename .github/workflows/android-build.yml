@@ -15,16 +15,26 @@ on:
           - release
           - debug
         default: release
+      tag_name:
+        description: "Optional release tag name to attach the APK to"
+        required: false
+        default: ""
+        type: string
   push:
     branches:
+      - main
       - android-port
-    paths:
-      - "android/**"
-      - "src/**"
-      - "CMakeLists.txt"
-      - "buildopts.h.cmakein"
-      - "contrib/**"
-      - ".github/workflows/android-build.yml"
+    tags:
+      - "v*"
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/android-port' }}
 
 jobs:
   build-apk:
@@ -84,10 +94,43 @@ jobs:
             gradle assembleRelease "-PpioneerAbis=${ABIS}" --no-daemon
           fi
 
+      - name: Package & verify APK
+        run: |
+          set -euo pipefail
+          ABIS="${{ inputs.abis || 'arm64-v8a' }}"
+          ABIS_SLUG="${ABIS//,/-}"
+          VER="${{ inputs.tag_name || github.event.release.tag_name || (startsWith(github.ref, 'refs/tags/') && github.ref_name) || '' }}"
+          if [ -z "${VER}" ]; then
+            VER="${GITHUB_SHA::7}"
+          fi
+          mkdir -p dist
+          APK_SRC="$(find android/app/build/outputs/apk -name '*.apk' | head -n 1)"
+          test -n "${APK_SRC}"
+          APK_DEST="dist/pioneer-expanse-${VER}-android-${ABIS_SLUG}.apk"
+          cp "${APK_SRC}" "${APK_DEST}"
+          ls -lh "${APK_DEST}"
+
+          ANDROID_SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          APKSIGNER="$(find "${ANDROID_SDK}/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          test -n "${APKSIGNER}"
+          "${APKSIGNER}" verify --verbose "${APK_DEST}"
+
+      - name: Cleanup keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/release.keystore"
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: pioneer-expanse-android-${{ inputs.build_type || 'release' }}-${{ inputs.abis || 'arm64-v8a' }}
-          path: android/app/build/outputs/apk/*/*.apk
+          path: dist/pioneer-expanse-*-android-*.apk
           if-no-files-found: error
 
+      - name: Upload Release Files
+        uses: softprops/action-gh-release@v3
+        if: ${{ github.event_name == 'release' || startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.tag_name != '') }}
+        with:
+          files: dist/pioneer-expanse-*-android-*.apk
+          tag_name: ${{ inputs.tag_name || github.event.release.tag_name || github.ref_name }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
