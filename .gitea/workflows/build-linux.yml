@@ -76,10 +76,33 @@ jobs:
           } >> "$GITHUB_ENV"
           echo "Resolved RELEASE_TAG='${RELEASE_TAG}' PROJECT_VERSION_INFO='${PROJECT_VERSION_INFO}'"
 
+      - name: Ensure CMake 3.31.6 is on PATH
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_CMAKE_BIN="${CI_CACHE}/android-sdk/cmake/3.31.6/bin"
+          TOOLS_CMAKE_DIR="${CI_CACHE}/tools/cmake-3.31.6"
+          if [ -x "${SDK_CMAKE_BIN}/cmake" ]; then
+            echo "Using cached Android SDK CMake at ${SDK_CMAKE_BIN}"
+            echo "${SDK_CMAKE_BIN}" >> "$GITHUB_PATH"
+          elif [ -x "${TOOLS_CMAKE_DIR}/bin/cmake" ]; then
+            echo "Using cached CMake at ${TOOLS_CMAKE_DIR}/bin"
+            echo "${TOOLS_CMAKE_DIR}/bin" >> "$GITHUB_PATH"
+          else
+            TMP_TGZ="$(mktemp --suffix=.tar.gz)"
+            echo "Downloading CMake 3.31.6..."
+            curl -fsSL -o "${TMP_TGZ}" "https://github.com/Kitware/CMake/releases/download/v3.31.6/cmake-3.31.6-linux-x86_64.tar.gz"
+            mkdir -p "${TOOLS_CMAKE_DIR}"
+            tar -xzf "${TMP_TGZ}" -C "${TOOLS_CMAKE_DIR}" --strip-components=1
+            rm -f "${TMP_TGZ}"
+            echo "${TOOLS_CMAKE_DIR}/bin" >> "$GITHUB_PATH"
+          fi
+
       - name: Build Linux x64 tarball
         shell: bash
         run: |
           set -euo pipefail
+          cmake --version
           mkdir -p dist
           cp scripts/CMakeBuildPresetsCI.json CMakeUserPresets.json
           cmake -G Ninja --preset linux-x64-release \
