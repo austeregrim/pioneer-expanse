@@ -1,0 +1,208 @@
+name: Build Pioneer Expanse Linux (Gitea)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional tag to build and publish as a Gitea Release (e.g. v2026.12.30-expanse)'
+        required: false
+        default: ''
+        type: string
+
+concurrency:
+  group: gitea-linux-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') && github.event_name != 'release' && inputs.release_tag == '' }}
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
+
+      - name: Install build dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          SUDO=""
+          if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
+            SUDO="sudo"
+          fi
+          export DEBIAN_FRONTEND=noninteractive
+          $SUDO apt-get update
+          $SUDO apt-get install -y --no-install-recommends \
+            mesa-common-dev libfreeimage-dev libglew-dev libsigc++-2.0-dev \
+            libvorbis-dev libassimp-dev libsdl2-dev libsdl2-image-dev \
+            libopenal-dev ninja-build ccache cmake g++ curl wget file python3 pkg-config
+
+      - name: Resolve version metadata & configure ccache
+        shell: bash
+        run: |
+          set -euo pipefail
+          CI_CACHE="/opt/ci-cache"
+          if [ ! -d "$CI_CACHE" ] || [ ! -w "$CI_CACHE" ]; then
+            CI_CACHE="$HOME/.ci-cache"
+          fi
+          mkdir -p "${CI_CACHE}/ccache" "${CI_CACHE}/tools"
+
+          DISPATCH_TAG="${{ inputs.release_tag }}"
+          if [ "${GITHUB_EVENT_NAME}" = "release" ]; then
+            RELEASE_TAG="${{ github.event.release.tag_name }}"
+          elif [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ -n "${DISPATCH_TAG}" ]; then
+            RELEASE_TAG="${DISPATCH_TAG}"
+          elif [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            RELEASE_TAG="${GITHUB_REF_NAME}"
+          else
+            RELEASE_TAG=""
+          fi
+
+          PROJECT_VERSION_INFO="${RELEASE_TAG:-$(echo "${GITHUB_REF}" | awk -F '/' '/pull/ { print "PR#"$3 } /heads/ { print $3 }')}"
+          {
+            echo "CI_CACHE=${CI_CACHE}"
+            echo "CCACHE_DIR=${CI_CACHE}/ccache"
+            echo "CCACHE_MAXSIZE=4G"
+            echo "CMAKE_BUILD_PARALLEL_LEVEL=2"
+            echo "RELEASE_TAG=${RELEASE_TAG}"
+            echo "PROJECT_VERSION_INFO=${PROJECT_VERSION_INFO}"
+          } >> "$GITHUB_ENV"
+          echo "Resolved RELEASE_TAG='${RELEASE_TAG}' PROJECT_VERSION_INFO='${PROJECT_VERSION_INFO}'"
+
+      - name: Build Linux x64 tarball
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp scripts/CMakeBuildPresetsCI.json CMakeUserPresets.json
+          cmake -G Ninja --preset linux-x64-release \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DPROJECT_VERSION_INFO="${PROJECT_VERSION_INFO}"
+
+          if command -v taskset >/dev/null 2>&1; then
+            taskset -c 0,1 cmake --build ./build --target all --parallel 2
+          else
+            cmake --build ./build --target all --parallel 2
+          fi
+          cmake --build ./build --target build-data --parallel 2
+          ./build/unittest
+          cmake --build ./build --target install
+
+          rm -rf release
+          BUILD_SLUG=linux-x64-release TAG_NAME="${RELEASE_TAG:-$(date +%Y%m%d)}" ./scripts/package-release.sh
+          cp release/pioneer-linux-x64-*.tar.gz dist/
+          ls -lh dist/
+
+      - name: Build Linux x64 AppImage
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf build out
+          cmake -G Ninja --preset linux-x64-release-appimage \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DPROJECT_VERSION_INFO="${PROJECT_VERSION_INFO}"
+
+          if command -v taskset >/dev/null 2>&1; then
+            taskset -c 0,1 cmake --build ./build --target all --parallel 2
+          else
+            cmake --build ./build --target all --parallel 2
+          fi
+          cmake --build ./build --target build-data --parallel 2
+          cmake --build ./build --target install
+
+          LINUXDEPLOY="${CI_CACHE}/tools/linuxdeploy-x86_64.AppImage"
+          if [ ! -x "${LINUXDEPLOY}" ]; then
+            VERSION="$(curl -Ls -o /dev/null -w '%{url_effective}' https://github.com/linuxdeploy/linuxdeploy/releases/latest | awk -F/ '{print $NF}')"
+            echo "Downloading linuxdeploy ${VERSION}..."
+            wget -q -O "${LINUXDEPLOY}" "https://github.com/linuxdeploy/linuxdeploy/releases/download/${VERSION}/linuxdeploy-x86_64.AppImage"
+            chmod a+x "${LINUXDEPLOY}"
+          fi
+
+          APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 LDAI_OUTPUT="dist/Pioneer_Expanse-x86_64.AppImage" \
+            "${LINUXDEPLOY}" --appdir "out/install/pioneer-linux-x64-release-appimage" --output appimage
+
+          for f in dist/Pioneer*:*AppImage; do
+            if [ -e "$f" ]; then mv "$f" "${f//:/}"; fi
+          done
+          ls -lh dist/
+          ccache -s || true
+
+      - name: Publish Gitea Release
+        if: env.RELEASE_TAG != ''
+        shell: bash
+        env:
+          GITEA_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ASSET_DIR: dist
+          RELEASE_TITLE: "Pioneer: Expanse ${{ env.RELEASE_TAG }}"
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, subprocess, sys, urllib.error, urllib.parse, urllib.request
+          from pathlib import Path
+
+          api = (os.environ.get("GITHUB_API_URL") or (os.environ["GITHUB_SERVER_URL"].rstrip("/") + "/api/v1")).rstrip("/")
+          repo = os.environ["GITHUB_REPOSITORY"]
+          tag = os.environ["RELEASE_TAG"]
+          title = os.environ.get("RELEASE_TITLE", tag)
+          token = os.environ["GITEA_TOKEN"]
+          asset_dir = Path(os.environ["ASSET_DIR"])
+
+          def req(method, url, body=None):
+              headers = {"Authorization": f"token {token}", "Accept": "application/json"}
+              data = None
+              if body is not None:
+                  headers["Content-Type"] = "application/json"
+                  data = json.dumps(body).encode("utf-8")
+              r = urllib.request.Request(url, data=data, headers=headers, method=method)
+              try:
+                  with urllib.request.urlopen(r) as resp:
+                      raw = resp.read().decode("utf-8")
+                      return resp.status, (json.loads(raw) if raw else None)
+              except urllib.error.HTTPError as e:
+                  return e.code, e.read().decode("utf-8", errors="replace")
+
+          tag_q = urllib.parse.quote(tag, safe="")
+          status, data = req("GET", f"{api}/repos/{repo}/releases/tags/{tag_q}")
+          if status == 404:
+              status, data = req("POST", f"{api}/repos/{repo}/releases", {
+                  "tag_name": tag,
+                  "name": title,
+                  "draft": False,
+                  "prerelease": False,
+              })
+              if status not in (200, 201):
+                  sys.exit(f"Failed to create release {tag}: HTTP {status} {data}")
+          elif status != 200:
+              sys.exit(f"Failed to look up release {tag}: HTTP {status} {data}")
+
+          rel_id = data["id"]
+          status, assets = req("GET", f"{api}/repos/{repo}/releases/{rel_id}/assets")
+          existing = {a["name"]: a["id"] for a in assets} if status == 200 and isinstance(assets, list) else {}
+
+          files = sorted(p for p in asset_dir.iterdir() if p.is_file())
+          if not files:
+              sys.exit(f"No release assets found in {asset_dir}")
+
+          for path in files:
+              if path.name in existing:
+                  del_status, del_body = req("DELETE", f"{api}/repos/{repo}/releases/{rel_id}/assets/{existing[path.name]}")
+                  if del_status not in (200, 204):
+                      sys.exit(f"Failed to delete existing asset {path.name}: HTTP {del_status} {del_body}")
+              name_q = urllib.parse.quote(path.name, safe="")
+              upload_url = f"{api}/repos/{repo}/releases/{rel_id}/assets?name={name_q}"
+              print(f"Uploading {path.name} ({path.stat().st_size} bytes) to release {tag} (id={rel_id})...")
+              subprocess.run(
+                  ["curl", "-fsSL", "-X", "POST", "-H", f"Authorization: token {token}", "-F", f"attachment=@{path}", upload_url],
+                  check=True,
+              )
+          print(f"Published {len(files)} asset(s) to {repo} release {tag}.")
+          PY

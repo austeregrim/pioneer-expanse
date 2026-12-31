@@ -1,0 +1,283 @@
+name: Android APK Build (Gitea)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional tag to build and publish as a Gitea Release (e.g. v2026.12.30-expanse)'
+        required: false
+        default: ''
+        type: string
+      abis:
+        description: 'Comma-separated Android ABIs (e.g. arm64-v8a or arm64-v8a,x86_64)'
+        required: false
+        default: 'arm64-v8a'
+        type: string
+      build_type:
+        description: 'Gradle build type'
+        required: false
+        type: choice
+        options:
+          - release
+          - debug
+        default: release
+
+concurrency:
+  group: gitea-android-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') && github.event_name != 'release' && inputs.release_tag == '' }}
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install required CLI tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          MISSING=()
+          for cmd in curl unzip zip python3 file; do
+            command -v "$cmd" >/dev/null 2>&1 || MISSING+=("$cmd")
+          done
+          if [ ${#MISSING[@]} -gt 0 ]; then
+            SUDO=""
+            if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
+              SUDO="sudo"
+            fi
+            export DEBIAN_FRONTEND=noninteractive
+            $SUDO apt-get update
+            $SUDO apt-get install -y --no-install-recommends "${MISSING[@]}"
+          fi
+
+      - name: Bootstrap Gradle 8.10.2, Android SDK/NDK 28 & persistent caches
+        shell: bash
+        run: |
+          set -euo pipefail
+          CI_CACHE="/opt/ci-cache"
+          if [ ! -d "$CI_CACHE" ] || [ ! -w "$CI_CACHE" ]; then
+            CI_CACHE="$HOME/.ci-cache"
+          fi
+          ANDROID_HOME="${CI_CACHE}/android-sdk"
+          GRADLE_USER_HOME="${CI_CACHE}/gradle"
+          GRADLE_DIR="${CI_CACHE}/tools/gradle-8.10.2"
+          DEPS_CACHE="${CI_CACHE}/pioneer-android-deps"
+          mkdir -p "${ANDROID_HOME}/cmdline-tools" "${GRADLE_USER_HOME}" "${CI_CACHE}/tools" "${DEPS_CACHE}"
+
+          if [ ! -x "${GRADLE_DIR}/bin/gradle" ]; then
+            TMP_ZIP="$(mktemp --suffix=.zip)"
+            echo "Downloading Gradle 8.10.2..."
+            curl -fsSL -o "${TMP_ZIP}" "https://services.gradle.org/distributions/gradle-8.10.2-bin.zip"
+            unzip -q -o "${TMP_ZIP}" -d "${CI_CACHE}/tools"
+            rm -f "${TMP_ZIP}"
+          fi
+          echo "${GRADLE_DIR}/bin" >> "$GITHUB_PATH"
+
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "${SDKMANAGER}" ]; then
+            TMP_ZIP="$(mktemp --suffix=.zip)"
+            TMP_DIR="$(mktemp -d)"
+            echo "Downloading Android cmdline-tools..."
+            curl -fsSL -o "${TMP_ZIP}" "https://dl.google.com/android/repository/commandlinetools-linux-17093898_latest.zip"
+            unzip -q -o "${TMP_ZIP}" -d "${TMP_DIR}"
+            rm -rf "${ANDROID_HOME}/cmdline-tools/latest"
+            mv "${TMP_DIR}/cmdline-tools" "${ANDROID_HOME}/cmdline-tools/latest"
+            rm -rf "${TMP_ZIP}" "${TMP_DIR}"
+          fi
+
+          yes | "${SDKMANAGER}" --licenses >/dev/null || true
+
+          PKGS=()
+          [ -d "${ANDROID_HOME}/platform-tools" ] || PKGS+=("platform-tools")
+          [ -d "${ANDROID_HOME}/platforms/android-36" ] || PKGS+=("platforms;android-36")
+          [ -d "${ANDROID_HOME}/build-tools/35.0.0" ] || PKGS+=("build-tools;35.0.0")
+          [ -d "${ANDROID_HOME}/ndk/28.2.13676358" ] || PKGS+=("ndk;28.2.13676358")
+          [ -d "${ANDROID_HOME}/cmake/3.31.6" ] || PKGS+=("cmake;3.31.6")
+          if [ ${#PKGS[@]} -gt 0 ]; then
+            "${SDKMANAGER}" "${PKGS[@]}"
+          fi
+
+          rm -rf "${GITHUB_WORKSPACE}/.android-deps"
+          ln -s "${DEPS_CACHE}" "${GITHUB_WORKSPACE}/.android-deps"
+
+          DISPATCH_TAG="${{ inputs.release_tag }}"
+          if [ "${GITHUB_EVENT_NAME}" = "release" ]; then
+            RELEASE_TAG="${{ github.event.release.tag_name }}"
+          elif [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ -n "${DISPATCH_TAG}" ]; then
+            RELEASE_TAG="${DISPATCH_TAG}"
+          elif [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            RELEASE_TAG="${GITHUB_REF_NAME}"
+          else
+            RELEASE_TAG=""
+          fi
+
+          {
+            echo "CI_CACHE=${CI_CACHE}"
+            echo "ANDROID_HOME=${ANDROID_HOME}"
+            echo "ANDROID_SDK_ROOT=${ANDROID_HOME}"
+            echo "GRADLE_USER_HOME=${GRADLE_USER_HOME}"
+            echo "CMAKE_BUILD_PARALLEL_LEVEL=2"
+            echo "RELEASE_TAG=${RELEASE_TAG}"
+          } >> "$GITHUB_ENV"
+          echo "Resolved RELEASE_TAG='${RELEASE_TAG}'"
+
+      - name: Decode optional release keystore
+        shell: bash
+        env:
+          PIONEER_KEYSTORE_B64: ${{ secrets.PIONEER_KEYSTORE_B64 }}
+          PIONEER_KEYSTORE_PASSWORD: ${{ secrets.PIONEER_KEYSTORE_PASSWORD }}
+          PIONEER_KEY_ALIAS: ${{ secrets.PIONEER_KEY_ALIAS }}
+          PIONEER_KEY_PASSWORD: ${{ secrets.PIONEER_KEY_PASSWORD }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_USER: ${{ secrets.ANDROID_KEYSTORE_USER }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KS_B64="${PIONEER_KEYSTORE_B64:-$ANDROID_KEYSTORE_BASE64}"
+          KS_USER="${PIONEER_KEY_ALIAS:-$ANDROID_KEYSTORE_USER}"
+          KS_PASS="${PIONEER_KEYSTORE_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+          KEY_PASS="${PIONEER_KEY_PASSWORD:-${ANDROID_KEY_PASSWORD:-$KS_PASS}}"
+          if [ -n "${KS_B64}" ]; then
+            KS_PATH="${RUNNER_TEMP}/release.keystore"
+            printf '%s' "${KS_B64}" | base64 -d > "${KS_PATH}"
+            chmod 600 "${KS_PATH}"
+            {
+              echo "PIONEER_KEYSTORE_FILE=${KS_PATH}"
+              echo "PIONEER_KEY_ALIAS=${KS_USER}"
+              echo "PIONEER_KEYSTORE_PASSWORD=${KS_PASS}"
+              echo "PIONEER_KEY_PASSWORD=${KEY_PASS}"
+            } >> "$GITHUB_ENV"
+            echo "Configured Android release signing keystore from secrets."
+          else
+            echo "No keystore secret set; falling back to debug signing."
+          fi
+
+      - name: Build Android APK
+        working-directory: android
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUILD_TYPE="${{ inputs.build_type || 'release' }}"
+          ABIS="${{ inputs.abis || 'arm64-v8a' }}"
+          TASK="assembleRelease"
+          if [ "${BUILD_TYPE}" = "debug" ]; then
+            TASK="assembleDebug"
+          fi
+          GRADLE_ARGS=("${TASK}" "-PpioneerAbis=${ABIS}" "--no-daemon" "--max-workers=2" "-Dorg.gradle.jvmargs=-Xmx1536m -XX:MaxMetaspaceSize=512m -Dfile.encoding=UTF-8")
+          if command -v taskset >/dev/null 2>&1; then
+            taskset -c 0,1 gradle "${GRADLE_ARGS[@]}"
+          else
+            gradle "${GRADLE_ARGS[@]}"
+          fi
+
+      - name: Package & verify APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          ABIS="${{ inputs.abis || 'arm64-v8a' }}"
+          ABIS_SLUG="${ABIS//,/-}"
+          VER="${RELEASE_TAG:-${GITHUB_SHA::7}}"
+          rm -rf dist
+          mkdir -p dist
+          APK_SRC="$(find android/app/build/outputs/apk -name '*.apk' | head -n 1)"
+          test -n "${APK_SRC}"
+          APK_DEST="dist/pioneer-expanse-${VER}-android-${ABIS_SLUG}.apk"
+          cp "${APK_SRC}" "${APK_DEST}"
+          ls -lh "${APK_DEST}"
+
+          APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          test -n "${APKSIGNER}"
+          "${APKSIGNER}" verify --verbose "${APK_DEST}"
+
+      - name: Cleanup keystore
+        if: always()
+        shell: bash
+        run: rm -f "${RUNNER_TEMP}/release.keystore"
+
+      - name: Publish Gitea Release
+        if: env.RELEASE_TAG != ''
+        shell: bash
+        env:
+          GITEA_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ASSET_DIR: dist
+          RELEASE_TITLE: "Pioneer: Expanse ${{ env.RELEASE_TAG }}"
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, subprocess, sys, urllib.error, urllib.parse, urllib.request
+          from pathlib import Path
+
+          api = (os.environ.get("GITHUB_API_URL") or (os.environ["GITHUB_SERVER_URL"].rstrip("/") + "/api/v1")).rstrip("/")
+          repo = os.environ["GITHUB_REPOSITORY"]
+          tag = os.environ["RELEASE_TAG"]
+          title = os.environ.get("RELEASE_TITLE", tag)
+          token = os.environ["GITEA_TOKEN"]
+          asset_dir = Path(os.environ["ASSET_DIR"])
+
+          def req(method, url, body=None):
+              headers = {"Authorization": f"token {token}", "Accept": "application/json"}
+              data = None
+              if body is not None:
+                  headers["Content-Type"] = "application/json"
+                  data = json.dumps(body).encode("utf-8")
+              r = urllib.request.Request(url, data=data, headers=headers, method=method)
+              try:
+                  with urllib.request.urlopen(r) as resp:
+                      raw = resp.read().decode("utf-8")
+                      return resp.status, (json.loads(raw) if raw else None)
+              except urllib.error.HTTPError as e:
+                  return e.code, e.read().decode("utf-8", errors="replace")
+
+          tag_q = urllib.parse.quote(tag, safe="")
+          status, data = req("GET", f"{api}/repos/{repo}/releases/tags/{tag_q}")
+          if status == 404:
+              status, data = req("POST", f"{api}/repos/{repo}/releases", {
+                  "tag_name": tag,
+                  "name": title,
+                  "draft": False,
+                  "prerelease": False,
+              })
+              if status not in (200, 201):
+                  sys.exit(f"Failed to create release {tag}: HTTP {status} {data}")
+          elif status != 200:
+              sys.exit(f"Failed to look up release {tag}: HTTP {status} {data}")
+
+          rel_id = data["id"]
+          status, assets = req("GET", f"{api}/repos/{repo}/releases/{rel_id}/assets")
+          existing = {a["name"]: a["id"] for a in assets} if status == 200 and isinstance(assets, list) else {}
+
+          files = sorted(p for p in asset_dir.iterdir() if p.is_file())
+          if not files:
+              sys.exit(f"No release assets found in {asset_dir}")
+
+          for path in files:
+              if path.name in existing:
+                  del_status, del_body = req("DELETE", f"{api}/repos/{repo}/releases/{rel_id}/assets/{existing[path.name]}")
+                  if del_status not in (200, 204):
+                      sys.exit(f"Failed to delete existing asset {path.name}: HTTP {del_status} {del_body}")
+              name_q = urllib.parse.quote(path.name, safe="")
+              upload_url = f"{api}/repos/{repo}/releases/{rel_id}/assets?name={name_q}"
+              print(f"Uploading {path.name} ({path.stat().st_size} bytes) to release {tag} (id={rel_id})...")
+              subprocess.run(
+                  ["curl", "-fsSL", "-X", "POST", "-H", f"Authorization: token {token}", "-F", f"attachment=@{path}", upload_url],
+                  check=True,
+              )
+          print(f"Published {len(files)} asset(s) to {repo} release {tag}.")
+          PY
