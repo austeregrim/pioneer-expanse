@@ -1,10 +1,17 @@
 [![Build](https://github.com/austeregrim/pioneer-expanse/actions/workflows/build-ci.yml/badge.svg)](https://github.com/austeregrim/pioneer-expanse/actions)
 [![License GPLv3](https://img.shields.io/badge/license-GPL_v3-green.svg)](http://www.gnu.org/licenses/gpl-3.0.html)
+[![Screenshots & UI](https://img.shields.io/badge/gallery-Screenshots_%26_UI-2f81f7.svg)](SCREENSHOTS.md)
 
 # Pioneer: Expanse
 
 <p align="center">
   <img src="data/icons/badge.png" alt="Pioneer: Expanse Badge" width="220" />
+</p>
+
+<p align="center">
+  <a href="SCREENSHOTS.md"><strong>Screenshots &amp; UI Gallery</strong></a> ·
+  <a href="plans/01_EXPANSE_LONG_TERM_ROADMAP.md"><strong>Roadmap</strong></a> ·
+  <a href="Changelog.txt"><strong>Changelog</strong></a>
 </p>
 
 **Pioneer: Expanse** is an independent single-player fork of the open-source space simulation game [Pioneer](https://github.com/pioneerspacesim/pioneer) (originally inspired by *Frontier: Elite II*). It reimagines Pioneer with *Elite: Dangerous*-style FTL Supercruise, exploration, and stealth alongside *X4*-style autonomous fleet logistics and a living, self-expanding galaxy.
@@ -14,6 +21,73 @@ Pioneer: Expanse builds with deep appreciation upon the foundation created by th
 * Upstream Pioneer Project: [https://pioneerspacesim.net/](https://pioneerspacesim.net/)
 * Upstream Repository: [https://github.com/pioneerspacesim/pioneer](https://github.com/pioneerspacesim/pioneer)
 * License: [GNU General Public License v3 (GPLv3)](http://www.gnu.org/licenses/gpl-3.0.html)
+
+---
+
+## Screenshots
+
+<p align="center">
+  <a href="docs/screenshots/glamour_freighter_station.jpg">
+    <img src="docs/screenshots/glamour_freighter_station.jpg" alt="Freighter approaching Ando Ore Terminal with illuminated moon and volumetric spotlights" width="100%" />
+  </a>
+  <br />
+  <em>Freighter approaching Ando Ore Terminal above Nowakowski with volumetric lighting and cratered horizon.</em>
+</p>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <a href="docs/screenshots/glamour_sagittarius_a.jpg">
+        <img src="docs/screenshots/glamour_sagittarius_a.jpg" alt="Sagittarius A* relativistic black hole" width="100%" />
+      </a>
+      <br />
+      <em>Sagittarius A* — relativistic black hole &amp; gravitational lensing</em>
+    </td>
+    <td width="50%" align="center">
+      <a href="docs/screenshots/glamour_ringed_gas_giant.jpg">
+        <img src="docs/screenshots/glamour_ringed_gas_giant.jpg" alt="Crimson ringed gas giant and 3D asteroid belt" width="100%" />
+      </a>
+      <br />
+      <em>Exle B b — backlit ringed gas giant &amp; 3D instanced asteroid field</em>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <a href="docs/screenshots/glamour_ring_interior.jpg">
+        <img src="docs/screenshots/glamour_ring_interior.jpg" alt="Ship gliding past the interior city deck of a rotating ring station" width="100%" />
+      </a>
+      <br />
+      <em>Close flyby over the illuminated interior deck of Ando Ore Terminal</em>
+    </td>
+    <td width="50%" align="center">
+      <a href="docs/screenshots/glamour_lightning_storm.jpg">
+        <img src="docs/screenshots/glamour_lightning_storm.jpg" alt="Landed Skipjack during a surface lightning storm" width="100%" />
+      </a>
+      <br />
+      <em>Oligrgaz C b — dynamic lightning storm &amp; atmospheric scattering</em>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <a href="docs/screenshots/glamour_mars_coast.jpg">
+        <img src="docs/screenshots/glamour_mars_coast.jpg" alt="Shoreline on terraformed Mars at dawn" width="100%" />
+      </a>
+      <br />
+      <em>Mars, Sol — coastal reflections &amp; Rayleigh/Mie sky scattering</em>
+    </td>
+    <td width="50%" align="center">
+      <a href="docs/screenshots/glamour_volcanic_sunset.jpg">
+        <img src="docs/screenshots/glamour_volcanic_sunset.jpg" alt="Fiery cloudscape and lava basin on Berger" width="100%" />
+      </a>
+      <br />
+      <em>Berger — fiery cloud deck, lava shoreline &amp; 3D surface scatter</em>
+    </td>
+  </tr>
+</table>
+
+<p align="center">
+  <strong><a href="SCREENSHOTS.md">Explore the full Glamour &amp; UI Screenshot Gallery (31 images) →</a></strong>
+</p>
 
 ---
 
